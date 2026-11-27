@@ -155,42 +155,73 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     everything passes; the first focus prints the `help` hint once and the awaiting marker
     stays as before.
 
-14. **（第十三轮）性能监视器内建「性能测试」自动测量运行器（F10 退役）**：性能监视器面板底部
-    新增「性能测试」按钮——点击自动跑协议矩阵：节点数 **0 / 256 / 512 / 1024** × 缩放
-    **1.0 / 0.5 / 0.25**（0 节点只有一景，共 **10 景**），每景 **2s 预热 + 10s 测量**，
-    一轮 ≈ 2 分钟；面板内显示当前场景与剩余进度的状态行。每景记录帧时间 avg / p95 / max、
-    canvas 耗时 avg / p95、FPS，结果在面板内以紧凑表格展示（场景 / FPS / avg / p95 / 画布），
-    并可「复制结果（TSV）」进剪贴板（同一份完整表格同时落日志）。运行页 / 结果页**整块
-    接管监视器面板**（读数区暂不画——dev 窗口 854×480 物理像素、GUI scale=2 时面板只有
-    240px 高，让位后才放得下 10 行结果 + 复制按钮）；标题行右侧「返回监视」把面板还给读数区
-    （结果保留，可「重新测试」覆盖）。场景建在**独立临时图**上：
-    不修改用户的客户端图、不发任何**图编辑 op**（在场心跳等非图数据包照旧；图 op 出口另有
-    运行期硬守卫，拦下的 op 在恢复后重放），服务端权威图完全不受影响；测试结束（或取消）恢复相机与缩放并切回用户
-    图。测试中锁输入（含各宿主屏子类的工具栏 / 面板覆盖路径、Win32 捏合手势）——
-    Esc 或面板按钮取消，窗口 resize / 屏被移出显示栈自动取消。开测前面板给出前置条件警告行
-    （VSync 关、帧率设无限；两条同时成立合并成一行）。原 F10 手工场景生成器与其键位退役，
-    F9 采样叠加层保留。
-    *(Round 13) The monitor panel gains a built-in "Performance Test" auto-runner (retiring F10)*:
-    a button at the bottom of the performance monitor panel runs the whole protocol matrix
-    automatically — node counts **0 / 256 / 512 / 1024** × zoom **1.0 / 0.5 / 0.25** (the 0-node
-    case is a single scene, **10 scenes** total), each scene **2s warm-up + 10s measurement**,
-    ~2 minutes per run — with a progress row showing the current scene and the remainder. Each
-    scene records frame-time avg / p95 / max, canvas avg / p95 and FPS; the results show as a
-    compact table in the panel (scene / FPS / avg / p95 / canvas) and can be copied as TSV to the
-    clipboard (the full table also goes to the log). The running/results page **takes the whole
-    monitor panel over** (the readings pause drawing — only then does the 10-row page fit the
-    240-px-tall dev window); a "Back" button on the title row hands the panel back to the readings
-    (the results stay and a new run overwrites them). Scenes are built on a **separate temporary
-    graph**: the user's client graph is untouched, **no graph-edit op** leaves the client
-    (presence heartbeats and other non-graph packets are unchanged; the graph-op outlet also has
-    a runtime hard guard, and ops stopped there are replayed after restore) and the
-    server-authoritative graph is unaffected; finishing or
-    cancelling restores the camera and zoom and switches back to the user graph. Input is locked
-    while testing (subclass host screens' toolbar/panel override paths and the Win32 pinch gesture
-    included) — Esc or the panel button cancels, a window resize or the screen being removed from
-    the display stack cancels automatically. A precondition warning row (VSync off, frame rate
-    unlimited; both-true merges into one line) shows before the run. The old F10 manual scene
-    generator and its keybinding retire (the F9 sampling HUD stays).
+14. **（第十三轮）性能监视器内建「性能测试」运镜版自动测试（F10 退役）**：性能监视器面板底部
+    新增「性能测试」按钮——点击进入约 **40 秒**的「游戏内置 benchmark」式一轮：4 段连续运镜，
+    每段 **1.2s 预热 + 8s 测量 + 0.6s 过渡**（淡出 → 黑场换场 → 淡入；末段测完即结束，不播
+    收尾过渡）。镜头顺序：近景巡航 256 @ 1.0→0.5、中景穿行 512 @ 0.5→1.0、全景俯瞰
+    1024 @ 1.0→0.25、回航收尾 1024 @ 0.25→1.0；相机沿节点海**持续平移**（三角波、恒定速度，
+    每段 2 个横向往返 + 纵向斜向漂移），缩放按 **smoothstep** 连续推拉——除段间 0.6s 黑场
+    过渡（相机冻结）外无静止画面；换场在黑场中点完成，换场后立即按新章起点相机应用（淡入帧与
+    WARMUP 首帧共用同一相机，唯一跳变在 alpha≈1 的换场帧）。
+    **面向观看 / 录屏**：运行中**隐藏右侧侧栏、[X]/编译/运行 三键与各宿主屏自带工具栏/面板**，
+    只留屏幕顶部 HUD（标题 / 第几段 / 镜头名 /
+    节点与缩放 / 进度条 / 剩余时间 / 实时 FPS /「Esc 取消」）；每段开始时屏幕中央出约 1.2s 的
+    大字镜头字幕，段间黑场过渡；HUD 与黑场都在 canvas 计时之后绘制、不计入 canvas。结束后
+    侧栏监视器面板显示**评分卡**：4 行章节结果（段 / FPS / avg / p95 / 画布）+ 汇总（平均 FPS、
+    p95、最差段、canvas 平均）+ 环境行 +「复制结果（TSV）」（列 shot / nodes / zoom_start /
+    zoom_end / frames / fps / avg_ms / p95_ms / max_ms / canvas_avg_ms / canvas_p95_ms）+
+    「返回监视」；同一份同时落 `[PerfBench]` 日志（环境行 + 汇总行 + 表头 + 4 行 TSV）。场景建在
+    **独立临时图**上：不修改用户的客户端图、不发任何**图编辑 op**（在场心跳等非图数据包照旧；
+    图 op 出口另有运行期硬守卫，拦下的 op 在恢复后重放），服务端权威图完全不受影响；测试结束
+    （或取消）恢复相机与缩放并切回用户图（开测前落定未提交草稿、清理临时 UI）。测试中锁输入
+    （含各宿主屏子类的工具栏 / 面板覆盖路径、Win32 捏合手势），点击全部吞掉——**Esc 是唯一
+    取消入口**（侧栏隐藏期间面板按钮不可达）；窗口 resize / 屏被移出显示栈 / 关屏自动取消。
+    开测前面板给出前置条件警告行（VSync 关、帧率设无限；两条同时成立合并成一行）；失焦提示
+    不在该行，改为跑完后评分卡第二行 + 日志 warn。原 F10 手工场景生成器与其键位退役，F9 采样
+    叠加层保留。
+    canvas 口径：运行期无侧栏、HUD 不计入，比上一版（面板打开观测）更接近 F9「面板关闭」口径，
+    但与 F10 时代静态 10s 读数不可直接对比（运镜本身有平移 / 推拉开销）——**同版本内 A/B 对比
+    才有效**。
+    *(Round 13) The monitor panel gains a built-in cinematic "Performance Test" auto-runner
+    (retiring F10)*: a button at the bottom of the performance monitor panel starts a
+    game-benchmark-style round of roughly **40 seconds** — four shots in a row, each **1.2s
+    warm-up + 8s measurement + 0.6s transition** (fade out → black swap → fade in; the last
+    shot ends right after its measurement). Shot order: near cruise 256 @ 1.0→0.5, mid cruise
+    512 @ 0.5→1.0, overview 1024 @ 1.0→0.25, pull-back 1024 @ 0.25→1.0; the camera **keeps
+    panning** across the node field (a constant-speed triangular wave with two horizontal round
+    trips and a diagonal vertical drift per shot) while zoom pushes continuously via
+    **smoothstep** — no frame is static outside the 0.6s inter-shot black fade (camera frozen);
+    the swap completes at the fade midpoint and the next shot's start camera applies right
+    after, so the fade-in and the WARMUP first frame share one camera and the only jump is at
+    the alpha≈1 swap frame. **Built for watching / recording**: the right sidebar, the
+    [X]/compile/run trio and every host screen's own toolbar/settings panel are hidden while
+    running and only a top HUD remains (title / shot i of n / shot name /
+    nodes and zoom / progress bar / time left / live FPS / "Esc to cancel"); a large shot title
+    appears at the centre of each shot for ~1.2s and black fades cover the inter-shot swaps;
+    neither the HUD nor the fade is counted towards canvas (both are drawn after the canvas
+    timer). Afterwards the monitor panel shows a **scorecard**: four chapter rows (shot / FPS /
+    avg / p95 / canvas) plus a summary (average FPS, p95, worst shot, average canvas), an
+    environment row and a "copy results (TSV)" button (columns shot / nodes / zoom_start /
+    zoom_end / frames / fps / avg_ms / p95_ms / max_ms / canvas_avg_ms / canvas_p95_ms) with a
+    "back to monitor" button; the same table goes to the `[PerfBench]` log (environment row +
+    summary row + header + four TSV rows). Scenes are built on a **separate temporary graph**:
+    the user's client graph is untouched, **no graph-edit op** leaves the client (presence
+    heartbeats and other non-graph packets are unchanged; the graph-op outlet also has a
+    runtime hard guard, and ops stopped there are replayed after restore) and the
+    server-authoritative graph is unaffected; finishing or cancelling restores the camera and
+    zoom and switches back to the user graph (pending drafts are committed and transient UI
+    cleared first). Input is locked while testing (subclass host screens' toolbar/panel
+    override paths and the Win32 pinch gesture included) and every click is swallowed — **Esc
+    is the only cancel entry** (the sidebar is hidden during the run, so its panel button is
+    unreachable); a window resize, the screen being removed from the display stack or closing
+    the screen cancels automatically. The idle precondition warning row covers VSync off and
+    unlimited frame rate, merging into one line when both hold; the lost-focus note is not in
+    that row — it appears in the scorecard's second warning row and as a log warning. The old
+    F10 manual scene generator and its keybinding retire (the F9 sampling HUD stays). Canvas
+    caliber: no sidebar during the run and the HUD is not counted — closer to F9's
+    panel-closed caliber than the previous version, but not directly comparable with the
+    F10-era static 10s readings (the cinematic itself adds pan/push cost); only same-version
+    A/B comparisons are valid.
 
 ## 三、布局机制 / Layout mechanics
 
@@ -215,16 +246,20 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
   *Section panels*: node library / graph / files each open from their own icon; the panel
   unfolds leftwards from the rail (200px wide), one section at a time — clicking the same
   icon again or another icon replaces it. Opening a panel does not change the rail width.
-- **性能监视器**：读数区照旧是只读全高面板；底部新增**性能测试**区块——开测按钮、当前场景 /
-  剩余进度状态行、每景结果表与「复制结果（TSV）」。运行 / 结果页整块接管面板（读数区暂让位，
-  标题行「返回监视」收回）；测试期间锁输入（Esc / 按钮 / 窗口 resize 取消），跑完或取消即恢复
-  相机、缩放与用户图。
+- **性能监视器**：读数区照旧是只读全高面板；底部新增**性能测试**区块——开测按钮（约 40 秒 /
+  4 段运镜；运行中**侧栏整体隐藏**，画面只留屏幕顶部 HUD，让给录屏），结束后侧栏恢复并显示
+  **评分卡**（4 行章节结果 + 汇总 + 环境行 +「复制结果（TSV）」+「返回监视」）。测试期间锁输入、
+  点击全吞（**Esc 是唯一取消入口**；侧栏隐藏期间按钮不可达），resize / 关屏自动取消；跑完或
+  取消即恢复相机、缩放与用户图（失焦提示在评分卡第二行，不在开测前警告行）。
   *Performance monitor*: the readout stays a read-only full-height panel, which gains a
-  **performance-test block** at its bottom — a start button, a scene/remaining progress row, the
-  per-scene result table and a "copy results (TSV)" button. While running / showing results the
-  whole panel is taken over (the readings yield; a title-row "Back" button restores them). Input
-  is locked during a run (Esc / the button / a window resize cancels); finishing or cancelling
-  restores the camera, zoom and the user's graph.
+  **performance-test block** at its bottom — a start button (~40-second / four-shot run; the
+  **whole sidebar hides while running**, leaving only the top HUD on screen for recording) and,
+  afterwards, a **scorecard** shown once the sidebar returns (four chapter rows + summary +
+  environment row + "copy results (TSV)" + "back to monitor"). Input is locked and every click
+  is swallowed during a run (**Esc is the only cancel entry** — the hidden sidebar's button is
+  unreachable; resize / closing cancels too); finishing or cancelling restores the camera,
+  zoom and the user's graph (the lost-focus note lives in the scorecard's second warning row,
+  not in the pre-run warning row).
 - **直控图标**：网格吸附、工具栏置底直接在图标条上切换。网格吸附用点亮表示开关；
   工具栏位置改由图标双态（条在顶 / 条在底）表达，不留常亮。
   *Direct icons*: grid snap and the toolbar position toggle straight from the rail.

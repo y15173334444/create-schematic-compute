@@ -151,9 +151,10 @@ public void render(GuiGraphics g, int mx, int my, float pt) {
 
 ### 3.5 测试协议
 
-> **注（2026-11-27）**：第 3–5 条的相机 / 缩放固定、矩阵遍历与每景 10 秒稳态读数已由侧栏
-> 「性能测试」自动执行（见 §3.6），人工只需保证第 1–2 条的环境前置条件；以下 6 条保留为
-> 历史记录，不再手工逐景跑。
+> **注（2026-11-27，运镜版）**：第 3–5 条的**静态矩阵与每景 10 秒稳态读数已被运镜版自动测试
+> 取代**（§3.6：4 段连续运镜，每段 1.2s 预热 + 8s 测量 + 0.6s 过渡，约 40 秒；相机持续平移
+> + 缩放推拉，除段间 0.6s 黑场过渡外无静止画面）；人工只需保证第 1–2 条的环境前置条件，以下
+> 6 条保留为历史记录，不再手工逐景跑。
 
 1. **关 VSync、最大帧率设为无限**。60Hz 屏上 30 FPS 很可能是 vsync 半速量化，真实帧时间可能远小于 33ms。
 2. 超平坦 / 虚空世界，渲染距离 2，减少幕后世界渲染干扰。
@@ -173,62 +174,118 @@ public void render(GuiGraphics g, int mx, int my, float pt) {
 - **F9 — 采样叠加层**：FPS / 帧时间 avg·p95·max（240 帧环）+ `canvasNs` +
   节点 / 连线数 + 缩放，画在顶栏与工具栏下方左上角；widget 之后绘制（侧栏终端已是普通
   面板，不再是叠加层）。开关位 static，跨界面重建存活；关闭态开销 = 两次长整型赋值。
-- **侧栏「性能测试」— 自动测量运行器**（性能监视器面板内）：点击后自动跑完完整协议
-  矩阵——节点数 **0 / 256 / 512 / 1024** × 缩放 **1.0 / 0.5 / 0.25**（0 节点只有一景，
-  共 **10 景**），每景 **2s 预热 + 10s 测量**，一轮 ≈ 2 分钟，逐景连续跑完。
-  - **指标**：每景记录帧时间 avg / p95 / max、canvas 耗时 avg / p95、FPS。canvas 计时区间
-    是 `renderGraphCanvas`（编辑器画布 + 编辑器 UI，含侧栏本身），与旧 F10 时代的 F9 读数
-    同段；若旧读数在监视面板关闭时取得，自动运行器的 canvas 会系统性略高（同一运行器内
-    场景对比不受影响）。
-  - **结果**：面板内紧凑表格展示（场景 / FPS / avg / p95 / 画布），并附
-    「复制结果（TSV）」按钮（直接进剪贴板）；同一份完整表格同时由 `LOGGER` 输出。
-  - **结果页让位**：运行页 / 结果页整块接管监视器面板（读数区暂不画）——dev 窗口
-    854×480 物理像素、GUI scale=2 时面板只有 240px 高，让位后才放得下 10 行结果 + 复制
-    按钮；标题行右侧「返回监视」把面板还给读数区，结果保留在运行器里，可「重新测试」
-    覆盖。
-  - **隔离**：场景建在**独立临时图**上——不修改用户的客户端图、不发任何**图编辑 op**，
-    服务端权威图完全不受影响（在场心跳等非图数据包照旧；图 op 出口另有运行期硬守卫：
+- **侧栏「性能测试」— 运镜版自动测试**（性能监视器面板内；`PerfBenchmark` 状态机 +
+  `PerfCameraPath` 相机路径，约 **40 秒 / 4 段连续运镜**）：点击后按「游戏内置 benchmark」
+  风格自动跑完一轮——每段 **1.2s 预热 + 8s 测量 + 0.6s 过渡**（过渡 = 淡出 → 黑场换场 →
+  淡入），**末段测完即结束**（不播收尾过渡），整轮约 **40 秒**。协议如下表（顺序即播放
+  顺序，`PerfBenchmark.protocolChapters()`）：
+
+  | 段 | 镜头（`Shot`） | 节点 | 缩放 | 每段时长 |
+  |---|---|---|---|---|
+  | 0 | 近景巡航 `CRUISE_NEAR` | 256 | 1.0 → 0.5 | 1.2s 预热 + 8s 测量 + 0.6s 过渡 |
+  | 1 | 中景穿行 `CRUISE_MID` | 512 | 0.5 → 1.0 | 同上 |
+  | 2 | 全景俯瞰 `OVERVIEW` | 1024 | 1.0 → 0.25 | 同上 |
+  | 3 | 回航收尾 `PULL_BACK` | 1024 | 0.25 → 1.0 | 1.2s + 8s（末段无过渡） |
+
+  - **运镜**（`PerfCameraPath`）：相机沿节点海**持续平移**——归一化三角波、恒定速度（不是
+    正弦，避免长时间零速度），每段 2 个横向往返 + 纵向斜向漂移（相位错开、幅度 0.72，段间
+    再加相位偏移做变化）；缩放按 **smoothstep** 连续推拉（3p²−2p³，不是线性）。除段间
+    0.6s 黑场过渡（相机冻结）外画面持续运动；换场在黑场中点完成，**换场后立即按新章起点
+    相机**应用，因此淡入帧与 WARMUP 首帧共用同一相机，唯一跳变发生在 alpha≈1 的换场帧。
+    平移/推拉开销本身计入帧时间。
+  - **面向观看 / 录屏**：运行中**隐藏右侧侧栏**（`GraphEditor.renderBg` 在
+    `perfBench.isRunning()` 时跳过 `sidebar.render`，画面整块让给运镜），同时隐藏
+    [X]/编译/运行 三键与各宿主屏自带的工具栏/设置面板，只留屏幕顶部 HUD：
+    测试标题 / 第几段 / 镜头名 / 节点数与缩放 / 整轮进度条 / 剩余时间 / 实时 FPS /
+    「Esc 取消」。每段开始时屏幕中央出现约 **1.2s 的大字镜头字幕**（大标题 + 「节点 ·
+    缩放 a→b」小字，自带渐入渐出），段间黑场淡出淡入（`fadeAlpha`）。HUD 与黑场都在
+    canvas 计时之后绘制，**不计入 canvas**。
+  - **指标**：每段记录帧时间 avg / p95 / max、canvas 耗时 avg / p95、FPS 与采样帧数；
+    整轮另算汇总（全局平均 FPS / 全局 p95 / **最差段 FPS** / canvas 平均 / 总帧数）。
+  - **结果评分卡**：结束后侧栏监视器面板显示评分卡——4 行章节结果（段 / FPS / avg / p95 /
+    画布）+ 汇总（同上）+ 环境行（窗口尺寸、文字 LOD 等）+「复制结果（TSV）」（列
+    `shot` `nodes` `zoom_start` `zoom_end` `frames` `fps` `avg_ms` `p95_ms` `max_ms`
+    `canvas_avg_ms` `canvas_p95_ms`）+「返回监视」；同一份同时写 `[PerfBench]` 日志
+    （环境行 + 汇总行 + 表头 + 4 行 TSV，便于无 GUI 取证），环境行与侧栏前置条件警告共用
+    同一判定器。
+  - **隔离**：场景建在**独立临时图**上（`GraphPerfScene.build` 返回全新 `NodeGraph`，
+    `GraphEditor.getGraph()` 在测试期覆盖到它）——不修改用户的客户端图、不发任何**图编辑
+    op**，服务端权威图完全不受影响（在场心跳等非图数据包照旧；图 op 出口另有运行期硬守卫：
     测试中被拦下的 op 入队，结束/取消恢复后经统一出口重放——不丢用户编辑、测试期零污染）。
-    测试结束恢复相机与缩放并切回用户图。
+    每段换场重建临时图并按 `GraphPerfScene.center` 对准中心；测试结束（或取消）恢复相机与
+    缩放、切回用户图（开测前先落定未提交草稿并清理临时 UI，恢复后重取选中）。
     多人语义未专门隔离（在场光标/锁叠加按 node id 命中，撞号只影响观感）——测量请单人。
-  - **锁与取消**：测试中锁输入（含各宿主屏子类的工具栏/面板覆盖路径、Win32 捏合手势）；
-    Esc 或面板按钮取消，窗口 resize / 屏被移出显示栈（removed）自动取消（同样复原）。
-  - **前置条件**：开测前（空闲态）面板内警告行提示 VSync 关、帧率设无限（§3.5 第 1 条）；
-    两条同时成立时合并成一行（240px 高的小窗只有一行位置，不能静默丢警告）。说明文案在
-    空间足够时显示（警告优先占行）。
+  - **锁与取消**：测试中锁输入（含各宿主屏子类的工具栏/面板覆盖路径、Win32 捏合手势），
+    点击全部吞掉；**Esc 是唯一取消入口**（运镜期间侧栏隐藏，面板按钮不可达）。窗口 resize /
+    屏被移出显示栈（removed）/ 关屏自动取消（同样复原）。
+  - **前置条件**：开测前（空闲态）面板内警告行提示 VSync 关、帧率设无限（§3.5 第 1 条）——
+    两条同时成立时合并成一行（240px 高的小窗只有一行位置，不能静默丢警告）。**失焦**不在此行
+    提示：跑完后评分卡第二行给出「测中失焦」警告，日志同时落 warn。说明文案在空间足够时显示
+    （警告优先占行）。
+  - **canvas 口径**：运行期侧栏隐藏，`canvasNs` 只包 `renderGraphCanvas`（编辑器画布；
+    侧栏已不画，HUD 在其后绘制、不计入），比上一版（面板打开观测）更接近 F9「面板关闭」
+    口径；但与 F10 时代**静态场景**读数仍**不可直接对比**——运镜本身带来平移/推拉开销，且
+    采样从 10s 稳态改为 8s 动态窗口。**同版本内 A/B 对比才有效**（见 §3.7 口径注）。
 - **F10 — 测量场景生成器（已退役）**：`GraphPerfScene.cycle`、F10（299）键位与
-  `AbstractGraphScreen.keyPressed` 的键分支一并删除；矩阵遍历与计时 / 读数误差改由
-  侧栏运行器自动执行，§3.7 表内历史数据仍是 F10 手工时代口径（见该节开头的口径注）。
+  `AbstractGraphScreen.keyPressed` 的键分支一并删除；协议执行 / 计时 / 读数误差改由
+  侧栏运镜版自动测试执行，§3.7 表内历史数据仍是 F10 手工时代口径（见该节开头的口径注）。
 
 / PERF-7's companion tools: the F9 sampling HUD is unchanged (still intercepted ahead of
 `editor.keyPressed` — debug keys never enter the editor's key-binding sequence, and focus in
 the terminal input row does not affect F9, which is not a typable character). The F10 scene
-generator is retired and replaced by the sidebar monitor panel's **"Performance Test"
-auto-runner**: one click runs the whole protocol matrix — node counts **0 / 256 / 512 /
-1024** × zoom **1.0 / 0.5 / 0.25** (ten scenes, the empty case counted once), **2s warm-up
-+ 10s measurement** per scene, ~2 minutes per run — recording per-scene frame time
-avg/p95/max, canvas avg/p95 and FPS into a compact in-panel table with a "copy results
-(TSV)" button, the full table also going to `LOGGER`. The canvas timer wraps
-`renderGraphCanvas` (the editor canvas + editor UI, the sidebar included) — the same segment
-as the F10-era F9 readings; an old reading taken with the monitor panel closed will
-systematically sit slightly below the auto-runner's canvas (within-runner scene comparisons
-are unaffected). The running/results page **takes the monitor panel over** (the readings
-pause drawing — only then does the 10-row page fit the 240-px-tall dev window); a "Back"
-button on the title row hands the panel back to the readings while the results stay in the
-runner. Scenes live on a **separate temporary graph**: the user's client graph is never
+generator is retired and replaced by the sidebar monitor panel's **cinematic "Performance
+Test" auto-runner** (the pure state machine is `PerfBenchmark`, the camera path
+`PerfCameraPath`): one click runs a game-benchmark-style round of four shots in order, each
+**1.2s warm-up + 8s measurement + 0.6s transition** (fade out → black swap → fade in), the
+last shot ending right after its measurement — roughly **40 seconds** in total. The protocol
+(`PerfBenchmark.protocolChapters()`): near cruise 256 @ 1.0→0.5, mid cruise 512 @ 0.5→1.0,
+overview 1024 @ 1.0→0.25, pull-back 1024 @ 0.25→1.0. The camera **keeps panning** across the
+node field — a constant-speed normalized triangular wave with two horizontal round trips and
+a diagonal vertical drift per shot (phase-offset between shots), never a sine so it is never
+slow for long — while zoom pushes continuously via smoothstep (3p²−2p³), so no frame is
+static outside the 0.6s inter-shot black fade (camera frozen) and the pan/push cost itself
+lands in the frame time; the swap completes at the fade midpoint and the next shot's start
+camera applies immediately afterwards, so the fade-in and the WARMUP first frame share one
+camera and the only jump happens at the alpha≈1 swap frame. Built for watching / recording:
+the **right sidebar is hidden while running** (`GraphEditor.renderBg` skips `sidebar.render`
+under `perfBench.isRunning()`, giving the whole frame to the camera), and the [X]/compile/run
+trio plus every host screen's own toolbar/settings panel are hidden as well, leaving only a
+top HUD — title / shot i of n / shot name / nodes and zoom / overall progress bar /
+time left / live FPS / "Esc to cancel" — with a ~1.2s large shot title fading in at the
+centre of each shot's start and a black fade covering the inter-shot swap; the HUD and the
+fade are drawn after the canvas timer and never counted. Each shot records frame-time
+avg/p95/max, canvas avg/p95, FPS and the sampled frame count; the round adds a summary
+(global average FPS, global p95, worst-shot FPS, average canvas, total frames). At the end
+the monitor panel shows a **scorecard**: four chapter rows (shot / FPS / avg / p95 / canvas)
+plus the summary, an environment row and a "copy results (TSV)" button (columns `shot`
+`nodes` `zoom_start` `zoom_end` `frames` `fps` `avg_ms` `p95_ms` `max_ms` `canvas_avg_ms`
+`canvas_p95_ms`) with a "back to monitor" button; the same table goes to the `[PerfBench]`
+log (environment row + summary row + header + four TSV rows) for GUI-less evidence, and the
+environment row shares its predicate with the sidebar precondition warning. Scenes live on
+a **separate temporary graph** (`GraphPerfScene.build` returns a fresh `NodeGraph`;
+`GraphEditor.getGraph()` overlays it for the duration): the user's client graph is never
 modified, **no graph-edit op** leaves the client (presence heartbeats and other non-graph
-packets are unchanged; ops stopped by the graph-op outlet are queued and replayed through the
-unified outlet after restore — no user edit is lost and nothing pollutes the server during the
-test), and the server-authoritative graph is unaffected; camera and zoom are restored and the
-user graph switched back on finish or cancel.
-Multiplayer semantics are not specially isolated (presence cursors / lock overlays hit by
-node id, so collisions are cosmetic only) — measure alone. Input is locked during the run
-(subclass host screens' toolbar/panel override paths and the Win32 pinch gesture included);
-Esc, the panel button, a window resize or the screen being removed from the display stack
-cancels (same restore). A precondition warning row (VSync off, unlimited frame rate) shows
-before starting; when both conditions hold it merges into one line (a 240-px-tall window has
-room for exactly one row, so the second warning must not vanish silently), and the
-explanatory copy only shows when there is room (warnings get the rows first).
+packets are unchanged; ops stopped by the graph-op outlet are queued and replayed through
+the unified outlet after restore — no user edit is lost and nothing pollutes the server
+during the test), and the server-authoritative graph is unaffected; each shot rebuilds the
+temporary graph and centres it via `GraphPerfScene.center`, and camera / zoom are restored
+with the user graph switched back on finish or cancel (pending drafts are committed and
+transient UI cleared before the run; selection is re-taken after). Multiplayer semantics are
+not specially isolated (presence cursors / lock overlays hit by node id, so collisions are
+cosmetic only) — measure alone. Input is locked during the run (subclass host screens'
+toolbar/panel override paths and the Win32 pinch gesture included) and every click is
+swallowed; **Esc is the only cancel entry** (the sidebar is hidden during the run, so its
+panel button is unreachable). A window resize, the screen being removed from the display
+stack or closing the screen cancels too (same restore). The idle precondition warning row
+covers VSync-off and unlimited frame rate, merging into one line when both hold (a 240-px-tall
+window has room for exactly one row, so no warning may vanish silently); a lost-focus note is
+**not** in that row — it appears in the scorecard's second warning row after the run and as a
+log warning. Canvas caliber: the sidebar is not drawn during the run, so
+`canvasNs` wraps only `renderGraphCanvas` (the editor canvas; the HUD is drawn afterwards
+and never counted) — closer to F9's panel-closed caliber than the previous panel-open
+version, but still **not directly comparable** with the F10-era **static** readings (the
+cinematic itself adds pan/push cost, and the window moved from a 10s steady state to an 8s
+dynamic one); only same-version A/B comparisons are valid (see §3.7's caliber note).
 `GraphPerfScene.cycle`, the F10 (299) binding and its
 `AbstractGraphScreen.keyPressed` branch are removed; the §3.7 numbers remain F10-era
 readings.
@@ -236,15 +293,17 @@ readings.
 ### 3.7 实测结果（2026-11-14）/ Measured results
 
 **条件**：RTX 4060；VSync 关、帧率无限；超平坦+和平静、渲染距离 2；静止画面与鼠标；
-HUD（§3.2）10 秒稳态读数；`F10` 场景生成器（§3.6，ADD/PID 交替网格 + 链式连线）；
+HUD（§3.2）10 秒稳态读数；`F10` 场景生成器（历史手工工具，§3.6 已记退役；ADD/PID 交替
+网格 + 链式连线）；
 小窗 854×480 + 大窗 1904×1021 复测（GDI 截不到硬件全屏，用 MoveWindow 等效大视口）。
 
 **历史口径注 / Historical-caliber note**：本节全部数字是 **F10 手工时代**测得——场景由 F10
-生成器铺开、读数取 F9 HUD 的 10 秒稳态值；场景几何 / 相机与侧栏自动运行器一致（ADD/PID
-交替网格 + 链式连线、相机对准场景中心），故帧时间（avg / p95 / max / FPS）可与自动运行器
-直接对比。**canvas 列有口径差**：自动运行器的 canvas = `renderGraphCanvas`（含整条侧栏 UI，
-性能页运行中时含进度绘制），若历史读数在监视面板关闭时取得，会自动运行器系统性略高——同
-一运行器内的场景对比不受影响。表内历史数字**不按新口径改写**。
+生成器铺开、读数取 F9 HUD 的 10 秒稳态值；场景几何（ADD/PID 交替网格 + 链式连线、相机对准
+场景中心）与自动测试的场景生成器一致。**但与运镜版自动测试（§3.6）的读数不可直接对比**：
+新版每段是 1.2s 预热 + 8s 测量的**动态负载**——相机持续平移 + 缩放推拉，平移/推拉开销本身
+计入帧时间；canvas 口径也是「运行期侧栏隐藏、HUD 不计入」，与本节静态 10s 稳态 + 监视面板
+打开/关闭的读数并非同一件事。故帧时间（avg / p95 / max / FPS）与 canvas 都只适用于**同版本内
+的 A/B 对比**（优化前后、机器间回归），不拿旧静态数字对数。表内历史数字**不按新口径改写**。
 
 **帧时间矩阵**（frame avg / p95 / canvas，ms）：
 
@@ -376,7 +435,7 @@ delete the three dead flushes (provably zero ordering risk); the A=5 pending-ove
 | ID | 改动 | 预期收益 | 风险 | 备注 |
 |---|---|---|---|---|
 | **PERF-2** | **连线三刀（实测第一优先）**：bbox 裁剪 + 视口内分段截取（单调贝塞尔二分反解 t）+ `steps = clamp(可见弦长×0.15, 6, 48)`；进一步可自定义 `RenderType` 批提交 | 连线 fill 3–5×+ | 中（外观简化已拍板，§八 Q3） | **2026-11-14 前三刀已落地**（`NodeWireRenderer.bezier` 重写 + `crossT` 锚测）；**2026-11-21 后手落地（§3.8 取证后可行）**：①批提交——A=2 全段攒同一 `RenderType.gui()` 批、段末一次 endBatch（公共 `bufferSource()` 直用，同类型 QUADS 连续请求续攒；免逐 fill 自动 endBatch 万级次/帧），无需注册自定义 RenderType；②pose 局部宽 + 屏幕下限——线宽 = max(2 局部像素 × zoom, 0.75 屏幕像素)（基宽 2 局部像素为 2026-11-21 实测**二轮拍板「整体变宽」**：非低缩放专项、全缩放段等比；0.75px 下限防低缩放亚像素断续），发射从逐行 DDA 改旋转四边形（亚像素宽唯一形态），两端外扩半宽防接头豁口、scratch 复用零分配（条目 14 纪律）；③三条画线路径统一（连接 / 本地拖拽 / 远端临场预览）。命中侧 `WireGeometry` 不受影响；锚 `WireBatchGeometryTest` 6 条 |
-| **PERF-7** | 调试统计（§3.2） | —（使能项） | 低 | **已落地**（F9 HUD + 侧栏自动性能测试，§3.6） |
+| **PERF-7** | 调试统计（§3.2） | —（使能项） | 低 | **已落地**（F9 HUD + 侧栏运镜版自动性能测试，§3.6） |
 | **PERF-8** | ~~提交收敛~~ **死 flush 清除（PERF-8′，2026-11-21 取证后改判，§3.8）**：删除 `drawNode()` / `drawCommentNode()` 三处空 `g.flush()`（1.21.1 逐图元语义下零作用）；注释归真 | 同试验实测 −2.87ms（其全部来源即删空 flush，§3.8 改判 ①） | 低——绘制序=提交序可证，零 z 序风险 | ~~按层提交 / 文本层后置~~ **永久弃案**：q04 破绽根因即文本后置（§3.8 改判 ②③），FlushGate 不再重设计 |
 | **PERF-1** | 文字 LOD：`zoom < 0.25` 跳过次要文字（引脚标签 + encap 摘要，标签计算一并省——I18n 查表 / `privateBandPinLabel` 分配 / 输出侧 `font.width` 测量）；标题 / 警告 / 锁名 / 在场者行恒画；展开编辑节点不降档 | 上限 ~10%（实测修正，非 2–4×） | 低（视觉） | **2026-11-21 已落地并实机拍板**（`NodeRenderer.detailText` 纯逻辑 + `NodeRendererTextLodTest` 锚）：初值 0.5 实测过早——「0.5 时节点还清晰可见」，**拍板 0.25**（同日缩放下限扩到 0.125，0.25 = 下限 2 倍恰为节点不可读边界）；注释节点正文（内容而非 chrome）不降档 |
 | **PERF-4** | 文字缓存：`I18n.get` / `FormattedCharSequence` / `EvalSnapshot` 代际 | 与 PERF-1 合计 ~15% | 低 | 维持原序「排在连线批复测之后」——PERF-1 落地后低缩放场景的文字查表已大头消减，剩余形态与「语言切换失效」风险（§七）值不值，**按复测数据再定** |
