@@ -46,7 +46,7 @@ public class GraphEditor {
      *  Same-name standalone logger: never references the @Mod class — its static init needs
      *  the Minecraft registries, while LoggerFactory does not, so class init stays safe in
      *  plain JUnit too. The log name is this class's FQCN. */
-    private static final Logger LOGGER = LoggerFactory.getLogger(GraphEditor.class);
+    static final Logger LOGGER = LoggerFactory.getLogger(GraphEditor.class);
 
     /**
      * Resolve the active Host, unwrapping portable terminal wrapper screens.
@@ -91,12 +91,12 @@ public class GraphEditor {
             // 检查是否有待发送的 Ctrl+D 复制数据（等待全部节点获得服务端 ID 后批量发送）
             // Check pending copy groups — flush data ops once all nodes have real IDs
             int tid = ack.tempId(), rid = ack.assignedId();
-            for (var it = ed.pendingCopyGroups.entrySet().iterator(); it.hasNext(); ) {
+            for (var it = ed.sel.pendingCopyGroups.entrySet().iterator(); it.hasNext(); ) {
                 var g = it.next().getValue();
                 if (g.tempToReal.containsKey(tid)) {
                     g.tempToReal.put(tid, rid);
                     if (g.allRemapped()) {
-                        ed.flushCopyGroup(g);
+                        ed.sel.flushCopyGroup(g);
                         it.remove();
                     }
                 }
@@ -340,18 +340,6 @@ public class GraphEditor {
     }
 
 
-    /** Save a node to NBT string for undo snapshot (REMOVE_NODE restore).
-     *  将节点保存为 NBT 字符串，用于撤销快照（REMOVE_NODE 恢复）。 */
-    private String saveNodeNbt(io.github.y15173334444.create_schematic_compute.graph.GraphNode node) {
-        try {
-            var lvl = net.minecraft.client.Minecraft.getInstance().level;
-            if (lvl != null) return node.save(lvl.registryAccess()).toString();
-        } catch (Exception e) {
-            LOGGER.debug("saveNodeNbt failed", e);
-        }
-        return "";
-    }
-
     /** Commit any pending EditBox edit (enterAction) before undo/redo so the
      *  current edit session is captured in the undo stack.
      *  在撤销/重做前提交任何未完成的 EditBox 编辑，确保当前编辑会话入栈。 */
@@ -502,6 +490,7 @@ public class GraphEditor {
     // ── 视角书签面板 + 相机过渡（已拆至 GraphViewBookmarks；调用点保留原控制流 / view bookmarks + camera transitions split into GraphViewBookmarks; call sites keep the original control flow）──
     final GraphViewBookmarks viewBookmarks = new GraphViewBookmarks(this);
     final GraphHitTester hits = new GraphHitTester(this);
+    final GraphSelectionOps sel = new GraphSelectionOps(this);
     // ── 总线编辑器（commitBusBox / 冲突重评估 / 频段同步，步骤 6d 拆出 / bus editing split into GraphBusEditor, step 6d）──
     final GraphBusEditor bus = new GraphBusEditor(this);
     // ── 右缘侧边栏（节点库/工具/书签/设置；docs/graph-editor-sidebar-plan.md）──
@@ -745,12 +734,12 @@ public class GraphEditor {
      *  Delete guard: the encapsulation has players editing inside (advisory presence soft
      *  lock, same tier as isNodeLocked — the server merely relays presence, so an
      *  authoritative guard would need a server-side store first). */
-    private boolean encapOccupiedByOthers(GraphNode n) {
+    boolean encapOccupiedByOthers(GraphNode n) {
         return n.type == NodeType.ENCAPSULATION && presence.encapOccupied(n.id);
     }
 
     /** 占用删除提示（动作栏）。 / Occupied-deletion hint (action bar). */
-    private void hintEncapOccupied() {
+    void hintEncapOccupied() {
         var p = Minecraft.getInstance().player;
         if (p != null) p.displayClientMessage(net.minecraft.network.chat.Component.literal(
             "§c⚠ " + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.encap_occupied")), true);
@@ -813,32 +802,6 @@ public class GraphEditor {
 
     // ── Ctrl+D 复制待发送数据（等待服务端 ACK 分配真实 ID 后批量发送）
     // Pending copy data (deferred until server ACK assigns real IDs for all nodes in the batch)
-    /**
-     * Groups all nodes, connections, and data ops for a single Ctrl+D copy operation.
-     * 将单次 Ctrl+D 复制操作的所有节点、连线和数据 op 分组。
-     * <p>
-     * Copy operations use a two-phase protocol: (1) send ADD_NODE_REQUEST for each cloned node,
-     * (2) after server ACK assigns real IDs to all nodes, flush deferred data ops (params, formula,
-     * connections, etc.) in a batch. This avoids data loss from stale local IDs.
-     * 复制操作使用两阶段协议：(1) 为每个克隆节点发送 ADD_NODE_REQUEST，
-     * (2) 在服务器 ACK 为所有节点分配真实 ID 后，批量发送延迟的数据 op（参数、公式、连线等）。
-     * 这避免了因本地 ID 过期导致的数据丢失。
-     */
-    private static class PendingCopyGroup {
-        /** 待发送连线：tempIds + 稳定 pinId / pending wire: tempIds + stable pinIds */
-        record PendingConn(int fromId, String fromPinId, int fromPin,
-                           int toId, String toPinId, int toPin) {}
-        final java.util.Map<Integer, Integer> tempToReal = new java.util.HashMap<>(); // tempId → realId (-1 = pending)
-        final java.util.List<GraphNode> nodes = new java.util.ArrayList<>();
-        final java.util.List<PendingConn> conns = new java.util.ArrayList<>(); // tempIds + pinIds
-        final int oid; final net.minecraft.core.BlockPos gpos; final java.util.UUID uid;
-        PendingCopyGroup(int oid, net.minecraft.core.BlockPos gpos, java.util.UUID uid) {
-            this.oid = oid; this.gpos = gpos; this.uid = uid;
-        }
-        boolean allRemapped() { return !tempToReal.containsValue(-1); }
-    }
-    final java.util.Map<Integer, PendingCopyGroup> pendingCopyGroups = new java.util.HashMap<>();
-    int nextCopyGroupId = 1;
 
     // ── 子图编辑栈（封装节点） (Sub-graph edit stack for encapsulation nodes) ──
     /** 快照视图状态（相机位置 + 缩放 + 过滤器），用于进入/退出子图时恢复。
@@ -1044,7 +1007,7 @@ public class GraphEditor {
 
     /** 创建节点的编辑状态（实现拆至 NodeEditStateFactory，docs/gui-decomposition-plan.md 步骤 6a）。
      *  Create a node's edit state (implementation extracted to NodeEditStateFactory). */
-    private EditState createEditState(GraphNode node) {
+    EditState createEditState(GraphNode node) {
         return NodeEditStateFactory.create(this, node);
     }
 
@@ -1150,7 +1113,7 @@ public class GraphEditor {
     /** 子图结构变更后，重建父图的输入缓存，使封装节点的外部连线引脚位置跟随子节点变化。
      *  Rebuild parent graph input cache after sub-graph structural changes,
      *  so that external connection pin positions on ENCAPSULATION follow sub-node changes. */
-    private void rebuildParentCacheIfInSubGraph() {
+    void rebuildParentCacheIfInSubGraph() {
         if (isInSubGraph() && host.getGraph() != null) {
             host.getGraph().rebuildInputCache();
         }
@@ -1360,106 +1323,11 @@ public class GraphEditor {
         return null;
     }
 
-    /** 服务端 ACK 到达后，发送复制节点的所有数据 op 和连接。
-     *  Called after server ACK assigns real IDs to all nodes in a copy batch.
-     *  Sends all data ops (params, formula, displayText, comment, image, debug) + connections. */
-    void flushCopyGroup(PendingCopyGroup g) {
-        for (var dup : g.nodes) {
-            int realId = g.tempToReal.get(dup.id);
-            if (realId < 0) continue;
-            // 参数 / params
-            if (dup.params != null) {
-                for (int pi = 0; pi < dup.params.length; pi++) {
-                    if (dup.params[pi] != 0) sendOp(
-                        io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(g.gpos, g.oid, realId, pi, dup.params[pi], g.uid));
-                }
-            }
-            // 公式 / formula
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.FORMULA && dup.formula != null && !dup.formula.isEmpty())
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setFormula(g.gpos, g.oid, realId, dup.formula, g.uid));
-            // 显示文本 / displayText
-            if (dup.displayText != null && !dup.displayText.isEmpty()) sendOp(
-                new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                    io.github.y15173334444.create_schematic_compute.graph.OpType.SET_DISPLAY_TEXT, g.gpos, g.oid, realId,
-                    0, null, 0f, 0f, 0, 0, 0, 0, 0, 0f, dup.displayText, 0, 0, 0, 0, null, 0, 0, 0,
-                    net.minecraft.world.item.ItemStack.EMPTY, 0L, g.uid));
-            // 文字颜色 / text color
-            if (dup.textColor != 0) sendOp(
-                io.github.y15173334444.create_schematic_compute.graph.GraphOp.setTextColor(g.gpos, g.oid, realId, dup.textColor, g.uid));
-            // 物品栏 / hotbar items
-            if (dup.itemParams != null) {
-                for (int si = 0; si < dup.itemParams.length; si++) {
-                    if (!dup.itemParams[si].isEmpty())
-                        sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setHotbarItem(g.gpos, g.oid, realId, si, dup.itemParams[si], g.uid));
-                }
-            }
-            // 信号频段 / signal bands
-            if (dup.signalBands != null && !dup.signalBands.isEmpty())
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setBands(g.gpos, g.oid, realId, dup.signalBands, g.uid));
-            // 注释节点 / comment node
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.COMMENT) {
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(g.gpos, g.oid, realId, dup.commentWidth, dup.commentHeight, g.uid));
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(g.gpos, g.oid, realId, dup.commentBgColor, dup.commentBorderColor, dup.commentTextColor, g.uid));
-            }
-            // 图像像素 / image pixels
-            if ((dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.IMAGE || dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.IMAGE_SEQUENCE) && dup.imagePixels != null)
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setImagePixels(g.gpos, g.oid, realId, 0, dup.imagePixels, g.uid));
-            // 图像序列剩余帧 / remaining image sequence frames
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.IMAGE_SEQUENCE
-                && dup.imageSequenceFrames != null && dup.imageSequenceFrames.size() > 1) {
-                for (int fi = 1; fi < dup.imageSequenceFrames.size(); fi++) {
-                    int[] frame = dup.imageSequenceFrames.get(fi);
-                    if (frame != null)
-                        sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setImagePixels(g.gpos, g.oid, realId, fi, frame, g.uid));
-                }
-            }
-            // 曲目数据 / song data (MUSIC 节点数据面；SET_SONG 走 blob 分片 + 引用 op)
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.MUSIC && dup.song != null)
-                io.github.y15173334444.create_schematic_compute.network.SongSync.upload(
-                    g.gpos, g.oid, realId, dup.song, g.uid, this::sendOp);
-            // DEBUG 控制点 / DEBUG control points
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.DEBUG_SIGNAL_GEN && dup.curveX != null && dup.curveY != null
-                && dup.curveX.length > 0)
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCtrlPoints(g.gpos, g.oid, realId, dup.curveX, dup.curveY, g.uid));
-            // 显示布局 / display layout (layoutX, layoutY, displayScale, displayRotation, moveScale)
-            sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setDisplayLayout(
-                g.gpos, g.oid, realId,
-                dup.layoutX, dup.layoutY,
-                dup.displayScale, dup.displayRotation,
-                dup.moveScale, g.uid));
-            // Z 序 / z-order (sortB)
-            if (dup.sortB != 0) sendOp(
-                io.github.y15173334444.create_schematic_compute.graph.GraphOp.setZOrder(g.gpos, g.oid, realId, dup.sortB, g.uid));
-            // 展开状态 / expand state
-            if (dup.expanded) sendOp(new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                io.github.y15173334444.create_schematic_compute.graph.OpType.EXPAND_NODE, g.gpos, g.oid, realId, g.uid));
-        }
-        // 发送内部连接（重映射 ID + 稳定 pinId）/ send internal connections (remapped IDs + stable pinIds)
-        for (var c : g.conns) {
-            int fromReal = g.tempToReal.getOrDefault(c.fromId(), -1);
-            int toReal = g.tempToReal.getOrDefault(c.toId(), -1);
-            if (fromReal >= 0 && toReal >= 0) {
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.addConn(
-                    g.gpos, g.oid, fromReal, c.fromPin(), toReal, c.toPin(),
-                    c.fromPinId(), c.toPinId(), g.uid));
-            }
-        }
-        // 封装节点含子图时，递归发送子图内所有节点/连线/数据
-        // For ENCAPSULATION nodes with sub-graphs, recursively send all subGraph content
-        for (var dup : g.nodes) {
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION
-                && dup.subGraph != null && !dup.subGraph.nodes.isEmpty()) {
-                int encapRealId = g.tempToReal.get(dup.id);
-                if (encapRealId > 0) sendSubGraphOps(dup.subGraph, encapRealId, g.gpos, g.uid);
-            }
-        }
-    }
-
     /** 递归发送子图中所有节点的 ADD_NODE + 数据 op + 连线。
      *  新创建的子图（来自复制）为空命名空间，直接用本地 ID 发送 ADD_NODE 是安全的。
      *  Recursively send ADD_NODE + data ops + connections for all nodes in a subGraph.
      *  Safe to use local IDs with ADD_NODE because the subGraph is freshly created (empty namespace). */
-    private void sendSubGraphOps(io.github.y15173334444.create_schematic_compute.graph.NodeGraph subGraph,
+    void sendSubGraphOps(io.github.y15173334444.create_schematic_compute.graph.NodeGraph subGraph,
                                   int ownerNodeId, net.minecraft.core.BlockPos gpos, java.util.UUID uid) {
         // 先发所有节点 / send all nodes first
         for (var sn : subGraph.nodes) {
@@ -2553,258 +2421,16 @@ public class GraphEditor {
     private boolean dispatchActionByMouse(EditorKeys.Action a, double mx, double my) {
         return switch (a) {
             case CONTEXT_MENU -> { menuX=(float)mx; menuY=(float)my; showMenu=true; renderer.resetMenuSearch(); yield true; }
-            case DELETE_NODE -> deleteHoveredNode(mx, my);
-            case DELETE_WIRE -> deleteHoveredWire(mx, my);
-            case DELETE_SELECTED -> { if (selectedNodes.isEmpty()) yield false; deleteSelectedNodes(); yield true; }
-            case DUPLICATE -> duplicateSelection();
+            case DELETE_NODE -> sel.deleteHoveredNode(mx, my);
+            case DELETE_WIRE -> sel.deleteHoveredWire(mx, my);
+            case DELETE_SELECTED -> { if (selectedNodes.isEmpty()) yield false; sel.deleteSelectedNodes(); yield true; }
+            case DUPLICATE -> sel.duplicateSelection();
             case UNDO -> { commitFocusedEditBox(); history.opUndo(); yield true; }
             case REDO -> { commitFocusedEditBox(); history.opRedo(); yield true; }
             case RESET_VIEW -> { viewBookmarks.startTransition(0, 0, 1f); yield true; }
             case SAVE_BOOKMARK -> { viewBookmarks.beginKeybindDraft(); yield true; }
             default -> false;
         };
-    }
-
-    /** 把触及给定节点集的连线逐条摘下，并以 REMOVE_CONN（携带稳定 pinId）入同一撤销批 +
-     *  同步协作者。必须在 removeNode **之前**调用——removeNode 会静默剪线、丢掉 pinId。
-     *  多选删除时先收集成一条去重列表再摘，避免两节点互连被记两次。
-     *  撤销时 batch 逆序 = 先 ADD_NODE 恢复节点、再 ADD_CONN 按 pinId 接线；
-     *  pinId 解析不到或输入脚已被占用则静默跳过该条（见 OpExecutor.ADD_CONN）。
-     *  Drop every connection touching the given node ids, recording each as a pinId-carrying
-     *  REMOVE_CONN in the current undo batch and syncing collaborators. MUST run before
-     *  {@code removeNode} — which silently prunes wires and loses their pinIds. Multi-delete
-     *  collects a de-duplicated list first so an A↔B wire is recorded once. Undo's reverse
-     *  batch order restores nodes first, then rewires by pinId; unresolvable / occupied
-     *  input pins are skipped silently (see OpExecutor.ADD_CONN). */
-    private void removeAndRecordDoomedConnections(java.util.Collection<Integer> doomedIds) {
-        if (doomedIds.isEmpty()) return;
-        var graph = getGraph();
-        // 去重键：List 作 key（equals/hashCode 天然按字段比较），pinId 为 null 时以索引参与，
-        // 不用字符串拼接——pinId 可能含任意字符（如 '>'），拼接会碰撞漏捕获。
-        // Dedupe key: a field-wise List key (null-safe equals/hashCode). Avoid string
-        // concatenation — pinIds may contain arbitrary chars (e.g. '>') and would collide.
-        var seen = new java.util.HashSet<java.util.List<Object>>();
-        var doomed = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.graph.NodeConnection>();
-        for (var c : List.copyOf(graph.connections)) {
-            if (!doomedIds.contains(c.fromId) && !doomedIds.contains(c.toId)) continue;
-            java.util.List<Object> key = java.util.Arrays.asList(c.fromId, c.fromPinId, c.fromPin, c.toId, c.toPinId, c.toPin);
-            if (!seen.add(key)) continue;
-            doomed.add(c);
-        }
-        for (var c : doomed) {
-            if (c.fromPinId != null && c.toPinId != null) {
-                graph.removeConnectionByPinIds(c.fromId, c.fromPinId, c.toId, c.toPinId);
-            } else {
-                graph.removeConnection(c.fromId, c.fromPin, c.toId, c.toPin);
-            }
-            var rcOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.removeConn(
-                host.getBlockPos(), ownerNodeId(),
-                c.fromId, c.fromPin, c.toId, c.toPin,
-                c.fromPinId, c.toPinId, host.getPlayerUUID());
-            sendOp(rcOp);
-            recordOp(rcOp, c.fromId, c.fromPin, c.toId, null);
-        }
-    }
-
-    /** 删除悬停节点——「删除节点」键（默认 X）触发。
-     *  返回是否真的删除（悬空 / 软锁 / 占用封装 = false，调用方按键路径照常消费）。
-     *  Deletes the hovered node — fired by the Delete-Node key (default X). Returns
-     *  whether a node was actually deleted (null hover / soft lock / occupied
-     *  encapsulation = false; the key path consumes regardless). */
-    private boolean deleteHoveredNode(double mx, double my) {
-        var g2 = getGraph();
-        var hit = hits.hitNode(mx, my);
-        if (hit == null || isNodeLocked(hit.id, ownerNodeId())) return false;
-        // 有玩家在该封装子图内编辑 → 禁删并提示（防把正在编辑的对端连人带图拽出来）。
-        // Players editing inside this encapsulation → refuse the delete with a hint
-        // (don't yank their editor out from under them).
-        if (encapOccupiedByOthers(hit)) { hintEncapOccupied(); return false; }
-        beginUndoBatch();
-        // 先记连线再删节点：撤销逆序 = 先恢复节点、再按 pinId 接回连线。
-        // Record wires before the node: undo's reverse order restores the node first, then rewires by pinId.
-        removeAndRecordDoomedConnections(java.util.Set.of(hit.id));
-        var savedX = hit.x; var savedY = hit.y; var savedType = hit.type.ordinal();
-        var savedNbt = saveNodeNbt(hit); // 撤销恢复用快照 / snapshot for undo restore
-        g2.removeNode(hit.id);
-        rebuildParentCacheIfInSubGraph(); // rebuild parent ENCAP pin mapping
-        var removeOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-            io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE,
-            host.getBlockPos(), ownerNodeId(), hit.id, host.getPlayerUUID());
-        sendOp(removeOp);
-        recordOp(removeOp, savedX, savedY, savedType, savedNbt);
-        endUndoBatch();
-        expandedNodeIds.remove(hit.id);
-        nodeEditStatesById.remove(hit.id);
-        selectedNodes.remove(hit);
-        if (selectedNode == hit) selectedNode = null;
-        return true;
-    }
-
-    /** 删除选中节点——「删除选中」键（默认 Delete）触发
-     *  （软锁 / 占用封装跳过，跳过时动作栏提示）。
-     *  Deletes the selected nodes — fired by the Delete-Selected key (default Delete)
-     *  (soft-locked / occupied encapsulations skipped with an action-bar hint when any
-     *  were skipped). */
-    private void deleteSelectedNodes() {
-        var graph = getGraph();
-        boolean skippedOccupiedEncap = false; // 有玩家在子图内编辑的封装被跳过 / an occupied encapsulation was skipped
-        beginUndoBatch();
-        // 先筛出真正要删的节点，再统一摘连线（互连只记一次），最后删节点。
-        // 撤销逆序 = 先恢复全部节点、再按 pinId 接回连线（含多选节点间互连）。
-        // Filter the doomed set first, drop wires once (A↔B recorded once), then remove nodes.
-        // Undo's reverse order restores all nodes first, then rewires by pinId (incl. inter-node wires).
-        var doomed = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.graph.GraphNode>();
-        for (var n : List.copyOf(selectedNodes)) {
-            if (isNodeLocked(n.id, ownerNodeId())) continue;
-            if (encapOccupiedByOthers(n)) { skippedOccupiedEncap = true; continue; }
-            doomed.add(n);
-        }
-        var doomedIds = new java.util.ArrayList<Integer>(doomed.size());
-        for (var n : doomed) doomedIds.add(n.id);
-        removeAndRecordDoomedConnections(doomedIds);
-        for (var n : doomed) {
-            if (n.type == NodeType.BUS_OUT && !n.signalName.isEmpty()) {
-                // 删除 = 确证离开：统一释放（owner 门控 + 候选感知退役）。旧实现的
-                // SignalBus.clearBus 不带 owner 门、只扫同图同名，会把跨图 owner 的
-                // 频段定义与值连带清掉（用户症状：A 的频段被一起清理，BUS_IN 搜索不到）。
-                // Delete = provable departure: the unified release (owner-gated +
-                // claimant-aware retire). The old owner-less clearBus scanned only the
-                // same graph and wiped a cross-graph owner's definition and values along
-                // with the deleted node.
-                io.github.y15173334444.create_schematic_compute.network.SignalBus.releaseChannel(
-                    n.signalName, new io.github.y15173334444.create_schematic_compute.network.ChannelOwner(
-                        // ownerNodeId = 编辑器当前图域——子图内删除时 owner 键带 ENC 域，
-                        // 不误匹配主图同号节点（known-open-issues 条目『频道清理残余豁口』①）。
-                        // ownerNodeId = the editor's current graph domain — a deletion inside a
-                        // sub-graph keys the owner to the ENC domain, never false-matching a
-                        // same-numbered main-graph node.
-                        host.getBlockPos(), ownerNodeId(), n.id));
-            }
-            var savedX = n.x; var savedY = n.y; var savedType = n.type.ordinal();
-            var savedNbt = saveNodeNbt(n); // 撤销恢复用快照 / snapshot for undo restore
-            graph.removeNode(n.id);
-            var removeOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE,
-                host.getBlockPos(), ownerNodeId(), n.id, host.getPlayerUUID());
-            sendOp(removeOp);
-            recordOp(removeOp, savedX, savedY, savedType, savedNbt);
-        }
-        endUndoBatch();
-        if (skippedOccupiedEncap) hintEncapOccupied();
-        if (selectedNode != null) {
-            expandedNodeIds.remove(selectedNode.id);
-            nodeEditStatesById.remove(selectedNode.id);
-        }
-        selectedNodes.clear();
-        selectedNode = null;
-    }
-
-    /** 复制选中——「复制」键（默认 Ctrl+D）触发（服务端权威 ID 分配的两阶段协议）。
-     *  返回是否执行（无选中 = false，调用方回落常规点击处理）。
-     *  Duplicates the selection — fired by the Duplicate key (default Ctrl+D; the
-     *  server-authoritative two-phase ID protocol). Returns whether it ran (empty
-     *  selection = false; the caller falls back to normal clicks). */
-    private boolean duplicateSelection() {
-        if (selectedNodes.isEmpty()) return false;
-        var graph = getGraph();
-        beginUndoBatch();
-        var idMap = new java.util.HashMap<Integer, Integer>();
-        var newNodes = new java.util.ArrayList<GraphNode>();
-        float ofs = 30;
-        var uid = host.getPlayerUUID();
-        var gpos = host.getBlockPos();
-        int oid = ownerNodeId();
-        var group = new PendingCopyGroup(oid, gpos, uid);
-        // 克隆所有选中节点（含子图等所有字段） / Clone all selected nodes (incl. sub-graphs, all fields)
-        for (var n : selectedNodes) {
-            int tempId = graph.nextNodeId++;
-            var dup = n.shallowCopyWithNewId(tempId);
-            dup.x += ofs; dup.y += ofs;
-            // BUS_OUT 复制后清空频道名（防止两个 BUS_OUT 同频道冲突）。
-            // BUS_IN 保留频道名——多个 BUS_IN 读同一频道是合法场景。
-            // Clear channel name on BUS_OUT duplicate to prevent conflicts.
-            // BUS_IN keeps its name — multiple readers on the same channel is valid.
-            if (dup.type == NodeType.BUS_OUT) {
-                dup.signalName = "";
-                dup.displayText = "";
-            }
-            graph.adoptNode(dup);
-            idMap.put(n.id, dup.id);
-            newNodes.add(dup);
-            group.nodes.add(dup);
-            group.tempToReal.put(tempId, -1); // pending
-            // 复制展开状态（本地） / Copy expand state (local only)
-            if (n.expanded) {
-                expandedNodeIds.add(dup.id);
-                nodeEditStatesById.put(dup.id, createEditState(dup));
-            }
-            // 发送 ADD_NODE_REQUEST（服务端分配真实 ID）/ Send ADD_NODE_REQUEST (server assigns real ID)
-            var anOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(gpos, oid, tempId, dup.type, dup.x, dup.y, uid);
-            sendOp(anOp); recordOp(anOp, 0, 0, dup.id, null); // oldVal=localId
-        }
-        // 复制选中节点之间的连接（本地 + 待发送，带稳定 pinId）
-        // Copy connections between selected nodes (local + pending, with stable pinIds)
-        for (var c : List.copyOf(graph.connections)) {
-            if (idMap.containsKey(c.fromId) && idMap.containsKey(c.toId)) {
-                int fromNew = idMap.get(c.fromId);
-                int toNew = idMap.get(c.toId);
-                if (c.fromPinId != null && c.toPinId != null) {
-                    graph.addConnectionWithPinIds(fromNew, c.fromPinId, toNew, c.toPinId);
-                } else {
-                    graph.addConnection(fromNew, c.fromPin, toNew, c.toPin);
-                }
-                group.conns.add(new PendingCopyGroup.PendingConn(
-                    fromNew, c.fromPinId, c.fromPin, toNew, c.toPinId, c.toPin));
-            }
-        }
-        endUndoBatch();
-        // 更新选中为新节点 / Update selection to new nodes
-        selectedNodes.clear();
-        selectedNodes.addAll(newNodes);
-        selectedNode = newNodes.isEmpty() ? null : newNodes.get(0);
-        // 注册待发送组 — handleAck 在所有节点获得服务端真实 ID 后批量发送数据 op
-        // Register pending group — handleAck flushes data ops once all nodes have real IDs
-        int groupId = nextCopyGroupId++;
-        pendingCopyGroups.put(groupId, group);
-        return true;
-    }
-
-    /** 删除悬停连线——「删除连线」键（出厂 = Tab → 左键，键位可改）与旧的 Tab+左键 组合共用这一条路径
-     *  （语义 / 撤销 / op 流完全一致）。
-     *  Deletes the hovered connection — one path shared by the Delete-Wire key (factory =
-     *  the Tab → left-click chord, rebindable)
-     *  and the legacy Tab+click chord (identical semantics, undo and op flow). */
-    private boolean deleteHoveredWire(double mx, double my) {
-        var graph = getGraph();
-        var hc = hits.hitConn(mx, my);
-        if (hc == null) return false;
-        graph.removeConnection(hc.fromId, hc.fromPin, hc.toId, hc.toPin);
-        // 带上稳定 pinId：撤销接回时按 pinId 解析，占用/失效静默跳过（OpExecutor.ADD_CONN）。
-        // Carry stable pinIds: undo rewires by pinId and skips occupied/unresolvable pins.
-        var rcOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.removeConn(
-            host.getBlockPos(), ownerNodeId(), hc.fromId, hc.fromPin, hc.toId, hc.toPin,
-            hc.fromPinId, hc.toPinId, host.getPlayerUUID());
-        sendOp(rcOp); recordOp(rcOp, hc.fromId, hc.fromPin, hc.toId, null);
-        var tn = graph.findNode(hc.toId);
-        // 上游断开回灰的同步编排（+ 按钮同口径）：BUS_OUT 频段脚被摘线后槽位已随
-        // removeConnection 回空；同频道对齐 + 定义上传让订阅侧经收敛剪下游线。
-        // The sync orchestration for the upstream grey-out (the + button's discipline): a
-        // BUS_OUT band slot already reverted to empty with removeConnection; the same-channel
-        // align plus the definition upload let subscribers prune downstream wires via the
-        // convergence.
-        if (tn != null && tn.type == NodeType.BUS_OUT
-            && hc.toPin >= 0 && tn.signalBands != null && hc.toPin < tn.signalBands.size()) {
-            bus.syncBusBands(tn);
-            net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                    host.getBlockPos(), tn.signalName, tn.signalBands, tn.id));
-        }
-        // 删除参数引脚连线后刷新编辑区（恢复输入框） (Refresh edit area after removing param pin connection, restoring input box)
-        if (tn != null && hc.toPin >= tn.functionalInputs() && expandedNodeIds.contains(hc.toId)) {
-            nodeEditStatesById.remove(hc.toId);
-            nodeEditStatesById.put(hc.toId, createEditState(tn));
-        }
-        return true;
     }
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
@@ -5082,12 +4708,12 @@ public class GraphEditor {
     private boolean tryKeySequenceActions(EditorKeys.Action seqHit) {
         if (seqHit == EditorKeys.Action.DELETE_NODE) {
             // 删除悬停节点（替代右键删除防误触）/ delete the hovered node
-            deleteHoveredNode(lastMouseX, lastMouseY);
+            sel.deleteHoveredNode(lastMouseX, lastMouseY);
             return true; // 触发即消费（悬空 / 锁定不满足也归引擎）/ triggered keys are consumed
         } else if (seqHit == EditorKeys.Action.DELETE_WIRE) {
             // 删除悬停连线（出厂 = Tab → 左键；原组合路径保留） / delete the hovered wire
             // (factory = the Tab→click chord; the legacy chord path stays)
-            if (deleteHoveredWire(lastMouseX, lastMouseY)) return true;
+            if (sel.deleteHoveredWire(lastMouseX, lastMouseY)) return true;
             return true; // 触发即消费（悬空不满足也归引擎）/ triggered keys are consumed
         } else if (seqHit == EditorKeys.Action.CONTEXT_MENU) {
             // 上下文菜单键序触发：开在光标当前位置；吞掉本次按键的字符输入，
@@ -5108,13 +4734,13 @@ public class GraphEditor {
         else if (seqHit == EditorKeys.Action.BOX_SELECT) { tabHeld = true; return true; } // 按住框选 / hold to box-select
         else if (seqHit == EditorKeys.Action.DUPLICATE && !selectedNodes.isEmpty()) {
             // 复制选中（支持多选）— 走服务端权威 ID 分配流程 / duplicate (multi-select) via server-authoritative IDs
-            duplicateSelection();
+            sel.duplicateSelection();
             return true;
         }
         else if (seqHit == EditorKeys.Action.DELETE_SELECTED && !selectedNodes.isEmpty()) {
             // 删除选中节点（原 Backspace/Delete 硬编码，现可绑定，默认 Delete）
             // Delete the selected nodes (was hardcoded to Backspace/Delete; bindable now, Delete by default)
-            deleteSelectedNodes();
+            sel.deleteSelectedNodes();
             return true;
         }
         if (seqHit != null) return true; // 触发但前置不满足也消费（动作拥有该键）/ triggered with a failed precondition still consumes

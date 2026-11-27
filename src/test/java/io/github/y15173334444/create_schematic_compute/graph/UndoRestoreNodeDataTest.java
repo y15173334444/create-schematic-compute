@@ -17,11 +17,11 @@ import static org.junit.jupiter.api.Assertions.*;
  * restore list omitted both, so Ctrl+Z looked successful while the whole encapsulation / whole
  * song was silently lost.</p>
  *
- * <p>快照构造与 GraphEditor.saveNodeNbt / GraphOpHistory 的撤销链同口径：
+ * <p>快照构造与 GraphSelectionOps.saveNodeNbt / GraphOpHistory 的撤销链同口径：
  * {@code node.save(registries).toString()} 作为 ADD_NODE 的 stringValue。headless 测试
  * 传 null 注册表 —— 夹具节点（MUSIC/ENCAPSULATION/CONST/ADD）的 itemParams 全为空，
  * 序列化不触碰注册表（EMPTY 物品的 saveOptional/parseOptional 均不查 provider）。</p>
- * <p>The snapshot mirrors GraphEditor.saveNodeNbt / the GraphOpHistory undo chain:
+ * <p>The snapshot mirrors GraphSelectionOps.saveNodeNbt / the GraphOpHistory undo chain:
  * {@code node.save(registries).toString()} as the ADD_NODE stringValue. The headless test
  * passes a null registry — the fixture nodes (MUSIC/ENCAPSULATION/CONST/ADD) all carry empty
  * itemParams, so serialization never touches the registry (EMPTY items' saveOptional /
