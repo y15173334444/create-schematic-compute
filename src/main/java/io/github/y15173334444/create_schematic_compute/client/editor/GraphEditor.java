@@ -460,6 +460,7 @@ public class GraphEditor {
     final GraphKeyRouter keys = new GraphKeyRouter(this);
     final GraphPopups popups = new GraphPopups(this);
     final GraphChartEditor chart = new GraphChartEditor(this);
+    final GraphCommentOps commentOps = new GraphCommentOps(this);
     /** 键入/释放/字符路由已迁 {@link GraphKeyRouter}；签名冻结（宿主屏经
      *  AbstractGraphScreen 委托本入口）。 / Key/char routing moved to
      *  {@link GraphKeyRouter}; signatures frozen (host screens delegate through
@@ -535,7 +536,7 @@ public class GraphEditor {
     public float wireEndX, wireEndY;
     // ── DEBUG_SIGNAL_GEN 控制点拖拽 / control point drag ──
     // ── DEBUG_SIGNAL_GEN x 标记拖拽 / x marker drag ──
-    private int editBoxDragNodeId = -1; // node id whose EditBox is being drag-selected
+    int editBoxDragNodeId = -1; // node id whose EditBox is being drag-selected
     /** 添加节点菜单是否可见 / whether the add-node menu is visible */
     public boolean showMenu=false;
     /** 菜单位置（屏幕坐标）/ menu position (screen coords) */
@@ -647,31 +648,31 @@ public class GraphEditor {
     /** 框选起止坐标（屏幕空间）/ box-select start and end coords (screen space) */
     private float boxSX, boxSY, boxEX, boxEY;
     /** 是否正在进行多选拖拽 / whether multi-drag is active */
-    private boolean multiDragging = false;
+    boolean multiDragging = false;
     /** 多选拖拽中被点击的节点 / the node clicked during multi-drag */
     private GraphNode multiClickedNode = null;
     /** 多选节点组的几何中心 / geometric center of the multi-selected node group */
     private float multiCenterX, multiCenterY;
     long prevGpadButtons = 0; // for gamepad button edge detection in binding mode (手柄按键边缘检测)
     /** 多选拖拽时每个节点的起始位置 / per-node starting positions during multi-drag */
-    private final java.util.Map<GraphNode, float[]> multiDragOrigins = new java.util.HashMap<>();
+    final java.util.Map<GraphNode, float[]> multiDragOrigins = new java.util.HashMap<>();
     // ── 鼠标坐标缓存（供 X 键删除用） (Cached mouse coords for X-key deletion) ──
     /** 上次记录的鼠标坐标（图空间）/ last recorded mouse position (graph space)
      *  （包级：GraphPresenceTracker 上报临场光标时取用 / package level: read by GraphPresenceTracker for the presence cursor） */
     double lastMouseX, lastMouseY;
 
     // ── Z-order (B-layer) drag state ──
-    private int preDragSortB = 0;
-    private final java.util.Map<GraphNode, Integer> preDragSortBs = new java.util.HashMap<>();
-    private final java.util.List<GraphNode> containedDragNodes = new java.util.ArrayList<>();
+    int preDragSortB = 0;
+    final java.util.Map<GraphNode, Integer> preDragSortBs = new java.util.HashMap<>();
+    final java.util.List<GraphNode> containedDragNodes = new java.util.ArrayList<>();
     // Comment push-aside: nodes pushed out of the way during comment drag (sync + undo)
     // 注释撞开：拖动注释时被推开的框外节点（同步+撤销）
-    private final java.util.Set<GraphNode> pushedDragNodes = new java.util.HashSet<>();
-    private final java.util.Map<Integer, float[]> pushOrigins = new java.util.HashMap<>();
-    private final java.util.Map<Integer, float[]> containedOrigins = new java.util.HashMap<>();
-    private static final float PUSH_MARGIN = 4f;
+    final java.util.Set<GraphNode> pushedDragNodes = new java.util.HashSet<>();
+    final java.util.Map<Integer, float[]> pushOrigins = new java.util.HashMap<>();
+    final java.util.Map<Integer, float[]> containedOrigins = new java.util.HashMap<>();
+    static final float PUSH_MARGIN = 4f;
     // Old position for MOVE_NODE undo (移动撤销旧坐标)
-    private float preDragX, preDragY;
+    float preDragX, preDragY;
     private final java.util.Map<Integer, float[]> preDragPositions = new java.util.HashMap<>(); // H7: per-node pre-drag coords (每节点拖动前坐标)
 
     // ── P2 Presence（已拆至 GraphPresenceTracker，下方保留门面委托 / split into GraphPresenceTracker; thin facade delegates below）──
@@ -685,8 +686,8 @@ public class GraphEditor {
     // (commit on release).
     final GraphDragStreamTracker dragStream = new GraphDragStreamTracker(this);
     // 拖拽 op 限频（非 presence——供拖拽路径的 submit 入流节流） (Drag send throttle, not presence — gates the drag paths' stream submissions)
-    private long lastDragSendTime = 0;
-    private static final long DRAG_SEND_INTERVAL_MS = 50;
+    long lastDragSendTime = 0;
+    static final long DRAG_SEND_INTERVAL_MS = 50;
 
     /** True if any remote player is currently editing the given node (pixel editor etc).
      *  节点软锁（实现见 GraphPresenceTracker）。/ Node soft lock (see GraphPresenceTracker). */
@@ -748,17 +749,12 @@ public class GraphEditor {
     public void renderPresenceOverlay(GuiGraphics g) { presence.renderPresenceOverlay(g); }
 
     // ── Comment node interaction state ──
-    private long lastClickTimeMs = 0;
-    private int lastClickNodeId = -1;
     /** 正在调整大小的注释节点（包级：GraphOpHistory / GraphRemoteApplier 的 ID 重映射触达 /
      * package level: reached by GraphOpHistory / GraphRemoteApplier ID remapping) */
     GraphNode resizingComment = null;
-    private float resizeStartW, resizeStartH;
-    private final java.util.Map<Integer, float[]> resizeStartNodePositions = new java.util.HashMap<>();
     private final java.util.Map<Integer, Integer> commentScrollOffsets = new java.util.HashMap<>();
     // Scrollbar drag state（注释/导入/书签滚动条共享；包级：GraphViewBookmarks 书签滚动条写入 /
     // shared by the comment/import/bookmark scrollbars; package level: written by GraphViewBookmarks' bookmark scrollbar）
-    private GraphNode scrollingComment = null;
     float scrollDragStartY = 0;
     int scrollDragStartOff = 0;
     boolean scrollingImport = false;
@@ -984,7 +980,7 @@ public class GraphEditor {
     }
 
     /** 切换节点展开/折叠（封装节点双击进入子图编辑，其余节点内联展开） (Toggle node expand/collapse; encapsulation nodes enter sub-graph, others inline-expand) */
-    private void toggleExpand(GraphNode node) {
+    void toggleExpand(GraphNode node) {
         if (presence.isNodeLockedByOther(node.id, ownerNodeId())) return; // soft lock (same scope only)
         if (node.type == NodeType.ENCAPSULATION) {
             enterSubGraph(node);
@@ -1788,7 +1784,7 @@ public class GraphEditor {
             var expandHit = panOnlyClick ? null : hits.hitExpandIndicator(mx, my, graph);
             if (expandHit != null) { toggleExpand(expandHit); return true; }
         var nonCommentHit = hits.hitNode(mx, my);
-        if (tryCommentClick(mx, my, btn, panOnlyClick, nonCommentHit)) return true;
+        if (commentOps.tryCommentClick(mx, my, btn, panOnlyClick, nonCommentHit)) return true;
         if (tryWirePinClick(mx, my, panOnlyClick)) return true;
         if (tryNodeClickAndBlank(mx, my, btn, panOnlyClick, nonCommentHit)) return true;
         }
@@ -1953,240 +1949,6 @@ public class GraphEditor {
     }
         return false;
     }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryCommentClick(double mx, double my, int btn, boolean panOnlyClick, GraphNode nonCommentHit) {
-    // ── Comment node interaction / 注释节点交互 ──
-    // Only handle clicks on COMMENT chrome (resize, color dot) or
-    // body clicks — spatial-index candidates sorted by compareHitOrder
-    // (A=3 nodes first, then A=1 comments by B descending = innermost first)
-    boolean hitIsNonComment = nonCommentHit != null && nonCommentHit.type != NodeType.COMMENT;
-    var commentCandidates = collectCommentCandidates(mx, my);
-    for (var n2 : commentCandidates) {
-        float sx2 = c2sX(n2.x), sy2 = c2sY(n2.y);
-        float sw2 = n2.commentWidth * zoom, sh2 = n2.commentHeight * zoom;
-        if (mx < sx2 || mx > sx2 + sw2 || my < sy2 || my > sy2 + sh2) continue;
-        float locX = (float)(mx - sx2) / zoom;
-        float locY = (float)(my - sy2) / zoom;
-        boolean onResize = locX > n2.commentWidth - 22 && locY > n2.commentHeight - 22;
-        boolean onColorDot = locX < 18 && locY < 18;
-        // Scrollbar thumb drag — check before resize for better UX
-        if (tryCommentScrollbarThumbPress(n2, mx, my, panOnlyClick, sx2, sy2, sw2, sh2)) return true;
-        // Resize handle (bottom-right) — checked after scrollbar
-        if (beginCommentResize(n2, onResize, panOnlyClick)) return true;
-        // Edit button (top-right 14x14) — open 3-color edit panel
-        if (openCommentColorEditor(n2, onColorDot, panOnlyClick)) return true;
-        // Body double-click → toggle expand (works regardless of expand state)
-        long now2 = System.currentTimeMillis();
-        if (!panOnlyClick && n2.id == lastClickNodeId && (now2 - lastClickTimeMs) < 400) {
-            toggleExpand(n2);
-            lastClickNodeId = -1;
-            return true;
-        }
-        lastClickTimeMs = now2; lastClickNodeId = n2.id;
-        // Only drag by header bar; expanded comments stay expanded — absorb click
-        if (hitIsNonComment) continue;
-        if (presence.isNodeLockedByOther(n2.id, ownerNodeId())) continue; // soft lock (same scope only)
-        if (expandedNodeIds.contains(n2.id)) {
-            // 展开注释的正文就是编辑区 —— 平移键既不平移也不选中。
-            // An expanded comment's body IS its edit area — the pan button neither pans nor selects.
-            if (panOnlyClick) continue;
-            // Keep this comment focused, don't let click fall through to nodes behind
-            if (selectedNode != n2) {
-                selectedNode = n2; selectedNodes.clear(); selectedNodes.add(n2);
-            }
-            return true;
-        }
-        // Header bar in local coords: headerH/zoom pixels from the top edge
-        float commentHeaderLocal = Math.max(6f / zoom, 12f);
-        boolean inCommentHeader = locY >= 0 && locY < commentHeaderLocal;
-        if (!inCommentHeader) {
-            // 非平移键（重绑后的左键）点正文：只选中，不平移。
-            // 绑了按住组合键后左键同样只选中（组合键是唯一触发）。
-            // Non-pan button (left click after a rebind): select only, no panning.
-            // With a hold-combo key bound, left-click selects only as well (the combo is
-            // the only trigger).
-            if (btn != EditorKeys.panMouseButton() || EditorKeys.panKeyBound()) {
-                if (selectedNode != n2) {
-                    selectedNode = n2; selectedNodes.clear(); selectedNodes.add(n2);
-                }
-                return true;
-            }
-            // 平移键（默认左键）点正文：选中并允许平移穿过；
-            // 重绑后（panOnlyClick）只平移不选中。
-            // Pan button (left by default): a body click selects and lets panning
-            // through; when rebound (panOnlyClick) it pans without selecting.
-            if (!panOnlyClick && selectedNode != n2) {
-                selectedNode = n2; selectedNodes.clear(); selectedNodes.add(n2);
-            }
-            panning = true; panLastX = (float) mx; panLastY = (float) my;
-            return true;
-        }
-        // 标题栏等 chrome 只认左键 —— 平移键不拖动注释。
-        // Header chrome is left-button only — the pan button never drags a comment.
-        if (panOnlyClick) continue;
-        // Header click → drag / select
-        if (!tabHeld) {
-            if (selectedNode != n2) { selectedNode = n2; selectedNodes.clear(); selectedNodes.add(n2); }
-        } else {
-            if (selectedNodes.contains(n2)) selectedNodes.remove(n2);
-            else selectedNodes.add(n2);
-            selectedNode = selectedNodes.isEmpty() ? null : selectedNodes.iterator().next();
-            if (selectedNodes.isEmpty()) {
-                // 平移只在平移键上启动 —— 重绑后左键清空多选不再引发粘滞平移；
-                // 绑了按住组合键后按钮拖动整体停用。
-                // Panning starts on the pan button only — after a rebind, emptying the
-                // multi-selection with left-click no longer causes sticky panning; with
-                // a hold-combo key bound the button drag is disabled entirely.
-                if (btn == EditorKeys.panMouseButton() && !EditorKeys.panKeyBound()) {
-                    panning = true; panLastX = (float)mx; panLastY = (float)my;
-                }
-                return true;
-            }
-        }
-        // Start drag with parent-move snapshot + z-order top
-        beginCommentDrag(n2, mx, my);
-        return true;
-    }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 tryCommentClick 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
-    private java.util.List<GraphNode> collectCommentCandidates(double mx, double my) {
-        return spatialIndex.queryPoint(s2cX(mx), s2cY(my)).stream()
-            .filter(n -> n.type == NodeType.COMMENT)
-            .sorted(GraphHitTester::compareHitOrder)
-            .collect(java.util.stream.Collectors.toList());
-    }
-
-    /** 6f 后半拆出：原 tryCommentClick 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
-    private boolean tryCommentScrollbarThumbPress(GraphNode n2, double mx, double my, boolean panOnlyClick,
-                                                  float sx2, float sy2, float sw2, float sh2) {
-        if (panOnlyClick || n2.displayText.isEmpty()) return false;
-        float headerH2 = Math.max(6f, 12f * zoom);
-        int sbXc = (int) (sx2 + sw2 - 10 * zoom);
-        int sbYc = (int) (sy2 + headerH2 + 4 * zoom);
-        int sbHc = (int) (sh2 - headerH2 - 8 * zoom);
-        int maxTextW2 = Math.max(1, (int) ((sw2 - 26 * zoom) / zoom));
-        int visibleH2 = Math.max(1, (int) ((sh2 - 16 * zoom) / zoom));
-        int maxVis2b = Math.max(1, visibleH2 / 12);
-        int totalWraps2b = countWrappedLines(n2.displayText, maxTextW2);
-        int scrollMax2b = Math.max(0, totalWraps2b - maxVis2b);
-        if (scrollMax2b > 0 && mx >= sbXc && mx <= sbXc + Math.max(2, (int)(6 * zoom))
-            && my >= sbYc && my <= sbYc + sbHc) {
-            float thumbH2b = Math.max(12 * zoom, (float) maxVis2b / totalWraps2b * sbHc);
-            float thumbYc = sbYc + (float) n2.commentScrollOff / scrollMax2b * (sbHc - thumbH2b);
-            if (my >= thumbYc && my <= thumbYc + thumbH2b) {
-                scrollingComment = n2;
-                scrollDragStartY = (float) my;
-                scrollDragStartOff = n2.commentScrollOff;
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 tryCommentClick 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
-    private boolean beginCommentResize(GraphNode n2, boolean onResize, boolean panOnlyClick) {
-        if (!onResize || panOnlyClick) return false;
-        resizingComment = n2; resizeStartW = n2.commentWidth; resizeStartH = n2.commentHeight;
-        // Capture contained node positions before resize for undo
-        resizeStartNodePositions.clear();
-        var depthMap2 = new java.util.HashMap<GraphNode, Integer>();
-        collectContainedNodesDepth(n2, depthMap2, 0);
-        for (var cn2 : depthMap2.keySet())
-            resizeStartNodePositions.put(cn2.id, new float[]{cn2.x, cn2.y});
-        return true;
-    }
-
-    /** 6f 后半拆出：原 tryCommentClick 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
-    private boolean openCommentColorEditor(GraphNode n2, boolean onColorDot, boolean panOnlyClick) {
-        if (!onColorDot || panOnlyClick) return false;
-        popups.editingCommentColorNode = n2;
-        // Capture old colors for undo (saved per-change in recordOp)
-        // 捕获旧颜色用于撤销（每次变更时在 recordOp 中保存）
-        final int[] oldColors = {
-            n2.commentBgColor, n2.commentBorderColor, n2.commentTextColor
-        };
-        popups.commentButtons = new ColorPickerButton[3];
-        for (int ci = 0; ci < 3; ci++) {
-            final int idx = ci;
-            popups.commentButtons[ci] = new ColorPickerButton(
-                () -> {
-                    if (popups.editingCommentColorNode == null) return 0xFF000000;
-                    return switch (idx) {
-                        case 0 -> popups.editingCommentColorNode.commentBgColor;
-                        case 1 -> popups.editingCommentColorNode.commentBorderColor;
-                        case 2 -> popups.editingCommentColorNode.commentTextColor;
-                        default -> 0xFF000000;
-                    };
-                },
-                c -> {
-                    if (popups.editingCommentColorNode == null) return;
-                    // Save pre-change color for undo / 保存变更前颜色用于撤销
-                    int oldC = switch (idx) {
-                        case 0 -> popups.editingCommentColorNode.commentBgColor;
-                        case 1 -> popups.editingCommentColorNode.commentBorderColor;
-                        case 2 -> popups.editingCommentColorNode.commentTextColor;
-                        default -> 0;
-                    };
-                    switch (idx) {
-                        case 0 -> popups.editingCommentColorNode.commentBgColor = c;
-                        case 1 -> popups.editingCommentColorNode.commentBorderColor = c;
-                        case 2 -> popups.editingCommentColorNode.commentTextColor = c;
-                    }
-                    markDirty();
-                    var ccOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(
-                        host.getBlockPos(), ownerNodeId(), popups.editingCommentColorNode.id,
-                        popups.editingCommentColorNode.commentBgColor,
-                        popups.editingCommentColorNode.commentBorderColor,
-                        popups.editingCommentColorNode.commentTextColor,
-                        host.getPlayerUUID());
-                    sendOp(ccOp); recordOp(ccOp,
-                        oldColors[0], oldColors[1], oldColors[2], null);
-                },
-                colorPicker
-            );
-        }
-        // Auto-open picker alongside comment popup
-        popups.openColorPickerForComment(0);
-        lastClickNodeId = -1;
-        return true;
-    }
-
-    /** 6f 后半拆出：原 tryCommentClick 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
-    private void beginCommentDrag(GraphNode n2, double mx, double my) {
-        beginUndoBatch(); // batch all contained-node moves + comment move as one undo unit
-        preDragSortB = n2.sortB;
-        // Pin contained nodes with depth-based B: outermost=lowest B
-        // (rendered first=behind), innermost=highest B (rendered last=on top)
-        preDragSortBs.clear();
-        containedDragNodes.clear();
-        containedOrigins.clear();
-        var depthMap = new java.util.HashMap<GraphNode, Integer>();
-        collectContainedNodesDepth(n2, depthMap, 1);
-        containedDragNodes.addAll(depthMap.keySet());
-        for (var cn : depthMap.keySet())
-            containedOrigins.put(cn.id, new float[]{cn.x, cn.y});
-        int maxDepth = depthMap.values().stream().mapToInt(Integer::intValue).max().orElse(0);
-        for (var e : depthMap.entrySet()) {
-            GraphNode cn = e.getKey();
-            int depth = e.getValue();
-            preDragSortBs.put(cn, cn.sortB);  // save original
-            cn.sortB = Integer.MAX_VALUE - (maxDepth - depth + 1);
-        }
-        // Outermost comment = lowest B (MAX_VALUE - maxDepth - 1)
-        n2.sortB = Integer.MAX_VALUE - maxDepth - 2;
-        draggingNode = n2; dragOffX = n2.x - s2cX(mx); dragOffY = n2.y - s2cY(my);
-        preDragX = n2.x; preDragY = n2.y; // for undo
-    }
-
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
@@ -3125,12 +2887,12 @@ public class GraphEditor {
         // 清除 DEBUG_SIGNAL_GEN x 标记拖拽状态 — 同步 inputX 参数
         chart.finishXMarkerDrag(graph);
         // Comment resize complete
-        if (finishCommentResize()) return;
+        if (commentOps.finishCommentResize()) return;
         // Scrollbar drag release
         if (scrollingMenu) { scrollingMenu = false; return; }
         if (viewBookmarks.handleRelease(my)) return;
-        if (scrollingComment != null || scrollingImport) {
-            scrollingComment = null;
+        if (commentOps.scrollingComment != null || scrollingImport) {
+            commentOps.scrollingComment = null;
             scrollingImport = false;
             return;
         }
@@ -3144,34 +2906,6 @@ public class GraphEditor {
         // A pan started by the hold-combo key is untouched by mouse releases (panByKey
         // tells the routes apart; only the key release ends it).
         if(btn == EditorKeys.panMouseButton()&&panning&&!panByKey)panning=false;
-    }
-
-    /** 6f 后半拆出：原 mouseReleased 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseReleased. */
-    private boolean finishCommentResize() {
-        if (resizingComment == null) return false;
-        if (Math.abs(resizingComment.commentWidth - resizeStartW) > 1
-            || Math.abs(resizingComment.commentHeight - resizeStartH) > 1) {
-            beginUndoBatch();
-            var csOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(
-                host.getBlockPos(), ownerNodeId(), resizingComment.id,
-                resizingComment.commentWidth, resizingComment.commentHeight, host.getPlayerUUID());
-            sendOp(csOp); recordOp(csOp, resizeStartW, resizeStartH, 0, null);
-            // Sync positions of nodes that were pushed/contained by the resize
-            var pushed = new java.util.HashMap<GraphNode, Integer>();
-            collectContainedNodesDepth(resizingComment, pushed, 0);
-            for (var cn : pushed.keySet()) {
-                var mnOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.moveNode(
-                    host.getBlockPos(), ownerNodeId(), cn.id, cn.x, cn.y, host.getPlayerUUID());
-                sendOp(mnOp);
-                float[] old = resizeStartNodePositions.get(cn.id);
-                if (old != null) recordOp(mnOp, old[0], old[1], 0, null);
-            }
-            resizeStartNodePositions.clear();
-            endUndoBatch();
-        }
-        resizingComment = null;
-        return true;
     }
 
     /** 6f 后半拆出：原 mouseReleased 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
@@ -3431,18 +3165,18 @@ public class GraphEditor {
         lastMouseX = mx; lastMouseY = my;
         sendPresenceIfNeeded();
         // Comment resize
-        if (handleCommentResize(mx, my)) return;
+        if (commentOps.handleCommentResize(mx, my)) return;
         // 书签拖拽排序 / bookmark drag reorder（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
         if (viewBookmarks.handleDragReorder(my)) return;
         // 菜单滚动条拖拽 / menu scrollbar drag
         if (handleMenuScrollbarDrag(my)) return;
         // 书签滚动条拖拽 / bookmark scrollbar drag
         if (viewBookmarks.handleScrollbarDrag(my)) return;
-        if (handleCommentScrollbarDrag(my)) return;
+        if (commentOps.handleCommentScrollbarDrag(my)) return;
         // Import dialog scrollbar drag
         if (popups.handleImportScrollbarDrag(my)) return;
         // Comment parent-move
-        if (handleCommentParentMove(mx, my)) return;
+        if (commentOps.handleCommentParentMove(mx, my)) return;
         // Drag-select in expanded FORMULA/COMMENT EditBox
         if (handleEditBoxDragSelect(mx, my)) return;
         if(boxSelecting){boxEX=(float)mx;boxEY=(float)my;return;}
@@ -3450,35 +3184,6 @@ public class GraphEditor {
         handleKeyPanMove(mx, my);
         handleNodeDrag(mx, my);
         if(draggingWire){wireEndX=s2cX(mx);wireEndY=s2cY(my);}
-    }
-
-    /** 6f 后半拆出：原 mouseMoved 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseMoved. */
-    private boolean handleCommentResize(double mx, double my) {
-        if (resizingComment == null) return false;
-        float newW = resizeStartW + (float)(mx / zoom - (c2sX(resizingComment.x) + resizeStartW * zoom) / zoom);
-        float newH = resizeStartH + (float)(my / zoom - (c2sY(resizingComment.y) + resizeStartH * zoom) / zoom);
-        newW = Math.max(80, Math.min(8000, newW));
-        newH = Math.max(40, Math.min(6000, newH));
-        if (gridSnapEnabled) {
-            newW = Math.round(newW / NodeRenderer.GS) * NodeRenderer.GS;
-            newH = Math.round(newH / NodeRenderer.GS) * NodeRenderer.GS;
-        }
-        resizingComment.commentWidth = newW;
-        resizingComment.commentHeight = newH;
-        // 实时尺寸协作改走拖动临场流（批 1）：拖动中不再逐窗口发 SET_COMMENT_SIZE op，
-        // 松手时 finishCommentResize 仍发持久 op（松手即提交）。
-        // Live size collaboration now rides the drag presence stream (batch 1): no
-        // per-window SET_COMMENT_SIZE op while resizing — finishCommentResize still sends
-        // the durable op on release (commit on release).
-        long nowRs = System.currentTimeMillis();
-        if (nowRs - lastDragSendTime >= DRAG_SEND_INTERVAL_MS) {
-            lastDragSendTime = nowRs;
-            dragStream.submit(java.util.List.of(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.commentSize(
-                resizingComment.id, newW, newH)));
-        }
-        markDirty();
-        return true;
     }
 
     /** 6f 后半拆出：原 mouseMoved 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
@@ -3493,73 +3198,6 @@ public class GraphEditor {
             float delta = (float)(my - menuScrollDragStartY) / (trackH - thumbH);
             renderer.setMenuScrollOff(menuScrollDragStartOff + Math.round(delta * maxOff));
         }
-        return true;
-    }
-
-    /** 6f 后半拆出：原 mouseMoved 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseMoved. */
-    private boolean handleCommentScrollbarDrag(double my) {
-        if (scrollingComment == null) return false;
-        int maxTextW = Math.max(1, Math.round(scrollingComment.commentWidth) - 26);
-        int visibleH = Math.max(1, Math.round(scrollingComment.commentHeight) - 16);
-        int maxVis = Math.max(1, visibleH / 12);
-        int totalWraps = countWrappedLines(scrollingComment.displayText, maxTextW);
-        int scrollMax = Math.max(0, totalWraps - maxVis);
-        float sbH = Math.round(scrollingComment.commentHeight * zoom) - Math.max(6f, 12f * zoom) - 8 * zoom;
-        float thumbH = Math.max(12 * zoom, (float) maxVis / totalWraps * sbH);
-        float delta = (float) (my - scrollDragStartY) / (sbH - thumbH);
-        int newOff = scrollDragStartOff + Math.round(delta * scrollMax);
-        if (newOff < 0) newOff = 0;
-        if (newOff > scrollMax) newOff = scrollMax;
-        scrollingComment.commentScrollOff = newOff;
-        return true;
-    }
-
-    /** 6f 后半拆出：原 mouseMoved 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseMoved. */
-    private boolean handleCommentParentMove(double mx, double my) {
-        if (draggingNode == null || draggingNode.type != NodeType.COMMENT) return false;
-        float oldX = draggingNode.x, oldY = draggingNode.y;
-        float nx = s2cX(mx) + dragOffX, ny = s2cY(my) + dragOffY;
-        if (gridSnapEnabled) {
-            nx = Math.round(nx / NodeRenderer.GS) * NodeRenderer.GS;
-            ny = Math.round(ny / NodeRenderer.GS) * NodeRenderer.GS;
-        }
-        float dx = nx - oldX, dy = ny - oldY;
-        draggingNode.x = nx; draggingNode.y = ny;
-        moveContainedNodes(draggingNode, dx, dy);
-        // Push aside overlapping out-of-bounds nodes (MTV on shortest axis)
-        // 撞开重叠的框外节点（最短轴 MTV）
-        pushedDragNodes.clear();
-        pushAsideNodes(draggingNode, pushedDragNodes);
-        if (gridSnapEnabled) {
-            for (var pn : pushedDragNodes) {
-                pn.x = Math.round(pn.x / NodeRenderer.GS) * NodeRenderer.GS;
-                pn.y = Math.round(pn.y / NodeRenderer.GS) * NodeRenderer.GS;
-            }
-        }
-        // 实时拖动协作改走拖动临场流（批 1）：注释框 + 框内 + 被撞开节点整批一包，拖动中
-        // 不再逐节点发 MOVE op；松手时 finishNodeDrop 仍发持久 op（松手即提交）。
-        // Live drag collaboration now rides the drag presence stream (batch 1): the comment
-        // box + contained + pushed-aside nodes go as one packet; no per-node MOVE ops while
-        // dragging — finishNodeDrop still sends the durable ops on release (commit on release).
-        long now3 = System.currentTimeMillis();
-        if (now3 - lastDragSendTime >= DRAG_SEND_INTERVAL_MS) {
-            lastDragSendTime = now3;
-            var es = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry>(
-                1 + containedDragNodes.size() + pushedDragNodes.size());
-            es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(draggingNode.id, nx, ny));
-            for (var cn : containedDragNodes)
-                es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(cn.id, cn.x, cn.y));
-            for (var pn : pushedDragNodes)
-                es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(pn.id, pn.x, pn.y));
-            dragStream.submit(es);
-        }
-        // 不在此处 markDirty()：拖拽中每帧 bump 代际会触发 renderBg 重建全部展开节点的
-        // 编辑区（20Hz 全量刷新）。注释移动是纯视觉操作——松手时的 op 已负责持久化与协作同步。
-        // No per-move markDirty() here: bumping the generation every frame makes renderBg
-        // rebuild every expanded EditState (full refresh at drag rate). Comment moves are
-        // purely visual — the drop ops already handle persistence and collaboration sync.
         return true;
     }
 
@@ -3903,7 +3541,7 @@ public class GraphEditor {
      *  @param text 待计算的文本 / text to measure
      *  @param availW 可用像素宽度 / available pixel width
      *  @return 换行后的总行数 / total number of wrapped lines */
-    private static int countWrappedLines(String text, int availW) {
+    static int countWrappedLines(String text, int availW) {
         var font = Minecraft.getInstance().font;
         int total = 0;
         for (String line : text.split("\n", -1)) {
@@ -3918,127 +3556,6 @@ public class GraphEditor {
             }
         }
         return Math.max(1, total);
-    }
-
-    /** Collect all nodes whose center is inside the comment, saving their sortB
-     *  and nesting depth. Recursive for nested comments.
-     *  收集中心在注释框内的所有节点，保存其 sortB 和嵌套深度。递归处理嵌套注释。
-     *  @param comment 父注释节点 / the parent comment node
-     *  @param out 输出 map（节点 → sortB）/ output map (node → sortB) */
-    private void collectContainedNodes(GraphNode comment, java.util.Map<GraphNode, Integer> out) {
-        collectContainedNodesDepth(comment, out, 0);
-    }
-    /** Recursive depth-aware collection of contained nodes. Depth 0 = directly contained,
-     *  higher depths = nested inside inner comments. 递归收集包含节点，带深度感知。*/
-    private void collectContainedNodesDepth(GraphNode comment, java.util.Map<GraphNode, Integer> out, int depth) {
-        float commentH = fullNodeHeight(comment);
-        var candidates = spatialIndex.queryRect(
-            comment.x, comment.y, comment.commentWidth, commentH);
-        for (var n : candidates) {
-            if (n == comment || out.containsKey(n)) continue;
-            float nw = NodeRenderer.nw(n);
-            float nh = fullNodeHeight(n);
-            // Only collect nodes fully inside the comment
-            if (n.x >= comment.x && n.x + nw <= comment.x + comment.commentWidth
-                && n.y >= comment.y && n.y + nh <= comment.y + commentH) {
-                out.put(n, n.sortB);          // save original
-                if (n.type == NodeType.COMMENT) {
-                    collectContainedNodesDepth(n, out, depth + 1);
-                }
-            }
-        }
-    }
-
-    /** Recursively move all nodes whose center is inside the given comment's rectangle.
-     *  递归移动中心在给定注释框内的所有节点。
-     *  @param comment 父注释节点 / the parent comment node
-     *  @param dx X 方向位移（图空间）/ X translation (graph space)
-     *  @param dy Y 方向位移（图空间）/ Y translation (graph space) */
-    private void moveContainedNodes(GraphNode comment, float dx, float dy) {
-        moveContainedNodes(comment, dx, dy, new java.util.HashSet<>());
-    }
-    /** 内部递归实现，使用 visited set 避免重复移动。 / Internal recursive impl, uses visited set to avoid double-move. */
-    private void moveContainedNodes(GraphNode comment, float dx, float dy, java.util.Set<Integer> moved) {
-        float commentH = fullNodeHeight(comment);
-        var candidates = spatialIndex.queryRect(
-            comment.x, comment.y, comment.commentWidth, commentH);
-        for (var n : candidates) {
-            if (n == comment || moved.contains(n.id)) continue;
-            float nw = NodeRenderer.nw(n);
-            float nh = fullNodeHeight(n);
-            // Only move nodes fully inside the comment (not parent comments that contain it)
-            if (n.x >= comment.x && n.x + nw <= comment.x + comment.commentWidth
-                && n.y >= comment.y && n.y + nh <= comment.y + commentH) {
-                n.x += dx; n.y += dy;
-                moved.add(n.id);
-                if (n.type == NodeType.COMMENT) {
-                    moveContainedNodes(n, dx, dy, moved);
-                }
-            }
-        }
-    }
-
-    /** Push aside nodes that the comment rectangle overlaps but does NOT fully contain.
-     *  Uses MTV (Minimum Translation Vector) to push nodes out along the shortest axis.
-     *  Skips nodes locked by other players. Records original positions for undo.
-     *  将被注释矩形覆盖但不完全包含的节点推开。使用 MTV（最小平移向量）沿最短轴推出。
-     *  跳过被其他玩家锁定的节点。记录原始位置用于撤销。 */
-    private void pushAsideNodes(GraphNode comment, java.util.Set<GraphNode> out) {
-        float commentH = fullNodeHeight(comment);
-        float x0 = comment.x, y0 = comment.y;
-        float x1 = comment.x + comment.commentWidth, y1 = comment.y + commentH;
-        // Iterate all nodes directly instead of using spatialIndex.queryRect.
-        // The spatial index was built at frame start with old positions and its own
-        // nwStatic/nhStatic sizing, which disagrees with NodeRenderer.nw/fullNodeHeight
-        // used by moveContainedNodes — causing inconsistent collision detection.
-        // 直接遍历所有节点而非使用 spatialIndex.queryRect。
-        // spatialIndex 在帧开始时用旧位置和自身的 nwStatic/nhStatic 构建，
-        // 与 moveContainedNodes 使用的 NodeRenderer.nw/fullNodeHeight 不一致，
-        // 导致碰撞检测不一致。
-        for (var n : getGraph().nodes) {
-            if (n == comment || out.contains(n)) continue;
-            // Comments can nest — don't push aside other comments (they move with their own parent)
-            // 注释可以嵌套 — 不推开其他注释（它们随自己的父级移动）
-            if (n.type == NodeType.COMMENT) continue;
-            if (presence.isNodeLockedByOther(n.id, ownerNodeId())) continue;
-            float nw = NodeRenderer.nw(n);
-            float nh = fullNodeHeight(n);
-            // Skip nodes that were already pushed aside by this drag session
-            // 跳过已在本次拖拽中被推开的节点
-            float nx0 = n.x, ny0 = n.y, nx1 = n.x + nw, ny1 = n.y + nh;
-            // Fully inside → handled by moveContainedNodes, skip
-            // 完全在内部 → 由 moveContainedNodes 处理，跳过
-            if (nx0 >= x0 && nx1 <= x1 && ny0 >= y0 && ny1 <= y1) continue;
-            // No overlap → skip
-            // 无重叠 → 跳过
-            if (nx0 >= x1 || nx1 <= x0 || ny0 >= y1 || ny1 <= y0) continue;
-            // Compute penetration on each axis
-            // 计算各轴穿透量
-            float penLeft = nx1 - x0, penRight = x1 - nx0;
-            float penUp = ny1 - y0, penDown = y1 - ny0;
-            float minX = Math.min(penLeft, penRight);
-            float minY = Math.min(penUp, penDown);
-            float dx, dy;
-            if (minX < minY) {
-                dx = (penLeft <= penRight ? -penLeft : penRight);
-                dy = 0;
-            } else {
-                dx = 0;
-                dy = (penUp <= penDown ? -penUp : penDown);
-            }
-            // Add margin to prevent re-collision next frame
-            // 加间距防止下一帧又相交抖动
-            if (dx < -0.01f) dx -= PUSH_MARGIN;
-            else if (dx > 0.01f) dx += PUSH_MARGIN;
-            if (dy < -0.01f) dy -= PUSH_MARGIN;
-            else if (dy > 0.01f) dy += PUSH_MARGIN;
-            n.x += dx; n.y += dy;
-            // Record original position for undo (only on first push)
-            // 记录原始位置用于撤销（仅首次撞开时）
-            if (!pushOrigins.containsKey(n.id))
-                pushOrigins.put(n.id, new float[]{nx0, ny0});
-            out.add(n);
-        }
     }
 
     /** 测试锚与门面委托：实现已迁 {@link GraphHitTester}，签名冻结
