@@ -34,6 +34,7 @@
 | [0006](./0006-performance-claim-evidence-gate.md) | 性能主张必须有可信判定门；已关闭的杠杆不重开 | Accepted（2026-11-20） |
 | [0007](./0007-nbt-version-bump-with-migration.md) | 持久化 NBT 格式变更一律升版本并写迁移步骤 | Accepted（溯及追认） |
 | [0008](./0008-client-consumes-eval-snapshot-only.md) | 客户端不建本地求值器，只消费 `EvalSnapshot` | Accepted（溯及追认） |
+| [0009](./0009-node-allowance-by-category.md) | 节点准入 = 分类白名单 + 类内黑名单，且在服务端门上判 | Accepted（2026-09-25） |
 
 ## 候选但尚未成文
 
