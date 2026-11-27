@@ -299,7 +299,7 @@ final class GraphChartEditor {
     }
 
     /** 在浮点数组指定索引处插入值，返回新数组。 / Insert a float into an array at the given index, returns a new array. */
-    private static float[] insertFloat(float[] arr, int idx, float val) {
+    static float[] insertFloat(float[] arr, int idx, float val) {
         float[] r = new float[arr.length + 1];
         System.arraycopy(arr, 0, r, 0, idx);
         r[idx] = val;
@@ -308,7 +308,7 @@ final class GraphChartEditor {
     }
 
     /** 从浮点数组中删除指定索引处的值，返回新数组。 / Remove a float at the given index from the array, returns a new array. */
-    private static float[] removeFloat(float[] arr, int idx) {
+    static float[] removeFloat(float[] arr, int idx) {
         float[] r = new float[arr.length - 1];
         System.arraycopy(arr, 0, r, 0, idx);
         System.arraycopy(arr, idx + 1, r, idx, arr.length - idx - 1);

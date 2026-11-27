@@ -213,7 +213,7 @@ final class GraphHitTester {
 
     /** 线段上离 (px,py) 最近的点，写入 out[0..1]，返回该距离。
      *  Closest point on segment (x1,y1)-(x2,y2) to (px,py), stored into out; returns the distance. */
-    private static float closestOnSegment(float px,float py,float x1,float y1,float x2,float y2,float[] out){
+    static float closestOnSegment(float px,float py,float x1,float y1,float x2,float y2,float[] out){
         float abx=x2-x1, aby=y2-y1, apx=px-x1, apy=py-y1;
         float dot=apx*abx+apy*aby, len2=abx*abx+aby*aby;
         float t=len2==0?0:Math.max(0,Math.min(1,dot/len2));
