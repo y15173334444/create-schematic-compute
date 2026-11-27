@@ -473,6 +473,7 @@ public class GraphEditor {
     final GraphSelectionOps sel = new GraphSelectionOps(this);
     final GraphActionExecutor actions = new GraphActionExecutor(this);
     final GraphKeyRouter keys = new GraphKeyRouter(this);
+    final GraphPopups popups = new GraphPopups(this);
     /** 键入/释放/字符路由已迁 {@link GraphKeyRouter}；签名冻结（宿主屏经
      *  AbstractGraphScreen 委托本入口）。 / Key/char routing moved to
      *  {@link GraphKeyRouter}; signatures frozen (host screens delegate through
@@ -560,25 +561,11 @@ public class GraphEditor {
     public long saveFeedbackUntil=0;
     /** 保存反馈文字内容 / save feedback text content */
     public String saveFeedbackText="";
-    /** 导入反馈文字显示的截止时间戳 / expiration timestamp for import feedback text */
-    public long importFeedbackUntil=0;
     /** 循环依赖警告文字 / cycle dependency warning text */
     public String cycleWarning=null;
     // ── 导入/导出封装节点对话框 (Import/export encapsulation node dialog) ──
-    /** 导出对话框是否可见 / whether the export dialog is visible */
-    public boolean showExportDialog = false;
-    /** 导入对话框是否可见 / whether the import dialog is visible */
-    public boolean showImportDialog = false;
-    /** 导出名称编辑框 / export name EditBox */
-    public EditBox exportNameEdit = null;
-    /** 可导入的文件列表 / list of importable files */
-    public java.util.List<java.nio.file.Path> importFiles = null;
-    /** 导入列表滚动偏移 / import list scroll offset */
-    public int importScrollOff = 0;
     /** 是否启用网格吸附 / whether grid snap is enabled */
     public boolean gridSnapEnabled = NodeRenderer.loadGridSnap();
-    /** 当前显示热栏弹窗的节点（点击频率槽时弹出）/ node currently showing hotbar popup (shown when clicking frequency slot) */
-    public GraphNode hotbarNode = null;
     // ── 多节点展开：Set + 每节点独立编辑状态 (Multi-node expand: Set + per-node independent edit states) ──
     /** 当前展开的节点 ID 集合 / set of currently expanded node IDs */
     public final java.util.Set<Integer> expandedNodeIds = new java.util.HashSet<>();
@@ -783,17 +770,13 @@ public class GraphEditor {
     GraphNode resizingComment = null;
     private float resizeStartW, resizeStartH;
     private final java.util.Map<Integer, float[]> resizeStartNodePositions = new java.util.HashMap<>();
-    /** 正在编辑颜色弹窗的注释节点（包级：GraphViewBookmarks 书签面板点击门禁读取 /
-     * package level: read by GraphViewBookmarks' bookmark-panel click gate) */
-    GraphNode editingCommentColorNode = null;
-    ColorPickerButton[] commentButtons = null; // created when popup opens
     private final java.util.Map<Integer, Integer> commentScrollOffsets = new java.util.HashMap<>();
     // Scrollbar drag state（注释/导入/书签滚动条共享；包级：GraphViewBookmarks 书签滚动条写入 /
     // shared by the comment/import/bookmark scrollbars; package level: written by GraphViewBookmarks' bookmark scrollbar）
     private GraphNode scrollingComment = null;
     float scrollDragStartY = 0;
     int scrollDragStartOff = 0;
-    private boolean scrollingImport = false;
+    boolean scrollingImport = false;
     private boolean scrollingMenu = false;        // 菜单滚动条拖拽 / menu scrollbar drag
     private float menuScrollDragStartY = 0;
     private int menuScrollDragStartOff = 0;
@@ -1553,15 +1536,15 @@ public class GraphEditor {
             // The encapsulation-mode indicator lives in the sidebar "Graph" section
             // (renderGraphPanelBody's sub-graph branch).
             // 导入/导出反馈文字 (Import/export feedback text)
-            renderImportFeedback(g);
+            popups.renderImportFeedback(g);
             // 导出封装节点对话框 (Export encapsulation node dialog)
-            renderExportDialog(g);
+            popups.renderExportDialog(g);
             // 书签列表面板 + 命名对话框（已拆至 GraphViewBookmarks，逐字搬迁 / split into GraphViewBookmarks, bodies moved verbatim）
             viewBookmarks.render(g, mx, my);
             // 导入封装节点对话框 (Import encapsulation node dialog)
-            renderImportDialog(g, mx, my);
+            popups.renderImportDialog(g, mx, my);
             // 热栏弹出（点击频率槽后在节点下方显示） (Hotbar popup, shown below node after clicking frequency slot)
-            renderHotbarPopup(g);
+            popups.renderHotbarPopup(g);
         } finally {
             dragStream.endFrame(graph);
         }
@@ -1571,7 +1554,7 @@ public class GraphEditor {
         //     tooltip tier; no node body or A=4 overlay can cover it)
         renderer.flushPendingOverlay(g);
         // Comment color edit popup — fixed left-aligned, vertically centered
-        renderCommentColorPopup(g, mx, my);
+        popups.renderCommentColorPopup(g, mx, my);
         // Color picker popup — renders LAST to stay on top of all other overlays
         if (colorPicker.isVisible()) colorPicker.render(g, mx, my);
         // 顶栏（名称 + 设置）固定在节点/工具栏之上。
@@ -1695,161 +1678,6 @@ public class GraphEditor {
 
     /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
      *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void renderImportFeedback(GuiGraphics g) {
-        if (System.currentTimeMillis() >= importFeedbackUntil || saveFeedbackText.isEmpty()) return;
-        var mc = Minecraft.getInstance();
-        int tw = mc.font.width(saveFeedbackText) + 20;
-        int fy = NodeRenderer.isToolbarBottom() ? host.asScreen().height - 60 : 26;
-        g.fill(host.asScreen().width / 2 - tw / 2, fy, host.asScreen().width / 2 + tw / 2, fy + 18, 0xCC2A3A2A);
-        g.renderOutline(host.asScreen().width / 2 - tw / 2, fy, tw, 18, 0xFF6A8A4A);
-        g.drawString(mc.font, saveFeedbackText, host.asScreen().width / 2 - tw / 2 + 10, fy + 4, 0xFFFFFFFF, false);
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void renderExportDialog(GuiGraphics g) {
-        if (!(showExportDialog && exportNameEdit != null && selectedNode != null)) return;
-        var mc = Minecraft.getInstance();
-        int w = 280, h = 80;
-        int cx = (host.asScreen().width - w) / 2, cy = (host.asScreen().height - h) / 2;
-        g.fill(cx, cy, cx + w, cy + h, NodeRenderer.withAlpha(EditorTheme.get().panelBg(), 0xEE));
-        g.renderOutline(cx, cy, w, h, EditorTheme.get().sysBorder());
-        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.encap_export"), cx + 8, cy + 6, 0xFFFFCC88, false);
-        exportNameEdit.setX(cx + 8);
-        exportNameEdit.setY(cy + 26);
-        exportNameEdit.setWidth(w - 70);
-        exportNameEdit.render(g, 0, 0, 0);
-        // 保存按钮 (Save button)
-        int sx = cx + w - 60, sy = cy + 24;
-        g.fill(sx, sy, sx + 50, sy + 20, 0xFF3A5A2A);
-        g.renderOutline(sx, sy, 50, 20, 0xFF6A8A4A);
-        g.drawString(mc.font, "§a" + I18n.get("gui.create_schematic_compute.save"), sx + 8, sy + 5, 0xFFFFFFFF, false);
-        // 取消按钮 (Cancel button)
-        g.fill(cx + 8, cy + 50, cx + 58, cy + 68, 0xFF4A3030);
-        g.renderOutline(cx + 8, cy + 50, 50, 18, 0xFF8B5333);
-        g.drawString(mc.font, "§c" + I18n.get("gui.create_schematic_compute.cancel"), cx + 12, cy + 53, 0xFFFFFFFF, false);
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void renderImportDialog(GuiGraphics g, int mx, int my) {
-        if (!showImportDialog) return;
-        var mc = Minecraft.getInstance();
-        int w = 280, visRows = 8;
-        int fileCount = importFiles != null ? importFiles.size() : 0;
-        int listH = Math.min(fileCount, visRows) * 18;
-        int h = 56 + listH + 30; // 标题 + 列表 + 按钮区 (Title + list + button area)
-        int cx = (host.asScreen().width - w) / 2, cy = (host.asScreen().height - h) / 2;
-        g.fill(cx, cy, cx + w, cy + h, NodeRenderer.withAlpha(EditorTheme.get().panelBg(), 0xEE));
-        g.renderOutline(cx, cy, w, h, EditorTheme.get().sysBorder());
-        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.encap_import"), cx + 8, cy + 6, EditorTheme.get().accent(), false);
-        if (fileCount == 0) {
-            g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.encap_import_failed"), cx + 8, cy + 30, 0xFFFFFFFF, false);
-        } else {
-            int maxScroll = Math.max(0, fileCount - visRows);
-            if (importScrollOff < 0) importScrollOff = 0;
-            if (importScrollOff > maxScroll) importScrollOff = maxScroll;
-            int listY = cy + 28;
-            int endIdx = Math.min(fileCount, importScrollOff + visRows);
-            for (int i = importScrollOff; i < endIdx; i++) {
-                var p = importFiles.get(i);
-                String name = p.getFileName().toString();
-                if (name.endsWith(".nbt")) name = name.substring(0, name.length() - 4);
-                int ry = listY + (i - importScrollOff) * 18;
-                boolean hover = mx >= cx + 4 && mx <= cx + w - 20 && my >= ry && my <= ry + 16;
-                if (hover) g.fill(cx + 4, ry, cx + w - 20, ry + 16, EditorTheme.get().hover());
-                g.drawString(mc.font, (hover ? "§e" : "§7") + name, cx + 8, ry + 3, 0xFFFFFFFF, false);
-            }
-            // 右侧滚动条 (Right-side scrollbar)
-            if (maxScroll > 0) {
-                int sbX = cx + w - 14, sbY = listY, sbH = visRows * 18;
-                g.fill(sbX, sbY, sbX + 8, sbY + sbH, 0xFF2A2822);
-                float thumbTop = sbY + (float) importScrollOff / maxScroll * (sbH - 12);
-                g.fill(sbX + 1, (int) thumbTop, sbX + 7, (int) thumbTop + 12, EditorTheme.get().sysBorder());
-            }
-        }
-        // 取消按钮 (Cancel)
-        int cby = cy + h - 22;
-        g.fill(cx + 8, cby, cx + 58, cby + 16, 0xFF4A3030);
-        g.renderOutline(cx + 8, cby, 50, 16, 0xFF8B5333);
-        g.drawString(mc.font, "§c" + I18n.get("gui.create_schematic_compute.cancel"), cx + 12, cby + 2, 0xFFFFFFFF, false);
-    }
-
-    /** 热栏弹窗矩形（单源）：渲染（renderHotbarPopup）与点击判定共用同一计算——两处各
-     *  算一份就是几何漂移陷阱（559202d 悬停错位同族）。REDSTONE：槽位行之下；CUSTOM
-     *  （批 D，ITEM 槽行随 schema 数量）：整个编辑区之下，走 expandedEditHeight 实测口径。
-     *  The hotbar popup rect (single source): the render (renderHotbarPopup) and the click
-     *  test share one computation — two copies would be the geometry-drift trap family
-     *  (559202d's hover misalignment). REDSTONE: under the slot row; CUSTOM (batch D —
-     *  the ITEM slot row count follows the schema): under the whole edit panel, via the
-     *  measured expandedEditHeight. */
-    private int[] hotbarPopupRect() {
-        // 弹窗随节点吸附（JIT-1）：渲染/点击共用本矩形，吸附后弹窗与节点框锁死同步。
-        // The popup snaps with the node (JIT-1): render and click share this rect, so the
-        // popup stays locked to the node frame.
-        float nsx = ScreenTransform.nodeX(this::c2sX, hotbarNode), nsy = ScreenTransform.nodeY(this::c2sY, hotbarNode);
-        float nch = (HH + PH*(hotbarNode.functionalInputs() + hotbarNode.outputs()))*zoom+4;
-        var st = hotbarNode != null ? nodeEditStatesById.get(hotbarNode.id) : null;
-        int pw = 196, ph = 36;
-        int px = (int)(nsx + NW*zoom/2 - pw/2);
-        int py;
-        if (hotbarNode.type == NodeType.CUSTOM) {
-            py = (int)(nsy + nch + EditPanel.expandedEditHeight(hotbarNode, st) * zoom + 4);
-        } else {
-            int numRows = st != null ? st.fields.size() : 0;
-            int editLocalY = EditAreaGeometry.editAreaTop(hotbarNode, zoom);
-            int freqLocalY = EditAreaGeometry.rowY(editLocalY, numRows);
-            py = (int)(nsy + nch + (freqLocalY - editLocalY + 20 + 4) * zoom);
-        }
-        return new int[]{px, py, pw, ph};
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void renderHotbarPopup(GuiGraphics g) {
-        if (hotbarNode == null) return;
-        var mc = Minecraft.getInstance();
-        if (mc.player != null) {
-            int[] r = hotbarPopupRect();
-            int px = r[0], py = r[1], pw = r[2], ph = r[3];
-            g.fill(px, py, px+pw, py+ph, 0xFF2A2822);
-            g.renderOutline(px, py, pw, ph, EditorTheme.get().sysBorder());
-            g.drawString(mc.font, "§6§l" + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.hotbar.select"), px + 4, py + 2, 0xFFFFFFFF, false);
-            for (int i = 0; i < 9; i++) {
-                int hx = px + 4 + i * 20;
-                g.fill(hx, py + 16, hx + 18, py + 34, 0xFF1A1814);
-                g.renderOutline(hx, py + 16, 18, 18, EditorTheme.get().border());
-                var item = mc.player.getInventory().items.get(i);
-                if (!item.isEmpty()) { com.mojang.blaze3d.systems.RenderSystem.depthMask(false); g.renderItem(item, hx + 1, py + 17); com.mojang.blaze3d.systems.RenderSystem.depthMask(true); }
-            }
-        }
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void renderCommentColorPopup(GuiGraphics g, int mx, int my) {
-        if (editingCommentColorNode == null || commentButtons == null) return;
-        int pw = 200, ph = 74;
-        int px = 8;
-        int py = Math.max(4, (host.asScreen().height - ph) / 2);
-        g.fill(px, py, px + pw, py + ph, 0xFF2A2822);
-        g.renderOutline(px, py, pw, ph, EditorTheme.get().sysBorder());
-        String[] labels = {
-            I18n.get("gui.create_schematic_compute.comment.bg_color"),
-            I18n.get("gui.create_schematic_compute.comment.border_color"),
-            I18n.get("gui.create_schematic_compute.comment.text_color")
-        };
-        for (int row = 0; row < 3; row++) {
-            int ry = py + 4 + row * 22;
-            g.drawString(Minecraft.getInstance().font, labels[row], px + 6, ry + 2, 0xFFCCCCCC, false);
-            // Color swatch button
-            commentButtons[row].setPosition(px + pw - 100, ry);
-            commentButtons[row].render(g, mx, my);
-        }
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
     private void renderBoxSelectRect(GuiGraphics g) {
         if (!boxSelecting) return;
         float x1 = Math.min(boxSX, boxEX), y1 = Math.min(boxSY, boxEY);
@@ -1912,9 +1740,9 @@ public class GraphEditor {
         // 书签面板交互（仅在面板显示、无弹窗、无命名对话框时；门禁随方法内迁）
         if (viewBookmarks.handlePanelClick(mx, my, btn)) return true;
         if (tryDebugChartClick(mx, my, btn, graph)) return true;
-        if (tryCommentColorPopupClick(mx, my, btn)) return true;
-        if (tryExportDialogClick(mx, my, btn)) return true;
-        if (tryImportDialogClick(mx, my, btn)) return true;
+        if (popups.tryCommentColorPopupClick(mx, my, btn)) return true;
+        if (popups.tryExportDialogClick(mx, my, btn)) return true;
+        if (popups.tryImportDialogClick(mx, my, btn)) return true;
         commitFocusedEnterActions();
         if (tryChromeClick(mx, my, btn, graph)) return true;
         if (tryAddMenuClick(mx, my, btn, graph)) return true;
@@ -1931,7 +1759,7 @@ public class GraphEditor {
             | (net.minecraft.client.gui.screens.Screen.hasAltDown() ? EditorKeys.MOD_ALT : 0);
         var clickHit = EditorKeys.feedClick(btn, clickMods, System.currentTimeMillis(), EditorKeys.Scope.GRAPH);
         if (clickHit != null && clickHit != EditorKeys.Action.PAN && actions.execute(clickHit, mx, my, false)) return true;
-        if (tryHotbarPopupClick(mx, my, btn)) return true;
+        if (popups.tryHotbarPopupClick(mx, my, btn)) return true;
         cancelKeyboardBinding(mx, my, btn);
         // Color picker (after panels — absorbs clicks on picker, closes if outside)
         if (colorPicker.isVisible()) {
@@ -2294,45 +2122,45 @@ public class GraphEditor {
      *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
     private boolean openCommentColorEditor(GraphNode n2, boolean onColorDot, boolean panOnlyClick) {
         if (!onColorDot || panOnlyClick) return false;
-        editingCommentColorNode = n2;
+        popups.editingCommentColorNode = n2;
         // Capture old colors for undo (saved per-change in recordOp)
         // 捕获旧颜色用于撤销（每次变更时在 recordOp 中保存）
         final int[] oldColors = {
             n2.commentBgColor, n2.commentBorderColor, n2.commentTextColor
         };
-        commentButtons = new ColorPickerButton[3];
+        popups.commentButtons = new ColorPickerButton[3];
         for (int ci = 0; ci < 3; ci++) {
             final int idx = ci;
-            commentButtons[ci] = new ColorPickerButton(
+            popups.commentButtons[ci] = new ColorPickerButton(
                 () -> {
-                    if (editingCommentColorNode == null) return 0xFF000000;
+                    if (popups.editingCommentColorNode == null) return 0xFF000000;
                     return switch (idx) {
-                        case 0 -> editingCommentColorNode.commentBgColor;
-                        case 1 -> editingCommentColorNode.commentBorderColor;
-                        case 2 -> editingCommentColorNode.commentTextColor;
+                        case 0 -> popups.editingCommentColorNode.commentBgColor;
+                        case 1 -> popups.editingCommentColorNode.commentBorderColor;
+                        case 2 -> popups.editingCommentColorNode.commentTextColor;
                         default -> 0xFF000000;
                     };
                 },
                 c -> {
-                    if (editingCommentColorNode == null) return;
+                    if (popups.editingCommentColorNode == null) return;
                     // Save pre-change color for undo / 保存变更前颜色用于撤销
                     int oldC = switch (idx) {
-                        case 0 -> editingCommentColorNode.commentBgColor;
-                        case 1 -> editingCommentColorNode.commentBorderColor;
-                        case 2 -> editingCommentColorNode.commentTextColor;
+                        case 0 -> popups.editingCommentColorNode.commentBgColor;
+                        case 1 -> popups.editingCommentColorNode.commentBorderColor;
+                        case 2 -> popups.editingCommentColorNode.commentTextColor;
                         default -> 0;
                     };
                     switch (idx) {
-                        case 0 -> editingCommentColorNode.commentBgColor = c;
-                        case 1 -> editingCommentColorNode.commentBorderColor = c;
-                        case 2 -> editingCommentColorNode.commentTextColor = c;
+                        case 0 -> popups.editingCommentColorNode.commentBgColor = c;
+                        case 1 -> popups.editingCommentColorNode.commentBorderColor = c;
+                        case 2 -> popups.editingCommentColorNode.commentTextColor = c;
                     }
                     markDirty();
                     var ccOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(
-                        host.getBlockPos(), ownerNodeId(), editingCommentColorNode.id,
-                        editingCommentColorNode.commentBgColor,
-                        editingCommentColorNode.commentBorderColor,
-                        editingCommentColorNode.commentTextColor,
+                        host.getBlockPos(), ownerNodeId(), popups.editingCommentColorNode.id,
+                        popups.editingCommentColorNode.commentBgColor,
+                        popups.editingCommentColorNode.commentBorderColor,
+                        popups.editingCommentColorNode.commentTextColor,
                         host.getPlayerUUID());
                     sendOp(ccOp); recordOp(ccOp,
                         oldColors[0], oldColors[1], oldColors[2], null);
@@ -2341,7 +2169,7 @@ public class GraphEditor {
             );
         }
         // Auto-open picker alongside comment popup
-        openColorPickerForComment(0);
+        popups.openColorPickerForComment(0);
         lastClickNodeId = -1;
         return true;
     }
@@ -2467,12 +2295,12 @@ public class GraphEditor {
                 if (lmx >= bx && lmx <= bx + 20 && lmy >= freqLocalY && lmy <= freqLocalY + 20)
                 {
                     // 切换热栏弹窗时，先复位旧节点的高亮态 (Reset old node's highlight when switching hotbar)
-                    if (hotbarNode != null && hotbarNode != en) {
-                        var old = nodeEditStatesById.get(hotbarNode.id);
+                    if (popups.hotbarNode != null && popups.hotbarNode != en) {
+                        var old = nodeEditStatesById.get(popups.hotbarNode.id);
                         if (old != null) old.freqSlotSelected = -1;
                     }
                     st.freqSlotSelected = fi;
-                    hotbarNode = (hotbarNode == en) ? null : en;
+                    popups.hotbarNode = (popups.hotbarNode == en) ? null : en;
                     return true;
                 }
             }
@@ -2536,12 +2364,12 @@ public class GraphEditor {
                         // 切换热栏弹窗时，先复位旧节点的高亮态（与 REDSTONE 槽同款）。
                         // Reset the old node's highlight when switching hotbar popups
                         // (same as the REDSTONE slots).
-                        if (hotbarNode != null && hotbarNode != en) {
-                            var old2 = nodeEditStatesById.get(hotbarNode.id);
+                        if (popups.hotbarNode != null && popups.hotbarNode != en) {
+                            var old2 = nodeEditStatesById.get(popups.hotbarNode.id);
                             if (old2 != null) old2.freqSlotSelected = -1;
                         }
                         if (st != null) st.freqSlotSelected = itemIdx;
-                        hotbarNode = (hotbarNode == en) ? null : en;
+                        popups.hotbarNode = (popups.hotbarNode == en) ? null : en;
                         return true;
                     }
                     itemRow++; itemIdx++;
@@ -3102,43 +2930,6 @@ public class GraphEditor {
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryHotbarPopupClick(double mx, double my, int btn) {
-    // 热栏弹出交互 (Hotbar popup interaction)
-    if (hotbarNode != null && btn == 0) {
-        var mc2 = Minecraft.getInstance();
-        var st = hotbarNode != null ? nodeEditStatesById.get(hotbarNode.id) : null;
-        // 弹窗矩形走单源 helper（与渲染同一计算，批 D）——原处各算一份即几何漂移陷阱。
-        // The popup rect rides the single-source helper (one computation with the render,
-        // batch D) — a second copy here was the geometry-drift trap.
-        int[] r2 = hotbarPopupRect();
-        int px2 = r2[0], py2 = r2[1], pw2 = r2[2], ph2 = r2[3];
-        // 点击热栏面板内部 (Click inside hotbar panel)
-        if (mx >= px2 && mx <= px2 + pw2 && my >= py2 && my <= py2 + ph2) {
-            int si = (int)((mx - px2 - 4) / 20);
-            if (si >= 0 && si < 9 && mc2.player != null && hotbarNode.itemParams != null && st != null
-                && st.freqSlotSelected >= 0 && st.freqSlotSelected < hotbarNode.itemParams.length) {
-                var inv = mc2.player.getInventory().items.get(si);
-                var is = inv.isEmpty() ? ItemStack.EMPTY : inv.copy();
-                if (!inv.isEmpty()) is.setCount(1);
-                // Save old item for undo / 保存旧物品用于撤销
-                var oldItem = hotbarNode.itemParams[st.freqSlotSelected];
-                String oldItemNbt = oldItem.isEmpty() ? "" :
-                    oldItem.saveOptional(mc2.level.registryAccess()).toString();
-                hotbarNode.itemParams[st.freqSlotSelected] = is;
-                var hoOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setHotbarItem(
-                    host.getBlockPos(), ownerNodeId(), hotbarNode.id, st.freqSlotSelected, is, host.getPlayerUUID());
-                sendOp(hoOp); recordOp(hoOp, 0, 0, 0, oldItemNbt);
-            }
-            hotbarNode = null; // 点击面板内始终关闭 (Always close on click inside panel)
-            return true;
-        }
-        hotbarNode = null; // 点击面板外部 → 关闭 (Click outside panel → close)
-    }
-        return false;
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
     boolean tryAddMenuClick(double mx, double my, int btn, NodeGraph graph) {
     if((showMenu || sidebar.isNodesOpen())&&btn==0){
         // 菜单滚动条拖拽优先（参考书签UI实现）/ menu scrollbar drag first (matching bookmark UI pattern)
@@ -3221,22 +3012,22 @@ public class GraphEditor {
     void openEncapImportExport() {
         boolean hasEncapSelected = selectedNode != null && selectedNode.type == NodeType.ENCAPSULATION && selectedNodes.size() == 1;
         if (hasEncapSelected) {
-            showExportDialog = true;
+            popups.showExportDialog = true;
             String defName = selectedNode.displayText.isEmpty() ? "encap" : selectedNode.displayText;
-            exportNameEdit = new EditBox(Minecraft.getInstance().font, host.asScreen().width / 2 - 80, host.asScreen().height / 2 - 10, 160, 20, Component.literal(defName));
-            exportNameEdit.setValue(defName);
-            exportNameEdit.setFocused(true);
+            popups.exportNameEdit = new EditBox(Minecraft.getInstance().font, host.asScreen().width / 2 - 80, host.asScreen().height / 2 - 10, 160, 20, Component.literal(defName));
+            popups.exportNameEdit.setValue(defName);
+            popups.exportNameEdit.setFocused(true);
         } else {
-            showImportDialog = true;
-            importScrollOff = 0;
+            popups.showImportDialog = true;
+            popups.importScrollOff = 0;
             try {
-                var dir = getExportPath().getParent();
+                var dir = popups.getExportPath().getParent();
                 if (Files.exists(dir)) {
                     try (var s = Files.list(dir)) {
-                        importFiles = s.filter(p -> p.toString().endsWith(".nbt")).sorted().toList();
+                        popups.importFiles = s.filter(p -> p.toString().endsWith(".nbt")).sorted().toList();
                     }
-                } else importFiles = java.util.Collections.emptyList();
-            } catch (Exception e) { LOGGER.warn("Failed to list import files: {}", e.getMessage()); importFiles = java.util.Collections.emptyList(); }
+                } else popups.importFiles = java.util.Collections.emptyList();
+            } catch (Exception e) { LOGGER.warn("Failed to list import files: {}", e.getMessage()); popups.importFiles = java.util.Collections.emptyList(); }
         }
     }
 
@@ -3251,112 +3042,9 @@ public class GraphEditor {
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryImportDialogClick(double mx, double my, int btn) {
-    // ── 导入对话框处理 ──
-    if (showImportDialog && btn == 0) {
-        int w = 280, visRows = 8;
-        int fileCount = importFiles != null ? importFiles.size() : 0;
-        int listH = Math.min(fileCount, visRows) * 18;
-        int h = 56 + listH + 30;
-        int cx = (host.asScreen().width - w) / 2, cy = (host.asScreen().height - h) / 2;
-        // Cancel 按钮
-        int cby = cy + h - 22;
-        if (mx >= cx + 8 && mx <= cx + 58 && my >= cby && my <= cby + 16) {
-            showImportDialog = false; importFiles = null; return true;
-        }
-        // 点击对话框外部 (Click outside dialog)
-        if (mx < cx || mx > cx + w || my < cy || my > cy + h) {
-            showImportDialog = false; importFiles = null; return true;
-        }
-        // 滚动条拖动 (Scrollbar drag)
-        if (fileCount > 0) {
-            int listY2 = cy + 28, sbX2 = cx + w - 14;
-            int maxScroll2 = Math.max(0, fileCount - visRows);
-            if (maxScroll2 > 0) {
-                int sbH2 = visRows * 18;
-                float thumbY2 = listY2 + (float) importScrollOff / maxScroll2 * (sbH2 - 12);
-                if (mx >= sbX2 && mx <= sbX2 + 8 && my >= (int) thumbY2 && my <= (int) thumbY2 + 12) {
-                    scrollingImport = true;
-                    scrollDragStartY = (float) my;
-                    scrollDragStartOff = importScrollOff;
-                    return true;
-                }
-            }
-        }
-        // 文件列表点击（留出滚动条区域） (File list click, leaving room for scrollbar)
-        if (fileCount > 0) {
-            int endIdx = Math.min(fileCount, importScrollOff + visRows);
-            for (int i = importScrollOff; i < endIdx; i++) {
-                int ry = cy + 28 + (i - importScrollOff) * 18;
-                if (mx >= cx + 4 && mx <= cx + w - 20 && my >= ry && my <= ry + 16) {
-                    importEncapNode(importFiles.get(i));
-                    showImportDialog = false; importFiles = null; return true;
-                }
-            }
-        }
-        return true;
-    }
-        return false;
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryExportDialogClick(double mx, double my, int btn) {
-    // ── 导出对话框处理 (Export dialog handling) ──
-    if (showExportDialog && btn == 0) {
-        int w = 280, h = 80;
-        int cx = (host.asScreen().width - w) / 2, cy = (host.asScreen().height - h) / 2;
-        // Save 按钮 (Save button)
-        if (mx >= cx + w - 60 && mx <= cx + w - 10 && my >= cy + 24 && my <= cy + 44) {
-            if (exportNameEdit != null && selectedNode != null) {
-                String name = exportNameEdit.getValue().trim();
-                if (!name.isEmpty()) exportEncapNode(selectedNode, name);
-            }
-            showExportDialog = false; exportNameEdit = null; return true;
-        }
-        // Cancel 按钮
-        if (mx >= cx + 8 && mx <= cx + 58 && my >= cy + 50 && my <= cy + 68) {
-            showExportDialog = false; exportNameEdit = null; return true;
-        }
-        // 点击对话框外部 → 关闭 (Click outside dialog → close)
-        if (mx < cx || mx > cx + w || my < cy || my > cy + h) {
-            showExportDialog = false; exportNameEdit = null; return true;
-        }
-        if (exportNameEdit != null) { exportNameEdit.mouseClicked(mx, my, btn); }
-        return true;
-    }
-        return false;
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryCommentColorPopupClick(double mx, double my, int btn) {
-    // ── Comment color edit popup (handled BEFORE picker so buttons can rebind) ──
-    // Comment popup: skip if picker is open and click is on it
-    if (editingCommentColorNode != null && commentButtons != null && btn == 0
-        && !(colorPicker.isVisible() && colorPicker.contains((int)mx, (int)my))) {
-        int pw = 200, ph = 74;
-        int px = 8;
-        int py = Math.max(4, (host.asScreen().height - ph) / 2);
-        if (mx < px || mx > px + pw || my < py || my > py + ph) {
-            closeCommentColorPopup();
-            return true;
-        }
-        // Click inside → delegate to comment buttons, keep picker persistent
-        colorPicker.setPersistent(true);
-        for (int ci = 0; ci < 3; ci++) {
-            if (commentButtons[ci].mouseClicked(mx, my, btn)) return true;
-        }
-        return true;
-    }
-        return false;
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
     private boolean tryDebugChartClick(double mx, double my, int btn, NodeGraph graph) {
     // DEBUG_SIGNAL_GEN 控制点交互（仅在无弹窗时）
-    if (!showExportDialog && !showImportDialog && !colorPicker.isVisible() && editingCommentColorNode == null) {
+    if (!popups.showExportDialog && !popups.showImportDialog && !colorPicker.isVisible() && popups.editingCommentColorNode == null) {
         if (btn == 0) {
             // 1. 控制点命中 → 开始拖拽
             int[] cpHit = hitControlPoint(mx, my);
@@ -3484,8 +3172,8 @@ public class GraphEditor {
                 st.freqSlotSelected = -1;
             }
         }
-        if (hotbarNode != null && (sel == null || hotbarNode.id != sel.id)) {
-            hotbarNode = null;
+        if (popups.hotbarNode != null && (sel == null || popups.hotbarNode.id != sel.id)) {
+            popups.hotbarNode = null;
         }
     }
 
@@ -4038,7 +3726,7 @@ public class GraphEditor {
         if (viewBookmarks.handleScrollbarDrag(my)) return;
         if (handleCommentScrollbarDrag(my)) return;
         // Import dialog scrollbar drag
-        if (handleImportScrollbarDrag(my)) return;
+        if (popups.handleImportScrollbarDrag(my)) return;
         // Comment parent-move
         if (handleCommentParentMove(mx, my)) return;
         // Drag-select in expanded FORMULA/COMMENT EditBox
@@ -4110,23 +3798,6 @@ public class GraphEditor {
         if (newOff < 0) newOff = 0;
         if (newOff > scrollMax) newOff = scrollMax;
         scrollingComment.commentScrollOff = newOff;
-        return true;
-    }
-
-    /** 6f 后半拆出：原 mouseMoved 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseMoved. */
-    private boolean handleImportScrollbarDrag(double my) {
-        if (!scrollingImport) return false;
-        int fileCount = importFiles != null ? importFiles.size() : 0;
-        int visRows = 8;
-        int maxScroll = Math.max(0, fileCount - visRows);
-        float sbH = visRows * 18;
-        float thumbH = 12;
-        float delta = (float) (my - scrollDragStartY) / (sbH - thumbH);
-        int newOff = scrollDragStartOff + Math.round(delta * maxScroll);
-        if (newOff < 0) newOff = 0;
-        if (newOff > maxScroll) newOff = maxScroll;
-        importScrollOff = newOff;
         return true;
     }
 
@@ -4329,8 +4000,8 @@ public class GraphEditor {
         if (colorPicker.isVisible() && colorPicker.mouseScrolled(mx, my, sy)) return true;
         if (showMenu) { renderer.scrollMenu((float)(-sy * 14)); return true; }
         if (sidebar.mouseScrolled(mx, my, sy)) return true;
-        if (showImportDialog) { importScrollOff += (sy > 0) ? -1 : 1; if (importScrollOff < 0) importScrollOff = 0; return true; }
-        if (showExportDialog) return true;
+        if (popups.showImportDialog) { popups.importScrollOff += (sy > 0) ? -1 : 1; if (popups.importScrollOff < 0) popups.importScrollOff = 0; return true; }
+        if (popups.showExportDialog) return true;
         // 书签面板滚动 / bookmark panel scroll（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
         if (viewBookmarks.handleScroll(mx, sy)) return true;
         // Ctrl+scroll → comment text scroll; normal scroll → zoom
@@ -4385,48 +4056,6 @@ public class GraphEditor {
         zoom = ScreenTransform.pinchStep(oz, scale);
         camX = ScreenTransform.anchorPanX(camX, cx, host.asScreen().width, oz, zoom);
         camY = ScreenTransform.anchorPanY(camY, cy, host.asScreen().height, oz, zoom);
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  调用点保留 showExportDialog 守卫并**直返本方法结果**——EditBox 委托的 false 不得
-     *  继续下探到后续键处理器（原语义）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed.
-     *  The caller keeps the showExportDialog guard and returns this method's result
-     *  directly — a false from the EditBox delegation must NOT fall through to the
-     *  later handlers (original semantics). */
-    boolean exportDialogKey(int key, int sc, int mod) {
-        if (key == 256) { showExportDialog = false; exportNameEdit = null; return true; } // Esc (退出)
-        if (key == 257 && exportNameEdit != null && selectedNode != null) { // Enter (确认)
-            String name = exportNameEdit.getValue().trim();
-            if (!name.isEmpty()) exportEncapNode(selectedNode, name);
-            showExportDialog = false; exportNameEdit = null; return true;
-        }
-        if (exportNameEdit != null) return exportNameEdit.keyPressed(key, sc, mod);
-        return true;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    boolean tryImportDialogKey(int key) {
-        if (!showImportDialog) return false;
-        if (key == 256) { showImportDialog = false; importFiles = null; return true; } // Esc (退出)
-        return true;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  调用点保留 isVisible 守卫并**直返本方法结果**——委托的 false 不下探（原语义）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed.
-     *  The caller keeps the isVisible guard and returns this method's result
-     *  directly — a false from the delegation must NOT fall through (original semantics). */
-    boolean colorPickerKey(int key, int sc, int mod) {
-        // ESC: close color picker AND comment color panel together
-        // ESC：同时关闭调色板与注释颜色面板
-        if (key == 256) {
-            colorPicker.close();
-            if (editingCommentColorNode != null && commentButtons != null) { closeCommentColorPopup(); return true; }
-            return true;
-        }
-        return colorPicker.keyPressed(key, sc, mod);
     }
 
     /** 侧边栏「图」板块体（原顶栏整条搬入）：主图 = 图名编辑；子图 = 模式标识 + 返回。
@@ -4545,39 +4174,6 @@ public class GraphEditor {
         saveGraph();
         host.toggleRunning(false);
         markDirty();
-    }
-
-    /** 关闭注释颜色编辑弹窗，重置所有相关状态。
-     *  Close the comment color edit popup and reset all related state. */
-    void closeCommentColorPopup() {
-        editingCommentColorNode = null;
-        commentButtons = null;
-        colorPicker.close();
-    }
-
-    /** Open/rebind the color picker to a comment color field (0=bg, 1=border, 2=text). */
-    private void openColorPickerForComment(int field) {
-        if (editingCommentColorNode == null) return;
-        int color = switch (field) {
-            case 0 -> editingCommentColorNode.commentBgColor;
-            case 1 -> editingCommentColorNode.commentBorderColor;
-            case 2 -> editingCommentColorNode.commentTextColor;
-            default -> 0xFF000000;
-        };
-        Consumer<Integer> setter = switch (field) {
-            case 0 -> c -> { int oldBg = editingCommentColorNode.commentBgColor, oldBr = editingCommentColorNode.commentBorderColor, oldTx = editingCommentColorNode.commentTextColor; editingCommentColorNode.commentBgColor = c; markDirty(); var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(host.getBlockPos(), ownerNodeId(), editingCommentColorNode.id, editingCommentColorNode.commentBgColor, editingCommentColorNode.commentBorderColor, editingCommentColorNode.commentTextColor, host.getPlayerUUID()); sendOp(op); recordOp(op, oldBg, oldBr, oldTx, null); };
-            case 1 -> c -> { int oldBg = editingCommentColorNode.commentBgColor, oldBr = editingCommentColorNode.commentBorderColor, oldTx = editingCommentColorNode.commentTextColor; editingCommentColorNode.commentBorderColor = c; markDirty(); var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(host.getBlockPos(), ownerNodeId(), editingCommentColorNode.id, editingCommentColorNode.commentBgColor, editingCommentColorNode.commentBorderColor, editingCommentColorNode.commentTextColor, host.getPlayerUUID()); sendOp(op); recordOp(op, oldBg, oldBr, oldTx, null); };
-            case 2 -> c -> { int oldBg = editingCommentColorNode.commentBgColor, oldBr = editingCommentColorNode.commentBorderColor, oldTx = editingCommentColorNode.commentTextColor; editingCommentColorNode.commentTextColor = c; markDirty(); var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(host.getBlockPos(), ownerNodeId(), editingCommentColorNode.id, editingCommentColorNode.commentBgColor, editingCommentColorNode.commentBorderColor, editingCommentColorNode.commentTextColor, host.getPlayerUUID()); sendOp(op); recordOp(op, oldBg, oldBr, oldTx, null); };
-            default -> c -> {};
-        };
-        colorPicker.setOnClose(() -> { if (editingCommentColorNode != null) closeCommentColorPopup(); });
-        if (colorPicker.isVisible()) {
-            colorPicker.rebind(color, setter);
-        } else {
-            int sw = Minecraft.getInstance().getWindow().getGuiScaledWidth();
-            colorPicker.open(sw - ColorPickerWidget.WIDTH / 2, Minecraft.getInstance().getWindow().getGuiScaledHeight() / 2,
-                color, setter);
-        }
     }
 
     /** 去除 Markdown 格式标记（粗体、斜体、代码、标题），返回纯文本。
@@ -4750,13 +4346,6 @@ public class GraphEditor {
 
     // ── 封装节点导入/导出 (Encapsulation node import/export) ──────────────────────────────────
 
-    /** 获取封装节点导出目录的默认路径。 / Get the default export directory path for encapsulation nodes.
-     *  @return 导出路径（create_schematic_compute/exports/ 目录） */
-    private static Path getExportPath() {
-        return Minecraft.getInstance().gameDirectory.toPath()
-            .resolve("create_schematic_compute").resolve("exports").resolve("encap_export.nbt");
-    }
-
     /** 文件名消毒：平台非法字符（Windows：{@code <>:"/\\|?*} 与控制符）替换为 _，尾随点/空格去掉。
      *  节点显示名/曲目名可含这类字符（如 DECO*27），直接当文件名会炸 {@code Path.resolve}
      *  （InvalidPathException 是 RuntimeException，IOException 兜不住）。
@@ -4765,79 +4354,6 @@ public class GraphEditor {
         String s = name.replaceAll("[<>:\"/\\\\|?*\\u0000-\\u001F]", "_").trim();
         while (s.endsWith(".") || s.endsWith(" ")) s = s.substring(0, s.length() - 1);
         return s;
-    }
-
-    /** 将封装节点导出为 NBT 文件。自动跳过重名文件（追加序号），导出时移除调试节点。
-     *  Export an encapsulation node as an NBT file. Auto-renames to avoid overwrites, strips debug nodes.
-     *  @param node 待导出的封装节点 / the encapsulation node to export
-     *  @param name 导出文件名（不含 .nbt 后缀）/ export filename (without .nbt extension) */
-    private void exportEncapNode(GraphNode node, String name) {
-        if (node.type != NodeType.ENCAPSULATION) return;
-        name = sanitizeFileName(name);
-        if (name.isEmpty()) {
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            saveFeedbackText = "§c" + I18n.get("gui.create_schematic_compute.encap_export_failed");
-            return;
-        }
-        try {
-            var level = Minecraft.getInstance().level;
-            if (level == null) return;
-            Path dir = getExportPath().getParent();
-            Files.createDirectories(dir);
-            // 同名文件自动追加序号，避免覆盖 (Auto-append sequence number to same-name files to avoid overwrites)
-            Path file = dir.resolve(name + ".nbt");
-            String finalName = name;
-            if (Files.exists(file)) {
-                for (int n = 2; n < 1000; n++) {
-                    Path alt = dir.resolve(name + "_" + n + ".nbt");
-                    if (!Files.exists(alt)) { file = alt; finalName = name + "_" + n; break; }
-                }
-            }
-            // 克隆节点并从子图移除调试节点（导出时跳过调试节点）
-            // Clone node and remove debug nodes from sub-graph (skip debug nodes on export)
-            GraphNode exportCopy = node.shallowCopyWithNewId(node.id);
-            if (exportCopy.subGraph != null) {
-                exportCopy.subGraph.nodes.removeIf(n -> n.type.isDebug());
-                exportCopy.subGraph.connections.removeIf(c ->
-                    exportCopy.subGraph.findNode(c.fromId) == null
-                    || exportCopy.subGraph.findNode(c.toId) == null);
-                exportCopy.subGraph.rebuildNodeMap();
-            }
-            CompoundTag tag = exportCopy.save(level.registryAccess());
-            NbtIo.writeCompressed(tag, file);
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            saveFeedbackText = "§a" + I18n.get("gui.create_schematic_compute.encap_exported") + ": " + finalName;
-        } catch (Exception e) {
-            // 含 InvalidPathException（文件名非法字符）——一律反馈，不崩游戏
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            saveFeedbackText = "§c" + e.getMessage();
-        }
-    }
-
-    /** 从 NBT 文件导入封装节点，分配新 ID 并加入当前图。
-     *  Import an encapsulation node from an NBT file, assign new ID and add to the current graph.
-     *  @param file 包含封装节点的 .nbt 文件路径 / path to the .nbt file containing the encapsulation node */
-    private void importEncapNode(Path file) {
-        try {
-            var level = Minecraft.getInstance().level;
-            if (level == null) return;
-            CompoundTag tag = NbtIo.readCompressed(file, NbtAccounter.create(2 * 1024 * 1024));
-            GraphNode imported = GraphNode.load(tag, level.registryAccess());
-            // 分配到当前图中，分配新 ID (Assign to current graph with a new ID)
-            var g = getGraph();
-            imported.id = g.nextNodeId++;
-            imported.x = 100; imported.y = 100; // 默认位置 (Default position)
-            imported.expanded = false;
-            g.nodes.add(imported);
-            selectedNode = imported;
-            selectedNodes.clear();
-            selectedNodes.add(imported);
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            saveFeedbackText = I18n.get("gui.create_schematic_compute.encap_imported");
-        } catch (Exception e) {
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            saveFeedbackText = "§c" + I18n.get("gui.create_schematic_compute.encap_import_failed");
-        }
     }
 
     /** 节点渲染常量缓存（避免每次通过 NodeRenderer 引用）/ cached node rendering constants (avoid NodeRenderer indirection each time) */

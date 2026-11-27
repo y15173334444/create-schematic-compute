@@ -110,11 +110,11 @@ void pollGamepadBindings() {
         // 书签命名对话框 / bookmark name dialog（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
         if (ed.viewBookmarks.handleKey(key)) return true;
         // 导出对话框键盘 (Export dialog keyboard)
-        if (ed.showExportDialog) return ed.exportDialogKey(key, sc, mod);
+        if (ed.popups.showExportDialog) return ed.popups.exportDialogKey(key, sc, mod);
         // 导入对话框键盘 (Import dialog keyboard)
-        if (ed.tryImportDialogKey(key)) return true;
+        if (ed.popups.tryImportDialogKey(key)) return true;
         // Color picker keyboard delegation (close callback handles panel cleanup)
-        if (ed.colorPicker.isVisible()) return ed.colorPickerKey(key, sc, mod);
+        if (ed.colorPicker.isVisible()) return ed.popups.colorPickerKey(key, sc, mod);
         // ESC closes open panels first, then falls through to close UI
         if (tryEscClosePanels(key)) return true;
         // Enter: 提交当前聚焦的编辑框 (Enter: commit current focused edit box)
@@ -200,7 +200,7 @@ void clearEditBoxFocusForConsole() {
     private boolean tryEscClosePanels(int key) {
         if (key != 256) return false;
         if (ed.viewBookmarks.handleEscClose()) return true;
-        if (ed.editingCommentColorNode != null && ed.commentButtons != null) { ed.closeCommentColorPopup(); return true; }
+        if (ed.popups.editingCommentColorNode != null && ed.popups.commentButtons != null) { ed.popups.closeCommentColorPopup(); return true; }
         return false;
     }
 
@@ -305,7 +305,7 @@ void clearEditBoxFocusForConsole() {
         for (var st : ed.nodeEditStatesById.values())
             for (var f : st.fields) if (f.isFocused()) { anyFocused = true; break; }
         if (anyFocused) return false;
-        if (ed.showExportDialog || ed.showImportDialog) return false;
+        if (ed.popups.showExportDialog || ed.popups.showImportDialog) return false;
         ed.beginUndoBatch();
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
@@ -406,7 +406,7 @@ void clearEditBoxFocusForConsole() {
         }
         if (ed.viewBookmarks.handleChar(ch)) return true;
         if (ed.colorPicker.isVisible()) return ed.colorPicker.charTyped(ch, mod);
-        if (ed.showExportDialog && ed.exportNameEdit != null) return ed.exportNameEdit.charTyped(ch, mod);
+        if (ed.popups.showExportDialog && ed.popups.exportNameEdit != null) return ed.popups.exportNameEdit.charTyped(ch, mod);
         if (ed.topBarNameEdit != null && ed.topBarNameEdit.isFocused()) return ed.topBarNameEdit.charTyped(ch, mod);
         for (var st : ed.nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.charTyped(ch, mod);
         return false;

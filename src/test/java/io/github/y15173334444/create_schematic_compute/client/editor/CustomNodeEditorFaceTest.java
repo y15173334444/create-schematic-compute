@@ -36,6 +36,7 @@ class CustomNodeEditorFaceTest {
     private static final String MENU = "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/NodeAddMenu.java";
     private static final String HISTORY = "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphOpHistory.java";
     private static final String SPATIAL = "src/main/java/io/github/y15173334444/create_schematic_compute/graph/SpatialIndex.java";
+    private static final String POPUPS = "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphPopups.java";
     private static final String ALLOWANCES = "src/main/java/io/github/y15173334444/create_schematic_compute/graph/BlockNodeAllowances.java";
 
     @Test
@@ -143,7 +144,8 @@ class CustomNodeEditorFaceTest {
         String ed = read(EDITOR);
         assertTrue(ed.contains("CUSTOM ITEM 槽位点击"), "ITEM 槽点击段在");
         assertTrue(ed.contains("st.freqSlotSelected = itemIdx;"), "选中态 = itemParams 序位（CUSTOM 语义）");
-        assertTrue(ed.contains("int[] r = hotbarPopupRect();") && ed.contains("int[] r2 = hotbarPopupRect();"),
+        String pu = read(POPUPS);
+        assertTrue(pu.contains("int[] r = hotbarPopupRect();") && pu.contains("int[] r2 = hotbarPopupRect();"),
             "弹窗矩形渲染与点击共用单源 helper（两处各算一份 = 几何漂移陷阱）");
         String si = read(SPATIAL);
         assertTrue(si.contains("items * 18"), "editHeight CUSTOM 账本含 ITEM 槽行（三方同账本）");
