@@ -1,4 +1,4 @@
-# 图编辑器功能面拆分计划 / GraphEditor Feature-Face Split Plan — 施工中 / In progress
+# 图编辑器功能面拆分计划 / GraphEditor Feature-Face Split Plan — 已完成 / Completed
 
 > **状态**：✅ **已完成（2026-11-28）**。九刀全部落地：`GraphHitTester` / `EditAreaGeometry` /
 > `GraphSelectionOps` / `GraphActionExecutor` / `GraphKeyRouter` / `GraphPopups` /
@@ -236,3 +236,15 @@ Client launch/restart stays with the user (`runClient --no-daemon`).
 3. 行数只是度量不是目标；预期 `GraphEditor` 收敛为字段中枢 + 分发表 + 生命周期的量级。
    line counts are measurements, not targets; `GraphEditor` is expected to converge to the
    field hub + dispatch + lifecycle order of magnitude.
+
+## 九、审查裁定（2026-11-28，收账轮）/ Review rulings (closing round)
+
+- `fix:` 提交携 CHANGELOG 行：**保留**——CHANGELOG 行记录的正是该修复本身，历史先例同款（`bd9831cc`）。
+  A `fix:` commit carrying its CHANGELOG row: **kept** — the row records that very fix, matching precedent.
+- 热栏弹窗修复属计划外：**追认**——G3 门用户报障即修（症状即修复形态），独立 `fix:` 提交、CHANGELOG 有 🐛 行。
+  The hot-bar popup fix was out of plan: **ratified** — reported at the G3 gate (symptom complaints are fix
+  requests), shipped as its own `fix:` commit with a CHANGELOG row.
+- `commentScrollOffsets` 死态清理（`0b3434dc`）不在刀 2b 授权清单：**追认**——与 2b 同类（零读者死态），
+  并入 2b 口径。The dead-map cleanup: **ratified** — same class as the 2b cleanup (readerless dead state).
+- `GraphPopups.openColorPickerForComment` 全英文 javadoc：**保留**——逐字搬迁纪律产物（原文即英文）。
+  The all-English javadoc: **kept** — the verbatim-move discipline preserves the original text as-is.
