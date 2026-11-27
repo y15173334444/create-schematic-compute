@@ -195,14 +195,16 @@ public void render(GuiGraphics g, int mx, int my, float pt) {
     平移/推拉开销本身计入帧时间。
   - **面向观看 / 录屏**：运行中**隐藏右侧侧栏**（`GraphEditor.renderBg` 在
     `perfBench.isRunning()` 时跳过 `sidebar.render`，画面整块让给运镜），同时隐藏
-    [X]/编译/运行 三键与各宿主屏自带的工具栏/设置面板，只留屏幕顶部 HUD（5 行，约 68px 高）：
-    测试标题 / 第几段 / 镜头名 / 节点数与缩放 / 整轮进度条 / 剩余时间 / 实时 FPS /
-    **帧率走势图**（与性能监视器面板同款：46 格 × 250ms ≈ 11.5 秒滚动窗口、像素条状，
-    历史格暗、最新一格全亮，满格**动态阶梯** 30/60/75/90/120/144/165/240/320/480/640/960
-    （取首个 ≥ 窗口峰值的档、超出按 30 向上取整），封顶值显示在
-    走势行右侧）/ 实时读数（FPS + **1% low** + 帧时间均值·峰值，1% low 取自最近 480 帧环）/
-    「Esc 取消」。每段开始时屏幕中央出现约 **1.2s 的大字镜头字幕**（大标题 + 「节点 ·
-    缩放 a→b」小字，自带渐入渐出），段间黑场淡出淡入（`fadeAlpha`）。HUD 与黑场都在
+    [X]/编译/运行 三键与各宿主屏自带的工具栏/设置面板，只留屏幕顶部 HUD 条（3 行，约 46px
+    高）与**左下角独立的帧率走势小窗**（约 172×80）：
+    顶部条 = 测试标题 / 第几段 / 镜头名 / 节点数与缩放 / 整轮进度条 / 剩余时间 / 实时 FPS /
+    实时读数（FPS + **1% low** + 帧时间均值·峰值，1% low 取自最近 480 帧环）。
+    **帧率走势小窗**（与性能监视器面板同款、**细高**）——自带背板 + 描边 + 「帧率走势」标题
+    与右侧「满格 %s FPS」动态刻度，视觉上与顶部 HUD 条是两个窗口：46 格 × 250ms ≈ 11.5 秒
+    滚动窗口、**56px 高的细条**（条宽约 2–3px）、历史格暗、最新一格全亮；满格**动态阶梯**
+    30/60/75/90/120/144/165/240/320/480/640/960（取首个 ≥ 窗口峰值的档、超出按 30 向上取整）。
+    每段开始时屏幕中央出现约 **1.2s 的大字镜头字幕**（大标题 + 「节点 ·
+    缩放 a→b」小字，自带渐入渐出），段间黑场淡出淡入（`fadeAlpha`）。HUD、走势小窗与黑场都在
     canvas 计时之后绘制，**不计入 canvas**；走势图每帧约 46 次 `fill` 与文字一样只进帧时间
     样本、不进 canvas（与监视器面板同口径）。
   - **指标**：每段记录帧时间 avg / p95 / max、**1% low**、canvas 耗时 avg / p95、FPS 与采样
@@ -259,17 +261,20 @@ camera and the only jump happens at the alpha≈1 swap frame. Built for watching
 the **right sidebar is hidden while running** (`GraphEditor.renderBg` skips `sidebar.render`
 under `perfBench.isRunning()`, giving the whole frame to the camera), and the [X]/compile/run
 trio plus every host screen's own toolbar/settings panel are hidden as well, leaving only a
-top HUD (five rows, ~68px tall) — title / shot i of n / shot name / nodes and zoom / overall
-progress bar / time left / live FPS / an **FPS trend chart** (the same one the performance
-monitor panel draws: 46 × 250ms buckets ≈ an 11.5s rolling window, pixel bars with the older
-buckets dim and the newest fully lit, the full scale floating up the dynamic
+top HUD bar (three rows, ~46px tall) and a **standalone bottom-left FPS-trend window**
+(~172×80): the top bar carries title / shot i of n / shot name / nodes and zoom / overall
+progress bar / time left / live FPS / a live readout (FPS + **1% low** + frame-time mean·peak,
+the 1% low from the last 480-frame ring); the **trend window** draws the same chart the
+performance monitor panel draws but as its own window (own backdrop + outline + "FPS trend"
+title and the dynamic "full scale %s FPS" cap on the right): 46 × 250ms buckets ≈ an 11.5s
+rolling window with **56px-tall narrow bars** (~2–3px wide, older buckets dim and the newest
+fully lit), the full scale floating up the dynamic
 30/60/75/90/120/144/165/240/320/480/640/960 refresh-rate ladder (first step ≥ the window
-peak, beyond it rounded up by 30) with the cap shown beside the trend row) /
-a live readout (FPS + **1% low** + frame-time mean·peak, the 1% low from the last 480-frame
-ring) / "Esc to cancel" — with a ~1.2s large shot title fading in at the
-centre of each shot's start and a black fade covering the inter-shot swap; the HUD and the
-fade are drawn after the canvas timer and never counted, and the chart's ~46 fills per frame
-are the monitor panel's own cost — they land in the frame-time samples, not in canvas.
+peak, beyond it rounded up by 30) — visually a second window, not a row inside the top bar.
+A ~1.2s large shot title fades in at the centre of each shot's start and a black fade covers
+the inter-shot swap; the HUD, the trend window and the fade are drawn after the canvas timer
+and never counted, and the chart's ~46 fills per frame are the monitor panel's own cost — they
+land in the frame-time samples, not in canvas.
 Each shot records frame-time avg/p95/max, **1% low**, canvas avg/p95, FPS and the sampled
 frame count; the round adds a summary (global average FPS, **global 1% low**, global p95,
 worst-shot FPS, average canvas, total frames). **1% low caliber**: the reciprocal of the mean

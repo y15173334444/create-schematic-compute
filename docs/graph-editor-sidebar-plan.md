@@ -164,12 +164,13 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     过渡（相机冻结）外无静止画面；换场在黑场中点完成，换场后立即按新章起点相机应用（淡入帧与
     WARMUP 首帧共用同一相机，唯一跳变在 alpha≈1 的换场帧）。
     **面向观看 / 录屏**：运行中**隐藏右侧侧栏、[X]/编译/运行 三键与各宿主屏自带工具栏/面板**，
-    只留屏幕顶部 HUD（标题 / 第几段 / 镜头名 / 节点与缩放 / 进度条 / 剩余时间 / 实时 FPS /
-    **帧率走势图**（监视器同款：46 格 × 250ms ≈ 11.5 秒、像素条状、历史格暗 / 最新一格全亮，
-    满格动态阶梯 30/60/75/90/120/144/165/240/320/480/640/960）/ 实时读数（FPS + **1% low** + 帧时间
-    均值·峰值）/「Esc 取消」）；每段开始时屏幕中央出约 1.2s 的大字镜头字幕，段间黑场过渡；
-    HUD 与黑场都在 canvas 计时之后绘制、不计入 canvas（走势图每帧 ~46 次 fill 与监视器同价，
-    只进帧时间样本）。结束后侧栏监视器面板显示**评分卡**：4 行章节结果（段 / FPS / **1%低** /
+    只留屏幕顶部 HUD 条（3 行：标题 / 第几段 / 镜头名 / 节点与缩放 / 进度条 / 剩余时间 /
+    实时 FPS / 实时读数（FPS + **1% low** + 帧时间均值·峰值））与**左下角独立的帧率走势小窗**
+    （约 172×80，自带背板 + 描边 + 标题/满格刻度；监视器同款**细高**条形图：46 格 × 250ms
+    ≈ 11.5 秒、**56px 高细条**、历史格暗 / 最新一格全亮，满格动态阶梯
+    30/60/75/90/120/144/165/240/320/480/640/960）；每段开始时屏幕中央出约 1.2s 的大字镜头
+    字幕，段间黑场过渡；HUD、走势小窗与黑场都在 canvas 计时之后绘制、不计入 canvas（走势图
+    每帧 ~46 次 fill 与监视器同价，只进帧时间样本）。结束后侧栏监视器面板显示**评分卡**：4 行章节结果（段 / FPS / **1%低** /
     avg / p95 / 画布，6 列、段列收窄到约 34px）+ 汇总卡（两列三行：平均 FPS / **1% low**；
     p95 / 最差段；canvas 平均 / 帧样本）+ 环境行 +「复制结果（TSV）」（**12 列**：shot /
     nodes / zoom_start / zoom_end / frames / fps / **low1_fps** / avg_ms / p95_ms / max_ms /
@@ -200,15 +201,17 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     after, so the fade-in and the WARMUP first frame share one camera and the only jump is at
     the alpha≈1 swap frame. **Built for watching / recording**: the right sidebar, the
     [X]/compile/run trio and every host screen's own toolbar/settings panel are hidden while
-    running and only a top HUD remains (title / shot i of n / shot name /
-    nodes and zoom / progress bar / time left / live FPS / an **FPS trend chart** (the monitor
-    panel's own: 46 × 250ms ≈ 11.5s, pixel bars, older buckets dim and the newest fully lit,
-    the dynamic 30/60/75/90/120/144/165/240/320/480/640/960 full-scale ladder) / a live readout
-    (FPS + **1% low** + frame-time mean·peak) / "Esc to cancel"); a large shot title
+    running, leaving a top HUD bar (three rows: title / shot i of n / shot name / nodes and zoom /
+    progress bar / time left / live FPS / live readout with FPS + **1% low** + frame-time
+    mean·peak) plus a **standalone bottom-left FPS-trend window** (~172×80, own backdrop +
+    outline + title/cap): the monitor's **tall/narrow** chart — 46 × 250ms ≈ 11.5s,
+    **56px-tall narrow bars**, older buckets dim and the newest fully lit, the dynamic
+    30/60/75/90/120/144/165/240/320/480/640/960 full-scale ladder — visually a second window,
+    not a row inside the top bar; a large shot title
     appears at the centre of each shot for ~1.2s and black fades cover the inter-shot swaps;
-    neither the HUD nor the fade is counted towards canvas (both are drawn after the canvas
-    timer), and the chart's ~46 fills per frame are the monitor's own cost — frame-time
-    samples only. Afterwards the monitor panel shows a **scorecard**: four chapter rows
+    neither the HUD, the trend window nor the fade is counted towards canvas (all are drawn
+    after the canvas timer), and the chart's ~46 fills per frame are the monitor's own cost —
+    frame-time samples only. Afterwards the monitor panel shows a **scorecard**: four chapter rows
     (shot / FPS / **1% low** / avg / p95 / canvas, six columns, the shot column narrowed to
     ~34px) plus a summary card (three two-column rows: average FPS / **1% low**; p95 / worst
     shot; average canvas / frame samples), an environment row and a "copy results (TSV)"
@@ -260,14 +263,16 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
   unfolds leftwards from the rail (200px wide), one section at a time — clicking the same
   icon again or another icon replaces it. Opening a panel does not change the rail width.
 - **性能监视器**：读数区照旧是只读全高面板；底部新增**性能测试**区块——开测按钮（约 40 秒 /
-  4 段运镜；运行中**侧栏整体隐藏**，画面只留屏幕顶部 HUD，让给录屏），结束后侧栏恢复并显示
+  4 段运镜；运行中**侧栏整体隐藏**，画面只留屏幕顶部 HUD 条 + 左下角独立帧率走势小窗，让给
+  录屏），结束后侧栏恢复并显示
   **评分卡**（4 行章节结果含 **1%低** 列 + 含 **1% low** 的汇总 + 环境行 +「复制结果（TSV）」+
   「返回监视」）。测试期间锁输入、
   点击全吞（**Esc 是唯一取消入口**；侧栏隐藏期间按钮不可达），resize / 关屏自动取消；跑完或
   取消即恢复相机、缩放与用户图（失焦提示在评分卡第二行，不在开测前警告行）。
   *Performance monitor*: the readout stays a read-only full-height panel, which gains a
   **performance-test block** at its bottom — a start button (~40-second / four-shot run; the
-  **whole sidebar hides while running**, leaving only the top HUD on screen for recording) and,
+  **whole sidebar hides while running**, leaving the top HUD bar plus the standalone bottom-left
+  FPS-trend window on screen for recording) and,
   afterwards, a **scorecard** shown once the sidebar returns (four chapter rows with a **1% low**
   column + a summary carrying **1% low** + environment row + "copy results (TSV)" + "back to
   monitor"). Input is locked and every click
