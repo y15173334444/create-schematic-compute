@@ -611,8 +611,6 @@ public class GraphEditor {
          *  (c)3). */
         public final java.util.List<String> fieldLabels = new java.util.ArrayList<>();
         public int freqSlotSelected = -1; // -1 = none; REDSTONE = 0/1 slot; CUSTOM = itemParams index (batch D)
-        public float boolBtnX, boolBtnY, boolBtnW, boolBtnH;
-        public float freqSlotX, freqSlotY;
         public boolean listeningForKey = false;
         public NodeGraph graph;
         /** 有参数引脚连线时阻止折叠（值由连线决定，编辑区已隐藏） (Block collapse when param pin has a connection — value is connection-driven, edit field hidden) */
@@ -620,13 +618,6 @@ public class GraphEditor {
         /** 频段 +/- 按钮位置（仅 BUS_IN/OUT 用） (Band +/- button positions, BUS_IN/OUT only) */
         public float bandAddBtnX, bandAddBtnY, bandAddBtnW, bandAddBtnH;
         public float bandRemoveBtnX, bandRemoveBtnY, bandRemoveBtnW, bandRemoveBtnH;
-        /** 每个频段引脚的 node-local Y 坐标（同步编辑区渲染与连线检测） (Node-local Y offset for each band pin, syncing edit-area rendering with connection hit-test) */
-        public float[] bandPinY;
-        /** 频段类型切换芯片命中矩形（逐频段行，BUS_* 用）；PRIVATE_* 用单点 X0/Y0
-         *  (Band type-chip hit rects (per band row, BUS_*); PRIVATE_* uses the single X0/Y0) */
-        public float[] bandTypeBtnX, bandTypeBtnY;
-        public float bandTypeBtnW, bandTypeBtnH;
-        public float bandTypeBtnX0, bandTypeBtnY0;
         /** BUS 总线名 EditBox（用于失焦/Enter 提交检测） (BUS name EditBox, for focus-lost / Enter commit detection) */
         public net.minecraft.client.gui.components.EditBox busBox;
         public GraphNode busNode;

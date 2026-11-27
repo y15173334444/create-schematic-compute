@@ -130,7 +130,6 @@ public class EditPanel {
         int pinR = NodeRenderer.PR;
         boolean isBusIn = node.type == NodeType.BUS_IN;
         int bandCount = st.fields.size() - 1;
-        if (bandCount > 0) st.bandPinY = new float[bandCount];
         for (int bi = 1; bi < st.fields.size(); bi++) {            // 引脚圆点（BUS_IN 输出在右，BUS_OUT 输入在左）
             int pinIdx = st.fieldParamIndices.size() > bi ? st.fieldParamIndices.get(bi) : (bi - 1);
             boolean pinConnected;
@@ -143,7 +142,6 @@ public class EditPanel {
                 pinConnected = st.graph != null && st.graph.hasInputConnection(node.id, pinIdx);
             }
             int pinY = EditAreaGeometry.rowY(py, row) + 8;
-            if (st.bandPinY != null && bi - 1 < st.bandPinY.length) st.bandPinY[bi - 1] = pinY;
             // 频段引脚着色 = **生效类型**（定义同步值 ∨ 本地声明，AUDIO > VEC3 > 本地），
             // 与 NodeRenderer 引脚循环/拖线预览同源（PinType.effective 单一源）——三态
             // （金=浮点 / 青=音频 / 品红=向量），不再是音频二态。发布侧（BUS_OUT）的
@@ -195,15 +193,6 @@ public class EditPanel {
                 int chipW = 30, chipH = 12;
                 int chipX = isBusIn ? px + 4 : (px + pw - chipW - 4);
                 int chipY = pinY - chipH / 2;
-                if (st.bandTypeBtnX == null || st.bandTypeBtnX.length != bandCount) {
-                    st.bandTypeBtnX = new float[bandCount];
-                    st.bandTypeBtnY = new float[bandCount];
-                }
-                if (bi - 1 < st.bandTypeBtnX.length) {
-                    st.bandTypeBtnX[bi - 1] = chipX;
-                    st.bandTypeBtnY[bi - 1] = chipY;
-                }
-                st.bandTypeBtnW = chipW; st.bandTypeBtnH = chipH;
                 drawTypeChip(g, chipX, chipY, chipW, chipH, bt, mx, my, true);
             }
             row++;
@@ -429,8 +418,6 @@ public class EditPanel {
             g.drawString(Minecraft.getInstance().font, tlabel, px + 4, EditAreaGeometry.rowY(py, row) + 1, 0xFF888888, false);
             int chipX = px + 8 + Minecraft.getInstance().font.width(tlabel);
             int chipY = EditAreaGeometry.rowY(py, row) + 1;
-            st.bandTypeBtnX0 = chipX; st.bandTypeBtnY0 = chipY;
-            st.bandTypeBtnW = chipW; st.bandTypeBtnH = chipH;
             drawTypeChip(g, chipX, chipY, chipW, chipH, pt, mx, my, true);
             row++;
         }
@@ -720,18 +707,18 @@ public class EditPanel {
             row += 2;
         }
         if (node.type == NodeType.REDSTONE_IN || node.type == NodeType.REDSTONE_OUT) {
-            st.freqSlotX = px + 4; st.freqSlotY = EditAreaGeometry.freqRowY(py, row);
+            int freqSlotX = px + 4; int freqSlotY = EditAreaGeometry.freqRowY(py, row);
             for (int i = 0; i < 2; i++) {
-                int bx = (int)st.freqSlotX + i * 24;
-                g.fill(bx, (int)st.freqSlotY, bx + 20, (int)st.freqSlotY + 20, 0xFF1A1814);
-                g.renderOutline(bx, (int)st.freqSlotY, 20, 20, st.freqSlotSelected >= 0 && i == st.freqSlotSelected ? NodeRenderer.ACC() : NodeRenderer.CSB());
+                int bx = freqSlotX + i * 24;
+                g.fill(bx, freqSlotY, bx + 20, freqSlotY + 20, 0xFF1A1814);
+                g.renderOutline(bx, freqSlotY, 20, 20, st.freqSlotSelected >= 0 && i == st.freqSlotSelected ? NodeRenderer.ACC() : NodeRenderer.CSB());
                 if (node.itemParams != null && i < node.itemParams.length && !node.itemParams[i].isEmpty()) {
                     // ItemRenderer writes to depth buffer at Z≈250 (hardcoded in GuiGraphics).
                     // Disable depth writes so the 3D model doesn't block later 2D UI draws at Z=0.
                     // ItemRenderer 在 Z≈250 写入深度缓冲（GuiGraphics 中硬编码）。
                     // 禁用深度写入，防止 3D 模型阻止后续 Z=0 处 2D UI 的绘制。
                     com.mojang.blaze3d.systems.RenderSystem.depthMask(false);
-                    g.renderItem(node.itemParams[i], bx + 2, (int)st.freqSlotY + 2);
+                    g.renderItem(node.itemParams[i], bx + 2, freqSlotY + 2);
                     com.mojang.blaze3d.systems.RenderSystem.depthMask(true);
                 }
             }
