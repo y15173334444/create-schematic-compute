@@ -309,7 +309,12 @@ final class GraphOpHistory {
     void remapNodeId(io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket ack) {
         int tid = ack.tempId(), rid = ack.assignedId();
         if (tid == rid) return;
-        var graph = ed.getGraph();
+        // **用户图**而非 getGraph()：性能测试期间 getGraph() 是临时图，ACK 重映射落在它上面
+        // 会改错图（用户图重映射被吞、临时图节点被改号）。
+        // The **user graph**, not getGraph(): during a perf test getGraph() is the temporary
+        // graph, and remapping there would corrupt the wrong graph (the user graph's remap is
+        // skipped, scratch nodes get renumbered).
+        var graph = ed.userGraph();
         var node = graph.findNode(tid);
         if (node == null) return; // already gone or already remapped
         // Update the node itself

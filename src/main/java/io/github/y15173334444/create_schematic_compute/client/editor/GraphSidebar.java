@@ -4,9 +4,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.FormattedText;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 图编辑器右缘侧边栏：常驻图标条 + 板块面板（图 / 节点库）。
@@ -730,8 +732,18 @@ final class GraphSidebar {
         return y + 14;
     }
 
-    /** 「性能监视器」面板：帧率 + 走势条、内存（数值 + 条）、节点/连线/缩放。只读。
-     *  "Performance" panel: FPS + trend bars, memory (value + bar), nodes/wires/zoom.
+    /** 「性能监视器」面板：帧率 + 走势条、内存（数值 + 条）、节点/连线/缩放 + 性能测试区块。
+     *  <p><b>性能页面让位</b>：运行中 / 有结果且未点「返回监视」时，性能页面占据整块面板
+     *  （读数区不画）——典型 dev 窗口 854×480 物理像素、GUI scale=2 时 GUI 坐标只有 240px
+     *  高，读数区占掉 y≈198 后结果页就无处可放；让位后性能页从 y=24 起，240 高也能完整显示
+     *  10 行结果 + 复制按钮。点「返回监视」收回读数区（结果仍留在 driver，可再次运行覆盖）。
+     *  <p>The "Performance" panel: FPS + trend bars, memory (value + bar), nodes/wires/zoom plus
+     *  the performance-test block. <b>The perf page takes the whole panel over</b> while a run is
+     *  active / results exist and were not dismissed (the readings are not drawn) — in the
+     *  typical dev window (854×480 physical, GUI scale 2 → 240 GUI px tall) the readings occupy
+     *  y≈198 and leave no room for the results page; with the takeover the perf page starts at
+     *  y=24 and fits all 10 result rows + the copy button at 240 px. "Back" dismisses it and
+     *  restores the readings (results stay in the driver and a new run overwrites them).</p>
      *  Read-only. */
     private void renderMonitorPanel(GuiGraphics g, int mx, int my) {
         var mc = Minecraft.getInstance();
@@ -741,7 +753,9 @@ final class GraphSidebar {
         g.drawString(mc.font, "§l" + I18n.get("gui.create_schematic_compute.sidebar.monitor"),
             p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
 
-        // 采样（面板打开期间累积；250ms 一格）/ sample (accrues while open; 250ms a bucket)
+        // 采样（面板打开期间累积；250ms 一格）。性能页面期间也照常采样，只是不画。
+        // Sample (accrues while open; 250ms a bucket). It keeps sampling on the perf page too —
+        // the readings are merely not drawn.
         long now = System.currentTimeMillis();
         if (now - lastSampleAt >= SAMPLE_MS) {
             lastSampleAt = now;
@@ -753,50 +767,471 @@ final class GraphSidebar {
         }
 
         int x0 = p[0] + 8, w = PANEL_W - 16;
-        int fps = Math.max(1, mc.getFps());
-        int y = monRow(g, mc.font, x0, w, p[1] + 28, I18n.get("gui.create_schematic_compute.perfmon.fps"),
-            fps + " FPS · " + String.format("%.1f", 1000f / fps) + " ms");
+        // 读数区：性能页面让位时整块不画（240px 高的小窗里结果页才放得下）。
+        // Readings: skipped wholesale while the perf page owns the panel (only then does the
+        // results page fit in a 240-px-tall window).
+        if (!perfPageActive()) {
+            int fps = Math.max(1, mc.getFps());
+            int y = monRow(g, mc.font, x0, w, p[1] + 28, I18n.get("gui.create_schematic_compute.perfmon.fps"),
+                fps + " FPS · " + String.format("%.1f", 1000f / fps) + " ms");
 
-        // 帧率走势（满格随峰值动态上浮）/ FPS trend (full scale floats with the peak)
-        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.perfmon.trend"), x0, y + 4, 0xFF888888, false);
-        int scale = fpsScale();
-        String cap = I18n.get("gui.create_schematic_compute.perfmon.trend_cap", scale);
-        g.drawString(mc.font, cap, x0 + w - mc.font.width(cap), y + 4, 0xFF666666, false);
-        int areaH = 56;
-        int baseY = y + 18 + areaH;
-        g.fill(x0, baseY, x0 + w, baseY + 1, NodeRenderer.PBR()); // 基线 / baseline
-        float barW = (float) w / HIST_SLOTS;
-        for (int i = 0; i < fpsHistLen; i++) {
-            float f = fpsHist[i];
-            int bh = f <= 0 ? 0 : Math.round(Math.min(f, scale) / (float) scale * areaH);
-            if (bh > 0) {
-                int bx = x0 + Math.round(i * barW);
-                int bw = Math.max(1, Math.round(barW) - 1);
-                // 历史格暗一点、最新一格全亮 / dim history, the latest bucket lit
-                g.fill(bx, baseY - bh, bx + bw, baseY,
-                    i == fpsHistLen - 1 ? NodeRenderer.ACC() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x77));
+            // 帧率走势（满格随峰值动态上浮）/ FPS trend (full scale floats with the peak)
+            g.drawString(mc.font, I18n.get("gui.create_schematic_compute.perfmon.trend"), x0, y + 4, 0xFF888888, false);
+            int scale = fpsScale();
+            String cap = I18n.get("gui.create_schematic_compute.perfmon.trend_cap", scale);
+            g.drawString(mc.font, cap, x0 + w - mc.font.width(cap), y + 4, 0xFF666666, false);
+            int areaH = 56;
+            int baseY = y + 18 + areaH;
+            g.fill(x0, baseY, x0 + w, baseY + 1, NodeRenderer.PBR()); // 基线 / baseline
+            float barW = (float) w / HIST_SLOTS;
+            for (int i = 0; i < fpsHistLen; i++) {
+                float f = fpsHist[i];
+                int bh = f <= 0 ? 0 : Math.round(Math.min(f, scale) / (float) scale * areaH);
+                if (bh > 0) {
+                    int bx = x0 + Math.round(i * barW);
+                    int bw = Math.max(1, Math.round(barW) - 1);
+                    // 历史格暗一点、最新一格全亮 / dim history, the latest bucket lit
+                    g.fill(bx, baseY - bh, bx + bw, baseY,
+                        i == fpsHistLen - 1 ? NodeRenderer.ACC() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x77));
+                }
             }
+            y = baseY + 10;
+
+            // 内存（数值 + 占用条）/ memory (value + usage bar)
+            long usedMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20;
+            long maxMb = Math.max(1, Runtime.getRuntime().maxMemory() >> 20);
+            y = monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.memory"),
+                usedMb + " / " + maxMb + " MB");
+            int frac = (int) Math.min(w - 2, (double) usedMb / maxMb * (w - 2));
+            g.renderOutline(x0, y, w, 8, NodeRenderer.CSB());
+            if (frac > 0) g.fill(x0 + 1, y + 1, x0 + 1 + frac, y + 7, NodeRenderer.ACC());
+            y += 16;
+
+            // 图规模与视角 / graph size and view
+            var graph = ed.getGraph();
+            y = monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.nodes"),
+                String.valueOf(graph.nodes.size()));
+            y = monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.wires"),
+                String.valueOf(graph.connections.size()));
+            monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.zoom"),
+                Math.round(ed.zoom * 100) + "%");
         }
-        y = baseY + 10;
 
-        // 内存（数值 + 占用条）/ memory (value + usage bar)
-        long usedMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20;
-        long maxMb = Math.max(1, Runtime.getRuntime().maxMemory() >> 20);
-        y = monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.memory"),
-            usedMb + " / " + maxMb + " MB");
-        int frac = (int) Math.min(w - 2, (double) usedMb / maxMb * (w - 2));
-        g.renderOutline(x0, y, w, 8, NodeRenderer.CSB());
-        if (frac > 0) g.fill(x0 + 1, y + 1, x0 + 1 + frac, y + 7, NodeRenderer.ACC());
-        y += 16;
+        // 性能测试区块（状态机在 PerfBenchDriver / PerfBenchmark；页面激活时贴面板顶）。
+        // The performance-test block (state machine in PerfBenchDriver / PerfBenchmark; it
+        // hugs the panel top while the page owns the panel).
+        renderPerfBenchBlock(g, mx, my);
+        // 完成态的「返回监视」小按钮画在面板标题行（让位后收回读数区）。
+        // The finished state's small "Back" button rides the panel title row (it restores the
+        // readings after the takeover).
+        if (perfBackVisible()) drawPerfBackButton(g, mx, my);
+    }
 
-        // 图规模与视角 / graph size and view
-        var graph = ed.getGraph();
-        y = monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.nodes"),
-            String.valueOf(graph.nodes.size()));
-        y = monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.wires"),
-            String.valueOf(graph.connections.size()));
-        monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.zoom"),
-            Math.round(ed.zoom * 100) + "%");
+    // ── 性能测试区块（docs/graph-editor-render-performance-plan.md §3.6）──
+    //    侧栏「性能监视器」面板的性能页：读数区下方（空闲态）或整块让位（运行 / 结果页）：
+    //    运行/取消按钮 + 进度 + 结果表 + 复制 TSV + 前置条件警告。
+    //    所有几何在本类单源计算，渲染与命中同用（与图标条/面板同一纪律）。
+    // ── Performance-test block (plan §3.6) ──
+    //    The sidebar monitor panel's perf page: below the readings when idle, or owning the
+    //    whole panel while running / showing results: run/cancel button + progress + results
+    //    table + TSV copy + precondition warnings. All geometry is computed once here and
+    //    shared by render and hit testing (same discipline as the rail/panel rects).
+
+    /** 运行 / 取消按钮高（与文件面板按钮同规格）。/ Run/cancel button height (same spec as
+     *  the file panel's buttons). */
+    private static final int PERF_BTN_H = 20;
+    /** 表格行高：10px，与监视器行距同口径。/ Table row height: 10px, same pitch as monitor rows. */
+    private static final int PERF_ROW_H = 10;
+    /** 结果表最多行数（协议正好 10 景，多出的不画）。/ Max table rows (the protocol has 10
+     *  scenes; extras are not drawn). */
+    private static final int PERF_TABLE_ROWS = 10;
+    /** 性能页面（让位态）区块起点：标题行在 8，按钮贴顶 24，240px 高面板也放得下整页。
+     *  Block top while the perf page owns the panel: the title row sits at 8, the button
+     *  hugs 24 — the whole page fits in a 240-px-tall panel.
+     *  （240 高推导：按钮 24–44、body 48、env 48、标题 62、表头 74、10 行 84–184、
+     *  复制 188–208、警告 212 起。/ 240-px derivation: button 24–44, body 48, env 48,
+     *  title 62, header 74, 10 rows 84–184, copy 188–208, warnings from 212.） */
+    private static final int PERF_PAGE_BLOCK_Y = 24;
+    /** 读数区下方（非让位态）的区块起点：读数止于 y≈198，留 4px；body 226 正好让警告首行
+     *  落在 226–236（240 高面板的最后一行）。
+     *  Block top below the readings (non-takeover): the readings end around y≈198, 4px gap
+     *  follows; body 226 puts the first warning row exactly on 226–236 (the last row of a
+     *  240-px-tall panel). */
+    private static final int PERF_BLOCK_Y = 202;
+    /** 场景列宽（其余 4 列均分剩余内容宽）。/ Scene column width (the other 4 columns split
+     *  the remaining content width evenly). */
+    private static final int PERF_COL_SCENE_W = 64;
+
+    /** 「已复制」提示的截止时刻（毫秒）。/ Deadline of the "Copied" hint (ms). */
+    private long perfCopiedUntil;
+
+    /** 用户是否点过「返回监视」收起结果页（新一轮开始/重跑会清回 false，跑完自动回到结果页）。
+     *  Whether the user dismissed the results page via "Back" (a new run / rerun clears it, so
+     *  a finished run lands on the results page again). */
+    private boolean perfPageDismissed;
+
+    /** 性能页面是否占据面板：运行中，或有结果且没被「返回监视」收起。让位时读数区不画，
+     *  性能区块从 {@link #PERF_PAGE_BLOCK_Y} 起——240px 高的小窗才能完整显示结果页。
+     *  Whether the perf page owns the panel: running, or results exist and were not dismissed
+     *  via "Back". While it owns the panel the readings are skipped and the block starts at
+     *  {@link #PERF_PAGE_BLOCK_Y} — only then does the results page fit a 240-px-tall window. */
+    private boolean perfPageActive() {
+        return ed.perfBench.isRunning() || (ed.perfBench.hasLastResults() && !perfPageDismissed);
+    }
+
+    /** 性能区块起点（渲染与命中同源的唯一 y 源）：让位态贴顶，否则在读数区下方。
+     *  Perf-block top (the single y source for render + hit): hugs the panel top while the page
+     *  owns the panel, otherwise sits below the readings. */
+    private int perfBlockY() {
+        int[] p = panelRect();
+        return p[1] + (perfPageActive() ? PERF_PAGE_BLOCK_Y : PERF_BLOCK_Y);
+    }
+
+    /** 运行 / 取消按钮矩形（渲染与命中同用；y 随页面状态动态）。/ Run/cancel button rect
+     *  (render + hit share it; y follows the page state). */
+    int[] perfRunBtnRect() {
+        int[] p = panelRect();
+        return new int[]{p[0] + 8, perfBlockY(), PANEL_W - 16, PERF_BTN_H};
+    }
+
+    /** 区块第一个内容行（按钮下方 4px）。/ First content row of the block (4px under the button). */
+    private int perfBodyY() { return perfRunBtnRect()[1] + PERF_BTN_H + 4; }
+
+    /** 完成态：环境行 y。/ Finished state: environment-line y. */
+    private int perfEnvY() { return perfBodyY(); }
+    /** 完成态：结果标题行 y。/ Finished state: results-title y. */
+    private int perfTitleY() { return perfEnvY() + 14; }
+    /** 完成态：表头行 y。/ Finished state: table-header y. */
+    private int perfTableHeaderY() { return perfEnvY() + 26; }
+    /** 完成态：第一行结果 y。/ Finished state: first result-row y. */
+    private int perfTableRowsY() { return perfEnvY() + 36; }
+
+    /** 面板内容安全底缘：任何内容行不得越过它（小窗防溢出）。
+     *  The panel's safe content bottom: no content row may cross it (small-window overflow guard). */
+    private int perfBottom() {
+        int[] p = panelRect();
+        return p[1] + p[3] - 4;
+    }
+
+    /** 当前面板高度下结果表能画的行数（放不下就截断，绝不溢出）。
+     *  Rows the results table can draw at the current panel height (truncated, never overflowing). */
+    private int perfVisibleRows() {
+        int reserve = PERF_BTN_H + 6; // 下方复制按钮 + 间隙 / copy button + gap below
+        int fit = (perfBottom() - reserve - perfTableRowsY()) / PERF_ROW_H;
+        return Math.max(0, Math.min(PERF_TABLE_ROWS, fit));
+    }
+
+    /** 复制结果（TSV）按钮矩形（渲染与命中同用；高度不足时渲染层会跳过）。
+     *  Copy-results (TSV) button rect (render + hit share it; render skips it when there is
+     *  no vertical room). */
+    int[] perfCopyBtnRect() {
+        int[] p = panelRect();
+        int y = perfTableRowsY() + perfVisibleRows() * PERF_ROW_H + 4;
+        return new int[]{p[0] + 8, y, PANEL_W - 16, PERF_BTN_H};
+    }
+
+    /** 复制按钮在当前面板高度下是否放得下（渲染与命中同源判断）。
+     *  Whether the copy button fits at the current panel height (shared by render and hit). */
+    private boolean perfCopyVisible() {
+        int[] c = perfCopyBtnRect();
+        return c[1] + c[3] <= perfBottom();
+    }
+
+    /** 点是否落在矩形内（几何单源命中）。/ Whether a point lands inside a rect (single-source hit). */
+    private static boolean inRect(int[] r, double mx, double my) {
+        return mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3];
+    }
+
+    /** 缩放文案：去掉尾零（1.0 / 0.5 / 0.25 → "1"/"0.5"/"0.25"）；当前景行与结果表共用。
+     *  Zoom text: strip trailing zeros (1.0 / 0.5 / 0.25 → "1"/"0.5"/"0.25"); shared by the
+     *  current-scene row and the results table. */
+    private static String perfZoomText(float zoom) {
+        String s = String.format(Locale.ROOT, "%.2f", zoom);
+        while (s.endsWith("0")) s = s.substring(0, s.length() - 1);
+        if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    /** 结果表场景列文案：基线景「0」，其余「1024×0.25」。/ Scene-column label: "0" for the
+     *  baseline, otherwise "1024×0.25". */
+    private static String perfSceneLabel(int nodes, float zoom) {
+        return nodes <= 0 ? "0" : nodes + "×" + perfZoomText(zoom);
+    }
+
+    /** 剩余时间格式化 mm:ss（Locale.ROOT，避免区域设置差异）。/ Remaining time as mm:ss
+     *  (Locale.ROOT so no locale can reshape the separators). */
+    private static String perfMmSs(long ns) {
+        long sec = Math.max(0L, ns) / 1_000_000_000L;
+        return String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60);
+    }
+
+    /** 结果表某数字列的右缘（col 0=FPS … 3=画布）。/ Right edge of a numeric column
+     *  (col 0 = FPS … 3 = canvas). */
+    private static int perfColRight(int x0, int col) {
+        int numericW = (PANEL_W - 16 - PERF_COL_SCENE_W) / 4;
+        return x0 + PERF_COL_SCENE_W + (col + 1) * numericW;
+    }
+
+    /** 折行画一段文案（面板底缘为硬截断点）。返回下一行的 y。
+     *  Draw a wrapped line of copy (the panel bottom is a hard truncation point). Returns the
+     *  next row's y. */
+    private int drawWrapped(GuiGraphics g, Font f, String s, int x, int y, int w, int color) {
+        // 1.21.1：Font.split 返回 FormattedCharSequence（可直接交给 drawString）。
+        // 1.21.1: Font.split returns FormattedCharSequence (drawString consumes it directly).
+        for (var line : f.split(FormattedText.of(s), w)) {
+            if (y + PERF_ROW_H > perfBottom()) break; // 放不下就不画 / no room, no draw
+            g.drawString(f, line, x, y, color, false);
+            y += PERF_ROW_H;
+        }
+        return y;
+    }
+
+    /** 运行态：进度行 + 当前场景行 + 进度条（完成景数 + 当前景 warmup/measure 进度）。
+     *  Running state: progress line + current-scene line + progress bar (completed scenes +
+     *  the current scene's warmup/measure progress). */
+    private void renderPerfRunning(GuiGraphics g, Font f, PerfBenchDriver b, int y) {
+        int[] p = panelRect();
+        int x0 = p[0] + 8, w = PANEL_W - 16;
+        int bottom = perfBottom();
+        long now = System.nanoTime();
+        int n = Math.max(1, b.sceneCount());
+        int i = Math.min(Math.max(1, b.sceneNumber()), n);
+        String prog = I18n.get("gui.create_schematic_compute.perfbench.progress",
+            i, n, perfMmSs(b.remainingNs(now)));
+        if (y + PERF_ROW_H > bottom) return; // 小窗放不下整块进度就不画 / no room, no draw
+        g.drawString(f, prog, x0, y, 0xFFEEEEEE, false);
+        y += 12;
+        var sc = b.currentScene();
+        if (sc != null && y + PERF_ROW_H <= bottom)
+            g.drawString(f, sc.nodes() + " ×" + perfZoomText(sc.zoom()), x0, y, 0xFFCCCCCC, false);
+        y += 14;
+        if (y + 7 > bottom) return; // 进度条也放不下 / the bar does not fit either
+        // 进度 = (已完成景 + 当前景已过比例) / 总景数：预热与测量一起算，读起来才是线性。
+        // Progress = (completed scenes + current scene fraction) / total: warmup and measure
+        // both advance it, so the bar reads linearly.
+        long perScene = b.warmupNs() + b.measureNs();
+        int completed = Math.max(0, b.sceneNumber() - 1);
+        float cur = perScene <= 0 ? 0f : Math.min(1f, b.sceneElapsedNs(now) / (float) perScene);
+        float frac = Math.min(1f, (completed + cur) / n);
+        g.renderOutline(x0, y, w, 7, NodeRenderer.CSB());
+        int fill = Math.round((w - 2) * frac);
+        if (fill > 0) g.fill(x0 + 1, y + 1, x0 + 1 + fill, y + 6, NodeRenderer.ACC());
+    }
+
+    /** 完成态：按钮（重新测试）+ 环境行 + 结果表 + 复制按钮 + 前置条件警告。
+     *  Finished state: button (run again) + environment line + results table + copy button +
+     *  precondition warnings. */
+    private void renderPerfFinished(GuiGraphics g, Font f, int mx, int my, PerfBenchDriver b) {
+        int[] p = panelRect();
+        int x0 = p[0] + 8, w = PANEL_W - 16, bottom = perfBottom();
+        var screen = ed.host.asScreen();
+        String lod = I18n.get(EditorPerfSettings.textLod()
+            ? "gui.create_schematic_compute.perfbench.lod_on"
+            : "gui.create_schematic_compute.perfbench.lod_off");
+        // 环境行：结果必须带着测量环境一起看（窗口省 / 文字 LOD 开）。
+        // Environment line: results must be read together with the measurement environment
+        // (window size / text LOD on-off).
+        if (perfEnvY() + PERF_ROW_H <= bottom)
+            g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.env",
+                screen.width + "×" + screen.height, lod), x0, perfEnvY(), 0xFF999999, false);
+        if (perfTitleY() + PERF_ROW_H <= bottom)
+            g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.results"),
+                x0, perfTitleY(), NodeRenderer.CCT(), false);
+
+        // 结果表：表头 + 放得下的行（小窗截断，绝不溢出面板）。
+        // Results table: header + the rows that fit (truncated in small windows, never
+        // overflowing the panel).
+        int headerY = perfTableHeaderY();
+        if (headerY + PERF_ROW_H <= bottom) {
+            drawPerfTableHeader(g, f, x0, headerY);
+            var rows = b.lastResults();
+            int visible = Math.min(perfVisibleRows(), rows.size());
+            for (int i = 0; i < visible; i++)
+                drawPerfTableRow(g, f, x0, w, perfTableRowsY() + i * PERF_ROW_H, rows.get(i), i % 2 == 0);
+        }
+
+        // 复制按钮：整块放得下才画并接受命中（hit 用同一矩形）。
+        // Copy button: drawn and hit-testable only when the whole rect fits (same rect for hit).
+        int[] copy = perfCopyBtnRect();
+        if (perfCopyVisible()) {
+            boolean hover = inRect(copy, mx, my);
+            boolean copied = System.currentTimeMillis() < perfCopiedUntil;
+            g.fill(copy[0], copy[1], copy[0] + copy[2], copy[1] + copy[3],
+                hover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C));
+            g.renderOutline(copy[0], copy[1], copy[2], copy[3], NodeRenderer.CSB());
+            String label = I18n.get(copied
+                ? "gui.create_schematic_compute.perfbench.copied"
+                : "gui.create_schematic_compute.perfbench.copy");
+            g.drawString(f, label, copy[0] + (copy[2] - f.width(label)) / 2,
+                copy[1] + (PERF_BTN_H - 8) / 2,
+                copied ? 0xFF66DD66 : (hover ? 0xFFFFFFFF : 0xFFDDDDDD), false);
+            renderPerfWarnings(g, f, x0, w, copy[1] + copy[3] + 4);
+        } else {
+            renderPerfWarnings(g, f, x0, w, perfTableRowsY() + perfVisibleRows() * PERF_ROW_H + 4);
+        }
+    }
+
+    /** 结果表表头：场景左对齐、四个数字列右对齐。/ Table header: scene left-aligned, the
+     *  four numeric columns right-aligned. */
+    private void drawPerfTableHeader(GuiGraphics g, Font f, int x0, int y) {
+        int c = 0xFF888888;
+        g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.col_scene"), x0, y, c, false);
+        String[] nums = {
+            I18n.get("gui.create_schematic_compute.perfbench.col_fps"),
+            I18n.get("gui.create_schematic_compute.perfbench.col_avg"),
+            I18n.get("gui.create_schematic_compute.perfbench.col_p95"),
+            I18n.get("gui.create_schematic_compute.perfbench.col_canvas"),
+        };
+        for (int i = 0; i < nums.length; i++) {
+            int right = perfColRight(x0, i);
+            g.drawString(f, nums[i], right - f.width(nums[i]), y, c, false);
+        }
+    }
+
+    /** 结果表一行：场景列 + FPS / avg / p95 / 画布（1 位小数、Locale.ROOT、右对齐）。
+     *  One results row: scene label + FPS / avg / p95 / canvas (1 decimal, Locale.ROOT,
+     *  right-aligned). */
+    private void drawPerfTableRow(GuiGraphics g, Font f, int x0, int w, int y,
+                                  PerfBenchmark.Result r, boolean band) {
+        if (band) g.fill(x0 - 2, y - 1, x0 + w + 2, y + PERF_ROW_H - 1,
+            NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x10));
+        g.drawString(f, perfSceneLabel(r.nodes(), r.zoom()), x0, y, 0xFFDDCCAA, false);
+        String[] nums = {
+            String.format(Locale.ROOT, "%.1f", r.fps()),
+            String.format(Locale.ROOT, "%.1f", r.avgMs()),
+            String.format(Locale.ROOT, "%.1f", r.p95Ms()),
+            String.format(Locale.ROOT, "%.1f", r.canvasAvgMs()),
+        };
+        for (int i = 0; i < nums.length; i++) {
+            int right = perfColRight(x0, i);
+            g.drawString(f, nums[i], right - f.width(nums[i]), y, 0xFFEEEEEE, false);
+        }
+    }
+
+    /** 空闲态说明文案（两条，自动折行）。返回下一行的 y。/ Idle-state explanatory copy
+     *  (two lines, auto-wrapped). Returns the next row's y. */
+    private int renderPerfDescLines(GuiGraphics g, Font f, int x0, int w, int y) {
+        y = drawWrapped(g, f, I18n.get("gui.create_schematic_compute.perfbench.desc"),
+            x0, y, w, 0xFF999999);
+        y += 2;
+        y = drawWrapped(g, f, I18n.get("gui.create_schematic_compute.perfbench.desc2"),
+            x0, y, w, 0xFF888888);
+        return y + 2;
+    }
+
+    /** 前置条件警告（**压成一行**：240px 高的小窗里 idle 态只剩一行位置，两条警告同时
+     *  成立时必须合并，不能静默丢掉第二条）：条件成立才画，放不下不画。返回下一行的 y。
+     *  Precondition warnings <b>compressed into one line</b> (the 240-px-tall idle layout has
+     *  room for exactly one row, and with both conditions true the second must not vanish
+     *  silently): drawn only when a condition holds and only if there is room. Returns the
+     *  next row's y. 判定与日志共用 {@link PerfBenchDriver#vsyncOn()}/{@code fpsCapped()} 单源。 */
+    private int renderPerfWarnings(GuiGraphics g, Font f, int x0, int w, int y) {
+        boolean vsync = PerfBenchDriver.vsyncOn();
+        boolean capped = PerfBenchDriver.fpsCapped();
+        String msg = null;
+        if (vsync && capped) msg = I18n.get("gui.create_schematic_compute.perfbench.warn_pre");
+        else if (vsync) msg = I18n.get("gui.create_schematic_compute.perfbench.warn_vsync");
+        else if (capped) msg = I18n.get("gui.create_schematic_compute.perfbench.warn_fps",
+            PerfBenchDriver.fpsCap());
+        if (msg == null) return y;
+        return drawWrapped(g, f, msg, x0, y, w, 0xFFFFAA44);
+    }
+
+    /** 状态机总入口：运行中 → 进度；结果页显示中 → 结果页；否则运行按钮 + 「已取消」行 +
+     *  前置条件警告 + 说明（警告优先于说明：240 高的小窗里说明可以被截断，警告要尽量露出）。
+     *  按钮文案与高亮都在这里按状态取。
+     *  State-machine entry: running → progress; results page shown → results page; otherwise
+     *  the run button + cancelled line + precondition warnings + description (warnings rank
+     *  above the description: in a short window the description may be truncated, but the
+     *  warnings should stay visible as far as possible). The button label and highlight are
+     *  chosen by state here. */
+    private void renderPerfBenchBlock(GuiGraphics g, int mx, int my) {
+        var mc = Minecraft.getInstance();
+        var b = ed.perfBench;
+        boolean running = b.isRunning();
+        boolean hasResults = b.hasLastResults();
+        int[] run = perfRunBtnRect();
+        boolean hover = inRect(run, mx, my);
+        String runLabel = running ? I18n.get("gui.create_schematic_compute.perfbench.stop")
+            : (hasResults || b.lastAborted()
+                ? I18n.get("gui.create_schematic_compute.perfbench.rerun")
+                : I18n.get("gui.create_schematic_compute.perfbench.run"));
+        // 运行中按钮高亮（同时是取消按钮）：测试期间画面只响应它 + Esc。
+        // The button is highlighted while running (it doubles as the cancel button): during a
+        // run the screen reacts to it and Esc only.
+        g.fill(run[0], run[1], run[0] + run[2], run[1] + run[3],
+            running ? NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x44)
+                    : (hover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C)));
+        g.renderOutline(run[0], run[1], run[2], run[3],
+            running ? NodeRenderer.ACC() : NodeRenderer.CSB());
+        g.drawString(mc.font, runLabel, run[0] + (run[2] - mc.font.width(runLabel)) / 2,
+            run[1] + (PERF_BTN_H - 8) / 2,
+            (running || hover) ? 0xFFFFFFFF : 0xFFDDDDDD, false);
+
+        if (running) { renderPerfRunning(g, mc.font, b, perfBodyY()); return; }
+        // 结果页只在「性能页面激活」且未被收起时画；被收起后回到读数态（结果仍保留）。
+        // The results page draws only while the perf page owns the panel and was not
+        // dismissed; once dismissed this is the readings layout again (results stay).
+        if (hasResults && !perfPageDismissed) { renderPerfFinished(g, mc.font, mx, my, b); return; }
+        int[] p = panelRect();
+        int x0 = p[0] + 8, w = PANEL_W - 16;
+        int y = perfBodyY();
+        // 警告先占行（240 高时 idle 只有一行位置：前置条件比「已取消」状态更可操作；
+        // 无警告时「已取消」行才显示）。
+        // Warnings get the row first (the 240-px idle layout has exactly one row: the
+        // precondition beats the "Cancelled" status in actionability; without warnings the
+        // cancelled line shows).
+        y = renderPerfWarnings(g, mc.font, x0, w, y);
+        if (b.lastAborted() && y + PERF_ROW_H <= perfBottom()) {
+            g.drawString(mc.font, I18n.get("gui.create_schematic_compute.perfbench.aborted"),
+                x0, y, 0xFFFF8888, false);
+            y += 12;
+        }
+        renderPerfDescLines(g, mc.font, x0, w, y);
+    }
+
+    /** 「返回监视」按钮是否可见（渲染与命中同源）：有结果、未运行、结果页正显示。
+     *  Whether the "Back" button is visible (shared by render + hit): results present, not
+     *  running, and the results page is currently shown. */
+    private boolean perfBackVisible() {
+        return ed.perfBench.hasLastResults()
+            && !ed.perfBench.isRunning()
+            && !perfPageDismissed;
+    }
+
+    /** 「返回监视」按钮矩形：右对齐在面板标题行（文字画在 y=p[1]+8）；渲染与命中同用。
+     *  "Back" button rect: right-aligned on the panel title row (the label is drawn at
+     *  y = p[1]+8); shared by render + hit. */
+    int[] perfBackBtnRect() {
+        int[] p = panelRect();
+        var mc = Minecraft.getInstance();
+        String label = I18n.get("gui.create_schematic_compute.perfbench.back");
+        int w = Math.max(36, mc.font.width(label) + 10);
+        return new int[]{p[0] + PANEL_W - 8 - w, p[1] + 6, w, 12};
+    }
+
+    /** 画「返回监视」：标题行右侧的小号描边按钮，点击把面板还给读数区（结果保留在 driver，
+     *  可再次运行覆盖）。/ Draw "Back": a small outlined button at the title row's right edge;
+     *  clicking hands the panel back to the readings (results stay in the driver and a new run
+     *  overwrites them). */
+    private void drawPerfBackButton(GuiGraphics g, int mx, int my) {
+        var mc = Minecraft.getInstance();
+        int[] r = perfBackBtnRect();
+        boolean hover = inRect(r, mx, my);
+        g.fill(r[0], r[1], r[0] + r[2], r[1] + r[3],
+            hover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C));
+        g.renderOutline(r[0], r[1], r[2], r[3], NodeRenderer.CSB());
+        String label = I18n.get("gui.create_schematic_compute.perfbench.back");
+        g.drawString(mc.font, label, r[0] + (r[2] - mc.font.width(label)) / 2, r[1] + 2,
+            hover ? 0xFFFFFFFF : 0xFFDDDDDD, false);
+    }
+
+    /** 复制 TSV 到剪贴板并亮起「已复制」约 1.5s。/ Copy the TSV to the clipboard and light
+     *  "Copied" for ~1.5s. */
+    private void perfCopy() {
+        Minecraft.getInstance().keyboardHandler.setClipboard(
+            PerfBenchmark.toTsv(ed.perfBench.lastResults()));
+        perfCopiedUntil = System.currentTimeMillis() + 1500;
     }
 
     // ── 终端控制台面板 / terminal console panel ──
@@ -944,8 +1379,32 @@ final class GraphSidebar {
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) return true;
         }
         if (open == Section.MONITOR) {
-            // 只读面板：吞掉面板上的点击（防穿透画布）。/ Read-only panel: swallow clicks
-            // inside the panel (no canvas click-through).
+            // 运行 / 重跑按钮始终可按（矩形随页面状态动态：性能页贴顶、读数区下方）。
+            // 新一轮入口一律清掉收起态，跑完自动回到结果页。
+            // The run/rerun button is always clickable (its rect follows the page state: panel
+            // top on the perf page, below the readings otherwise). Every new-round entry
+            // clears the dismissed flag, so a finished run lands on the results page.
+            if (inRect(perfRunBtnRect(), mx, my)) {
+                perfPageDismissed = false;
+                if (ed.perfBench.isRunning()) ed.perfBench.cancel();
+                else ed.perfBench.start();
+                return true;
+            }
+            // 返回监视：有结果、未运行、结果页显示中 → 把面板还给读数区（结果仍保留）。
+            // Back: results present, not running, results page shown → hand the panel back to
+            // the readings (the results stay).
+            if (perfBackVisible() && inRect(perfBackBtnRect(), mx, my)) {
+                perfPageDismissed = true;
+                return true;
+            }
+            // 复制按钮：仅在性能页面激活、有结果且整块放得下时命中。
+            // Copy button: hit only while the perf page owns the panel, results exist and the
+            // whole rect fits.
+            if (perfPageActive() && ed.perfBench.hasLastResults() && perfCopyVisible()
+                && inRect(perfCopyBtnRect(), mx, my)) {
+                perfCopy();
+                return true;
+            }
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) return true;
         }
@@ -958,6 +1417,22 @@ final class GraphSidebar {
                 focusTerminal();
                 return true;
             }
+        }
+        return false;
+    }
+
+    /**
+     * 运行中的点击：屏幕在测试期间把输入全部交给这里 —— 只有「取消测试」按钮矩形算命中
+     * （命中即取消并返回 true），其余坐标一律返回 false（屏幕无论如何都会吞掉点击）。
+     * A click during a run: the screen hands all input here — only the cancel button's rect
+     * counts as a hit (cancels and returns true); every other point returns false (the screen
+     * swallows the click regardless).
+     */
+    boolean perfTestClick(double mx, double my, int btn) {
+        if (!ed.perfBench.isRunning()) return false;
+        if (inRect(perfRunBtnRect(), mx, my)) {
+            ed.perfBench.cancel();
+            return true;
         }
         return false;
     }

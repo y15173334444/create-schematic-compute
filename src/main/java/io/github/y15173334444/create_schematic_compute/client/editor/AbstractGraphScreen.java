@@ -29,6 +29,9 @@ import java.util.function.Predicate;
  */
 public abstract class AbstractGraphScreen extends Screen implements GraphEditor.Host {
 
+    private static final org.slf4j.Logger LOGGER =
+        org.slf4j.LoggerFactory.getLogger(AbstractGraphScreen.class);
+
     /** 编辑目标方块坐标 / position of the block being edited */
     protected final BlockPos blockPos;
     /** 节点图编辑器 / node graph editor */
@@ -90,6 +93,12 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
 
     @Override
     public void onClose() {
+        // 关屏前先取消性能测试：否则临时图 / 测试相机会被 preClose / 临时视角书签
+        // 存成用户状态（取消路径会恢复用户图、相机与缩放）。
+        // Cancel a running perf test before closing: otherwise the temporary graph / test
+        // camera would be persisted as user state by preClose / the temp-view bookmark
+        // (cancel restores the user graph, camera and zoom).
+        editor.perfBench.cancel();
         preClose();                               // 子类钩子：关界面前把 EditBox 输入写回 BE 等 / subclass hook: write EditBox input back to the BE etc.
         var be = getBE();
         if (be != null) be.setPendingLocalOps(0);   // 复位本地编辑 op 守卫（对应 5892caa 的 pendingLocalOps 修复）/ reset pending-op guard
@@ -116,19 +125,44 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // 只有两次长整型赋值。/ PERF-7 frame sampling: the delta is measured at render()
         // entry — that is the real frame rate (plan §3.2); while off, the cost is two longs.
         long perfNow = System.nanoTime();
+        // 侧栏性能测试的帧样本也要「真实帧率」：先算帧间隔再更新上一帧时刻。
+        // The sidebar performance test wants the real frame rate too: compute the delta
+        // before overwriting the previous frame's timestamp.
+        long frameDelta = perfLastFrameNs == 0 ? 0L : perfNow - perfLastFrameNs;
         if (perfLastFrameNs != 0)
-            perfFrameNs[perfFrameIdx++ % perfFrameNs.length] = perfNow - perfLastFrameNs;
+            perfFrameNs[perfFrameIdx++ % perfFrameNs.length] = frameDelta;
         perfLastFrameNs = perfNow;
+        // 渲染前驱动性能测试（需要建景时在这里换临时图并设定相机 / 缩放）。
+        // Drive the perf test before rendering (a pending scene swaps in the temporary
+        // graph and sets the camera/zoom here).
+        editor.perfBench.beforeRender(perfNow);
+        boolean bench = editor.perfBench.isRunning();
+        // 运行中用哨兵鼠标坐标冻结悬停：悬停态每帧变化会给测量引入噪声（渲染与命中都不
+        // 该在测试期间响应真实光标）。/ While running, sentinel mouse coords freeze hover:
+        // per-frame hover churn injects noise into the measurement (neither render nor hit
+        // testing should react to the real cursor during a run).
+        int rmx = bench ? PERF_SENTINEL_MOUSE : mx;
+        int rmy = bench ? PERF_SENTINEL_MOUSE : my;
         this.renderBackground(g, mx, my, pt);     // 背景层 / background layer
-        long perfT0 = perfStatsOn ? System.nanoTime() : 0L;
-        renderGraphCanvas(g, mx, my, pt);         // 节点画布 / graph canvas
-        long perfCanvasNs = perfStatsOn ? System.nanoTime() - perfT0 : 0L;
+        // 性能测试期间 canvas 段必须计时（frame 样本需要 canvas 耗时）。
+        // The canvas segment must be timed during a perf run (frame samples carry canvas cost).
+        long perfT0 = (perfStatsOn || bench) ? System.nanoTime() : 0L;
+        renderGraphCanvas(g, rmx, rmy, pt);       // 节点画布 / graph canvas
+        long perfCanvasNs = (perfStatsOn || bench) ? System.nanoTime() - perfT0 : 0L;
         for (var r : this.renderables)            // EditBox 等 widget 在画布之上（复刻 AbstractContainerScreen 契约）/ widgets above the canvas
-            r.render(g, mx, my, pt);
+            r.render(g, rmx, rmy, pt);
+        // 渲染后喂样本：整轮完成时恢复用户图 / 相机 / 缩放（无论完成还是取消都恢复）。
+        // Feed the sample after rendering: a finished round restores the user graph / camera
+        // / zoom (restore happens on finish and on cancel alike).
+        if (bench) editor.perfBench.afterRender(perfNow, frameDelta, perfCanvasNs);
         if (perfStatsOn) drawPerfStats(g, perfCanvasNs); // 采样 HUD：widget 之上（侧栏里的终端是普通面板，不再是叠加层）/ HUD above widgets (the sidebar terminal is a normal panel now, not an overlay)
         // tooltip 由 GraphEditor/NodeRenderer 自行绘制（AbstractContainerScreen.renderTooltip 仅画槽位提示，无槽位界面下为空操作）
         // tooltips are drawn by GraphEditor/NodeRenderer themselves; AbstractContainerScreen.renderTooltip only draws slot tips (no-op without slots)
     }
+
+    /** 性能测试运行期间的哨兵鼠标坐标：屏幕外，任何悬停命中都不成立。
+     *  Sentinel mouse coords while a perf test runs: off-screen, so every hover hit fails. */
+    private static final int PERF_SENTINEL_MOUSE = -10000;
 
     /**
      * 节点画布渲染钩子。默认委托给 {@link GraphEditor#renderBg}；
@@ -162,15 +196,20 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     }
 
     // ── PERF-7 渲染采样叠加层（docs/graph-editor-render-performance-plan.md §3.2）──
-    //    只读测量 + 自绘 HUD：不改渲染路径、不在此做优化决策。F9 切换、F10 生成测量
-    //    场景（GraphPerfScene）。仅开关位 static（跨界面重建存活）；采样缓冲每屏自持。
+    //    只读测量 + 自绘 HUD：不改渲染路径、不在此做优化决策。F9 保留为 HUD 开关；
+    //    场景生成 / 完整协议测试已迁到侧栏「性能监视器」面板的性能测试区块（PerfBenchDriver
+    //    + PerfBenchmark），旧的 F10 循环档位退役。
     // ── PERF-7 render sampling overlay (plan doc §3.2) ──
     //    Read-only measurement + self-drawn HUD: the render path is untouched and no
-    //    optimization decision is made here. F9 toggles; F10 builds a measurement scene
-    //    (GraphPerfScene). Only the toggle is static (survives screen rebuilds); the
-    //    sampling buffers are per-screen.
+    //    optimization decision is made here. F9 stays as the HUD toggle; scene generation
+    //    and the full protocol run moved to the sidebar monitor panel's performance-test
+    //    block (PerfBenchDriver + PerfBenchmark) — the old F10 size cycler is retired.
     /** F9 调试开关 / F9 debug toggle. */
     private static boolean perfStatsOn = false;
+    /** F9 采样叠加层是否开启（性能测试的日志取证面；测试期间它照旧逐帧绘制、成本计入
+     *  帧样本，所以必须记录）。 / Whether the F9 sampling HUD is on (perf-test log evidence;
+     *  it keeps drawing during a test and its cost lands in the frame samples). */
+    static boolean perfHudOn() { return perfStatsOn; }
     private long perfLastFrameNs;
     private final long[] perfFrameNs = new long[240];
     private int perfFrameIdx;
@@ -209,28 +248,106 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     }
 
     // ── 输入事件委托（所有子类共享）/ input delegation shared by all subclasses ──
+    // 性能测试运行中锁住全部输入（鼠标 / 键盘 / 滚轮 / 字符）：测量期间的用户输入会
+    // 改动图或相机、污染样本。Esc 是唯一例外——它只取消测试，绝不关屏。
+    // While a perf test runs every input is locked (mouse / keyboard / wheel / chars):
+    // user input would mutate the graph or the camera and poison the samples. Esc is the
+    // one exception — it cancels the test and never closes the screen.
 
-    @Override public boolean mouseClicked(double mx, double my, int btn) { return editor.mouseClicked(mx, my, btn) || super.mouseClicked(mx, my, btn); }
-    @Override public boolean mouseReleased(double mx, double my, int btn) { editor.mouseReleased(mx, my, btn); return super.mouseReleased(mx, my, btn); }
-    @Override public void mouseMoved(double mx, double my) { editor.mouseMoved(mx, my); }
-    @Override public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) { return editor.mouseDragged(mx, my, btn, dx, dy) || super.mouseDragged(mx, my, btn, dx, dy); }
-    @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) { return editor.mouseScrolled(mx, my, sx, sy); }
+    @Override public boolean mouseClicked(double mx, double my, int btn) {
+        if (editor.perfBench.isRunning()) {
+            // 运行中只认「取消测试」按钮；其余点击一律吞掉，不落到编辑器/画布。
+            // During a run only the cancel button is recognised; every other click is
+            // swallowed instead of reaching the editor/canvas.
+            editor.sidebar.perfTestClick(mx, my, btn);
+            return true;
+        }
+        return editor.mouseClicked(mx, my, btn) || super.mouseClicked(mx, my, btn);
+    }
+    @Override public boolean mouseReleased(double mx, double my, int btn) {
+        if (editor.perfBench.isRunning()) return true;
+        editor.mouseReleased(mx, my, btn); return super.mouseReleased(mx, my, btn);
+    }
+    @Override public void mouseMoved(double mx, double my) {
+        if (editor.perfBench.isRunning()) return; // 运行中不更新悬停 / no hover tracking while running
+        editor.mouseMoved(mx, my);
+    }
+    @Override public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+        if (editor.perfBench.isRunning()) return true;
+        return editor.mouseDragged(mx, my, btn, dx, dy) || super.mouseDragged(mx, my, btn, dx, dy);
+    }
+    @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (editor.perfBench.isRunning()) return true;
+        return editor.mouseScrolled(mx, my, sx, sy);
+    }
     @Override public boolean keyPressed(int key, int sc, int mod) {
         // PERF-7 调试键拦在 editor.keyPressed 之前（方案 §3.2：编辑器守卫链先吞键，调试键
-        // 不进 EditorKeys 序列引擎）。终端输入行聚焦时也照旧——F9/F10 不是可输入字符。
+        // 不进 EditorKeys 序列引擎）。终端输入行聚焦时也照旧——F9 不是可输入字符。
+        // 性能测试运行中吞掉全部键盘：Esc（256）只取消测试，不关屏；F9 在测试期间也失效。
         // PERF-7 debug keys intercepted BEFORE editor.keyPressed (plan §3.2: the editor guard
         // chain consumes keys first; debug keys must not enter the EditorKeys sequence
-        // engine). They keep working while the terminal input row has focus — F9/F10 are not
-        // typable characters.
+        // engine). They keep working while the terminal input row has focus — F9 is not a
+        // typable character. While a perf test runs every key is swallowed: Esc (256) only
+        // cancels the test and never closes the screen; F9 is inert for the duration too.
+        if (editor.perfBench.isRunning()) {
+            if (key == 256) editor.perfBench.cancel(); // GLFW_KEY_ESCAPE
+            return true;
+        }
         if (key == 298) { perfStatsOn = !perfStatsOn; return true; }   // GLFW_KEY_F9
-        if (key == 299) { GraphPerfScene.cycle(editor); return true; } // GLFW_KEY_F10 (300=F11 会被原版全屏抢先)
         if (editor.keyPressed(key, sc, mod)) return true;
         if (key == 256) { onClose(); return true; } // ESC
         if (key >= 32 && key <= 96) return true;     // 可打印字符交给 charTyped / printable keys go to charTyped
         return super.keyPressed(key, sc, mod);
     }
-    @Override public boolean keyReleased(int key, int sc, int mod) { return editor.keyReleased(key, sc, mod) || super.keyReleased(key, sc, mod); }
-    @Override public boolean charTyped(char ch, int mod) { return editor.charTyped(ch, mod) || super.charTyped(ch, mod); }
+    @Override public boolean keyReleased(int key, int sc, int mod) {
+        if (editor.perfBench.isRunning()) return true; // 与 keyPressed 同一把输入锁 / same input lock
+        return editor.keyReleased(key, sc, mod) || super.keyReleased(key, sc, mod);
+    }
+    @Override public boolean charTyped(char ch, int mod) {
+        if (editor.perfBench.isRunning()) return true;
+        return editor.charTyped(ch, mod) || super.charTyped(ch, mod);
+    }
+
+    /** 性能测试是否运行中：编辑器内的测试状态是包内可见的，这是给**子类屏**与**外层包装屏**
+     *  的窄面（子类输入锁 / 包装屏 resize 用），避免为跨包访问把运行器成员整体公开。
+     *  Whether a perf test is running: the editor-side test state is package-private, so this is
+     *  the narrow face for <b>subclass screens</b> and <b>wrapper screens</b> (subclass input
+     *  locks / wrapper resize), instead of widening the runner members for cross-package access. */
+    protected boolean isPerfTestRunning() { return editor.perfBench.isRunning(); }
+
+    /** 作废进行中的性能测试（外层包装屏窗口 resize 用；取消 = 恢复用户图 / 相机 / 缩放）。
+     *  Cancels a running perf test (used by wrapper screens on a window resize; cancel restores
+     *  the user graph / camera / zoom). */
+    public void cancelPerfTestIfRunning() {
+        if (editor.perfBench.isRunning()) editor.perfBench.cancel();
+    }
+
+    /** 屏幕被移出显示栈（外部 setScreen / 断开 / 世界切换，不经过 {@link #onClose()}）：
+     *  先把进行中的性能测试作废（恢复用户图 / 相机 / 缩放），再走父类。临时图挂在被丢弃的
+     *  编辑器上本无持久化路径，但显式收敛比依赖「没人会存它」更稳。
+     *  The screen is being removed from the display stack (external setScreen / disconnect /
+     *  world switch — this path does not go through {@link #onClose()}): invalidate a running
+     *  perf test first (restoring the user graph / camera / zoom), then defer to the parent.
+     *  A dangling temporary graph on a discarded editor has no persistence path, but an
+     *  explicit convergence beats relying on "nobody will save it". */
+    @Override
+    public void removed() {
+        cancelPerfTestIfRunning();
+        super.removed();
+    }
+
+    /** 窗口尺寸变化会换掉整套测量几何 —— 运行中一律作废本轮。取消（= 恢复用户图 / 相机 /
+     *  缩放）必须放在 {@code super.resize} **之前**：后者内部重跑 {@code init()}，子类 init
+     *  不能在临时图 / 测试相机状态下建控件。
+     *  A window resize swaps the whole measurement geometry — invalidate a running round.
+     *  The cancel (= restore the user graph / camera / zoom) must run <b>before</b>
+     *  {@code super.resize}: that call re-runs {@code init()}, and subclass init code must not
+     *  build widgets against the temporary graph / test camera. */
+    @Override
+    public void resize(Minecraft mc, int w, int h) {
+        cancelPerfTestIfRunning();
+        super.resize(mc, w, h);
+    }
 
     // ── GraphEditor.Host 多人协作 / multiplayer collaboration ──
 
@@ -252,7 +369,23 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
             ? Minecraft.getInstance().player.getName().getString() : "";
     }
     @Override public Screen asScreen() { return this; }
+    /** 图编辑 op 出口的硬守卫：性能测试期间**不允许**任何图 op 离开客户端，但也不能直接丢
+     *  ——开测前 <1 RTT 内刚 ADD_NODE / 复制的用户编辑，其 ACK 补发（deferred ops）可能正好
+     *  在测试中到达，丢弃会让服务端节点停在默认值。这里把它们交给运行器暂存，restore 后
+     *  （临时图已摘、用户图已回）经统一出口重放；服务端权威在测试期间零污染。
+     *  Hard guard on the graph-op outlet: <b>no graph op may leave the client</b> during a
+     *  perf test, but they must not be dropped either — an ACK flush for user edits made <1 RTT
+     *  before starting can arrive mid-test, and dropping it would leave the server node at its
+     *  defaults. The runner queues them and replays them through the unified outlet after
+     *  restore (temporary graph detached, user graph back); the server authority stays
+     *  untouched during the test. */
     @Override public void sendOp(GraphOp op) {
+        if (editor.perfBench.isRunning()) {
+            editor.perfBench.refuseOp(op);
+            LOGGER.warn("[PerfBench] queued a graph op until the performance test ends (type={})",
+                op == null ? "null" : op.type());
+            return;
+        }
         var be = getBE();
         if (be != null) be.setPendingLocalOps(be.getPendingLocalOps() + 1);     // 本地编辑 op 计数（回弹保护）/ count local edit op
         PacketDistributor.sendToServer(new GraphEditOpPacket(op));

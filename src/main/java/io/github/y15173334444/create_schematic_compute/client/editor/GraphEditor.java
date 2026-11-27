@@ -506,6 +506,23 @@ public class GraphEditor {
     // ── 右缘侧边栏（节点库/工具/书签/设置；docs/graph-editor-sidebar-plan.md）──
     // ── Right-edge sidebar (node library / tools / bookmarks / settings) ──
     final GraphSidebar sidebar = new GraphSidebar(this);
+    // ── 侧栏性能测试运行器（构造只存本编辑器引用；生命周期跟随编辑器，状态在
+    //    PerfBenchmark 里；docs/graph-editor-render-performance-plan.md §3.6）──
+    // ── Sidebar performance-test runner (construction only stores this editor; its
+    //    lifetime follows the editor, the state lives in PerfBenchmark; plan §3.6) ──
+    /** 侧栏性能测试运行器（包内可见；跨包子类屏经 {@link AbstractGraphScreen#isPerfTestRunning()}
+     *  / {@link AbstractGraphScreen#cancelPerfTestIfRunning()} 窄面判断与作废，不直接读本字段）。
+     *  The sidebar perf-test runner (package-private; cross-package subclass screens use the
+     *  {@link AbstractGraphScreen#isPerfTestRunning()} /
+     *  {@link AbstractGraphScreen#cancelPerfTestIfRunning()} narrow faces instead of this field). */
+    final PerfBenchDriver perfBench;
+
+    /** 性能测试临时图（null = 正常使用用户图）。非 null 时 {@link #getGraph()} 返回它，
+     *  是渲染 / 编辑路径的唯一入口；服务端权威图与用户当前图都不受影响。
+     *  The perf-test temporary graph (null = the user graph is in use). While non-null,
+     *  {@link #getGraph()} returns it — the sole entry for render / edit paths; neither the
+     *  server-authoritative graph nor the user's current graph is affected. */
+    private NodeGraph perfTestGraph;
     // ── 图内 `/` 控制台叠加层（C 阶段步骤 5，规格 §4.1 Q6=A；状态机与命令解析在
     //    GraphConsole.Core，纯逻辑 headless 可测；本字段只注入三条编辑器侧接线）──
     // ── The in-editor "/" console overlay (Phase-C step 5, spec §4.1 Q6=A); state machine
@@ -922,11 +939,34 @@ public class GraphEditor {
         // 子图修改已写入 encapsulationParent.subGraph，随 Recompile 统一保存 (Sub-graph changes written to encapsulationParent.subGraph, saved on recompile)
     }
 
-    /** 获取当前活动的图（在子图模式下返回子图，否则返回主图）。
-     *  Get the currently active graph (returns sub-graph in sub-graph mode, otherwise main graph). */
+    /** 获取当前活动的图（在子图模式下返回子图，否则返回主图）。性能测试临时图非 null 时
+     *  优先返回它——渲染 / 编辑路径共用本入口，所以测试期间看不到用户图。
+     *  Get the currently active graph (returns sub-graph in sub-graph mode, otherwise main
+     *  graph). A non-null perf-test temporary graph wins — render / edit paths share this
+     *  entry, so the user graph is invisible while a test runs. */
     public NodeGraph getGraph() {
+        if (perfTestGraph != null) return perfTestGraph;
+        return userGraph();
+    }
+
+    /** **用户图**（无视性能测试临时图）：子图模式返回子图，否则返回宿主主图。异步路径
+     *  （如 ADD_NODE_REQUEST 的 ACK 重映射）必须用它——测试期间 {@link #getGraph()} 是临时图，
+     *  拿临时图做 tempId 重映射会改错图（用户图那一步被吞、临时图节点被改号）。
+     *  The <b>user graph</b> (ignoring the perf-test temporary graph): the sub-graph in
+     *  sub-graph mode, otherwise the host's main graph. Asynchronous paths (e.g. the
+     *  ADD_NODE_REQUEST ACK remap) must use it — {@link #getGraph()} is the temporary graph
+     *  during a test, and remapping a tempId on it would corrupt the wrong graph (the user
+     *  graph's remap is skipped, scratch nodes get renumbered). */
+    NodeGraph userGraph() {
         return isInSubGraph() ? encapsulationParent.subGraph : host.getGraph();
     }
+
+    /** 设置性能测试临时图（null = 恢复用户图）。**只由 PerfBenchDriver 调用**：测试
+     *  期间所有渲染 / 编辑路径经 {@link #getGraph()} 看到它，用户图与服务端权威图零改动。
+     *  Set the perf-test temporary graph (null = restore the user graph). <b>Called only by
+     *  PerfBenchDriver</b>: during a test every render / edit path sees it through
+     *  {@link #getGraph()}; the user graph and the server-authoritative graph stay untouched. */
+    void setPerfTestGraph(NodeGraph g) { this.perfTestGraph = g; }
 
     /** 委托到宿主屏保存当前图。 / Delegate to host screen to save the current graph. */
     public void saveGraph() {
@@ -1108,6 +1148,10 @@ public class GraphEditor {
         // 临时视角恢复（按方块位置，session 内同方块跨编辑器实例恢复）
         // temporary view restore (keyed by block position, cross-instance within session)
         viewBookmarks.restoreTempView();
+        // 侧栏性能测试运行器：构造只存引用（不读图、不建控件），真正状态在 PerfBenchmark。
+        // The sidebar perf-test runner: construction only stores the reference (no graph read,
+        // no widgets); the actual state lives in PerfBenchmark.
+        this.perfBench = new PerfBenchDriver(this);
     }
 
     /** 设置添加节点菜单的节点类型过滤器，同时更新主图过滤器缓存。
@@ -4821,6 +4865,12 @@ public class GraphEditor {
      *  GZ-2 pinch zoom (the finger-distance ratio fed by the Win32 gesture hook): direct
      *  1:1 drive, anchored at the pinch centroid. */
     public void applyGestureZoom(double scale, double cx, double cy) {
+        // 性能测试运行中：捏合手势（Win32 钩子）绕过屏幕输入锁，会换掉当前景的相机/缩放
+        // ——测试期间一律丢弃（drain 仍消费攒下的比例，测后不补跳）。
+        // While a perf test runs the pinch gesture (Win32 hook) bypasses the screen input lock
+        // and would swap the current scene's camera/zoom — discard it for the duration (drain
+        // still consumes the accumulated ratio, so no jump after the test).
+        if (perfBench.isRunning()) return;
         float oz = zoom;
         zoom = ScreenTransform.pinchStep(oz, scale);
         camX = ScreenTransform.anchorPanX(camX, cx, host.asScreen().width, oz, zoom);

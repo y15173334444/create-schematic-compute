@@ -303,6 +303,12 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
 
     @Override
     public boolean mouseClicked(double mx, double my, int btn) {
+        // 性能测试运行中：输入锁统一走基类（Esc=取消、其余吞掉），监听面板/双击进 NBS
+        // 编辑器不得绕锁（否则测中切屏，测量直接作废）。
+        // While a perf test runs the base class owns the input lock (Esc cancels, everything
+        // else is swallowed); the monitor panel / double-click-to-NBS-editor paths must not
+        // bypass it (a mid-test screen switch would void the measurement).
+        if (isPerfTestRunning()) return super.mouseClicked(mx, my, btn);
         // 监听按钮/面板先行消费（面板盖住的画布区域不得触发双击开 NBS 编辑器）。
         // The monitor button/panel consumes first (canvas under the panel must not trigger
         // the double-click NBS editor).
@@ -343,6 +349,7 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
     /** 面板内滚轮滚动列表（不缩放画布）。 / wheel scrolls the panel list (never zooms the canvas). */
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (isPerfTestRunning()) return super.mouseScrolled(mx, my, sx, sy);
         if (showMonitor) {
             int[] r = monitorPanelRect();
             if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) {
@@ -357,6 +364,7 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
      *  Scrollbar drag: cursor travel scaled by (trackH − thumbH) into rows (NodeAddMenu-style). */
     @Override
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+        if (isPerfTestRunning()) return super.mouseDragged(mx, my, btn, dx, dy);
         if (monitorScrollDragging) {
             int[] track = monitorScrollbarTrack();
             int[] thumb = monitorScrollbarThumb();
@@ -371,6 +379,7 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
 
     @Override
     public boolean mouseReleased(double mx, double my, int btn) {
+        if (isPerfTestRunning()) return super.mouseReleased(mx, my, btn);
         monitorScrollDragging = false;
         return super.mouseReleased(mx, my, btn);
     }

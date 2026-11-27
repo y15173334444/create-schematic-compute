@@ -197,6 +197,10 @@ public class RadarScreen extends AbstractGraphScreen {
 
     // ── Clicks ──
     @Override public boolean mouseClicked(double mx, double my, int btn) {
+        // 性能测试运行中：输入锁统一走基类（Esc=取消、其余吞掉），雷达工具栏/设置面板不得绕锁。
+        // While a perf test runs the base class owns the input lock (Esc cancels, everything
+        // else is swallowed); the radar toolbar/settings panel must not bypass it.
+        if (isPerfTestRunning()) return super.mouseClicked(mx, my, btn);
         RadarBlockEntity be = getBE();
         if (be != null && btn == 0) {
             int y = toolbarRowY();
@@ -295,10 +299,20 @@ public class RadarScreen extends AbstractGraphScreen {
         if (be != null) { applyInputs(be); hideInputs(); }
     }
 
-    @Override public boolean mouseReleased(double mx, double my, int btn) { editor.mouseReleased(mx, my, btn); return super.mouseReleased(mx, my, btn); }
-    @Override public void mouseMoved(double mx, double my) { editor.mouseMoved(mx, my); }
-    @Override public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) { return editor.mouseDragged(mx, my, btn, dx, dy) || super.mouseDragged(mx, my, btn, dx, dy); }
+    @Override public boolean mouseReleased(double mx, double my, int btn) {
+        if (isPerfTestRunning()) return super.mouseReleased(mx, my, btn);
+        editor.mouseReleased(mx, my, btn); return super.mouseReleased(mx, my, btn);
+    }
+    @Override public void mouseMoved(double mx, double my) {
+        if (isPerfTestRunning()) { super.mouseMoved(mx, my); return; }
+        editor.mouseMoved(mx, my);
+    }
+    @Override public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+        if (isPerfTestRunning()) return super.mouseDragged(mx, my, btn, dx, dy);
+        return editor.mouseDragged(mx, my, btn, dx, dy) || super.mouseDragged(mx, my, btn, dx, dy);
+    }
     @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (isPerfTestRunning()) return super.mouseScrolled(mx, my, sx, sy);
         // 打开的面板内滚轮吞掉：面板自身不滚动，但不得缩放身后的画布。
         // Wheel inside the open panel is swallowed: the panel never scrolls, but must not
         // zoom the canvas behind it.
@@ -308,7 +322,16 @@ public class RadarScreen extends AbstractGraphScreen {
         }
         return editor.mouseScrolled(mx, my, sx, sy);
     }
-    @Override public boolean keyPressed(int key, int sc, int mod) { if (editor.keyPressed(key, sc, mod)) return true; if (key == 256) { onClose(); return true; } if (key >= 32 && key <= 96) return true; return super.keyPressed(key, sc, mod); }
-    @Override public boolean keyReleased(int key, int sc, int mod) { return editor.keyReleased(key, sc, mod) || super.keyReleased(key, sc, mod); }
-    @Override public boolean charTyped(char ch, int mod) { return editor.charTyped(ch, mod) || super.charTyped(ch, mod); }
+    @Override public boolean keyPressed(int key, int sc, int mod) {
+        if (isPerfTestRunning()) return super.keyPressed(key, sc, mod);
+        if (editor.keyPressed(key, sc, mod)) return true; if (key == 256) { onClose(); return true; } if (key >= 32 && key <= 96) return true; return super.keyPressed(key, sc, mod);
+    }
+    @Override public boolean keyReleased(int key, int sc, int mod) {
+        if (isPerfTestRunning()) return super.keyReleased(key, sc, mod);
+        return editor.keyReleased(key, sc, mod) || super.keyReleased(key, sc, mod);
+    }
+    @Override public boolean charTyped(char ch, int mod) {
+        if (isPerfTestRunning()) return super.charTyped(ch, mod);
+        return editor.charTyped(ch, mod) || super.charTyped(ch, mod);
+    }
 }

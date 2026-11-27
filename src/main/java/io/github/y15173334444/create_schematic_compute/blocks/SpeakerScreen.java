@@ -170,6 +170,10 @@ public class SpeakerScreen extends AbstractGraphScreen {
 
     // ── Clicks ──
     @Override public boolean mouseClicked(double mx, double my, int btn) {
+        // 性能测试运行中：输入锁统一走基类（Esc=取消、其余吞掉），扬声器浮层不得绕锁。
+        // While a perf test runs the base class owns the input lock (Esc cancels, everything
+        // else is swallowed); the speaker overlays must not bypass it.
+        if (isPerfTestRunning()) return super.mouseClicked(mx, my, btn);
         SpeakerBlockEntity be = getBE();
         if (be != null && btn == 0) {
             int y = toolbarRowY();
@@ -235,6 +239,7 @@ public class SpeakerScreen extends AbstractGraphScreen {
      *  the canvas behind it. */
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (isPerfTestRunning()) return super.mouseScrolled(mx, my, sx, sy);
         if (showSettings) {
             int[] r = settingsPanelRect();
             if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) return true;
