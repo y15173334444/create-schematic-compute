@@ -752,7 +752,7 @@ public class GraphEditor {
     /** 正在调整大小的注释节点（包级：GraphOpHistory / GraphRemoteApplier 的 ID 重映射触达 /
      * package level: reached by GraphOpHistory / GraphRemoteApplier ID remapping) */
     GraphNode resizingComment = null;
-    private final java.util.Map<Integer, Integer> commentScrollOffsets = new java.util.HashMap<>();
+
     // Scrollbar drag state（注释/导入/书签滚动条共享；包级：GraphViewBookmarks 书签滚动条写入 /
     // shared by the comment/import/bookmark scrollbars; package level: written by GraphViewBookmarks' bookmark scrollbar）
     float scrollDragStartY = 0;
