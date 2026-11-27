@@ -167,7 +167,8 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     只留屏幕顶部 HUD 条（3 行：标题 / 第几段 / 镜头名 / 节点与缩放 / 进度条 / 剩余时间 /
     实时 FPS / 实时读数（FPS + **1% low** + 帧时间均值·峰值））与**左下角独立的帧率走势小窗**
     （约 172×80，自带背板 + 描边 + 标题/满格刻度；监视器同款**细高**条形图：46 格 × 250ms
-    ≈ 11.5 秒、**56px 高细条**、历史格暗 / 最新一格全亮，满格动态阶梯
+    ≈ 11.5 秒、**56px 高细条**、**格间连续无暗缝**、历史格暗 / 最新一格全亮，并**叠加 1% low
+    蓝条**（当前 1% low FPS 横贯走势区的蓝色细条 + 蓝色数值标签），满格动态阶梯
     30/60/75/90/120/144/165/240/320/480/640/960）；每段开始时屏幕中央出约 1.2s 的大字镜头
     字幕，段间黑场过渡；HUD、走势小窗与黑场都在 canvas 计时之后绘制、不计入 canvas（走势图
     每帧 ~46 次 fill 与监视器同价，只进帧时间样本）。结束后侧栏监视器面板显示**评分卡**：4 行章节结果（段 / FPS / **1%低** /
@@ -205,7 +206,9 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     progress bar / time left / live FPS / live readout with FPS + **1% low** + frame-time
     mean·peak) plus a **standalone bottom-left FPS-trend window** (~172×80, own backdrop +
     outline + title/cap): the monitor's **tall/narrow** chart — 46 × 250ms ≈ 11.5s,
-    **56px-tall narrow bars**, older buckets dim and the newest fully lit, the dynamic
+    **56px-tall narrow bars**, contiguous (no seams), older buckets dim and the newest fully lit,
+    overlaid with the **blue 1% low bar** (a blue strip at the current 1% low FPS across the chart
+    plus a blue value label), the dynamic
     30/60/75/90/120/144/165/240/320/480/640/960 full-scale ladder — visually a second window,
     not a row inside the top bar; a large shot title
     appears at the centre of each shot for ~1.2s and black fades cover the inter-shot swaps;

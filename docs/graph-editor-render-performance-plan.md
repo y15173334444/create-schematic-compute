@@ -201,7 +201,9 @@ public void render(GuiGraphics g, int mx, int my, float pt) {
     实时读数（FPS + **1% low** + 帧时间均值·峰值，1% low 取自最近 480 帧环）。
     **帧率走势小窗**（与性能监视器面板同款、**细高**）——自带背板 + 描边 + 「帧率走势」标题
     与右侧「满格 %s FPS」动态刻度，视觉上与顶部 HUD 条是两个窗口：46 格 × 250ms ≈ 11.5 秒
-    滚动窗口、**56px 高的细条**（条宽约 2–3px）、历史格暗、最新一格全亮；满格**动态阶梯**
+    滚动窗口、**56px 高的细条**（条宽约 2–3px、**格间连续无暗缝**）、历史格暗、最新一格全亮，
+    并**叠加 1% low 蓝条**（当前 1% low FPS 位置横贯走势区的蓝色细条 + 蓝色数值标签，与顶部
+    读数行同源）；满格**动态阶梯**
     30/60/75/90/120/144/165/240/320/480/640/960（取首个 ≥ 窗口峰值的档、超出按 30 向上取整）。
     每段开始时屏幕中央出现约 **1.2s 的大字镜头字幕**（大标题 + 「节点 ·
     缩放 a→b」小字，自带渐入渐出），段间黑场淡出淡入（`fadeAlpha`）。HUD、走势小窗与黑场都在
@@ -267,8 +269,10 @@ progress bar / time left / live FPS / a live readout (FPS + **1% low** + frame-t
 the 1% low from the last 480-frame ring); the **trend window** draws the same chart the
 performance monitor panel draws but as its own window (own backdrop + outline + "FPS trend"
 title and the dynamic "full scale %s FPS" cap on the right): 46 × 250ms buckets ≈ an 11.5s
-rolling window with **56px-tall narrow bars** (~2–3px wide, older buckets dim and the newest
-fully lit), the full scale floating up the dynamic
+rolling window with **56px-tall narrow bars** (~2–3px wide, **contiguous — no seams**), older
+buckets dim and the newest fully lit, overlaid with the **blue 1% low bar** (a blue strip at the
+current 1% low FPS across the chart plus a blue value label, same source as the top readout);
+the full scale floating up the dynamic
 30/60/75/90/120/144/165/240/320/480/640/960 refresh-rate ladder (first step ≥ the window
 peak, beyond it rounded up by 30) — visually a second window, not a row inside the top bar.
 A ~1.2s large shot title fades in at the centre of each shot's start and a black fade covers
