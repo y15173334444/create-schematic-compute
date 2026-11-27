@@ -175,6 +175,13 @@ class PerfBenchmarkWiringTest {
         assertTrue(t.contains("bench.fadeAlpha("), "the HUD draws the inter-shot black fade");
         assertTrue(t.contains("hud_chapter") && t.contains("hud_scene") && t.contains("hud_esc"),
             "the HUD labels come from i18n keys");
+        // 实时帧时间小曲线：历史环读面 + 单次 drawString 的 block 字符曲线（避免 N 次 fill 进帧样本）。
+        // Live frame-time sparkline: the history-ring read face plus a one-drawString block-glyph
+        // curve (per-bucket fills would push the HUD cost into the frame samples).
+        assertTrue(t.contains("frameHistoryCount(") && t.contains("frameHistoryNs("),
+            "the HUD sparkline reads the bench's rolling frame-time history");
+        assertTrue(t.contains("SPARK_LEVELS") && t.contains(PFX + "perfbench.hud_frame"),
+            "the sparkline is a block-glyph string with its own readout label");
         assertTrue(t.contains("bench.phaseElapsedNs("), "the shot caption is windowed by phase elapsed");
         // 评分卡读面：结果 / 汇总 / 失焦标记。
         // Scorecard read faces: results / summary / focus-loss flag.
@@ -398,7 +405,7 @@ class PerfBenchmarkWiringTest {
             "shot.cruise_near", "shot.cruise_mid", "shot.overview", "shot.pull_back",
             "shot_short.cruise_near", "shot_short.cruise_mid",
             "shot_short.overview", "shot_short.pull_back",
-            "hud_title", "hud_chapter", "hud_scene", "hud_remaining", "hud_fps", "hud_esc",
+            "hud_title", "hud_chapter", "hud_scene", "hud_remaining", "hud_fps", "hud_esc", "hud_frame",
             "sum_avg_fps", "sum_p95", "sum_worst", "sum_canvas", "sum_frames",
         };
         for (String k : required)

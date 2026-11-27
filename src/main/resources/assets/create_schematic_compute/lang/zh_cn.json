@@ -104,6 +104,7 @@
   "gui.create_schematic_compute.perfbench.hud_scene": "%s 节点 · 缩放 %s→%s",
   "gui.create_schematic_compute.perfbench.hud_remaining": "剩余 %s",
   "gui.create_schematic_compute.perfbench.hud_fps": "%s FPS",
+  "gui.create_schematic_compute.perfbench.hud_frame": "帧时间 %s ms · 峰值 %s ms",
   "gui.create_schematic_compute.perfbench.hud_esc": "Esc 取消",
   "gui.create_schematic_compute.perfbench.sum_avg_fps": "平均 FPS",
   "gui.create_schematic_compute.perfbench.sum_p95": "p95",

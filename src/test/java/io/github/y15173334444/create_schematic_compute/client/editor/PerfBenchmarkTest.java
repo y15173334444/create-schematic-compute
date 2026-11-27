@@ -20,8 +20,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * {@link PerfBenchmark} 的纯逻辑单测（假时钟逐帧驱动，无需要 MC）：协议章节形状与总时长、
  * 完整一轮的状态机 / 建场请求 / 每段采样帧数 / summary、统计精度（avg / p95 最近秩 / max /
  * fps / canvas）、零样本不 NaN、取消与重跑、阶段读数（phaseElapsed / remaining /
- * cameraProgress / fadeAlpha）、实时 FPS 30 帧环、TSV 形状与 Locale、以及零 MC / 零系统时钟
- * 的源码锚。
+ * cameraProgress / fadeAlpha）、实时 FPS 30 帧环与帧时间历史环（HUD 小曲线）、TSV 形状与
+ * Locale、以及零 MC / 零系统时钟的源码锚。
  *
  * <p>Headless unit tests for the pure logic of {@link PerfBenchmark} (driven by a fake clock, no
  * MC needed): protocol shape and total duration, the full-round state machine / build requests /
@@ -533,6 +533,34 @@ class PerfBenchmarkTest {
         } finally {
             Locale.setDefault(previous);
         }
+    }
+
+    // ── 8b. 实时帧时间历史环（HUD 小曲线数据源） ──────────────────────────────────────────
+
+    @Test
+    @DisplayName("帧时间历史环：480 滚动窗口、oldest→newest 顺序、越界抛错、cancel 清空")
+    void frameHistoryRingRollsAndResets() {
+        var bench = new PerfBenchmark();
+        bench.start(0);
+        assertEquals(0, bench.frameHistoryCount(), "no history before the first frame");
+        assertThrows(IndexOutOfBoundsException.class, () -> bench.frameHistoryNs(0),
+            "reading an empty history is out of range");
+        assertNotNull(bench.takeChapterToBuild(0));
+
+        long t = 0;
+        for (int i = 0; i < 500; i++) {
+            t += STEP_NS;
+            // 让每个样本可区分：1_000_000 + i。 / Distinguishable samples: 1_000_000 + i.
+            bench.frame(t, 1_000_000L + i, CANVAS_NS);
+        }
+        assertEquals(480, bench.frameHistoryCount(), "the rolling window caps at 480");
+        assertEquals(1_000_020L, bench.frameHistoryNs(0),
+            "oldest = frame 20 (500 fed − 480 kept)");
+        assertEquals(1_000_499L, bench.frameHistoryNs(479), "newest = the last fed sample");
+        assertThrows(IndexOutOfBoundsException.class, () -> bench.frameHistoryNs(480));
+
+        bench.cancel();
+        assertEquals(0, bench.frameHistoryCount(), "cancel clears the live history ring");
     }
 
     // ── 9. 源码锚：纯逻辑 / 时钟注入 / 相机路径接线 ─────────────────────────────────────

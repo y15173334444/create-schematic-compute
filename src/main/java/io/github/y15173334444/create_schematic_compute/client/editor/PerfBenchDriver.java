@@ -78,6 +78,23 @@ final class PerfBenchDriver {
     private static final long CAPTION_FADE_IN_NS = 200_000_000L;
     private static final long CAPTION_FADE_OUT_NS = 300_000_000L;
 
+    /** 帧时间小曲线的 8 级 block 字符（▁ 最低 → █ 最高）。整串一次 `drawString` 画完：避免
+     *  60+ 次 fill/flush 把 HUD 成本塞进帧样本。
+     *  The 8-level block glyphs for the frame-time sparkline (▁ lowest → █ highest). The whole
+     *  string is one `drawString` call: 60+ separate fills would push the HUD cost into the
+     *  frame samples. */
+    private static final char[] SPARK_LEVELS = {'▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'};
+
+    /** 小曲线的纵向量程阶梯（ms）：取第一个 ≥ 窗口峰值的档，保证 16.7ms 的 60FPS 线附近
+     *  有足够分辨率，又不会让尖峰把曲线压扁。 / The sparkline's vertical scale ladder (ms):
+     *  the first step ≥ the window peak keeps resolution around the 16.7ms 60FPS line without
+     *  flat-lining on spikes. */
+    private static final double[] SPARK_SCALE_MS = {16.7, 25, 33.3, 50, 66.7, 100, 200, 400};
+
+    /** 小曲线字符串复用缓冲（每帧重建；整串一次 drawString）。 / Reused sparkline buffer
+     *  (rebuilt every frame; the whole string goes out in one drawString). */
+    private final StringBuilder spark = new StringBuilder(96);
+
     private final GraphEditor ed;
     private final PerfBenchmark bench = new PerfBenchmark();
 
@@ -514,10 +531,11 @@ final class PerfBenchDriver {
             g.fill(0, 0, screenW, screenH, alpha << 24);
         }
 
-        // 2) 顶部 HUD 条：居中、宽 min(560, 屏宽-40)、高 30、y=6。
-        //    Top HUD bar: centred, width min(560, screenW-40), height 30, y=6.
+        // 2) 顶部 HUD 条：居中、宽 min(560, 屏宽-40)、高 52、y=6（四行：标题 / 进度 / 帧时间
+        //    读数 / 帧时间小曲线）。 / Top HUD bar: centred, width min(560, screenW-40), height
+        //    52, y=6 (four rows: title / progress / frame-time readout / sparkline).
         int barW = Math.min(560, Math.max(0, screenW - 40));
-        int barH = 30;
+        int barH = 52;
         int barX = (screenW - barW) / 2;
         int barY = 6;
         g.fill(barX, barY, barX + barW, barY + barH, 0xA0101010);
@@ -564,6 +582,13 @@ final class PerfBenchDriver {
             g.drawString(font, fps, fpsX, progY - 2, NodeRenderer.CCT(), false);
         }
 
+        // 第三 / 四行：实时帧时间读数（最近 ≤10 帧均值 + 历史窗口峰值）与最近约 2–3 秒的帧时间
+        // 小曲线（更像内置 benchmark 的录屏画面；整串 block 字符一次 drawString 画完）。
+        // Rows 3/4: the live frame-time readout (mean of the last ≤10 frames + the history peak)
+        // and a sparkline of the last ~2–3s (benchmark-style recording; one drawString call for
+        // the whole block-glyph string).
+        drawFrameTimeRows(g, font, barX, barW, barY);
+
         // 3) 镜头字幕：每章 WARMUP 的前一段（实例预热时长 {@link PerfBenchmark#warmupNs()}）
         //    在屏幕中央画大字 + 小字副标题（渐入 / 渐出时长见 CAPTION_FADE_*）。
         //    Shot caption: for the first warmup window of every WARMUP (the instance value
@@ -598,6 +623,63 @@ final class PerfBenchDriver {
         //    cancel entry).
         String esc = I18n.get("gui.create_schematic_compute.perfbench.hud_esc");
         g.drawString(font, esc, screenW - 8 - font.width(esc), screenH - 12, 0xCCCCCCCC, false);
+    }
+
+    /** 顶部 HUD 的第三 / 四行：实时帧时间读数 + 最近历史的小曲线。
+     *  Rows 3/4 of the top HUD: the live frame-time readout plus a recent-history sparkline.
+     *
+     * <p>成本约定：小曲线用 8 级 block 字符拼成**一个字符串**、一次 {@code drawString} 画完——
+     * 逐桶 fill 会产生 60+ 次 batch flush，把 HUD 成本直接塞进被测量的帧样本。历史来自
+     * {@link PerfBenchmark#frameHistoryNs(int)}（最近约 2–3 秒，跨阶段累计）。</p>
+     *
+     * <p>Cost contract: the sparkline is one string of 8-level block glyphs drawn by a single
+     * {@code drawString} — per-bucket fills would cause 60+ batch flushes and push the HUD cost
+     * into the measured frame samples. The history comes from
+     * {@link PerfBenchmark#frameHistoryNs(int)} (last ~2–3s, accumulated across phases).</p> */
+    private void drawFrameTimeRows(GuiGraphics g, net.minecraft.client.gui.Font font,
+                                   int barX, int barW, int barY) {
+        int n = bench.frameHistoryCount();
+        if (n <= 0 || barW < 40) return;
+        long sum = 0;
+        long peak = 0;
+        int avgN = Math.min(10, n);
+        for (int k = 0; k < n; k++) {
+            long ns = bench.frameHistoryNs(k);
+            if (ns > peak) peak = ns;
+            if (k >= n - avgN) sum += ns;
+        }
+        double avgMs = sum / (double) avgN / 1e6;
+        double peakMs = peak / 1e6;
+        String readout = I18n.get("gui.create_schematic_compute.perfbench.hud_frame",
+            String.format(Locale.ROOT, "%.1f", avgMs),
+            String.format(Locale.ROOT, "%.1f", peakMs));
+        g.drawString(font, font.plainSubstrByWidth(readout, Math.max(0, barW - 12)),
+            barX + 6, barY + 31, 0xFFBBBBBB, false);
+        int charW = Math.max(1, font.width("█"));
+        int cols = Math.min(n, (barW - 12) / charW);
+        if (cols < 8) return;
+        double scale = SPARK_SCALE_MS[SPARK_SCALE_MS.length - 1];
+        for (double step : SPARK_SCALE_MS) {
+            if (peakMs <= step) { scale = step; break; }
+        }
+        if (peakMs > scale) scale = peakMs;
+        spark.setLength(0);
+        for (int col = 0; col < cols; col++) {
+            int from = (int) ((long) col * n / cols);
+            int to = (int) ((long) (col + 1) * n / cols);
+            if (to <= from) to = from + 1;
+            long bucketMax = 0;
+            for (int k = from; k < to && k < n; k++) {
+                long ns = bench.frameHistoryNs(k);
+                if (ns > bucketMax) bucketMax = ns;
+            }
+            int level = (int) Math.round((bucketMax / 1e6) / scale * (SPARK_LEVELS.length - 1));
+            if (level < 0) level = 0;
+            if (level >= SPARK_LEVELS.length) level = SPARK_LEVELS.length - 1;
+            spark.append(SPARK_LEVELS[level]);
+        }
+        int sparkColor = peakMs <= 16.7 ? 0xFF88DD88 : (peakMs <= 33.3 ? 0xFFDDDD66 : 0xFFDD7777);
+        g.drawString(font, spark.toString(), barX + 6, barY + 41, sparkColor, false);
     }
 
     /** 镜头名 i18n 键：{@code perfbench.shot.<snake_case>}。

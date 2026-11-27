@@ -100,6 +100,12 @@ public final class PerfBenchmark {
     /** 实时 FPS 环长度：只保留最近 30 个帧样本。 / Live-FPS ring length: the last 30 samples. */
     private static final int LIVE_WINDOW_FRAMES = 30;
 
+    /** 实时帧时间曲线历史长度（滚动窗口）：最近 480 帧 ≈ 2–3 秒（160–240 FPS 下），供 HUD
+     *  小曲线画「最近几秒」的帧时间；与统计采样独立。 / Live frame-time history length (rolling
+     *  window): the last 480 frames ≈ 2–3s at 160–240 FPS, used by the HUD sparkline for a
+     *  "last few seconds" curve; independent of the statistics samples. */
+    private static final int FRAME_HISTORY_FRAMES = 480;
+
     /** TSV 表头：列顺序即每行的字段顺序（剪贴板复制与日志落盘共用同一份）。
      *  The TSV header: column order = the per-row field order (shared by the clipboard copy and
      *  the log dump). */
@@ -230,6 +236,13 @@ public final class PerfBenchmark {
     // ── 实时 FPS 环（最近 LIVE_WINDOW_FRAMES 个 frameNs>0 的帧，与统计采样独立）──
     private final ArrayDeque<Long> liveSamples = new ArrayDeque<>(LIVE_WINDOW_FRAMES);
     private long liveSumNs;
+
+    // ── 实时帧时间历史环（HUD 小曲线用；最近 FRAME_HISTORY_FRAMES 个 frameNs>0 的帧）──
+    private final long[] frameHistoryNs = new long[FRAME_HISTORY_FRAMES];
+    /** 历史环中的样本数（≤ FRAME_HISTORY_FRAMES）。 / Samples in the history ring (≤ capacity). */
+    private int frameHistoryCount;
+    /** 下一个写入位（= 满环时最旧样本的位置）。 / Next write slot (the oldest sample once full). */
+    private int frameHistoryHead;
 
     private final ArrayList<Result> results = new ArrayList<>();
 
@@ -641,6 +654,40 @@ public final class PerfBenchmark {
         return avgNs > 0 ? 1e9 / avgNs : 0;
     }
 
+    /**
+     * 实时帧时间历史环里当前的样本数（0..480；未运行 / 刚 start 为 0）。供 HUD 小曲线与
+     * 实时读数遍历——滚动窗口，满环后保持 480。
+     *
+     * <p>The number of samples currently in the live frame-time history ring (0..480; 0 when not
+     * running or right after start). Used by the HUD sparkline / live readouts — rolling window,
+     * pinned at 480 once full.</p>
+     *
+     * @return 历史样本数 / history sample count
+     */
+    public int frameHistoryCount() {
+        return frameHistoryCount;
+    }
+
+    /**
+     * 实时帧时间历史环里第 {@code indexFromOldest} 个样本（0 = 最旧，{@code count-1} = 最新），
+     * 单位纳秒。越界抛 {@link IndexOutOfBoundsException}。样本跨阶段累计（预热 / 测量 / 过渡的
+     * 帧都进环），与 {@link #liveFps()} 同一个 {@code frameNs > 0} 过滤。
+     *
+     * <p>The {@code indexFromOldest}-th sample in the live frame-time history ring (0 = oldest,
+     * {@code count-1} = newest) in nanoseconds. Throws {@link IndexOutOfBoundsException} when out
+     * of range. Samples accumulate across phases (warmup / measurement / transition), filtered by
+     * the same {@code frameNs > 0} rule as {@link #liveFps()}.</p>
+     *
+     * @param indexFromOldest 0 = 最旧 / 0 = oldest
+     * @return 帧耗时（纳秒） / frame duration (ns)
+     */
+    public long frameHistoryNs(int indexFromOldest) {
+        Objects.checkIndex(indexFromOldest, frameHistoryCount);
+        int oldest = (frameHistoryHead - frameHistoryCount + FRAME_HISTORY_FRAMES)
+            % FRAME_HISTORY_FRAMES;
+        return frameHistoryNs[(oldest + indexFromOldest) % FRAME_HISTORY_FRAMES];
+    }
+
     /** 已完成章节的结果（不可变快照，按完成顺序；新一轮 start 前可任意读）。
      *  Results of the completed chapters (an immutable snapshot in completion order; reads are
      *  safe until the next start). */
@@ -799,11 +846,18 @@ public final class PerfBenchmark {
         }
         liveSamples.addLast(frameNs);
         liveSumNs += frameNs;
+        // 同帧样本同时进帧时间历史环（HUD 小曲线读它）。 / The same sample also feeds the
+        // frame-time history ring (read by the HUD sparkline).
+        frameHistoryNs[frameHistoryHead] = frameNs;
+        frameHistoryHead = (frameHistoryHead + 1) % FRAME_HISTORY_FRAMES;
+        if (frameHistoryCount < FRAME_HISTORY_FRAMES) frameHistoryCount++;
     }
 
     private void clearLiveRing() {
         liveSamples.clear();
         liveSumNs = 0;
+        frameHistoryCount = 0;
+        frameHistoryHead = 0;
     }
 
     private void clearChapterSamples() {
