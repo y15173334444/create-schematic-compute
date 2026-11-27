@@ -195,22 +195,28 @@ public void render(GuiGraphics g, int mx, int my, float pt) {
     平移/推拉开销本身计入帧时间。
   - **面向观看 / 录屏**：运行中**隐藏右侧侧栏**（`GraphEditor.renderBg` 在
     `perfBench.isRunning()` 时跳过 `sidebar.render`，画面整块让给运镜），同时隐藏
-    [X]/编译/运行 三键与各宿主屏自带的工具栏/设置面板，只留屏幕顶部 HUD：
+    [X]/编译/运行 三键与各宿主屏自带的工具栏/设置面板，只留屏幕顶部 HUD（5 行，约 68px 高）：
     测试标题 / 第几段 / 镜头名 / 节点数与缩放 / 整轮进度条 / 剩余时间 / 实时 FPS /
-    **实时帧时间读数 + 最近约 2–3 秒的帧时间小曲线**（最近 480 帧滚动窗口，8 级 block 字符
-    整串一次 `drawString` 绘制——逐桶 fill 的 flush 成本会进帧样本；峰值 &lt;16.7ms 绿 /
-    ≤33.3ms 黄 / 更高红）/「Esc 取消」。每段开始时屏幕中央出现约 **1.2s 的大字镜头字幕**
-    （大标题 + 「节点 ·
+    **帧率走势图**（与性能监视器面板同款：46 格 × 250ms ≈ 11.5 秒滚动窗口、像素条状，
+    历史格暗、最新一格全亮，满格**动态阶梯** 30/60/75/90/120/144/165/240/320/480/640/960
+    （取首个 ≥ 窗口峰值的档、超出按 30 向上取整），封顶值显示在
+    走势行右侧）/ 实时读数（FPS + **1% low** + 帧时间均值·峰值，1% low 取自最近 480 帧环）/
+    「Esc 取消」。每段开始时屏幕中央出现约 **1.2s 的大字镜头字幕**（大标题 + 「节点 ·
     缩放 a→b」小字，自带渐入渐出），段间黑场淡出淡入（`fadeAlpha`）。HUD 与黑场都在
-    canvas 计时之后绘制，**不计入 canvas**。
-  - **指标**：每段记录帧时间 avg / p95 / max、canvas 耗时 avg / p95、FPS 与采样帧数；
-    整轮另算汇总（全局平均 FPS / 全局 p95 / **最差段 FPS** / canvas 平均 / 总帧数）。
-  - **结果评分卡**：结束后侧栏监视器面板显示评分卡——4 行章节结果（段 / FPS / avg / p95 /
-    画布）+ 汇总（同上）+ 环境行（窗口尺寸、文字 LOD 等）+「复制结果（TSV）」（列
-    `shot` `nodes` `zoom_start` `zoom_end` `frames` `fps` `avg_ms` `p95_ms` `max_ms`
-    `canvas_avg_ms` `canvas_p95_ms`）+「返回监视」；同一份同时写 `[PerfBench]` 日志
-    （环境行 + 汇总行 + 表头 + 4 行 TSV，便于无 GUI 取证），环境行与侧栏前置条件警告共用
-    同一判定器。
+    canvas 计时之后绘制，**不计入 canvas**；走势图每帧约 46 次 `fill` 与文字一样只进帧时间
+    样本、不进 canvas（与监视器面板同口径）。
+  - **指标**：每段记录帧时间 avg / p95 / max、**1% low**、canvas 耗时 avg / p95、FPS 与采样
+    帧数；整轮另算汇总（全局平均 FPS / **全局 1% low** / 全局 p95 / **最差段 FPS** / canvas
+    平均 / 总帧数）。**1% low 的口径**：样本里最差 1% 帧（`max(1, ceil(n × 1%))` 帧）的
+    **平均帧耗时取倒数**——不是第 99 百分位单帧；每段取本段 MEASURE 样本、汇总取全局样本、
+    HUD 实时读数取最近 480 帧环（含预热/过渡帧，跑满后滚动；样本 <2 时为 0）。
+  - **结果评分卡**：结束后侧栏监视器面板显示评分卡——4 行章节结果（段 / FPS / **1%低** /
+    avg / p95 / 画布，段列收窄到约 34px 才放得下 6 列）+ 汇总卡（两列三行：平均 FPS /
+    **1% low**；p95 / 最差段；canvas 平均 / 帧样本）+ 环境行（窗口尺寸、文字 LOD 等）+
+    「复制结果（TSV）」（**12 列**：`shot` `nodes` `zoom_start` `zoom_end` `frames` `fps`
+    `low1_fps` `avg_ms` `p95_ms` `max_ms` `canvas_avg_ms` `canvas_p95_ms`）+「返回监视」；
+    同一份同时写 `[PerfBench]` 日志（环境行 + 汇总行（含 `low1=`）+ 表头 + 4 行 TSV，便于
+    无 GUI 取证），环境行与侧栏前置条件警告共用同一判定器。
   - **隔离**：场景建在**独立临时图**上（`GraphPerfScene.build` 返回全新 `NodeGraph`，
     `GraphEditor.getGraph()` 在测试期覆盖到它）——不修改用户的客户端图、不发任何**图编辑
     op**，服务端权威图完全不受影响（在场心跳等非图数据包照旧；图 op 出口另有运行期硬守卫：
@@ -253,22 +259,34 @@ camera and the only jump happens at the alpha≈1 swap frame. Built for watching
 the **right sidebar is hidden while running** (`GraphEditor.renderBg` skips `sidebar.render`
 under `perfBench.isRunning()`, giving the whole frame to the camera), and the [X]/compile/run
 trio plus every host screen's own toolbar/settings panel are hidden as well, leaving only a
-top HUD — title / shot i of n / shot name / nodes and zoom / overall progress bar /
-time left / live FPS / a live frame-time readout with a ~2–3s frame-time sparkline
-(480-frame rolling window, 8-level block glyphs in one `drawString` — per-bucket fills would
-flush into the frame samples; green under 16.7ms, yellow up to 33.3ms, red above) /
-"Esc to cancel" — with a ~1.2s large shot title fading in at the
+top HUD (five rows, ~68px tall) — title / shot i of n / shot name / nodes and zoom / overall
+progress bar / time left / live FPS / an **FPS trend chart** (the same one the performance
+monitor panel draws: 46 × 250ms buckets ≈ an 11.5s rolling window, pixel bars with the older
+buckets dim and the newest fully lit, the full scale floating up the dynamic
+30/60/75/90/120/144/165/240/320/480/640/960 refresh-rate ladder (first step ≥ the window
+peak, beyond it rounded up by 30) with the cap shown beside the trend row) /
+a live readout (FPS + **1% low** + frame-time mean·peak, the 1% low from the last 480-frame
+ring) / "Esc to cancel" — with a ~1.2s large shot title fading in at the
 centre of each shot's start and a black fade covering the inter-shot swap; the HUD and the
-fade are drawn after the canvas timer and never counted. Each shot records frame-time
-avg/p95/max, canvas avg/p95, FPS and the sampled frame count; the round adds a summary
-(global average FPS, global p95, worst-shot FPS, average canvas, total frames). At the end
-the monitor panel shows a **scorecard**: four chapter rows (shot / FPS / avg / p95 / canvas)
-plus the summary, an environment row and a "copy results (TSV)" button (columns `shot`
-`nodes` `zoom_start` `zoom_end` `frames` `fps` `avg_ms` `p95_ms` `max_ms` `canvas_avg_ms`
-`canvas_p95_ms`) with a "back to monitor" button; the same table goes to the `[PerfBench]`
-log (environment row + summary row + header + four TSV rows) for GUI-less evidence, and the
-environment row shares its predicate with the sidebar precondition warning. Scenes live on
-a **separate temporary graph** (`GraphPerfScene.build` returns a fresh `NodeGraph`;
+fade are drawn after the canvas timer and never counted, and the chart's ~46 fills per frame
+are the monitor panel's own cost — they land in the frame-time samples, not in canvas.
+Each shot records frame-time avg/p95/max, **1% low**, canvas avg/p95, FPS and the sampled
+frame count; the round adds a summary (global average FPS, **global 1% low**, global p95,
+worst-shot FPS, average canvas, total frames). **1% low caliber**: the reciprocal of the mean
+frame time of the worst 1% of frames (`max(1, ceil(n × 1%))` frames) — not the 99th-percentile
+single frame; per shot it uses that shot's MEASURE samples, the summary uses the global
+samples and the HUD readout uses the last 480-frame ring (warm-up/transition frames included,
+rolling once full; 0 with fewer than 2 samples). At the
+end the monitor panel shows a **scorecard**: four chapter rows (shot / FPS / **1% low** / avg /
+p95 / canvas, the shot column narrowed to ~34px so six columns fit) plus a summary card
+(three two-column rows: average FPS / **1% low**; p95 / worst shot; average canvas / frame
+samples), an environment row and a "copy results (TSV)" button (**12 columns**: `shot`
+`nodes` `zoom_start` `zoom_end` `frames` `fps` `low1_fps` `avg_ms` `p95_ms` `max_ms`
+`canvas_avg_ms` `canvas_p95_ms`) with a "back to monitor" button; the same table goes to the
+`[PerfBench]` log (environment row + summary row carrying `low1=` + header + four TSV rows)
+for GUI-less evidence, and the environment row shares its predicate with the sidebar
+precondition warning. Scenes live on a
+**separate temporary graph** (`GraphPerfScene.build` returns a fresh `NodeGraph`;
 `GraphEditor.getGraph()` overlays it for the duration): the user's client graph is never
 modified, **no graph-edit op** leaves the client (presence heartbeats and other non-graph
 packets are unchanged; ops stopped by the graph-op outlet are queued and replayed through
@@ -308,8 +326,11 @@ HUD（§3.2）10 秒稳态读数；`F10` 场景生成器（历史手工工具，
 场景中心）与自动测试的场景生成器一致。**但与运镜版自动测试（§3.6）的读数不可直接对比**：
 新版每段是 1.2s 预热 + 8s 测量的**动态负载**——相机持续平移 + 缩放推拉，平移/推拉开销本身
 计入帧时间；canvas 口径也是「运行期侧栏隐藏、HUD 不计入」，与本节静态 10s 稳态 + 监视面板
-打开/关闭的读数并非同一件事。故帧时间（avg / p95 / max / FPS）与 canvas 都只适用于**同版本内
-的 A/B 对比**（优化前后、机器间回归），不拿旧静态数字对数。表内历史数字**不按新口径改写**。
+打开/关闭的读数并非同一件事。故帧时间（avg / p95 / max / FPS / **1% low**）与 canvas 都只
+适用于**同版本内的 A/B 对比**（优化前后、机器间回归），不拿旧静态数字对数。**1% low 另有
+一层窗口坑**：动态负载本身就在改变帧时间样本，且「最近（HUD 480 帧环）/ 本段 / 全局」三种
+窗口的最差 1% 集合各不相同——跨版本比 1% low 没有意义，只能同版本、同窗口长度内比。
+表内历史数字**不按新口径改写**。
 
 **帧时间矩阵**（frame avg / p95 / canvas，ms）：
 
