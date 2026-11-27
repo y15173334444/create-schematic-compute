@@ -151,7 +151,10 @@ final class GraphPopups {
         float nsx = ScreenTransform.nodeX(ed::c2sX, hotbarNode), nsy = ScreenTransform.nodeY(ed::c2sY, hotbarNode);
         float nch = (NodeRenderer.HH + NodeRenderer.PH*(hotbarNode.functionalInputs() + hotbarNode.outputs()))*ed.zoom+4;
         var st = hotbarNode != null ? ed.nodeEditStatesById.get(hotbarNode.id) : null;
-        int pw = 196, ph = 36;
+        // 弹窗与节点同缩放：尺寸随 zoom（screen 尺寸 = 本地 196×36 × zoom）
+        // The popup scales with the node: the size tracks zoom (screen size = local
+        // 196x36 x zoom).
+        int pw = (int)(196 * ed.zoom), ph = (int)(36 * ed.zoom);
         int px = (int)(nsx + NodeRenderer.NW*ed.zoom/2 - pw/2);
         int py;
         if (hotbarNode.type == NodeType.CUSTOM) {
@@ -172,17 +175,25 @@ final class GraphPopups {
         var mc = Minecraft.getInstance();
         if (mc.player != null) {
             int[] r = hotbarPopupRect();
-            int px = r[0], py = r[1], pw = r[2], ph = r[3];
-            g.fill(px, py, px+pw, py+ph, 0xFF2A2822);
-            g.renderOutline(px, py, pw, ph, EditorTheme.get().sysBorder());
-            g.drawString(mc.font, "§6§l" + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.hotbar.select"), px + 4, py + 2, 0xFFFFFFFF, false);
+            // 与节点同缩放的画法（NodeRenderer popPose 同款）：本地单位 196×36 画进
+            // pose(zoom)，文字与槽位随缩放一起走。
+            // Drawn at the node's scale (the NodeRenderer popPose idiom): local units
+            // 196x36 inside pose(zoom), text and slots scaling along.
+            var pose = g.pose();
+            pose.pushPose();
+            pose.translate(r[0], r[1], 0);
+            pose.scale(ed.zoom, ed.zoom, 1);
+            g.fill(0, 0, 196, 36, 0xFF2A2822);
+            g.renderOutline(0, 0, 196, 36, EditorTheme.get().sysBorder());
+            g.drawString(mc.font, "§6§l" + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.hotbar.select"), 4, 2, 0xFFFFFFFF, false);
             for (int i = 0; i < 9; i++) {
-                int hx = px + 4 + i * 20;
-                g.fill(hx, py + 16, hx + 18, py + 34, 0xFF1A1814);
-                g.renderOutline(hx, py + 16, 18, 18, EditorTheme.get().border());
+                int hx = 4 + i * 20;
+                g.fill(hx, 16, hx + 18, 34, 0xFF1A1814);
+                g.renderOutline(hx, 16, 18, 18, EditorTheme.get().border());
                 var item = mc.player.getInventory().items.get(i);
-                if (!item.isEmpty()) { com.mojang.blaze3d.systems.RenderSystem.depthMask(false); g.renderItem(item, hx + 1, py + 17); com.mojang.blaze3d.systems.RenderSystem.depthMask(true); }
+                if (!item.isEmpty()) { com.mojang.blaze3d.systems.RenderSystem.depthMask(false); g.renderItem(item, hx + 1, 17); com.mojang.blaze3d.systems.RenderSystem.depthMask(true); }
             }
+            pose.popPose();
         }
     }
 
@@ -223,7 +234,7 @@ final class GraphPopups {
         int px2 = r2[0], py2 = r2[1], pw2 = r2[2], ph2 = r2[3];
         // 点击热栏面板内部 (Click inside hotbar panel)
         if (mx >= px2 && mx <= px2 + pw2 && my >= py2 && my <= py2 + ph2) {
-            int si = (int)((mx - px2 - 4) / 20);
+            int si = (int)(((mx - px2) / ed.zoom - 4) / 20); // 槽位命中走本地单位 / slot hits in local units
             if (si >= 0 && si < 9 && mc2.player != null && hotbarNode.itemParams != null && st != null
                 && st.freqSlotSelected >= 0 && st.freqSlotSelected < hotbarNode.itemParams.length) {
                 var inv = mc2.player.getInventory().items.get(si);
