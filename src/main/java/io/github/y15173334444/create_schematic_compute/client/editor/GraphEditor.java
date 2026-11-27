@@ -1729,7 +1729,12 @@ public class GraphEditor {
             // Presence overlay sits above nodes but below chrome; drawing it at the tail
             // covered the toolbar / top bar / popups / add-node menu.
             renderPresenceOverlay(g);
-            if (!isInSubGraph()) {
+            // 运镜版性能测试运行期间连 [X]/编译/运行 三键也隐藏：录制画面里只留顶部 HUD
+            //（输入已被屏幕锁死，按钮本不可点；隐藏是为了「电影感」录屏画面干净）。
+            // The [X]/compile/run trio is hidden while the cinematic perf test runs as well:
+            // only the top HUD stays in the recording (input is already locked by the screen, so
+            // the buttons are inert — hidden purely to keep the recorded frame clean).
+            if (!isInSubGraph() && !perfBench.isRunning()) {
                 renderer.renderButtons(g, true, host.isRunning(), cycleWarning, saveFeedbackUntil, host.asScreen().width, host.asScreen().height);
                 // 网格吸附/书签/工具栏位置三键已迁往图标条；封装导入/导出按钮已迁往侧边栏「文件」面板。
                 // Grid snap / bookmarks / toolbar position moved into the rail; the encap
@@ -1763,8 +1768,14 @@ public class GraphEditor {
         // 顶栏（名称 + 设置）固定在节点/工具栏之上。
         // Top bar (name + settings) sits above nodes and the toolbar.
         // 右缘侧边栏（顶栏已退役）：弹出菜单之下（命中顺序一致）。
+        // 运镜版性能测试运行期间**隐藏侧栏**：画面整块让给录屏 / 观看（输入已被屏幕锁死，
+        // 侧栏上的取消按钮本就不可达，Esc 取消；结束 / 取消后侧栏恢复，监视器面板显示评分卡）。
         // Right-edge sidebar (the top bar is retired): below the popup menu (same hit order).
-        sidebar.render(g, mx, my);
+        // **Hidden while the cinematic performance test runs**: the whole frame goes to the
+        // recording (input is already locked by the screen, so the sidebar's cancel button is
+        // unreachable anyway — Esc cancels; the sidebar returns after finish/cancel and the
+        // monitor panel shows the scorecard).
+        if (!perfBench.isRunning()) sidebar.render(g, mx, my);
         // 添加节点菜单最后画在顶栏之上：菜单是最高优先级浮层（命中顺序与此一致）。
         // Add-node menu draws last, above the top bar: it is the topmost overlay
         // (hit-testing follows the same order).

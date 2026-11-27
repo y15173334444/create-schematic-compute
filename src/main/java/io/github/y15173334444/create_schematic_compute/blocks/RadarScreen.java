@@ -89,6 +89,12 @@ public class RadarScreen extends AbstractGraphScreen {
     /** 画布钩子：节点编辑器 + 雷达工具栏 + 设置面板 / canvas hook: graph editor + radar toolbar + settings panel */
     @Override protected void renderGraphCanvas(GuiGraphics g, int mx, int my, float pt) {
         editor.renderBg(g, mx, my);
+        // 运镜版性能测试运行中：隐藏宿主工具栏/设置面板——录屏画面只留顶部 HUD，且宿主 UI
+        // 不得进入 canvas 样本（不同宿主屏的读数口径因此一致）。
+        // While the cinematic perf test runs, hide the host toolbar/settings panel — the
+        // recording keeps only the top HUD and host UI must not enter the canvas samples (so
+        // the readings stay comparable across host screens).
+        if (isPerfTestRunning()) return;
         RadarBlockEntity be = getBE();
         if (be == null) return;
         int y = toolbarRowY();

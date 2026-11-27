@@ -13,27 +13,32 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 侧栏性能测试接线的源码锚（GUI 面走源码锚——CustomNodeEditorFaceTest / PixelEditorTheme
- * AdoptionTest 同款手法；纯状态机行为面已由 PerfBenchmarkTest 覆盖，场景生成器由
- * GraphPerfSceneTest 覆盖）。钉住八组接线与一组 i18n 键，防回潮：
- * ① PerfBenchmark 保持零 MC / 零 graph 包依赖；② 屏幕驱动 + 输入锁 + F10 退役；
- * ③ 编辑器 getGraph() 的临时图覆盖分支在返回主图之前；③b 运行器接线与测量前 UI 清理；
- * ④ 侧栏性能区块、运行中命中与性能页面让位；⑤ 场景生成器换成 build(int)（旧的 cycle
- * 循环体退役）；⑥ 两个 lang 的 perfbench 键集合一致且覆盖必需键；⑦ 子类屏输入锁走基类
- * 窄面、包装屏 resize 作废旧轮（全量扫描，不硬编码名单）；⑧ 异步/旁路路径守卫：ACK 重映射
- * 走用户图、图 op 出口硬守卫、捏合手势与 removed() 收敛。
- * Source anchors for the sidebar performance-test wiring (GUI surfaces anchor on source —
- * the CustomNodeEditorFaceTest / PixelEditorThemeAdoptionTest pattern; the pure state
- * machine is covered by PerfBenchmarkTest and the scene generator by GraphPerfSceneTest).
- * Eight wiring/key groups are pinned against regression: PerfBenchmark stays MC-free and
- * graph-free; the screen drives the bench, locks input and retires F10; the editor's
- * getGraph() override branch precedes the main-graph return; the runner wiring plus the
- * pre-measure UI cleanup; the sidebar performance block, running click handler and
- * page-takeover layout; the scene generator exposes build(int) (the old cycle body is
- * gone); both lang files share one perfbench key set; subclass screens / wrapper screens
- * route through the base-class narrow faces (full scan, no hard-coded list); and the
- * async/bypass paths are guarded (ACK remap on the user graph, hard graph-op outlet guard,
- * pinch gesture and removed() convergence).
+ * 运镜版性能测试接线的源码锚（GUI 面走源码锚——CustomNodeEditorFaceTest /
+ * PixelEditorThemeAdoptionTest 同款手法；纯状态机行为面已由 PerfBenchmarkTest 覆盖，相机路径
+ * 数学由 PerfCameraPathTest 覆盖，场景生成器由 GraphPerfSceneTest 覆盖）。钉住九组接线与一组
+ * i18n 键，防回潮：
+ * ① 两个纯核心保持零 MC / 零 graph / 零系统时钟（时钟注入）；② 屏幕驱动 + 运镜 HUD 接入 +
+ * 输入锁 + F10 退役；③ 编辑器 getGraph() 的临时图覆盖分支在返回主图之前；③b 运行器接线
+ * （每章建图 / 相机路径 / 过渡冻结 / 整轮进度 / 实测恢复 / 日志 / 评分卡读面）；
+ * ④ 侧栏评分卡（4 行章节结果 + 汇总卡 + TSV 复制 + 双警告行）与性能页面让位；⑤ 场景生成器
+ * 换成 build(int)；⑥ 两个 lang 的 perfbench 键集合一致且覆盖必需键（含镜头名 / HUD / 汇总）；
+ * ⑦ 子类屏输入锁走基类窄面、包装屏 resize 作废旧轮（全量扫描，不硬编码名单）；⑧ 异步/旁路
+ * 路径守卫：ACK 重映射走用户图、图 op 出口硬守卫、捏合手势与 removed() 收敛；⑨ 运镜期间
+ * 侧栏被 `perfBench.isRunning()` 门控隐藏。
+ * Source anchors for the cinematic performance-test wiring (GUI surfaces anchor on source —
+ * the CustomNodeEditorFaceTest / PixelEditorThemeAdoptionTest pattern; the pure state machine
+ * is covered by PerfBenchmarkTest, the camera-path maths by PerfCameraPathTest and the scene
+ * generator by GraphPerfSceneTest). Nine wiring/key groups are pinned against regression:
+ * both pure cores stay MC-free / graph-free / clock-free (clock injection); the screen drives
+ * the bench, hooks the cinematic HUD, locks input and retires F10; the editor's getGraph()
+ * override branch precedes the main-graph return; the runner wiring (per-chapter build /
+ * camera path / transition freeze / round progress / measured restore / log / scorecard read
+ * faces); the sidebar scorecard (4 chapter rows + summary card + TSV copy + two warning rows)
+ * and the perf-page takeover; the scene generator exposes build(int); both lang files share
+ * one perfbench key set (shot names / HUD / summary included); subclass screens / wrapper
+ * screens route through the base-class narrow faces (full scan, no hard-coded list); the
+ * async/bypass paths are guarded; and the sidebar is gated on `perfBench.isRunning()` while
+ * the cinematic runs.
  */
 class PerfBenchmarkWiringTest {
 
@@ -44,6 +49,7 @@ class PerfBenchmarkWiringTest {
     private static final String BASE =
         "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/";
     private static final String PERF = BASE + "PerfBenchmark.java";
+    private static final String CAMERA = BASE + "PerfCameraPath.java";
     private static final String DRIVER = BASE + "PerfBenchDriver.java";
     private static final String SCREEN = BASE + "AbstractGraphScreen.java";
     private static final String EDITOR = BASE + "GraphEditor.java";
@@ -59,24 +65,62 @@ class PerfBenchmarkWiringTest {
     private static final String PFX = "gui.create_schematic_compute.";
 
     @Test
-    @DisplayName("① PerfBenchmark 保持纯 java：无 net.minecraft / 无 graph 包依赖")
-    void benchmarkStaysPure() throws Exception {
-        String t = read(PERF);
-        assertFalse(t.contains("net.minecraft"), "the benchmark must not depend on Minecraft");
-        assertFalse(t.contains("io.github.y15173334444.create_schematic_compute.graph"),
+    @DisplayName("① 纯核心：PerfBenchmark / PerfCameraPath 零 MC、零 graph、零系统时钟")
+    void pureCoresStayPure() throws Exception {
+        String bench = read(PERF);
+        assertFalse(bench.contains("net.minecraft"), "the benchmark must not depend on Minecraft");
+        assertFalse(bench.contains("io.github.y15173334444.create_schematic_compute.graph"),
             "the benchmark must not depend on the graph package");
+        assertFalse(bench.contains("System.nanoTime"),
+            "the benchmark is clock-injected (the caller passes nowNs)");
+        assertFalse(bench.contains("currentTimeMillis"),
+            "the benchmark is clock-injected (the caller passes nowNs)");
+        // 运镜版契约的核心成员（UI 侧按这些读面接线）。
+        // The cinematic contract members the UI wires against.
+        for (String member : new String[] {
+            "protocolChapters", "Phase", "fadeAlpha", "cameraProgress", "Summary",
+            "takeChapterToBuild", "remainingNs", "liveFps", "toTsv"
+        }) {
+            assertTrue(bench.contains(member), "PerfBenchmark must expose " + member);
+        }
+        String camera = read(CAMERA);
+        assertTrue(camera.contains("zoomAt("), "PerfCameraPath exposes zoomAt");
+        assertTrue(camera.contains("panAt("), "PerfCameraPath exposes panAt");
+        assertFalse(camera.contains("net.minecraft"), "the camera path must not depend on Minecraft");
+        assertFalse(camera.contains("System.nanoTime"),
+            "the camera path is stateless / clock-free");
+        assertFalse(camera.contains("currentTimeMillis"),
+            "the camera path is stateless / clock-free");
     }
 
     @Test
-    @DisplayName("② 屏幕：驱动接线 + 输入锁 + F10 退役")
+    @DisplayName("② 屏幕：驱动接线 + 运镜 HUD 接入 + 输入锁 + F10 退役")
     void screenDrivesBenchAndRetiresF10() throws Exception {
         String t = read(SCREEN);
         assertTrue(t.contains("perfBench.beforeRender("), "render entry drives beforeRender");
         assertTrue(t.contains("perfBench.afterRender("), "after the widgets afterRender feeds the frame");
+        assertTrue(t.contains("perfBench.renderHud(g, this.width, this.height);"),
+            "the cinematic HUD is hooked into render()");
         assertTrue(t.contains("perfBench.cancel()"), "Esc / close / resize cancel the round");
-        assertTrue(t.contains("perfTestClick"), "running clicks go to the sidebar cancel button");
+        // 运镜期间点击全吞、不再路由到（已隐藏的）侧栏取消按钮：Esc 是唯一取消入口。
+        // Clicks are swallowed during the run and no longer routed to the (hidden) sidebar
+        // cancel button: Esc is the only cancel entry.
+        assertFalse(t.contains("sidebar.perfTestClick("),
+            "running clicks must not reach the hidden sidebar cancel hook (Esc only)");
+        assertTrue(t.contains("if (editor.perfBench.isRunning())"),
+            "the input lock still consults the running state");
+        assertTrue(t.contains("key == 256"), "Esc cancels the round while running");
         assertFalse(t.contains("key == 299"), "the F10 key handler is retired");
         assertFalse(t.contains("GraphPerfScene.cycle"), "the old F10 scene cycler is retired");
+        // HUD 必须在 canvas 计时结束之后、afterRender 之前：canvas 样本不含 HUD 成本，且收尾帧
+        // 也能画出最后一眼。 / The HUD must sit after the canvas timer and before afterRender:
+        // canvas samples carry no HUD cost, and the closing frame still draws a last look.
+        int canvasTimer = t.indexOf("long perfCanvasNs =");
+        int hud = t.indexOf("perfBench.renderHud(");
+        int after = t.indexOf("perfBench.afterRender(");
+        assertTrue(canvasTimer >= 0 && hud > canvasTimer,
+            "the cinematic HUD is drawn after the canvas timer closes");
+        assertTrue(after > hud, "the cinematic HUD is drawn before afterRender (closing frame)");
     }
 
     @Test
@@ -97,15 +141,50 @@ class PerfBenchmarkWiringTest {
     }
 
     @Test
-    @DisplayName("③b 运行器：建图/相机/恢复/日志/测量前 UI 清理接线在场")
+    @DisplayName("③b 运行器：建图/相机路径/过渡冻结/整轮进度/恢复/日志接线在场")
     void driverWiresEverything() throws Exception {
         String t = read(DRIVER);
+        // 每章换场：重建临时图并记录场景中心 / per-chapter swap: rebuild + record the centre
         assertTrue(t.contains("GraphPerfScene.build("), "builds the temporary graph");
         assertTrue(t.contains("GraphPerfScene.center("), "centres the camera on the scene");
         assertTrue(t.contains("setPerfTestGraph(null)"), "restore detaches the temporary graph");
         assertTrue(t.contains("bench.start(System.nanoTime())"), "starts with the injected clock");
         assertTrue(t.contains("commitPendingEditsForClose()"), "commits drafts before swapping the graph");
+        // 相机路径：每帧推缩放与平移；过渡中点前冻结旧章相机，中点后立即按新章起点应用
+        //（唯一跳变落在 alpha≈1 的换场帧，淡入与 WARMUP 首帧连续）。
+        // Camera path: per-frame zoom/pan; frozen before the swap midpoint, and applied from
+        // the new chapter's start right after it (the only jump happens at the alpha≈1 swap
+        // frame, so the fade-in and the WARMUP first frame share one camera).
+        assertTrue(t.contains("PerfCameraPath.zoomAt("), "drives the zoom through the camera path");
+        assertTrue(t.contains("PerfCameraPath.panAt("), "drives the pan through the camera path");
+        assertTrue(t.contains("PerfBenchmark.Phase.TRANSITION"),
+            "the transition freeze is explicit (no camera jump to the next chapter's zoomEnd)");
+        assertTrue(t.contains("transitionSwapped()"),
+            "the freeze only covers the pre-swap half; post-swap the new chapter camera applies");
+        assertTrue(t.contains("cameraProgress("), "the camera uses the bench's camera progress");
+        assertTrue(t.contains("bench.warmupNs()"),
+            "the shot caption window reads the instance warmup, not a hard-coded constant");
+        // 整轮进度：start 记录 fullNs，HUD/侧栏共用 overallProgress。
+        // Round progress: start records the denominator; HUD and sidebar share overallProgress.
+        assertTrue(t.contains("runTotalNs"), "the round-progress denominator is recorded on start");
+        assertTrue(t.contains("float overallProgress(long nowNs)"), "the driver derives overall progress");
+        // 运镜 HUD：黑场 / 顶部条 / 字幕 / Esc 提示，全部走 I18n。
+        // Cinematic HUD: fade / top bar / caption / Esc hint, every label through I18n.
+        assertTrue(t.contains("renderHud(GuiGraphics g, int screenW, int screenH)"),
+            "the cinematic HUD entry point exists");
+        assertTrue(t.contains("bench.fadeAlpha("), "the HUD draws the inter-shot black fade");
+        assertTrue(t.contains("hud_chapter") && t.contains("hud_scene") && t.contains("hud_esc"),
+            "the HUD labels come from i18n keys");
+        assertTrue(t.contains("bench.phaseElapsedNs("), "the shot caption is windowed by phase elapsed");
+        // 评分卡读面：结果 / 汇总 / 失焦标记。
+        // Scorecard read faces: results / summary / focus-loss flag.
+        assertTrue(t.contains("PerfBenchmark.Summary"), "the summary snapshot is carried to the scorecard");
+        assertTrue(t.contains("lastFocusLost"), "the focus-loss flag reaches the scorecard warning row");
+        assertTrue(t.contains("lastFocusLost()"), "the focus-loss flag has a read face");
+        // 日志：环境行 + 汇总行 + TSV 每行。
+        // Log: environment row + summary row + every TSV line.
         assertTrue(t.contains("PerfBenchmark.toTsv("), "logs the TSV for GUI-less evidence");
+        assertTrue(t.contains("summary avgFps="), "logs the round summary row");
         // 测量前 UI 清理（画布样本不含菜单/弹窗/取色器/选中高亮；选中快照在 restore 还回）。
         // Pre-measure UI cleanup (canvas samples carry no menu/popup/picker/selection draw;
         // the selection snapshot is handed back by restore).
@@ -140,13 +219,13 @@ class PerfBenchmarkWiringTest {
     }
 
     @Test
-    @DisplayName("④ 侧栏：性能区块 + 运行中命中 + 按钮矩形单源 + 性能页面让位")
-    void sidebarCarriesPerfBlock() throws Exception {
+    @DisplayName("④ 侧栏：评分卡（4 行章节 + 汇总 + TSV + 双警告行）+ 性能页面让位")
+    void sidebarCarriesPerfScorecard() throws Exception {
         String t = read(SIDEBAR);
         assertTrue(t.contains(PFX + "perfbench.run"), "the run button label key is present");
         assertTrue(t.contains(PFX + "perfbench.copy"), "the copy button label key is present");
         assertTrue(t.contains(PFX + "perfbench.warn_vsync"), "the VSync warning key is present");
-        assertTrue(t.contains("perfTestClick"), "the running click handler is present");
+        assertTrue(t.contains("perfTestClick"), "the (now unreachable) running click handler is kept");
         assertTrue(t.contains("perfRunBtnRect"), "the run-button rect is single-source");
         assertTrue(t.contains("perfCopyBtnRect"), "the copy-button rect is single-source");
         // 前置条件判定单源：侧栏警告行与日志共用 PerfBenchDriver 的判定器（两条件同真时
@@ -157,10 +236,26 @@ class PerfBenchmarkWiringTest {
         assertTrue(t.contains("PerfBenchDriver.vsyncOn()"), "the VSync precondition reads the shared predicate");
         assertTrue(t.contains("PerfBenchDriver.fpsCapped()"), "the FPS-cap precondition reads the shared predicate");
         assertTrue(t.contains(PFX + "perfbench.warn_pre"), "the merged precondition warning key is used");
+        // 评分卡：4 行章节结果（段/FPS/avg/p95/画布）+ 汇总卡 + TSV 复制（新 11 列）+ 失焦警告。
+        // Scorecard: four chapter rows (shot/FPS/avg/p95/canvas) + summary card + TSV copy
+        // (new 11 columns) + the focus-loss warning.
+        assertTrue(t.contains("PERF_TABLE_ROWS = 4"), "the table is sized for the four protocol chapters");
+        assertTrue(t.contains(PFX + "perfbench.col_shot"), "the shot column header key is used");
+        assertTrue(t.contains(PFX + "perfbench.shot_short."), "the chapter rows use the short shot names");
+        assertTrue(t.contains(PFX + "perfbench.sum_avg_fps"), "the summary card carries avg FPS");
+        assertTrue(t.contains(PFX + "perfbench.sum_p95"), "the summary card carries p95");
+        assertTrue(t.contains(PFX + "perfbench.sum_worst"), "the summary card carries the worst chapter");
+        assertTrue(t.contains(PFX + "perfbench.sum_canvas"), "the summary card carries the canvas mean");
+        assertTrue(t.contains(PFX + "perfbench.sum_frames"), "the summary card carries the frame samples");
+        assertTrue(t.contains(PFX + "perfbench.warn_focus"), "the focus-loss warning row key is used");
+        assertTrue(t.contains("renderPerfResultWarnings"),
+            "the scorecard warning area is capped at its own two-row renderer");
+        assertTrue(t.contains("PerfBenchmark.toTsv(ed.perfBench.results())"),
+            "the copy button exports the new 11-column TSV");
         // 性能页面让位：读数区在有结果/运行中不画，性能区块贴面板顶（240px 高 dev 窗口只有
-        // 让位后结果页才放得下）；「返回监视」把面板还给读数区。
+        // 让位后评分卡才放得下）；「返回监视」把面板还给读数区。
         // Perf-page takeover: the readings are skipped while running / results are shown, and
-        // the block hugs the panel top (only then does the results page fit the 240-px-tall dev
+        // the block hugs the panel top (only then does the scorecard fit the 240-px-tall dev
         // window); "Back" hands the panel back to the readings.
         assertTrue(t.contains("perfPageActive"), "the page-takeover predicate is present");
         assertTrue(t.contains("perfPageDismissed"), "the dismissed flag is present");
@@ -264,6 +359,32 @@ class PerfBenchmarkWiringTest {
     }
 
     @Test
+    @DisplayName("⑨ 运镜期间只留 HUD：侧栏/三键/宿主工具行/书签过渡全部门控")
+    void sidebarIsHiddenWhileRunning() throws Exception {
+        String t = read(EDITOR);
+        assertTrue(t.contains("if (!perfBench.isRunning()) sidebar.render(g, mx, my);"),
+            "the sidebar render is gated on the running state (the frame is given to the recording)");
+        assertTrue(t.contains("!isInSubGraph() && !perfBench.isRunning()"),
+            "the [X]/compile/run trio is hidden while the cinematic test runs");
+        // 宿主屏自带工具行/设置面板也要让位：否则录屏画面不干净，且宿主 UI 会计入 canvas 样本。
+        // Host-screen toolbars/settings panels must yield too: otherwise the recording is not
+        // clean and the host UI would enter the canvas samples.
+        String blocks = "src/main/java/io/github/y15173334444/create_schematic_compute/blocks/";
+        for (String f : new String[]{"AmplifierComputerScreen.java", "MonitorScreen.java",
+            "RadarScreen.java", "SpeakerScreen.java"}) {
+            String body = read(blocks + f);
+            assertTrue(body.contains("renderGraphCanvas") && body.contains("isPerfTestRunning()"),
+                f + " must gate its renderGraphCanvas chrome on the perf lock");
+        }
+        // 书签相机过渡在运行中丢弃，避免覆盖 driver 每帧写入的测试相机。
+        // In-flight bookmark camera transitions are dropped during a run so they cannot
+        // overwrite the test camera the driver writes every frame.
+        String bookmarks = read(BASE + "GraphViewBookmarks.java");
+        assertTrue(bookmarks.contains("ed.perfBench.isRunning()") && bookmarks.contains("transStartMs = 0;"),
+            "the bookmark camera transition is dropped while a perf test runs");
+    }
+
+    @Test
     @DisplayName("⑥ i18n：zh/en 的 perfbench 键集合一致且覆盖全部必需键")
     void langKeysMatchAndCoverRequired() throws Exception {
         Set<String> zh = perfbenchKeys(read(ZH));
@@ -271,18 +392,90 @@ class PerfBenchmarkWiringTest {
         assertEquals(zh, en, "zh_cn and en_us must carry the same perfbench key set");
         String[] required = {
             "run", "stop", "rerun", "desc", "desc2", "progress", "results",
-            "col_scene", "col_fps", "col_avg", "col_p95", "col_canvas",
-            "copy", "copied", "aborted", "back", "warn_vsync", "warn_fps", "warn_pre",
+            "col_shot", "col_fps", "col_avg", "col_p95", "col_canvas",
+            "copy", "copied", "aborted", "back", "warn_vsync", "warn_fps", "warn_pre", "warn_focus",
+            "env", "lod_on", "lod_off",
+            "shot.cruise_near", "shot.cruise_mid", "shot.overview", "shot.pull_back",
+            "shot_short.cruise_near", "shot_short.cruise_mid",
+            "shot_short.overview", "shot_short.pull_back",
+            "hud_title", "hud_chapter", "hud_scene", "hud_remaining", "hud_fps", "hud_esc",
+            "sum_avg_fps", "sum_p95", "sum_worst", "sum_canvas", "sum_frames",
         };
         for (String k : required)
             assertTrue(zh.contains(PFX + "perfbench." + k), "missing key: perfbench." + k);
     }
 
+    @Test
+    @DisplayName("⑩ 240px 高面板布局算术：评分卡各行不越底缘、按钮/汇总矩形不重叠")
+    void scorecardLayoutFits240Px() throws Exception {
+        // GUI 无法实测，但 200px 宽 × 240px 高（854×480 物理 / GUI scale 2）的 y 推导可以
+        // 用源码常量复算：面板 y=0、高 240、安全底缘 = 236。任一常量改动若破坏推导会被钉住。
+        // The GUI cannot be exercised here, but the 200×240-px (854×480 physical / GUI scale 2)
+        // y-derivation can be recomputed from the source constants: panel y=0, height 240,
+        // safe bottom = 236. Any constant change that breaks the derivation is pinned here.
+        String t = read(SIDEBAR);
+        int rowH = intConst(t, "PERF_ROW_H");
+        int btnH = intConst(t, "PERF_BTN_H");
+        int pageTop = intConst(t, "PERF_PAGE_BLOCK_Y");
+        int tableRows = intConst(t, "PERF_TABLE_ROWS");
+        int sumRows = intConst(t, "PERF_SUM_ROWS");
+        assertEquals(10, rowH, "table/monitor row pitch stays 10px");
+        assertEquals(20, btnH, "button height stays 20px");
+        assertEquals(4, tableRows, "the table is four chapters (the protocol)");
+        assertEquals(3, sumRows, "the summary card is three rows");
+        // 复刻 GraphSidebar 的 y 推导 / replay GraphSidebar's y derivation:
+        int button = pageTop;                        // 24
+        int body = button + btnH + 4;                // 48
+        int env = body;                              // 48
+        int title = env + 14;                        // 62
+        int header = env + 26;                       // 74
+        int rows = env + 36;                         // 84
+        int summary = rows + tableRows * rowH + 4;   // 128
+        int copy = summary + sumRows * rowH + 4;     // 162
+        int warn = copy + btnH + 4;                  // 186
+        int bottom = 240 - 4;                        // 236
+        assertEquals(24, button, "button 24–44");
+        assertEquals(48, body, "body/env 48");
+        assertEquals(62, title, "title 62");
+        assertEquals(74, header, "header 74");
+        assertEquals(84, rows, "rows start 84");
+        assertEquals(128, summary, "summary 128–158");
+        assertEquals(162, copy, "copy 162–182");
+        assertEquals(186, warn, "warnings 186–206");
+        assertTrue(rows + tableRows * rowH <= summary, "the 4 chapter rows end before the summary");
+        assertTrue(summary + sumRows * rowH <= copy, "the summary ends before the copy button");
+        assertTrue(copy + btnH <= warn, "the copy button ends before the warning rows");
+        assertTrue(warn + 2 * rowH <= bottom,
+            "the two warning rows (precondition + focus loss) fit inside the panel bottom");
+        // 章节行不得压到汇总卡、汇总卡不得压到复制按钮（同一几何单源的 y 源在渲染层复用）。
+        // Chapter rows must not overlap the summary card and the summary must not overlap the
+        // copy button (the same single-source y values are reused by the renderer).
+        assertTrue(pageTop + btnH < body, "the run button never overlaps the first content row");
+        // 表头与 4 行结果在同一列宽下右对齐；内容宽 = 200 - 16。
+        // Header + four rows are right-aligned in the same column widths; content width = 184.
+        assertEquals(184, 200 - 16, "panel content width");
+        assertEquals(40, intConst(t, "PERF_COL_SHOT_W"), "shot column stays 40px wide");
+    }
+
+    /** 读取 {@code static final int NAME = <digits>;} 常量值（源码锚，无需实例化 GUI 类）。
+     *  Reads a {@code static final int NAME = <digits>;} constant from source (source anchor —
+     *  the GUI class never needs to be instantiated). */
+    private static int intConst(String src, String name) {
+        Matcher m = Pattern.compile("static final int " + Pattern.quote(name) + " = (\\d+);")
+            .matcher(src);
+        assertTrue(m.find(), "missing int constant " + name);
+        return Integer.parseInt(m.group(1));
+    }
+
     /** 取出 JSON 文本里的 perfbench 键集合（不解析 JSON——键字面量足够，且避免给测试引入
-     *  额外依赖）。/ Extracts the perfbench key set from the JSON text (no JSON parsing — the
-     *  key literals suffice and keep the test dependency-free). */
+     *  额外依赖）。点号子命名空间（{@code perfbench.shot.*} / {@code perfbench.hud_*}）也
+     *  收进集合，zh/en 的相等断言才覆盖得到它们。
+     *  Extracts the perfbench key set from the JSON text (no JSON parsing — the key literals
+     *  suffice and keep the test dependency-free). Dotted sub-namespaces
+     *  ({@code perfbench.shot.*} / {@code perfbench.hud_*}) are included so the zh/en equality
+     *  assertion covers them too. */
     private static Set<String> perfbenchKeys(String json) {
-        Matcher m = Pattern.compile("\"" + Pattern.quote(PFX) + "perfbench\\.[a-z0-9_]+\"")
+        Matcher m = Pattern.compile("\"" + Pattern.quote(PFX) + "perfbench\\.[a-z0-9_.]+\"")
             .matcher(json);
         Set<String> keys = new TreeSet<>();
         while (m.find()) keys.add(m.group().replace("\"", ""));

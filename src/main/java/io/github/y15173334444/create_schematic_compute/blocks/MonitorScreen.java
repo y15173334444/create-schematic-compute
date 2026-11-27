@@ -99,6 +99,15 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     // ── Display toggle button (graph editor mode) ──
     @Override
     protected void renderGraphCanvas(GuiGraphics g, int mx, int my, float pt) {
+        // 运镜版性能测试运行中：只画图编辑器本体——显示模式切换键 / 设置面板 / 取色器一律
+        // 不画（录屏只留顶部 HUD；宿主 UI 不进 canvas 样本）。
+        // While the cinematic perf test runs only the graph editor itself is drawn — the
+        // display-mode toggle / settings panel / colour picker are skipped (the recording keeps
+        // only the top HUD; host UI must not enter the canvas samples).
+        if (isPerfTestRunning()) {
+            editor.renderBg(g, mx, my);
+            return;
+        }
         if (displayEditor.active()) {
             displayEditor.render(g, mx, my);
         } else {

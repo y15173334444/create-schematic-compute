@@ -151,11 +151,20 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         long perfCanvasNs = (perfStatsOn || bench) ? System.nanoTime() - perfT0 : 0L;
         for (var r : this.renderables)            // EditBox 等 widget 在画布之上（复刻 AbstractContainerScreen 契约）/ widgets above the canvas
             r.render(g, rmx, rmy, pt);
+        if (perfStatsOn) drawPerfStats(g, perfCanvasNs); // 采样 HUD：widget 之上（侧栏里的终端是普通面板，不再是叠加层）/ HUD above widgets (the sidebar terminal is a normal panel now, not an overlay)
+        // 运镜 HUD（顶部条 / 镜头字幕 / 黑场过渡 / Esc 提示）：画在 canvas 计时结束之后（canvasNs
+        // 已在 renderGraphCanvas 后取，HUD 成本不进 canvas 样本），且在 afterRender 之前——收尾
+        // 帧（afterRender 会把本轮置为 finished / 恢复）也能画出最后一眼；黑场在 HUD 内部铺底。
+        // The cinematic HUD (top bar / shot caption / black fade / Esc hint): drawn after the
+        // canvas timer closed (canvasNs was taken right after renderGraphCanvas, so the HUD cost
+        // never enters the canvas samples) and before afterRender — so the closing frame (where
+        // afterRender finishes the round and restores) still draws the last look; the black fade
+        // is laid down inside the HUD.
+        if (bench) editor.perfBench.renderHud(g, this.width, this.height);
         // 渲染后喂样本：整轮完成时恢复用户图 / 相机 / 缩放（无论完成还是取消都恢复）。
         // Feed the sample after rendering: a finished round restores the user graph / camera
         // / zoom (restore happens on finish and on cancel alike).
         if (bench) editor.perfBench.afterRender(perfNow, frameDelta, perfCanvasNs);
-        if (perfStatsOn) drawPerfStats(g, perfCanvasNs); // 采样 HUD：widget 之上（侧栏里的终端是普通面板，不再是叠加层）/ HUD above widgets (the sidebar terminal is a normal panel now, not an overlay)
         // tooltip 由 GraphEditor/NodeRenderer 自行绘制（AbstractContainerScreen.renderTooltip 仅画槽位提示，无槽位界面下为空操作）
         // tooltips are drawn by GraphEditor/NodeRenderer themselves; AbstractContainerScreen.renderTooltip only draws slot tips (no-op without slots)
     }
@@ -256,10 +265,14 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
 
     @Override public boolean mouseClicked(double mx, double my, int btn) {
         if (editor.perfBench.isRunning()) {
-            // 运行中只认「取消测试」按钮；其余点击一律吞掉，不落到编辑器/画布。
-            // During a run only the cancel button is recognised; every other click is
-            // swallowed instead of reaching the editor/canvas.
-            editor.sidebar.perfTestClick(mx, my, btn);
+            // 运镜录制期间**所有点击都吞掉**（含侧栏隐藏后那块区域）：唯一取消入口是 Esc，
+            // 避免观众/录制者点窗口聚焦时误触而被提前结束。侧栏隐藏期间按钮矩形不可见，
+            // 故不再把点击转给 sidebar.perfTestClick（方法保留但不再可达）。
+            // During the cinematic run every click is swallowed (the hidden-sidebar area
+            // included): Esc is the only cancel entry, so clicking to focus the window while
+            // recording can never end the run early. With the sidebar hidden the button rect is
+            // invisible, so clicks are no longer routed to sidebar.perfTestClick (kept, but
+            // unreachable).
             return true;
         }
         return editor.mouseClicked(mx, my, btn) || super.mouseClicked(mx, my, btn);

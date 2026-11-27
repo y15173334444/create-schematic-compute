@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -7,251 +8,422 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * 编辑器性能测试（PerfBenchmark）的纯逻辑核心：协议矩阵 / 预热与测量时间窗 / 帧时间统计
- * （avg、p95、max、FPS）/ canvas 耗时统计 / 中止 / TSV 导出。
+ * 运镜版性能测试（PerfBenchmark）的纯逻辑核心：章节时间线（预热 / 测量 / 过渡换场）/
+ * 每章帧时间统计（avg、p95、max、FPS）/ canvas 耗时统计 / 整轮汇总 / 中止 / TSV 导出。
+ * 相机路径数学在 {@link PerfCameraPath}（同包纯函数）。
  *
  * <p><b>零 MC 依赖 + 时钟注入</b>：本类只有 {@code java.*} 依赖，所有墙钟读数由调用方以
- * {@code nowNs} 注入，<b>不读任何系统时钟</b>——同一份实现既被侧栏「性能监视器」面板的渲染
- * 循环驱动（无头单测覆盖不到渲染层），也能被 headless JUnit 用假时间戳逐帧喂入复现。</p>
+ * {@code nowNs} 注入，<b>不读任何系统时钟</b>——同一份实现既被侧栏「性能测试」的渲染循环
+ * 驱动（无头单测覆盖不到渲染层），也能被 headless JUnit 用假时间戳逐帧喂入复现。</p>
  *
- * <p><b>生命周期</b>：{@link #start(long)} 重置并请求第 0 景 → 每帧渲染前
- * {@link #takeSceneToBuild(long)}（有景待建则返回该景并记下起测时刻；UI 按
- * {@link Scene#nodes()} / {@link Scene#zoom()} 搭场景）→ 渲染后
- * {@link #frame(long, long, long)} 喂入本帧墙钟与帧 / canvas 耗时。景内
- * {@code elapsed < warmupNs} 的帧丢弃（预热段），{@code warmupNs <= elapsed <
- * warmupNs+measureNs} 的帧采样，第一帧 {@code elapsed >= warmupNs+measureNs} 收尾本景
- * （<b>该帧不计入</b>）并切到下一景；最后一景收尾后 {@link #isFinished()} 为真。
- * {@link #cancel()} 可随时中止。</p>
+ * <p><b>章节时间线</b>：每章 = {@code WARMUP(warmupNs) → MEASURE(measureNs) →
+ * TRANSITION(transitionNs)}；过渡段在<b>中点换场</b>（淡出到全黑时把临时图换成下一章、
+ * {@link #chapterIndex()} 指向下一章，{@link #transitionSwapped()} 转 true），过渡结束进入
+ * 下一章的预热。相机侧按中点分两段：中点前 {@link #cameraProgress(long)}=1（冻结旧章终点）、
+ * 中点后 =0（立即按新章起点应用）——新场景在仍全黑的换场帧就位，全亮时不再有硬跳。<b>最后一章
+ * MEASURE 结束即整轮结束</b>（不播收尾过渡，避免约 40 秒的录像以半秒黑场收尾）。因此协议总时长 =
+ * {@code 4 × (1.2s + 8s + 0.6s) − 0.6s = 38.6s}（≈40 秒目标；若把收尾过渡也算上是 39.2s，
+ * 本实现选择不播）。整轮进度 / 剩余时间是「已消耗时间」的补集，见 {@link #remainingNs(long)}
+ * ——{@code start} 之后任意时刻 {@code remainingNs(startNow)} 就是整轮总时长，UI 可直接
+ * 用它算出全轮进度条。</p>
  *
- * <p><b>统计口径</b>：{@code frameNs > 0} 才计入帧样本、{@code canvasNs >= 0} 才计入画布
- * 样本（两者分别统计）；avg 为算术平均、p95 为最近秩法 {@code sorted[ceil(n*0.95)-1]}
- * （夹到 n-1）、max 为最大、fps = 1e9 / 平均帧耗时；零样本景各值全 0（不产生 NaN /
- * Infinity）。</p>
+ * <p><b>调用顺序</b>：{@link #start(long)} 起始第 0 章 → 每帧渲染前
+ * {@link #takeChapterToBuild(long)}（需要（重新）建场时返回该章，UI 据此换临时图 / 对准相机；
+ * 不重设阶段时钟）→ 渲染后 {@link #frame(long, long, long)} 喂入本帧墙钟与帧 / canvas 耗时。
+ * {@link #cancel()} 可随时中止（Esc / 关屏 / resize）。</p>
  *
- * <h2>The pure logic core of the editor perf benchmark: protocol matrix, warmup/measure
- * windows, frame-time statistics (avg / p95 / max / FPS), canvas-time statistics, abort and
- * TSV export.</h2>
+ * <p><b>采样口径</b>：{@code frameNs > 0} 才计入 30 帧活率环（WARMUP / MEASURE / TRANSITION
+ * 都算，供 HUD 实时 FPS）；<b>结果统计只在 MEASURE 阶段</b>——到达时 {@code elapsed <
+ * measureNs} 的帧才计入本章 {@link Result}，把阶段推进到下一段的「跨界帧」不计入。canvas
+ * 样本要求 {@code canvasNs >= 0}，同样只在 MEASURE 阶段累计。avg = 算术平均；p95 = 最近秩法
+ * {@code sorted[ceil(n*0.95)-1]}（夹到 n-1）；max = 最大；fps = 1e9 / 平均帧耗时；零样本时
+ * 各值全 0（不产生 NaN / Infinity）。</p>
+ *
+ * <h2>Pure logic core of the cinematic performance test: chapter timeline (warmup / measure /
+ * transition), per-chapter frame-time statistics (avg / p95 / max / FPS), canvas statistics,
+ * round summary, abort and TSV export. Camera-path maths lives in {@link PerfCameraPath}.</h2>
  *
  * <p><b>Zero MC dependencies + clock injection</b>: the class depends on {@code java.*} only,
  * and every wall-clock reading is injected by the caller through {@code nowNs} — it
- * <b>never reads a system clock</b>. The same implementation drives the sidebar performance
- * monitor's render loop (whose render layer is not unit-tested) and is reproduced headlessly
- * in JUnit with fake timestamps.</p>
+ * <b>never reads a system clock</b>. The same implementation drives the sidebar benchmark's
+ * render loop (whose render layer is not unit-tested) and is reproduced headlessly in JUnit
+ * with fake timestamps.</p>
  *
- * <p><b>Lifecycle</b>: {@link #start(long)} resets and requests scene 0 → before each
- * render, {@link #takeSceneToBuild(long)} (returns the scene to build and stamps its start
- * time, null while measuring) → after the render, {@link #frame(long, long, long)} feeds the
- * frame's wall clock and frame/canvas durations. Frames with {@code elapsed < warmupNs} are
- * discarded (warmup); frames with {@code warmupNs <= elapsed < warmupNs+measureNs} are
- * sampled; the first frame with {@code elapsed >= warmupNs+measureNs} closes the scene
- * <b>uncounted</b> and advances to the next one; after the last scene
- * {@link #isFinished()} turns true. {@link #cancel()} aborts at any point.</p>
+ * <p><b>Chapter timeline</b>: each chapter = {@code WARMUP(warmupNs) → MEASURE(measureNs) →
+ * TRANSITION(transitionNs)}; the transition <b>swaps the scene at its midpoint</b> (while the
+ * screen is fully faded to black {@link #chapterIndex()} advances to the next chapter and
+ * {@link #transitionSwapped()} turns true), and its end enters the next chapter's warmup. The
+ * camera side splits at that midpoint: {@link #cameraProgress(long)}=1 before it (frozen at the
+ * old chapter's end) and 0 after it (the new chapter's start is applied at once) — the new scene
+ * is in place on the still-black swap frame, so there is no hard jump at full brightness.
+ * <b>The last chapter finishes right after its MEASURE</b>
+ * (no trailing transition — a ~40 s showcase should not end in half a second of black).
+ * Protocol total = {@code 4 × (1.2s + 8s + 0.6s) − 0.6s = 38.6s} (≈40 s target; counting the
+ * trailing transition would be 39.2s, deliberately not played). Whole-round progress / remaining
+ * is the complement of consumed time, see {@link #remainingNs(long)} — after {@code start},
+ * {@code remainingNs(startNow)} equals the full round duration, so the UI can derive the global
+ * progress bar from it directly.</p>
  *
- * <p><b>Statistics</b>: a frame sample needs {@code frameNs > 0} and a canvas sample needs
- * {@code canvasNs >= 0} (tracked separately); avg is the arithmetic mean, p95 uses the
- * nearest-rank method {@code sorted[ceil(n*0.95)-1]} clamped to n-1, max is the largest
- * value, and fps = 1e9 / average frame duration; a zero-sample scene reports all zeros
- * (never NaN/Infinity).</p>
+ * <p><b>Call order</b>: {@link #start(long)} begins chapter 0 → before each render,
+ * {@link #takeChapterToBuild(long)} (returns the chapter when a (re)build is due — the UI swaps
+ * the scratch graph / aims the camera; it does not re-stamp the phase clock) → after the render,
+ * {@link #frame(long, long, long)} feeds the wall clock plus frame/canvas durations.
+ * {@link #cancel()} aborts at any point (Esc / screen close / window resize).</p>
+ *
+ * <p><b>Sampling</b>: {@code frameNs > 0} feeds the 30-frame live-FPS ring (WARMUP / MEASURE /
+ * TRANSITION alike, for the HUD); <b>result statistics are sampled in MEASURE only</b> — a frame
+ * whose arrival-time {@code elapsed < measureNs} is counted into the chapter {@link Result}, while
+ * the crossing frame that advances the phase is not. A canvas sample needs
+ * {@code canvasNs >= 0}, also MEASURE only. avg is the arithmetic mean, p95 the nearest-rank
+ * {@code sorted[ceil(n*0.95)-1]} (clamped to n-1), max the largest sample, and
+ * fps = 1e9 / avg frame duration; a zero-sample chapter reports all zeros (never NaN/Infinity).</p>
  *
  * <p><b>线程约定</b>：非线程安全——供渲染线程单线程调用（所有状态都是普通字段）。
- * <b>Threading</b>: not thread-safe — intended for single-threaded use from the render
- * thread (all state lives in plain fields).</p>
+ * <b>Threading</b>: not thread-safe — intended for single-threaded use from the render thread
+ * (all state lives in plain fields).</p>
  */
 public final class PerfBenchmark {
 
-    /** 默认预热时长 2s（协议规定：短于它 JIT / 场景重建的尖峰会漏进样本）。
-     *  Default warmup of 2s (protocol value — anything shorter lets JIT / scene-rebuild
-     *  spikes survive into the samples). */
-    public static final long DEFAULT_WARMUP_NS = 2_000_000_000L;
+    /** 默认预热时长 1.2s（运镜版协议：短于它 JIT / 场景重建的尖峰会漏进样本，长于它则 40 秒
+     *  的观赏节奏被拖慢）。 / Default warmup of 1.2s (protocol: shorter lets JIT / scene-rebuild
+     *  spikes survive into the samples, longer drags out the ~40 s showcase). */
+    public static final long DEFAULT_WARMUP_NS = 1_200_000_000L;
 
-    /** 默认测量时长 10s（协议规定）。 / Default measurement window of 10s (protocol value). */
-    public static final long DEFAULT_MEASURE_NS = 10_000_000_000L;
+    /** 默认测量时长 8s（协议规定）。 / Default measurement window of 8s (protocol value). */
+    public static final long DEFAULT_MEASURE_NS = 8_000_000_000L;
+
+    /** 默认过渡时长 0.6s（协议规定）：前半淡出到全黑、中点换场、后半淡入。
+     *  Default transition of 0.6s (protocol value): first half fades to black, the scene swaps
+     *  at the midpoint, the second half fades back in. */
+    public static final long DEFAULT_TRANSITION_NS = 600_000_000L;
+
+    /** 实时 FPS 环长度：只保留最近 30 个帧样本。 / Live-FPS ring length: the last 30 samples. */
+    private static final int LIVE_WINDOW_FRAMES = 30;
 
     /** TSV 表头：列顺序即每行的字段顺序（剪贴板复制与日志落盘共用同一份）。
-     *  The TSV header: column order = the per-row field order (shared by the clipboard copy
-     *  and the log dump). */
-    private static final String TSV_HEADER =
-        "nodes\tzoom\tframes\tfps\tavg_ms\tp95_ms\tmax_ms\tcanvas_avg_ms\tcanvas_p95_ms";
+     *  The TSV header: column order = the per-row field order (shared by the clipboard copy and
+     *  the log dump). */
+    private static final String TSV_HEADER = "shot\tnodes\tzoom_start\tzoom_end\tframes\tfps\t"
+        + "avg_ms\tp95_ms\tmax_ms\tcanvas_avg_ms\tcanvas_p95_ms";
+
+    /** 无样本汇总（不分配 / 不产生 NaN）。 / The empty summary (no allocation, no NaN). */
+    private static final Summary ZERO_SUMMARY = new Summary(0, 0, 0, 0, 0, 0, 0);
 
     /**
-     * 一个待测场景：节点数 + 缩放。0 节点是基线景（其 zoom 记 1.0，不承载几何、仅为记录）。
-     *
-     * <p>One measured scene: node count + zoom. The 0-node scene is the baseline (its zoom is
-     * recorded as 1.0 — no geometry, record only).</p>
+     * 镜头类型（章节的身份标签；顺序即协议播放顺序）。
+     * <p>The shot kind (a chapter's identity tag; the enum order is the protocol order).</p>
      */
-    public record Scene(int nodes, float zoom) {}
+    public enum Shot {
+        /** 近景巡航：低节点数、贴近节点海平移。 / Near cruise: few nodes, panning close. */
+        CRUISE_NEAR,
+        /** 中景穿行：中节点数、斜向穿行。 / Mid cruise: medium node count, diagonal traverse. */
+        CRUISE_MID,
+        /** 全景俯瞰：高节点数、拉远俯瞰全图。 / Overview: most nodes, pulled far out. */
+        OVERVIEW,
+        /** 回航收尾：从最远处拉回原位。 / Pull back: zoom back in from the farthest point. */
+        PULL_BACK
+    }
+
+    /** 章节内的阶段。 / The phase inside one chapter. */
+    public enum Phase {
+        /** 预热：帧可用但全部丢弃（JIT / 建场稳定）。 / Warmup: frames usable but discarded. */
+        WARMUP,
+        /** 测量：帧 / canvas 样本计入本章结果。 / Measure: frame/canvas samples count. */
+        MEASURE,
+        /** 过渡：淡出→中点换场→淡入，不采样。 / Transition: fade out, swap, fade in — no samples. */
+        TRANSITION
+    }
 
     /**
-     * 一个场景的测量结果（耗时单位 ms）。{@code frames} = 帧样本数；{@code fps} =
-     * 1e9 / 平均帧耗时；canvas 只统计 avg 与 p95（渲染层的画布段耗时）。
+     * 一段运镜：章节序号 0-based、镜头类型、节点数、缩放起点→终点。
      *
-     * <p>The measurement result of one scene (times in milliseconds). {@code frames} = the
-     * frame-sample count; {@code fps} = 1e9 / average frame duration; canvas tracks avg and
-     * p95 only (the render layer's canvas-segment cost).</p>
+     * <p>One cinematic chapter: 0-based index, shot kind, node count, zoom start → end.</p>
+     *
+     * @param index     章节序号（0-based；同时作为运镜相位偏移的种子） / chapter index (also the
+     *                  phase-offset seed for the camera path)
+     * @param shot      镜头类型 / shot kind
+     * @param nodes     临时图节点数 / scratch-graph node count
+     * @param zoomStart 本章起始缩放（必须 &gt; 0） / zoom at the chapter start (must be &gt; 0)
+     * @param zoomEnd   本章结束缩放（必须 &gt; 0） / zoom at the chapter end (must be &gt; 0)
      */
-    public record Result(int nodes, float zoom, int frames, double fps, double avgMs,
-                         double p95Ms, double maxMs, double canvasAvgMs, double canvasP95Ms) {}
+    public record Chapter(int index, Shot shot, int nodes, float zoomStart, float zoomEnd) {
+        public Chapter {
+            Objects.requireNonNull(shot, "shot");
+            if (index < 0) throw new IllegalArgumentException("index must be >= 0");
+            if (nodes < 0) throw new IllegalArgumentException("nodes must be >= 0");
+            // 缩放是相机换算式里的除数：必须严格为正——0 会得到 Infinity、负数会镜像画面，
+            // NaN 则让整条相机链路失效。 / Zoom is the divisor in the camera transform: it must
+            // be strictly positive — 0 yields Infinity, negatives mirror the view and NaN kills
+            // the whole camera chain.
+            if (!(zoomStart > 0f)) throw new IllegalArgumentException("zoomStart must be > 0");
+            if (!(zoomEnd > 0f)) throw new IllegalArgumentException("zoomEnd must be > 0");
+        }
+    }
 
-    private final List<Scene> scenes;
+    /**
+     * 一段的测量结果（耗时单位 ms）。{@code frames} = 帧样本数；{@code fps} = 1e9 / 平均帧
+     * 耗时；canvas 只统计 avg 与 p95（渲染层的画布段耗时）。
+     *
+     * <p>The measurement result of one chapter (times in milliseconds). {@code frames} = the
+     * frame-sample count; {@code fps} = 1e9 / average frame duration; canvas tracks avg and p95
+     * only (the render layer's canvas-segment cost).</p>
+     */
+    public record Result(Shot shot, int nodes, float zoomStart, float zoomEnd, int frames,
+                         double fps, double avgMs, double p95Ms, double maxMs,
+                         double canvasAvgMs, double canvasP95Ms) {
+    }
+
+    /**
+     * 整轮汇总（全局帧样本 + 各段最差）。全局样本 = 所有章节 MEASURE 阶段的帧样本之和；
+     * {@code worstChapterFps} = 各章 FPS 的最小值（无结果时为 0）。
+     *
+     * <p>Round summary (global frame samples + the worst chapter). Global samples = the union of
+     * every chapter's MEASURE-phase frame samples; {@code worstChapterFps} = the minimum chapter
+     * FPS (0 with no results).</p>
+     */
+    public record Summary(double avgFps, double avgMs, double p95Ms, double maxMs,
+                          double worstChapterFps, double avgCanvasMs, int totalFrames) {
+    }
+
+    private final List<Chapter> chapters;
     private final long warmupNs;
     private final long measureNs;
+    private final long transitionNs;
 
-    /** 当前景下标：-1 = 尚未 start；否则 0-based（完成后停在最后一景，中止后停在中止处）。
-     *  Current scene index: -1 before start; otherwise 0-based (stays on the last scene when
-     *  finished, on the interrupted scene when aborted). */
-    private int sceneIndex = -1;
+    /** 当前章下标：-1 = 尚未 start；否则 0-based（过渡中点后已指向下一章；完成 / 中止后停
+     *  在最后一章 / 中止处）。 / Current chapter index: -1 before start; otherwise 0-based
+     *  (after the transition midpoint it points at the next chapter; finished/aborted rounds
+     *  stay on the last chapter / the interrupted one). */
+    private int chapterIndex = -1;
+    /** 章节内阶段；start 前为 null，完成 / 中止后保留最后阶段（取证用）。
+     *  Phase inside the chapter; null before start, the last phase after finish/abort. */
+    private Phase phase;
+    /** 当前阶段的起始墙钟（纳秒，注入）。 / Start of the current phase (injected ns). */
+    private long phaseStartNs;
+    /** 当前章是否等待 UI 搭建（true 时下一次 takeChapterToBuild 会交出该章）。
+     *  Whether the current chapter awaits a UI build (the next takeChapterToBuild hands it out). */
+    private boolean pendingBuild;
+    /** 过渡段是否已在中点换场（防同一段内重复切章；公开读面见 {@link #transitionSwapped()}，
+     *  相机侧据此在中点前冻结 / 中点后应用新章相机）。
+     *  Whether the transition already swapped at its midpoint (prevents double advancement; the
+     *  public read face is {@link #transitionSwapped()} — the camera freezes before it and applies
+     *  the new chapter's camera right after it). */
+    private boolean transitionSwapped;
     private boolean running;
     private boolean finished;
     private boolean aborted;
-    /** 当前景是否等待 UI 搭建（true 时下一次 takeSceneToBuild 会交出该景）。
-     *  Whether the current scene awaits a UI build (the next takeSceneToBuild hands it out). */
-    private boolean pendingBuild;
-    /** 当前景的起测时刻（start 盖临时戳、takeSceneToBuild 盖正式戳；切景后失效）。
-     *  The current scene's start timestamp (start stamps a provisional value, takeSceneToBuild
-     *  the authoritative one; void after a scene transition). */
-    private long sceneStartNs;
-    private boolean sceneStarted;
 
-    private final ArrayList<Long> frameSamples = new ArrayList<>();
-    private final ArrayList<Long> canvasSamples = new ArrayList<>();
-    private long frameSumNs;
-    private long frameMaxNs;
-    private long canvasSumNs;
+    // ── 本章采样（MEASURE 阶段累计，收尾时物化成 Result 并清空）──
+    private final ArrayList<Long> chapterFrameSamples = new ArrayList<>();
+    private final ArrayList<Long> chapterCanvasSamples = new ArrayList<>();
+    private long chapterFrameSumNs;
+    private long chapterFrameMaxNs;
+    private long chapterCanvasSumNs;
+
+    // ── 整轮采样（summary 用；所有章节的 MEASURE 帧 / canvas 样本）──
+    private final ArrayList<Long> allFrameSamples = new ArrayList<>();
+    private long allFrameSumNs;
+    private long allFrameMaxNs;
+    private long allCanvasSumNs;
+    private int allCanvasCount;
+
+    // ── 实时 FPS 环（最近 LIVE_WINDOW_FRAMES 个 frameNs>0 的帧，与统计采样独立）──
+    private final ArrayDeque<Long> liveSamples = new ArrayDeque<>(LIVE_WINDOW_FRAMES);
+    private long liveSumNs;
+
     private final ArrayList<Result> results = new ArrayList<>();
 
-    /** 默认实例：{@link #protocolScenes()} 协议矩阵 + {@link #DEFAULT_WARMUP_NS} /
-     *  {@link #DEFAULT_MEASURE_NS}。 / Default instance: the {@link #protocolScenes()} matrix
-     *  with the default durations. */
+    /** 默认实例：{@link #protocolChapters()} 协议 + 三个默认时长。
+     *  Default instance: the {@link #protocolChapters()} protocol with the default durations. */
     public PerfBenchmark() {
-        this(protocolScenes(), DEFAULT_WARMUP_NS, DEFAULT_MEASURE_NS);
+        this(protocolChapters(), DEFAULT_WARMUP_NS, DEFAULT_MEASURE_NS, DEFAULT_TRANSITION_NS);
     }
 
     /**
-     * 自定义矩阵 / 时长实例（单测与将来可调协议用；场景列表在构造时复制为不可变快照）。
-     * Custom matrix/duration instance (for tests and future tunable protocols; the scene list
-     * is copied into an immutable snapshot at construction).
+     * 自定义章节 / 时长实例（单测与将来可调协议用；章节列表在构造时复制为不可变快照）。
+     * Custom chapters/durations instance (for tests and future tunable protocols; the chapter
+     * list is copied into an immutable snapshot at construction).
      *
-     * @param scenes    场景序列（非空；null 元素不允许） / the scene sequence (non-empty; null
-     *                  elements rejected)
-     * @param warmupNs  预热时长，纳秒（≥0） / warmup duration in nanoseconds (>= 0)
-     * @param measureNs 测量时长，纳秒（≥0） / measurement duration in nanoseconds (>= 0)
+     * @param chapters     章节序列（非空；null 元素不允许） / the chapter sequence (non-empty;
+     *                     null elements rejected)
+     * @param warmupNs     每章预热时长，纳秒（≥0） / per-chapter warmup in ns (>= 0)
+     * @param measureNs    每章测量时长，纳秒（≥0） / per-chapter measurement in ns (>= 0)
+     * @param transitionNs 章间过渡时长，纳秒（≥0；最后一章不播） / inter-chapter transition in ns
+     *                     (>= 0; not played after the last chapter)
      */
-    public PerfBenchmark(List<Scene> scenes, long warmupNs, long measureNs) {
-        Objects.requireNonNull(scenes, "scenes");
-        if (scenes.isEmpty()) throw new IllegalArgumentException("scenes must not be empty");
+    public PerfBenchmark(List<Chapter> chapters, long warmupNs, long measureNs, long transitionNs) {
+        Objects.requireNonNull(chapters, "chapters");
+        if (chapters.isEmpty()) throw new IllegalArgumentException("chapters must not be empty");
         if (warmupNs < 0) throw new IllegalArgumentException("warmupNs must be >= 0");
         if (measureNs < 0) throw new IllegalArgumentException("measureNs must be >= 0");
-        this.scenes = List.copyOf(scenes);
+        if (transitionNs < 0) throw new IllegalArgumentException("transitionNs must be >= 0");
+        this.chapters = List.copyOf(chapters);
         this.warmupNs = warmupNs;
         this.measureNs = measureNs;
+        this.transitionNs = transitionNs;
     }
 
     /**
-     * 协议矩阵：先 0 节点基线景；然后 256 / 512 / 1024 × zoom 1.0 / 0.5 / 0.25（每个尺寸内
-     * zoom 顺序固定）→ 共 10 景。返回顺序即执行顺序；返回不可变列表，UI 与无头单测共用同一
-     * 份矩阵。
+     * 协议章节（顺序即播放顺序，共 4 段）：<br>
+     * 0 CRUISE_NEAR 256 节点 zoom 1.0 → 0.5；<br>
+     * 1 CRUISE_MID 512 节点 zoom 0.5 → 1.0；<br>
+     * 2 OVERVIEW 1024 节点 zoom 1.0 → 0.25；<br>
+     * 3 PULL_BACK 1024 节点 zoom 0.25 → 1.0。<br>
+     * 总时长 = 4 × (1.2 + 8 + 0.6) − 0.6 = 38.6s（末章测完即结束、不播收尾过渡）。
      *
-     * <p>The protocol matrix: the 0-node baseline first; then 256 / 512 / 1024 × zoom
-     * 1.0 / 0.5 / 0.25 (zooms in fixed order within each size) → 10 scenes. The returned
-     * order is the execution order; an immutable list, so the UI and the headless tests share
-     * one single matrix.</p>
+     * <p>The protocol chapters in playback order (4 chapters): CRUISE_NEAR 256 @ 1.0→0.5,
+     * CRUISE_MID 512 @ 0.5→1.0, OVERVIEW 1024 @ 1.0→0.25, PULL_BACK 1024 @ 0.25→1.0. Total =
+     * 4 × (1.2 + 8 + 0.6) − 0.6 = 38.6s (the last chapter ends right after its measurement; no
+     * trailing transition).</p>
+     *
+     * @return 不可变章节列表 / an immutable chapter list
      */
-    public static List<Scene> protocolScenes() {
-        List<Scene> out = new ArrayList<>(10);
-        out.add(new Scene(0, 1.0f));
-        for (int nodes : new int[] {256, 512, 1024}) {
-            out.add(new Scene(nodes, 1.0f));
-            out.add(new Scene(nodes, 0.5f));
-            out.add(new Scene(nodes, 0.25f));
-        }
+    public static List<Chapter> protocolChapters() {
+        List<Chapter> out = new ArrayList<>(4);
+        out.add(new Chapter(0, Shot.CRUISE_NEAR, 256, 1.0f, 0.5f));
+        out.add(new Chapter(1, Shot.CRUISE_MID, 512, 0.5f, 1.0f));
+        out.add(new Chapter(2, Shot.OVERVIEW, 1024, 1.0f, 0.25f));
+        out.add(new Chapter(3, Shot.PULL_BACK, 1024, 0.25f, 1.0f));
         return List.copyOf(out);
     }
 
     /**
-     * 开始（或重开）一轮：清空上一轮的结果与采样、解除中止 / 完成标志，把第 0 景设为待建
-     * ——下一帧的 {@link #takeSceneToBuild(long)} 会交出它。{@code nowNs} 记为第 0 景的临时
-     * 起测时刻（正式起测由 takeSceneToBuild 重新盖戳，实际两者通常是同一帧的同一读数）。
+     * 开始（或重开）一轮：清空上一轮结果 / 采样 / 实时环，解除中止 / 完成标志，回到第 0 章
+     * 的 WARMUP 并请求搭建第 0 章——下一帧的 {@link #takeChapterToBuild(long)} 会交出它。
+     * {@code nowNs} 记为第 0 阶段（预热）的起始墙钟。
      *
-     * <p>Starts (or restarts) a round: clears the previous results and samples, resets the
-     * aborted/finished flags and marks scene 0 as pending build — the next
-     * {@link #takeSceneToBuild(long)} hands it out. {@code nowNs} becomes scene 0's
-     * provisional start (takeSceneToBuild re-stamps the authoritative start; in practice both
-     * are the same reading of the same frame).</p>
+     * <p>Starts (or restarts) a round: clears the previous results/samples/live ring, resets the
+     * aborted/finished flags, goes back to chapter 0's WARMUP and requests its build — the next
+     * {@link #takeChapterToBuild(long)} hands it out. {@code nowNs} stamps the phase-0 (warmup)
+     * clock.</p>
      */
     public void start(long nowNs) {
         results.clear();
-        frameSamples.clear();
-        canvasSamples.clear();
-        frameSumNs = 0;
-        frameMaxNs = 0;
-        canvasSumNs = 0;
+        clearChapterSamples();
+        clearAllSamples();
+        clearLiveRing();
         aborted = false;
         finished = false;
         running = true;
+        chapterIndex = 0;
+        phase = Phase.WARMUP;
+        phaseStartNs = nowNs;
         pendingBuild = true;
-        sceneIndex = 0;
-        sceneStarted = true;
-        sceneStartNs = nowNs;
+        transitionSwapped = false;
     }
 
     /**
-     * 渲染前调用：当前景需要（重新）搭建时返回该景，并把起测时刻盖成 {@code nowNs}；否则返回
-     * {@code null}（正在测量中 / 未运行 / 已全部测完）。
+     * 渲染前调用：当前章需要（重新）搭建时返回该章（清掉待建标志），否则返回 {@code null}
+     * （正在测量 / 过渡前半 / 未运行 / 已结束）。<b>不重设阶段时钟</b>：建场所花的帧也算进
+     * 预热，这样测量窗口的起点不受建场抖动影响。{@code nowNs} 保留给调用方对齐（当前实现
+     * 不需要它——阶段时钟已在 {@link #start(long)} / 阶段推进时盖好）。
      *
-     * <p>Called before the render: when the current scene needs a (re)build, returns it and
-     * stamps its start time to {@code nowNs}; otherwise {@code null} (currently measuring /
-     * not running / all done).</p>
+     * <p>Called before the render: returns the chapter when a (re)build is due (clearing the
+     * pending flag), otherwise {@code null} (measuring / first half of a transition / not running
+     * / finished). <b>Does not re-stamp the phase clock</b>: build frames count as warmup, so the
+     * measurement window does not start until the scene is actually up. {@code nowNs} is kept for
+     * caller alignment (this implementation does not need it).</p>
+     *
+     * @param nowNs 本帧墙钟（纳秒，注入；当前未使用） / this frame's wall clock (injected;
+     *              currently unused)
+     * @return 需要搭建的章节；不需要时 null / the chapter to build, null when nothing is due
      */
-    public Scene takeSceneToBuild(long nowNs) {
+    public Chapter takeChapterToBuild(long nowNs) {
         if (!running || !pendingBuild) return null;
         pendingBuild = false;
-        sceneStarted = true;
-        sceneStartNs = nowNs;
-        return scenes.get(sceneIndex);
+        return chapters.get(chapterIndex);
     }
 
     /**
-     * 渲染后每帧调用：按 {@code nowNs - 起测时刻} 判定本帧落在预热 / 采样 / 收尾哪一段。
+     * 渲染后每帧调用：按 {@code nowNs - 阶段起点} 推动状态机并累计样本。
      * <ul>
-     *   <li>预热段（{@code elapsed < warmupNs}）：整帧丢弃；</li>
-     *   <li>采样段（{@code warmupNs <= elapsed < warmupNs+measureNs}）：{@code frameNs > 0}
-     *       计入帧样本、{@code canvasNs >= 0} 计入画布样本（分别统计）；</li>
-     *   <li>收尾段（{@code elapsed >= warmupNs+measureNs}）：收尾本景（<b>本帧不计入</b>），
-     *       切到下一景待建；最后一景则结束整轮。</li>
+     *   <li><b>活率环</b>（所有阶段）：{@code frameNs > 0} 进最近 30 帧环，供
+     *       {@link #liveFps()}。</li>
+     *   <li>WARMUP：{@code elapsed >= warmupNs} → 切到 MEASURE（本帧不计入结果）；否则空操作。</li>
+     *   <li>MEASURE：{@code elapsed >= measureNs} → 收尾本章 {@link Result}（跨界帧不计入），
+     *       还有下一章 → TRANSITION（{@code transitionSwapped=false}），否则 running=false、
+     *       finished=true；{@code elapsed < measureNs} 时 {@code frameNs > 0} / {@code
+     *       canvasNs >= 0} 的样本计入本章与全局统计。</li>
+     *   <li>TRANSITION：未换场且 {@code elapsed >= transitionNs/2} → chapterIndex++、
+     *       pendingBuild=true、transitionSwapped=true（黑场最深处换场）；{@code elapsed >=
+     *       transitionNs} → 进入下一章的 WARMUP（{@code phaseStart=nowNs}）。</li>
      * </ul>
-     * 未运行 / 当前景尚未搭建时调用是安全的空操作。
+     * 未运行时调用是安全空操作。<b>每帧最多推进一个阶段</b>（不级联），因此帧间隔远小于阶段
+     * 时长时时间线是连续的；驱动方漏帧只会让该阶段略短，不会跳过整章。
      *
-     * <p>Called after each render: classifies the frame by {@code nowNs} against the scene
-     * start into warmup / sampling / closing.</p>
+     * <p>Called after each render: advances the state machine by {@code nowNs - phaseStart} and
+     * accumulates samples.</p>
      * <ul>
-     *   <li>warmup ({@code elapsed < warmupNs}): the whole frame is dropped;</li>
-     *   <li>sampling ({@code warmupNs <= elapsed < warmupNs+measureNs}): {@code frameNs > 0}
-     *       adds a frame sample, {@code canvasNs >= 0} adds a canvas sample (tracked
-     *       separately);</li>
-     *   <li>closing ({@code elapsed >= warmupNs+measureNs}): closes the scene cell
-     *       (<b>this frame is not sampled</b>) and advances; the last scene ends the
-     *       round.</li>
+     *   <li><b>live ring</b> (every phase): {@code frameNs > 0} enters the last-30 ring for
+     *       {@link #liveFps()}.</li>
+     *   <li>WARMUP: {@code elapsed >= warmupNs} switches to MEASURE (this frame is not counted);
+     *       otherwise a no-op.</li>
+     *   <li>MEASURE: {@code elapsed >= measureNs} closes the chapter {@link Result} (the crossing
+     *       frame is not counted); a further chapter starts a TRANSITION
+     *       ({@code transitionSwapped=false}), otherwise running=false / finished=true. While
+     *       {@code elapsed < measureNs}, {@code frameNs > 0} and {@code canvasNs >= 0} samples
+     *       feed the chapter and global statistics.</li>
+     *   <li>TRANSITION: before the swap, {@code elapsed >= transitionNs/2} → chapterIndex++,
+     *       pendingBuild=true, transitionSwapped=true (the scene changes at the darkest point);
+     *       {@code elapsed >= transitionNs} → the next chapter's WARMUP
+     *       ({@code phaseStart=nowNs}).</li>
      * </ul>
-     * Safe no-op when not running or before the current scene has been built.</p>
+     * A no-op-safe call while not running. <b>At most one phase advance per frame</b> (no
+     * cascade), so as long as the frame interval is much smaller than a phase the timeline stays
+     * continuous; a dropped frame only shortens that phase slightly and never skips a chapter.
+     *
+     * @param nowNs    本帧墙钟（纳秒，注入） / this frame's wall clock (ns, injected)
+     * @param frameNs  帧间隔（纳秒；{@code <= 0} = 无样本） / frame delta (ns; {@code <= 0} = no
+     *                 sample)
+     * @param canvasNs canvas 段耗时（纳秒；{@code < 0} = 无样本） / canvas-segment cost (ns;
+     *                 {@code < 0} = no sample)
      */
     public void frame(long nowNs, long frameNs, long canvasNs) {
-        if (!running || !sceneStarted || pendingBuild) return;
+        if (!running) return;
         long elapsed = elapsedNs(nowNs);
-        long windowNs = warmupNs + measureNs;
-        if (elapsed < warmupNs) return; // 预热：整帧丢弃 / warmup: drop the whole frame
-        if (elapsed < windowNs) {       // 测量窗：分别采样 / sampling window: track separately
-            if (frameNs > 0) {
-                frameSamples.add(frameNs);
-                frameSumNs += frameNs;
-                if (frameNs > frameMaxNs) frameMaxNs = frameNs;
-            }
-            if (canvasNs >= 0) {
-                canvasSamples.add(canvasNs);
-                canvasSumNs += canvasNs;
+        if (frameNs > 0) addLiveSample(frameNs);
+        if (phase == Phase.WARMUP) {
+            if (elapsed >= warmupNs) {
+                phase = Phase.MEASURE;
+                phaseStartNs = nowNs;
             }
             return;
         }
-        closeScene(); // 收尾帧不计入 / the closing frame is not sampled
+        if (phase == Phase.MEASURE) {
+            if (elapsed >= measureNs) {
+                closeChapter(nowNs);
+                return;
+            }
+            // 测量窗内：帧 / canvas 分别入样（frameNs<=0 / canvasNs<0 表示该段无样本）。
+            // Inside the measure window: frame and canvas samples are tracked separately.
+            if (frameNs > 0) {
+                chapterFrameSamples.add(frameNs);
+                chapterFrameSumNs += frameNs;
+                if (frameNs > chapterFrameMaxNs) chapterFrameMaxNs = frameNs;
+                allFrameSamples.add(frameNs);
+                allFrameSumNs += frameNs;
+                if (frameNs > allFrameMaxNs) allFrameMaxNs = frameNs;
+            }
+            if (canvasNs >= 0) {
+                chapterCanvasSamples.add(canvasNs);
+                chapterCanvasSumNs += canvasNs;
+                allCanvasSumNs += canvasNs;
+                allCanvasCount++;
+            }
+            return;
+        }
+        // TRANSITION：中点换场（先换场再看是否已到过渡末尾，两者可在同一帧同时成立）。
+        // TRANSITION: swap at the midpoint, then check the end (both may hold on one frame).
+        if (!transitionSwapped && elapsed >= transitionNs / 2) {
+            chapterIndex++;
+            pendingBuild = true;
+            transitionSwapped = true;
+        }
+        if (elapsed >= transitionNs) {
+            phase = Phase.WARMUP;
+            phaseStartNs = nowNs;
+            transitionSwapped = false;
+        }
     }
 
     /** 是否在跑（start 后至完成 / 中止前）。 / Whether a round is running (from start until
@@ -260,117 +432,265 @@ public final class PerfBenchmark {
         return running;
     }
 
-    /** 本次运行是否已全部测完（start 前 false；cancel 后 false）。 / Whether the current
-     *  round measured every scene (false before start and false after cancel). */
+    /** 本次运行是否已全部测完（start 前 false；cancel 后 false）。 / Whether the current round
+     *  measured every chapter (false before start and after cancel). */
     public boolean isFinished() {
         return finished;
     }
 
     /** 是否被 {@link #cancel()} 中止（直到下一次 start 前保持 true；未 start 过也可为 true）。
-     *  Whether the round was aborted by {@link #cancel()} (stays true until the next start;
-     *  true even if cancel was called before any start). */
+     *  Whether the round was aborted by {@link #cancel()} (stays true until the next start; true
+     *  even if cancel was called before any start). */
     public boolean isAborted() {
         return aborted;
     }
 
     /**
-     * 中止当前轮：running / finished 清为 false、aborted 置 true、已物化结果清空；下一次
-     * {@link #start(long)} 重新开始。中止后 {@link #sceneIndex()} 保留中止时的下标（便于 UI
-     * 报「已中止于第 N 景」，start 后归 0）。重复调用无副作用。
+     * 中止当前轮：running / finished 清为 false、aborted 置 true、待建标志清掉、已物化结果与
+     * 全部采样清空；下一次 {@link #start(long)} 重新开始。中止后 {@link #chapterIndex()} 保留
+     * 中止时的下标（便于 UI 报「已中止于第 N 章」），{@link #phase()} 保留中止时所处阶段
+     * （取证用）。重复调用无副作用。
      *
-     * <p>Aborts the current round: running/finished clear to false, aborted turns true and the
-     * materialised results are discarded; the next {@link #start(long)} starts fresh. After an
-     * abort {@link #sceneIndex()} keeps the index it had at abort time (so the UI can say
-     * "aborted at scene N"; start resets it to 0). Repeated calls are no-ops.</p>
+     * <p>Aborts the current round: running/finished clear to false, aborted turns true, the
+     * pending-build flag is cleared, and the materialised results plus every sample are
+     * discarded; the next {@link #start(long)} starts fresh. After an abort
+     * {@link #chapterIndex()} keeps the index it had at abort time (so the UI can say "aborted at
+     * chapter N") and {@link #phase()} keeps the interrupted phase (for evidence). Repeated calls
+     * are no-ops.</p>
      */
     public void cancel() {
         running = false;
         finished = false;
         aborted = true;
         pendingBuild = false;
-        sceneStarted = false;
+        transitionSwapped = false;
         results.clear();
-        frameSamples.clear();
-        canvasSamples.clear();
-        frameSumNs = 0;
-        frameMaxNs = 0;
-        canvasSumNs = 0;
+        clearChapterSamples();
+        clearAllSamples();
+        clearLiveRing();
     }
 
-    /** 当前景下标：-1 = 尚未 start；否则 0-based；全部完成停在最后一景、中止后停在中止处。
-     *  The current scene index: -1 before start; otherwise 0-based; it stays on the last
-     *  scene when finished and on the interrupted scene when aborted. */
-    public int sceneIndex() {
-        return sceneIndex;
+    /** 当前章下标：-1 = 尚未 start；否则 0-based（过渡中点后已指向下一章；完成 / 中止后停在
+     *  最后一章 / 中止处）。 / Current chapter index: -1 before start; otherwise 0-based (after
+     *  the transition midpoint it points at the next chapter; finished/aborted rounds stay on the
+     *  last chapter / the interrupted one). */
+    public int chapterIndex() {
+        return chapterIndex;
     }
 
-    /** 协议景数。 / The number of scenes in the matrix. */
-    public int sceneCount() {
-        return scenes.size();
+    /** 章节数。 / The number of chapters. */
+    public int chapterCount() {
+        return chapters.size();
     }
 
-    /**
-     * 整轮剩余估计（纳秒）：当前景剩余 + 尚未开始的景 × 每景总时长；未运行返回 0。
-     * {@code (sceneCount-1-sceneIndex) * (warmup+measure) + max(0, (warmup+measure) -
-     * sceneElapsed)} —— 当前景尚未搭建（elapsed 读 0）时整轮按满算。
-     *
-     * <p>The estimated remaining time of the whole round in nanoseconds: the current scene's
-     * remainder plus every not-yet-started scene's full duration; 0 when not running.
-     * {@code (sceneCount-1-sceneIndex) * (warmup+measure) + max(0, (warmup+measure) -
-     * sceneElapsed)} — while the current scene is not built yet (elapsed reads 0) the whole
-     * round counts at full length.</p>
-     */
-    public long remainingNs(long nowNs) {
-        if (!running) return 0;
-        long perScene = warmupNs + measureNs;
-        long remainingScenes = scenes.size() - 1 - sceneIndex;
-        // 用 sceneElapsedNs（未搭建的景读 0）而不是裸 elapsed：景切换后到下次搭建之间
-        // 整景按满算 / use sceneElapsedNs (an unbuilt scene reads 0) instead of the raw
-        // elapsed: between a scene transition and its build the whole scene counts as full.
-        long thisSceneRemaining = Math.max(0, perScene - sceneElapsedNs(nowNs));
-        return remainingScenes * perScene + thisSceneRemaining;
-    }
-
-    /** 当前景已过时长（含预热），纳秒；未运行或当前景尚未搭建返回 0。
-     *  Elapsed time of the current scene in nanoseconds (warmup included); 0 when not running
-     *  or before the current scene has been built. */
-    public long sceneElapsedNs(long nowNs) {
-        if (!running || !sceneStarted) return 0;
-        return elapsedNs(nowNs);
-    }
-
-    /** 预热时长（纳秒）。 / The warmup duration in nanoseconds. */
+    /** 每章预热时长（纳秒，实例值）：HUD 字幕窗口等应读它而不是 {@link #DEFAULT_WARMUP_NS}
+     *  （自定义协议下两者不同）。 / Per-chapter warmup in ns (the instance value): the HUD
+     *  caption window should read this rather than {@link #DEFAULT_WARMUP_NS} (they differ under
+     *  a custom protocol). */
     public long warmupNs() {
         return warmupNs;
     }
 
-    /** 测量时长（纳秒）。 / The measurement duration in nanoseconds. */
+    /** 每章测量时长（纳秒，实例值）。 / Per-chapter measurement in ns (instance value). */
     public long measureNs() {
         return measureNs;
     }
 
-    /** 已完成景的结果（不可变快照，按完成顺序；新一轮 start 前可任意读）。
-     *  Results of the completed scenes (an immutable snapshot in completion order; reads are
+    /** 章间过渡时长（纳秒，实例值；最后一章不播）。 / Inter-chapter transition in ns (instance
+     *  value; not played after the last chapter). */
+    public long transitionNs() {
+        return transitionNs;
+    }
+
+    /** 当前章（未开始 = null；完成 / 中止后是最后一章 / 中止处；过渡中点后是下一章）。
+     *  The current chapter (null before start; the last / interrupted chapter after
+     *  finish/abort; the next chapter after the transition midpoint). */
+    public Chapter currentChapter() {
+        return chapterIndex < 0 ? null : chapters.get(chapterIndex);
+    }
+
+    /** 当前阶段：start 前 null；完成 / 中止后保留最后阶段（UI 只在运行中读它做 HUD）。
+     *  The current phase: null before start; the last phase after finish/abort (the UI reads it
+     *  for the HUD while running only). */
+    public Phase phase() {
+        return phase;
+    }
+
+    /**
+     * 过渡段是否已在中点完成换章：true = 当前过渡已过中点、{@link #chapterIndex()} 已指向下一章；
+     * 其余阶段 / 未开始 / 完成 / 中止都是 false。相机侧用它把过渡分成两段：中点前冻结旧章相机
+     * （此时 {@link #currentChapter()} 仍指旧章），中点后立即按新章起点应用相机——换场发生在
+     * 全黑处，于是淡入的每一帧都属于新场景，全亮时不会再有硬跳。
+     *
+     * <p>Whether the transition's midpoint chapter swap already happened: true once the current
+     * transition passed its midpoint ({@link #chapterIndex()} then names the next chapter); false
+     * in every other phase / before start / after finish/abort. The camera side uses it to split
+     * the transition in two: freeze the old chapter's camera before the midpoint
+     * ({@link #currentChapter()} still names the old chapter), then apply the new chapter's start
+     * camera right after it — the swap happens while fully black, so every faded-in frame already
+     * belongs to the new scene and there is no hard jump at full brightness.</p>
+     *
+     * @return 过渡中点已换场 = true / true when the midpoint swap has happened
+     */
+    public boolean transitionSwapped() {
+        return transitionSwapped;
+    }
+
+    /**
+     * 当前阶段已过时长（纳秒，夹到 0：时钟回拨不污染判定）；未运行返回 0。
+     * Elapsed time inside the current phase in nanoseconds (clamped to 0 so a backwards clock
+     * cannot poison the tests); 0 when not running.
+     */
+    public long phaseElapsedNs(long nowNs) {
+        if (!running) return 0;
+        return elapsedNs(nowNs);
+    }
+
+    /**
+     * 整轮剩余估计（纳秒）：{@code start} 之后任意时刻等于「整轮总时长 − 已消耗时间」，未运行
+     * （含完成 / 中止）返回 0。总时长 = {@code 章节数 × (warmup + measure + transition) −
+     * transition}（末章不播收尾过渡；默认 4 章 = 38.6s）。已消耗时间按阶段累计：预热只算
+     * elapsed、测量再算 warmup、过渡再算 measure；过渡中点换章不会让时间回跳。
+     *
+     * <p>The estimated whole-round remainder in nanoseconds: after {@code start} it equals
+     * "round total − consumed time"; 0 when not running (finished/aborted included). Total =
+     * {@code chapters × (warmup + measure + transition) − transition} (the last chapter has no
+     * trailing transition; 38.6s for the default four chapters). Consumed time accumulates by
+     * phase — warmup counts elapsed only, measure adds warmup, transition adds measure; the
+     * midpoint chapter swap never makes time jump back.</p>
+     *
+     * @param nowNs 本帧墙钟（纳秒，注入） / this frame's wall clock (ns, injected)
+     * @return 剩余纳秒（≥0） / remaining nanoseconds (>= 0)
+     */
+    public long remainingNs(long nowNs) {
+        if (!running) return 0;
+        long consumed = consumedNs(nowNs);
+        return Math.max(0L, totalProtocolNs() - consumed);
+    }
+
+    /**
+     * 相机进度 0..1：WARMUP 里 = {@code 阶段 elapsed / (warmup + measure)}，MEASURE 里 =
+     * {@code (warmup + 阶段 elapsed) / (warmup + measure)}（两者连起来是本章「预热+测量」的线性
+     * 进度，驱动缩放推拉与运镜）；TRANSITION 里按中点分两段：<b>中点前 = 1</b>（相机冻结在旧章
+     * 终点）、<b>中点后 = 0</b>（立即按新章起点应用，换场发生在全黑处，见
+     * {@link #transitionSwapped()}）；未运行返回 0。分母为 0 的退化配置返回 1。
+     *
+     * <p>Camera progress in 0..1: in WARMUP = {@code elapsed / (warmup + measure)}, in MEASURE =
+     * {@code (warmup + elapsed) / (warmup + measure)} (together the linear warmup+measure
+     * progress that drives the zoom and pan); during TRANSITION it splits at the midpoint:
+     * <b>1 before it</b> (the camera is frozen at the old chapter's end) and <b>0 after it</b>
+     * (the new chapter's start is applied immediately — the swap happens while fully black, see
+     * {@link #transitionSwapped()}); 0 when not running. Degenerate zero denominators return
+     * 1.</p>
+     *
+     * @param nowNs 本帧墙钟（纳秒，注入） / this frame's wall clock (ns, injected)
+     * @return 0..1 / 0..1
+     */
+    public float cameraProgress(long nowNs) {
+        if (!running) return 0f;
+        long denom = warmupNs + measureNs;
+        if (phase == Phase.TRANSITION) return transitionSwapped ? 0f : 1f;
+        if (denom <= 0) return 1f;
+        long elapsed = elapsedNs(nowNs);
+        if (phase == Phase.MEASURE) {
+            return clamp01((warmupNs + elapsed) / (float) denom);
+        }
+        return clamp01(elapsed / (float) denom);
+    }
+
+    /**
+     * 换场黑场透明度的 0..1：仅 TRANSITION 阶段非 0——前半段（0 → 过渡中点）淡出
+     * {@code 0 → 1}，后半段（中点 → 过渡末尾）淡入 {@code 1 → 0}，中点恰为 1（全黑，换场
+     * 发生在此刻）；其余阶段与未运行返回 0。
+     *
+     * <p>The 0..1 black-fade opacity: non-zero only during TRANSITION — the first half (start →
+     * midpoint) fades out {@code 0 → 1}, the second half (midpoint → end) fades in
+     * {@code 1 → 0}, exactly 1 at the midpoint (fully black, where the scene swaps); 0 in every
+     * other phase and when not running.</p>
+     *
+     * @param nowNs 本帧墙钟（纳秒，注入） / this frame's wall clock (ns, injected)
+     * @return 0..1 / 0..1
+     */
+    public float fadeAlpha(long nowNs) {
+        if (!running || phase != Phase.TRANSITION) return 0f;
+        if (transitionNs <= 0) return 0f;
+        long elapsed = elapsedNs(nowNs);
+        if (elapsed <= 0) return 0f;
+        if (elapsed >= transitionNs) return 0f;
+        long half = transitionNs / 2;
+        if (half <= 0) return 1f; // 退化：1ns 过渡视为瞬间全黑 / degenerate 1-ns transition
+        if (elapsed <= half) return elapsed / (float) half;
+        return (transitionNs - elapsed) / (float) (transitionNs - half);
+    }
+
+    /**
+     * 运行中的实时 FPS：最近 ≤30 个 {@code frameNs > 0} 的帧样本的平均帧耗时的倒数；未运行
+     * 或还没有样本时返回 0（不产生 NaN / Infinity）。活率环跨阶段累计（预热 / 测量 / 过渡
+     * 的帧都算），因此 HUD 在整轮里都有读数。
+     *
+     * <p>The live FPS while running: the reciprocal of the mean frame duration of the last ≤30
+     * {@code frameNs > 0} samples; 0 when not running or before the first sample (no NaN /
+     * Infinity). The ring accumulates across phases (warmup / measure / transition), so the HUD
+     * always has a reading during the round.</p>
+     *
+     * @return 实时 FPS（≥0） / live FPS (>= 0)
+     */
+    public double liveFps() {
+        if (!running || liveSamples.isEmpty()) return 0;
+        double avgNs = liveSumNs / (double) liveSamples.size();
+        return avgNs > 0 ? 1e9 / avgNs : 0;
+    }
+
+    /** 已完成章节的结果（不可变快照，按完成顺序；新一轮 start 前可任意读）。
+     *  Results of the completed chapters (an immutable snapshot in completion order; reads are
      *  safe until the next start). */
     public List<Result> results() {
         return List.copyOf(results);
     }
 
     /**
-     * 结果导出为 TSV（剪贴板 / 日志共用）：首行固定表头，随后每景一行，字段用 {@code \t}
-     * 分隔、行用 {@code \n} 连接、末尾无空行。小数一律用 {@link Locale#ROOT}（小数点）格式化
-     * ——德语等以逗号为小数点的区域设置不会把 TSV 弄坏（zoom {@code %.2f}、fps {@code %.1f}、
-     * ms {@code %.2f}）。
+     * 整轮汇总：全局帧样本的 avg / fps / p95 / max + canvas 平均 + 各章最差 FPS + 全局帧样本
+     * 总数。全局样本 = 所有已完成章节 MEASURE 阶段的样本；无结果时全 0（不产生 NaN）。
+     *
+     * <p>Round summary: the global frame samples' avg / fps / p95 / max plus the canvas mean,
+     * the worst chapter FPS and the global frame-sample count. Global samples = every completed
+     * chapter's MEASURE-phase samples; all zeros with no results (never NaN).</p>
+     *
+     * @return 汇总（无结果时全 0） / the summary (all zeros with no results)
+     */
+    public Summary summary() {
+        if (results.isEmpty()) return ZERO_SUMMARY;
+        int frames = allFrameSamples.size();
+        double avgFrameNs = frames == 0 ? 0 : (double) allFrameSumNs / frames;
+        double avgFps = avgFrameNs > 0 ? 1e9 / avgFrameNs : 0;
+        double avgMs = avgFrameNs / 1e6;
+        double p95Ms = frames == 0 ? 0 : percentile95(allFrameSamples) / 1e6;
+        double maxMs = allFrameMaxNs / 1e6;
+        double worstChapterFps = Double.POSITIVE_INFINITY;
+        for (Result r : results) worstChapterFps = Math.min(worstChapterFps, r.fps());
+        if (!Double.isFinite(worstChapterFps)) worstChapterFps = 0;
+        double avgCanvasMs =
+            allCanvasCount == 0 ? 0 : (double) allCanvasSumNs / allCanvasCount / 1e6;
+        return new Summary(avgFps, avgMs, p95Ms, maxMs, worstChapterFps, avgCanvasMs, frames);
+    }
+
+    /**
+     * 结果导出为 TSV（剪贴板 / 日志共用）：首行固定表头 {@code shot / nodes / zoom_start /
+     * zoom_end / frames / fps / avg_ms / p95_ms / max_ms / canvas_avg_ms / canvas_p95_ms}，随后
+     * 每章一行，字段用 {@code \t} 分隔、行用 {@code \n} 连接、末尾无空行。小数一律用
+     * {@link Locale#ROOT}（小数点）格式化——德语等以逗号为小数点的区域设置不会把 TSV 弄坏
+     * （zoom {@code %.2f}、fps {@code %.1f}、ms {@code %.2f}）。
      *
      * <p>Exports the results as TSV (shared by the clipboard copy and the log dump): a fixed
-     * header line, then one line per scene, {@code \t}-separated and {@code \n}-joined, with
-     * no trailing blank line. Decimals are always formatted with {@link Locale#ROOT} (a dot),
-     * so locales whose decimal separator is a comma cannot corrupt the TSV (zoom
-     * {@code %.2f}, fps {@code %.1f}, ms {@code %.2f}).</p>
+     * header line {@code shot / nodes / zoom_start / zoom_end / frames / fps / avg_ms / p95_ms /
+     * max_ms / canvas_avg_ms / canvas_p95_ms}, then one line per chapter, {@code \t}-separated
+     * and {@code \n}-joined, with no trailing blank line. Decimals always use
+     * {@link Locale#ROOT} (a dot), so locales whose decimal separator is a comma cannot corrupt
+     * the TSV (zoom {@code %.2f}, fps {@code %.1f}, ms {@code %.2f}).</p>
      *
-     * @param results 结果列表（null 按空表处理，只出表头） / the result list (null behaves
-     *                like an empty list: header only)
-     * @return 表头 + 每景一行 / the header plus one line per scene
+     * @param results 结果列表（null 按空表处理，只出表头） / the result list (null behaves like
+     *                an empty list: header only)
+     * @return 表头 + 每章一行 / the header plus one line per chapter
      */
     public static String toTsv(List<Result> results) {
         StringBuilder sb = new StringBuilder(TSV_HEADER);
@@ -378,61 +698,58 @@ public final class PerfBenchmark {
         for (Result r : results) {
             sb.append('\n');
             sb.append(String.format(Locale.ROOT,
-                "%d\t%.2f\t%d\t%.1f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f",
-                r.nodes(), r.zoom(), r.frames(), r.fps(), r.avgMs(), r.p95Ms(), r.maxMs(),
-                r.canvasAvgMs(), r.canvasP95Ms()));
+                "%s\t%d\t%.2f\t%.2f\t%d\t%.1f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f",
+                r.shot().name(), r.nodes(), r.zoomStart(), r.zoomEnd(), r.frames(), r.fps(),
+                r.avgMs(), r.p95Ms(), r.maxMs(), r.canvasAvgMs(), r.canvasP95Ms()));
         }
         return sb.toString();
     }
 
-    // ── 内部：场景收尾与统计物化 / internals: scene closing and statistics ───────────
+    // ── 内部：状态机推进与统计物化 / internals: state machine and statistics ─────────────
 
     /**
-     * 收尾当前景：物化 {@link Result}、清采样累加器；还有下一景则切过去待建，否则整轮结束
-     * （running=false、finished=true，sceneIndex 停在最后一景）。
-     * Closes the current scene: materialises its {@link Result} and clears the accumulators;
-     * advances to the next pending scene when one remains, otherwise ends the round
-     * (running=false, finished=true, sceneIndex stays on the last scene).
+     * 收尾当前章：物化 {@link Result}、清本章采样；还有下一章则进入 TRANSITION（中点换场），
+     * 否则整轮结束（running=false、finished=true，chapterIndex 停在最后一章，不播收尾过渡）。
+     * Closes the current chapter: materialises its {@link Result} and clears the chapter samples;
+     * a further chapter enters TRANSITION (scene swap at the midpoint), otherwise the round ends
+     * (running=false, finished=true, chapterIndex stays on the last chapter, no trailing
+     * transition).
      */
-    private void closeScene() {
-        Scene scene = scenes.get(sceneIndex);
-        results.add(buildResult(scene));
-        frameSamples.clear();
-        canvasSamples.clear();
-        frameSumNs = 0;
-        frameMaxNs = 0;
-        canvasSumNs = 0;
-        sceneStarted = false;
-        pendingBuild = false;
-        if (sceneIndex + 1 < scenes.size()) {
-            sceneIndex++;
-            pendingBuild = true;
+    private void closeChapter(long nowNs) {
+        Chapter chapter = chapters.get(chapterIndex);
+        results.add(buildResult(chapter));
+        clearChapterSamples();
+        if (chapterIndex + 1 < chapters.size()) {
+            phase = Phase.TRANSITION;
+            phaseStartNs = nowNs;
+            transitionSwapped = false;
         } else {
             running = false;
             finished = true;
         }
     }
 
-    /** 单景物化：零样本时对应数值全 0（不做除零，避免 NaN）。
-     *  Materialises one result; zero samples report zeros (no division, so no NaN). */
-    private Result buildResult(Scene scene) {
-        int frames = frameSamples.size();
-        double avgFrameNs = frames == 0 ? 0 : (double) frameSumNs / frames;
+    /** 单章物化：零样本时对应数值全 0（不做除零，避免 NaN）。
+     *  Materialises one chapter result; zero samples report zeros (no division, so no NaN). */
+    private Result buildResult(Chapter chapter) {
+        int frames = chapterFrameSamples.size();
+        double avgFrameNs = frames == 0 ? 0 : (double) chapterFrameSumNs / frames;
         double fps = avgFrameNs > 0 ? 1e9 / avgFrameNs : 0;
         double avgMs = avgFrameNs / 1e6;
-        double p95Ms = frames == 0 ? 0 : percentile95(frameSamples) / 1e6;
-        double maxMs = frameMaxNs / 1e6;
+        double p95Ms = frames == 0 ? 0 : percentile95(chapterFrameSamples) / 1e6;
+        double maxMs = chapterFrameMaxNs / 1e6;
         double canvasAvgMs =
-            canvasSamples.isEmpty() ? 0 : (double) canvasSumNs / canvasSamples.size() / 1e6;
+            chapterCanvasSamples.isEmpty() ? 0 : (double) chapterCanvasSumNs
+                / chapterCanvasSamples.size() / 1e6;
         double canvasP95Ms =
-            canvasSamples.isEmpty() ? 0 : percentile95(canvasSamples) / 1e6;
-        return new Result(scene.nodes(), scene.zoom(), frames, fps, avgMs, p95Ms, maxMs,
-            canvasAvgMs, canvasP95Ms);
+            chapterCanvasSamples.isEmpty() ? 0 : percentile95(chapterCanvasSamples) / 1e6;
+        return new Result(chapter.shot(), chapter.nodes(), chapter.zoomStart(), chapter.zoomEnd(),
+            frames, fps, avgMs, p95Ms, maxMs, canvasAvgMs, canvasP95Ms);
     }
 
     /** 最近秩法 p95：升序后取 {@code sorted[ceil(n*0.95)-1]}，夹到 [0, n-1]（调用方保证
-     *  n &gt; 0）。 / Nearest-rank p95: the ascending {@code sorted[ceil(n*0.95)-1]}, clamped
-     *  to [0, n-1] (n &gt; 0 guaranteed by the caller). */
+     *  n &gt; 0）。 / Nearest-rank p95: the ascending {@code sorted[ceil(n*0.95)-1]}, clamped to
+     *  [0, n-1] (n &gt; 0 guaranteed by the caller). */
     private static long percentile95(List<Long> samples) {
         int n = samples.size();
         long[] sorted = new long[n];
@@ -444,11 +761,70 @@ public final class PerfBenchmark {
         return sorted[idx];
     }
 
-    /** 当前景已过时长（夹到 0：时钟回拨不让负数污染窗口判定）。
-     *  Elapsed time of the current scene, clamped to 0 so a backwards clock cannot poison
-     *  the window tests. */
+    /** 整轮总时长：每章满时长 × 章数 − 末章不播的收尾过渡。
+     *  Whole-round duration: full per-chapter duration × chapters − the unplayed trailing
+     *  transition of the last chapter. */
+    private long totalProtocolNs() {
+        long perChapter = warmupNs + measureNs + transitionNs;
+        return chapters.size() * perChapter - transitionNs;
+    }
+
+    /** 当前已消耗的整轮时间（按阶段累计；过渡中点换章不回跳）。
+     *  Consumed round time so far (accumulated by phase; the midpoint chapter swap does not make
+     *  it jump back). */
+    private long consumedNs(long nowNs) {
+        long elapsed = elapsedNs(nowNs);
+        int completed = results.size();
+        long perChapter = warmupNs + measureNs + transitionNs;
+        return switch (phase) {
+            case WARMUP -> completed * perChapter + elapsed;
+            case MEASURE -> completed * perChapter + warmupNs + elapsed;
+            // 过渡属于刚完成的章（results 已有它）：consumed = 章数-1 个满章 + 预热+测量+elapsed。
+            // The transition belongs to the just-closed chapter (already in results).
+            case TRANSITION -> Math.max(0, completed - 1) * perChapter + warmupNs + measureNs
+                + elapsed;
+        };
+    }
+
+    /** 阶段已过时长（夹到 0：时钟回拨不让负数污染判定）。
+     *  Phase elapsed time, clamped to 0 so a backwards clock cannot poison the tests. */
     private long elapsedNs(long nowNs) {
-        long d = nowNs - sceneStartNs;
+        long d = nowNs - phaseStartNs;
         return d < 0 ? 0 : d;
+    }
+
+    private void addLiveSample(long frameNs) {
+        if (liveSamples.size() == LIVE_WINDOW_FRAMES) {
+            liveSumNs -= liveSamples.removeFirst();
+        }
+        liveSamples.addLast(frameNs);
+        liveSumNs += frameNs;
+    }
+
+    private void clearLiveRing() {
+        liveSamples.clear();
+        liveSumNs = 0;
+    }
+
+    private void clearChapterSamples() {
+        chapterFrameSamples.clear();
+        chapterCanvasSamples.clear();
+        chapterFrameSumNs = 0;
+        chapterFrameMaxNs = 0;
+        chapterCanvasSumNs = 0;
+    }
+
+    private void clearAllSamples() {
+        allFrameSamples.clear();
+        allFrameSumNs = 0;
+        allFrameMaxNs = 0;
+        allCanvasSumNs = 0;
+        allCanvasCount = 0;
+    }
+
+    private static float clamp01(float v) {
+        if (v < 0f) return 0f;
+        if (v > 1f) return 1f;
+        return v;
     }
 }

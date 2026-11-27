@@ -167,6 +167,11 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
     @Override
     protected void renderGraphCanvas(GuiGraphics g, int mx, int my, float pt) {
         editor.renderBg(g, mx, my);
+        // 运镜版性能测试运行中：隐藏宿主监听面板/按钮（录屏只留顶部 HUD，宿主 UI 不进
+        // canvas 样本）。/ While the cinematic perf test runs, hide the host monitor panel
+        // and its button (the recording keeps only the top HUD; host UI must not enter canvas
+        // samples).
+        if (isPerfTestRunning()) return;
         int y = toolbarRowY();
         g.fill(4, y, 4 + 68, y + MH, showMonitor ? NodeRenderer.ACC() : NodeRenderer.PINS());
         g.renderOutline(4, y, 68, MH, NodeRenderer.CSB());
