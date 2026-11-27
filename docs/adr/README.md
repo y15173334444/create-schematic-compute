@@ -31,14 +31,15 @@
 | [0003](./0003-server-authoritative-state.md) | 跨端共享状态服务端单一权威，客户端不重算、不下调 | Accepted（溯及追认） |
 | [0004](./0004-rust-formula-core-ffi.md) | 公式求值走 Rust FFI，Java 解释器保留为无 native 兜底 | Accepted（2026-11-14） |
 | [0005](./0005-flat-graphnode-single-class.md) | `GraphNode` 单类 + `NodeType` 枚举，不建继承体系 | Accepted（溯及追认） |
+| [0006](./0006-performance-claim-evidence-gate.md) | 性能主张必须有可信判定门；已关闭的杠杆不重开 | Accepted（2026-11-20） |
+| [0007](./0007-nbt-version-bump-with-migration.md) | 持久化 NBT 格式变更一律升版本并写迁移步骤 | Accepted（溯及追认） |
+| [0008](./0008-client-consumes-eval-snapshot-only.md) | 客户端不建本地求值器，只消费 `EvalSnapshot` | Accepted（溯及追认） |
 
 ## 候选但尚未成文
 
-以下决策目前只散落在 `CLAUDE.md` 断言或某份 `docs/*.md` 的记录里，够门槛但还没抽出单篇：
+2026-11-27：原列在此的三条已分别成文为 [0006](./0006-performance-claim-evidence-gate.md)、[0007](./0007-nbt-version-bump-with-migration.md)、[0008](./0008-client-consumes-eval-snapshot-only.md)。当前无候选。
 
-- **性能测量纪律与「已关闭杠杆不重开」**（同二进制对照、跨时段负载漂移不可归因、≥3% 判定门）——见 `../rust-backend-optimization.md` §五.0。它约束的是「怎么判断有没有收益」，不是具体实现，但已否决过五个杠杆，值得独立成篇。
-- **NBT 数据格式变更必须升 `NbtVersions.DATA_VERSION` 并写迁移**——见 `CLAUDE.md`「版本管理」与 `graph/GraphMigration`。
-- **客户端不建本地求值器，只消费 `EvalSnapshot`**——目前作为 ADR-0003 的后果之一存在，若将来出现「客户端补算更省网络」的提案，应拆出独立 ADR 顶住。
+候选先记在这里，等有第二个人（或第二天的自己）需要引用它时再抽成单篇——**不为了让目录整齐而造 ADR**。判断标准仍是上面三条门槛。
 
 ## 阅读方式
 
