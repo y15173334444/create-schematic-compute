@@ -60,7 +60,7 @@ class AddNodeSnapshotSanitizeTest {
     }
 
     /** 合法快照的构造基线：live 节点 save(null).toString() —— 与客户端撤销路径
-     *  （GraphEditor.saveNodeNbt）同一产物形状。/ Baseline for legitimate snapshots:
+     *  （GraphSelectionOps.saveNodeNbt）同一产物形状。/ Baseline for legitimate snapshots:
      *  save(null).toString() on a live node — the same shape the client undo path produces. */
     private static String snapshotOf(GraphNode n) {
         return n.save(null).toString();

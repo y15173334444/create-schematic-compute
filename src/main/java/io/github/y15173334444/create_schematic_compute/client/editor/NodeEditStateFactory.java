@@ -280,12 +280,9 @@ final class NodeEditStateFactory {
             s.fields.add(sb);
         }
         if (node.type == NodeType.BUS_IN || node.type == NodeType.BUS_OUT) {
-            // 预计算编辑区引脚位置（避免连线首帧跳动） (Pre-compute edit-area pin positions to avoid first-frame connection jitter)
             int bandCnt = node.bandCount();
             if (bandCnt > 0) {
-                s.bandPinY = new float[bandCnt];
                 for (int i = 0; i < bandCnt; i++) {
-                    s.bandPinY[i] = GraphEditor.bandPinY(node, i, ed.zoom);
                     // 检查频段引脚是否有连线，有则阻止折叠 (Check if band pin has a connection, block collapse if so)
                     if (node.type == NodeType.BUS_OUT && ed.getGraph().hasInputConnection(node.id, i))
                         s.blockCollapse = true;

@@ -171,6 +171,15 @@ GraphEvaluator——注释里提到类名造成的假边，**代码级均为单�
 
 ### P4｜GraphEditor（4,942L，129 成员）——沿既定路线，不另起炉灶
 
+> ✅ **2026-11-28 收官**：本条已由 [`graph-editor-feature-face-split-plan.md`](graph-editor-feature-face-split-plan.md)
+> 接续实施——按功能面九刀拆出 `GraphHitTester` / `EditAreaGeometry` / `GraphSelectionOps` /
+> `GraphActionExecutor` / `GraphKeyRouter` / `GraphPopups` / `GraphChartEditor` /
+> `GraphCommentOps` / `GraphEditAreaClicks`，`GraphEditor` 收敛为字段中枢 + 分发表 + 生命周期
+> （5,891 → 2,939 行）；下表标注「未排期」的三把刀（tryExpandedEditAreaClicks / tryCommentClick /
+> keyPressed 族）已随之落地。**Done 2026-11-28**: continued and completed by the feature-face
+> split plan — nine face cuts as listed; GraphEditor converges to field hub + dispatch +
+> lifecycle (5,891 → 2,939 lines); the three "unscheduled" methods below landed with it.
+
 | 方法 | 行数 | 状态 |
 |---|---|---|
 | tryExpandedEditAreaClicks() | **428** | ❗ **未在任何计划里**——6f 第一刀只拆了 mouseClicked（1055→69），点击路由的其余三兄弟没跟上 |

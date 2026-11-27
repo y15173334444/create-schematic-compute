@@ -36,6 +36,8 @@ class CustomNodeEditorFaceTest {
     private static final String MENU = "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/NodeAddMenu.java";
     private static final String HISTORY = "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphOpHistory.java";
     private static final String SPATIAL = "src/main/java/io/github/y15173334444/create_schematic_compute/graph/SpatialIndex.java";
+    private static final String POPUPS = "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphPopups.java";
+    private static final String EDITAREA = "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphEditAreaClicks.java";
     private static final String ALLOWANCES = "src/main/java/io/github/y15173334444/create_schematic_compute/graph/BlockNodeAllowances.java";
 
     @Test
@@ -69,7 +71,7 @@ class CustomNodeEditorFaceTest {
     @DisplayName("④ 点击段：TOGGLE_BOOL 带 paramIndex、ADD 发射带 customNodeId（两形态）")
     void clickSegmentsCarrySlots() throws Exception {
         String t = read(EDITOR);
-        assertTrue(t.contains("TOGGLE_BOOL,\n                            host.getBlockPos(), ownerNodeId(), en.id,\n                            0, null, 0f, 0f, 0, 0, 0, 0, bi, 0f, null,"),
+        assertTrue(read(EDITAREA).contains("TOGGLE_BOOL,\n                            ed.host.getBlockPos(), ed.ownerNodeId(), en.id,\n                            0, null, 0f, 0f, 0, 0, 0, 0, bi, 0f, null,"),
             "CUSTOM BOOL 点击的 op 必须携带 paramIndex=bi");
         assertTrue(t.contains("addNodeRequest(\n                        host.getBlockPos(), ownerNodeId(), added.id,\n                        selectedMenuType, customMenuId"),
             "CUSTOM 建点 op 必须携带 customMenuId");
@@ -141,9 +143,11 @@ class CustomNodeEditorFaceTest {
         assertTrue(pn.contains("g.renderItem(node.itemParams[itemIdx], ibx + 1, iby + 1);"),
             "槽内物品渲染走槽位坐标");
         String ed = read(EDITOR);
-        assertTrue(ed.contains("CUSTOM ITEM 槽位点击"), "ITEM 槽点击段在");
-        assertTrue(ed.contains("st.freqSlotSelected = itemIdx;"), "选中态 = itemParams 序位（CUSTOM 语义）");
-        assertTrue(ed.contains("int[] r = hotbarPopupRect();") && ed.contains("int[] r2 = hotbarPopupRect();"),
+        String ea = read(EDITAREA);
+        assertTrue(ea.contains("CUSTOM ITEM 槽位点击"), "ITEM 槽点击段在");
+        assertTrue(ea.contains("st.freqSlotSelected = itemIdx;"), "选中态 = itemParams 序位（CUSTOM 语义）");
+        String pu = read(POPUPS);
+        assertTrue(pu.contains("int[] r = hotbarPopupRect();") && pu.contains("int[] r2 = hotbarPopupRect();"),
             "弹窗矩形渲染与点击共用单源 helper（两处各算一份 = 几何漂移陷阱）");
         String si = read(SPATIAL);
         assertTrue(si.contains("items * 18"), "editHeight CUSTOM 账本含 ITEM 槽行（三方同账本）");

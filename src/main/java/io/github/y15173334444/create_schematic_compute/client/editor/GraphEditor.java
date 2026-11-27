@@ -46,7 +46,7 @@ public class GraphEditor {
      *  Same-name standalone logger: never references the @Mod class — its static init needs
      *  the Minecraft registries, while LoggerFactory does not, so class init stays safe in
      *  plain JUnit too. The log name is this class's FQCN. */
-    private static final Logger LOGGER = LoggerFactory.getLogger(GraphEditor.class);
+    static final Logger LOGGER = LoggerFactory.getLogger(GraphEditor.class);
 
     /**
      * Resolve the active Host, unwrapping portable terminal wrapper screens.
@@ -91,12 +91,12 @@ public class GraphEditor {
             // 检查是否有待发送的 Ctrl+D 复制数据（等待全部节点获得服务端 ID 后批量发送）
             // Check pending copy groups — flush data ops once all nodes have real IDs
             int tid = ack.tempId(), rid = ack.assignedId();
-            for (var it = ed.pendingCopyGroups.entrySet().iterator(); it.hasNext(); ) {
+            for (var it = ed.sel.pendingCopyGroups.entrySet().iterator(); it.hasNext(); ) {
                 var g = it.next().getValue();
                 if (g.tempToReal.containsKey(tid)) {
                     g.tempToReal.put(tid, rid);
                     if (g.allRemapped()) {
-                        ed.flushCopyGroup(g);
+                        ed.sel.flushCopyGroup(g);
                         it.remove();
                     }
                 }
@@ -157,7 +157,7 @@ public class GraphEditor {
 
     final Host host;
     public final NodeRenderer renderer;
-    private final SpatialIndex spatialIndex = new SpatialIndex();
+    final SpatialIndex spatialIndex = new SpatialIndex(); // 包级：GraphHitTester 命中查询 / package-level: GraphHitTester hit queries
     private Predicate<NodeType> nodeFilter;
 
     /** 每个图的最大节点数上限（含主图和每个封装子图）。权威值在服务端准入门
@@ -305,57 +305,10 @@ public class GraphEditor {
             op.blobRefId(), op.imageData(), op.customNodeId());
     }
 
-    /** KEYBOARD / GAMEPAD_BUTTON 绑定提交（键盘捕获与手柄轮询共用）：写本地 params[0] 并发
-     *  SET_KEY_BINDING。手柄捕获路径此前只写本地值、从不发 op —— 绑定上传失败（问题：
-     *  节点编辑区输入数据时上传失败）。itemStack 传 null：SET_KEY_BINDING 不读它。
-     *  Key-binding commit shared by the keyboard capture and the gamepad poll: writes local
-     *  params[0] and emits SET_KEY_BINDING. The gamepad path used to write the local value
-     *  only, never emitting an op — the binding never uploaded (issue: edit-panel input
-     *  upload fails). itemStack is null: SET_KEY_BINDING never reads it. */
-    void commitKeyBinding(io.github.y15173334444.create_schematic_compute.graph.GraphNode en, int idx) {
-        if (en == null || en.params.length == 0) return;
-        var oldIdx = (int) en.params[0]; // save for undo
-        en.params[0] = idx;
-        var kbOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-            io.github.y15173334444.create_schematic_compute.graph.OpType.SET_KEY_BINDING,
-            host.getBlockPos(), ownerNodeId(), en.id, 0, null, 0f, 0f,
-            0, 0, 0, 0, 0, 0f, null, 0, 0, 0, 0, null, idx, 0, 0,
-            null, 0L, host.getPlayerUUID());
-        sendOp(kbOp); recordOp(kbOp, 0, 0, oldIdx, null);
-    }
-
-
-    /** Encode control point arrays to a string (x0,y0;x1,y1;...), same format as GraphOp.setCtrlPoints.
-     *  将控制点数组编码为字符串 (x0,y0;x1,y1;...)，与 GraphOp.setCtrlPoints 格式相同。
-     *  @param cx 控制点 X 坐标数组 / control point X coordinates
-     *  @param cy 控制点 Y 坐标数组 / control point Y coordinates
-     *  @return 编码后的控制点字符串 / encoded control point string */
-    static String encodeCtrlPoints(float[] cx, float[] cy) {
-        var sb = new StringBuilder();
-        for (int i = 0; i < cx.length; i++) {
-            if (i > 0) sb.append(';');
-            sb.append(cx[i]).append(',').append(cy[i]);
-        }
-        return sb.toString();
-    }
-
-
-    /** Save a node to NBT string for undo snapshot (REMOVE_NODE restore).
-     *  将节点保存为 NBT 字符串，用于撤销快照（REMOVE_NODE 恢复）。 */
-    private String saveNodeNbt(io.github.y15173334444.create_schematic_compute.graph.GraphNode node) {
-        try {
-            var lvl = net.minecraft.client.Minecraft.getInstance().level;
-            if (lvl != null) return node.save(lvl.registryAccess()).toString();
-        } catch (Exception e) {
-            LOGGER.debug("saveNodeNbt failed", e);
-        }
-        return "";
-    }
-
     /** Commit any pending EditBox edit (enterAction) before undo/redo so the
      *  current edit session is captured in the undo stack.
      *  在撤销/重做前提交任何未完成的 EditBox 编辑，确保当前编辑会话入栈。 */
-    private void commitFocusedEditBox() {
+    void commitFocusedEditBox() {
         for (var e : enterActions.entrySet()) {
             if (e.getKey().isFocused()) { e.getValue().run(); break; }
         }
@@ -501,6 +454,38 @@ public class GraphEditor {
     /** 缩放级别 0.25x~4x / zoom level 0.25x~4x */
     // ── 视角书签面板 + 相机过渡（已拆至 GraphViewBookmarks；调用点保留原控制流 / view bookmarks + camera transitions split into GraphViewBookmarks; call sites keep the original control flow）──
     final GraphViewBookmarks viewBookmarks = new GraphViewBookmarks(this);
+    final GraphHitTester hits = new GraphHitTester(this);
+    final GraphSelectionOps sel = new GraphSelectionOps(this);
+    final GraphActionExecutor actions = new GraphActionExecutor(this);
+    final GraphKeyRouter keys = new GraphKeyRouter(this);
+    final GraphPopups popups = new GraphPopups(this);
+    final GraphChartEditor chart = new GraphChartEditor(this);
+    final GraphCommentOps commentOps = new GraphCommentOps(this);
+    final GraphEditAreaClicks editArea = new GraphEditAreaClicks(this);
+    /** 键入/释放/字符路由已迁 {@link GraphKeyRouter}；签名冻结（宿主屏经
+     *  AbstractGraphScreen 委托本入口）。 / Key/char routing moved to
+     *  {@link GraphKeyRouter}; signatures frozen (host screens delegate through
+     *  AbstractGraphScreen). */
+    public boolean keyPressed(int key, int sc, int mod) { return keys.keyPressed(key, sc, mod); }
+    public boolean keyReleased(int key, int sc, int mod) { return keys.keyReleased(key, sc, mod); }
+    public boolean charTyped(char ch, int mod) { return keys.charTyped(ch, mod); }
+
+    /** 键位提交门面：实现已迁 {@link GraphKeyRouter}，签名冻结
+     *  （EditPanelUploadRoundTripTest 调用本入口）。 / Key-binding commit facade:
+     *  implementation moved to {@link GraphKeyRouter}; signature frozen
+     *  (EditPanelUploadRoundTripTest calls this entry). */
+    void commitKeyBinding(io.github.y15173334444.create_schematic_compute.graph.GraphNode en, int idx) {
+        keys.commitKeyBinding(en, idx);
+    }
+
+    /** 控制点序列化门面：实现已迁 {@link GraphChartEditor}，签名冻结
+     *  （NodeEditStateFactory 调用本入口）。 / Control-point serialization facade:
+     *  implementation moved to {@link GraphChartEditor}; signature frozen
+     *  (NodeEditStateFactory calls this entry). */
+    static String encodeCtrlPoints(float[] cx, float[] cy) {
+        return GraphChartEditor.encodeCtrlPoints(cx, cy);
+    }
+
     // ── 总线编辑器（commitBusBox / 冲突重评估 / 频段同步，步骤 6d 拆出 / bus editing split into GraphBusEditor, step 6d）──
     final GraphBusEditor bus = new GraphBusEditor(this);
     // ── 右缘侧边栏（节点库/工具/书签/设置；docs/graph-editor-sidebar-plan.md）──
@@ -539,11 +524,11 @@ public class GraphEditor {
      *  mouseReleased 不得误停；鼠标拖动平移时为 false。
      *  The current pan was started by PAN's hold-combo key (not a mouse drag):
      *  keyReleased ends it and mouseReleased must not; false for button-drag pans. */
-    private boolean panByKey=false;
+    boolean panByKey=false;
     /** 菜单刚由键序触发打开——下一个字符输入吞掉（防搜索框吃到开菜单的键）。
      *  The menu was just opened by a key-sequence trigger — the next character input
      *  is swallowed (the search box never eats the opening key). */
-    private boolean menuOpenedByKey=false;
+    boolean menuOpenedByKey=false;
     /** 是否正在拖拽连线 / whether a wire is being dragged */
     public boolean draggingWire=false;
     /** 连线源节点和引脚索引 / wire source node and pin index */
@@ -551,17 +536,8 @@ public class GraphEditor {
     /** 连线当前末端坐标（图空间）/ current wire end position (graph space) */
     public float wireEndX, wireEndY;
     // ── DEBUG_SIGNAL_GEN 控制点拖拽 / control point drag ──
-    /** 正在拖拽的控制点所属节点 ID / node ID of control point being dragged */
-    private int draggingCtrlNode = -1;
-    /** 正在拖拽的控制点索引 / index of control point being dragged */
-    private int draggingCtrlIdx = -1;
-    private String preDragCtrlStr = ""; // control point string before drag, for undo
-    private boolean ctrlPointsChanged = false; // true if any control point was modified since last sync
-    private long lastClickMs = 0; // 双击检测 / double-click detection
     // ── DEBUG_SIGNAL_GEN x 标记拖拽 / x marker drag ──
-    /** 正在拖拽 x 标记线的节点 ID / node ID whose x marker is being dragged */
-    private int draggingXMarkerNode = -1;
-    private int editBoxDragNodeId = -1; // node id whose EditBox is being drag-selected
+    int editBoxDragNodeId = -1; // node id whose EditBox is being drag-selected
     /** 添加节点菜单是否可见 / whether the add-node menu is visible */
     public boolean showMenu=false;
     /** 菜单位置（屏幕坐标）/ menu position (screen coords) */
@@ -572,25 +548,11 @@ public class GraphEditor {
     public long saveFeedbackUntil=0;
     /** 保存反馈文字内容 / save feedback text content */
     public String saveFeedbackText="";
-    /** 导入反馈文字显示的截止时间戳 / expiration timestamp for import feedback text */
-    public long importFeedbackUntil=0;
     /** 循环依赖警告文字 / cycle dependency warning text */
     public String cycleWarning=null;
     // ── 导入/导出封装节点对话框 (Import/export encapsulation node dialog) ──
-    /** 导出对话框是否可见 / whether the export dialog is visible */
-    public boolean showExportDialog = false;
-    /** 导入对话框是否可见 / whether the import dialog is visible */
-    public boolean showImportDialog = false;
-    /** 导出名称编辑框 / export name EditBox */
-    public EditBox exportNameEdit = null;
-    /** 可导入的文件列表 / list of importable files */
-    public java.util.List<java.nio.file.Path> importFiles = null;
-    /** 导入列表滚动偏移 / import list scroll offset */
-    public int importScrollOff = 0;
     /** 是否启用网格吸附 / whether grid snap is enabled */
     public boolean gridSnapEnabled = NodeRenderer.loadGridSnap();
-    /** 当前显示热栏弹窗的节点（点击频率槽时弹出）/ node currently showing hotbar popup (shown when clicking frequency slot) */
-    public GraphNode hotbarNode = null;
     // ── 多节点展开：Set + 每节点独立编辑状态 (Multi-node expand: Set + per-node independent edit states) ──
     /** 当前展开的节点 ID 集合 / set of currently expanded node IDs */
     public final java.util.Set<Integer> expandedNodeIds = new java.util.HashSet<>();
@@ -610,8 +572,6 @@ public class GraphEditor {
          *  (c)3). */
         public final java.util.List<String> fieldLabels = new java.util.ArrayList<>();
         public int freqSlotSelected = -1; // -1 = none; REDSTONE = 0/1 slot; CUSTOM = itemParams index (batch D)
-        public float boolBtnX, boolBtnY, boolBtnW, boolBtnH;
-        public float freqSlotX, freqSlotY;
         public boolean listeningForKey = false;
         public NodeGraph graph;
         /** 有参数引脚连线时阻止折叠（值由连线决定，编辑区已隐藏） (Block collapse when param pin has a connection — value is connection-driven, edit field hidden) */
@@ -619,13 +579,6 @@ public class GraphEditor {
         /** 频段 +/- 按钮位置（仅 BUS_IN/OUT 用） (Band +/- button positions, BUS_IN/OUT only) */
         public float bandAddBtnX, bandAddBtnY, bandAddBtnW, bandAddBtnH;
         public float bandRemoveBtnX, bandRemoveBtnY, bandRemoveBtnW, bandRemoveBtnH;
-        /** 每个频段引脚的 node-local Y 坐标（同步编辑区渲染与连线检测） (Node-local Y offset for each band pin, syncing edit-area rendering with connection hit-test) */
-        public float[] bandPinY;
-        /** 频段类型切换芯片命中矩形（逐频段行，BUS_* 用）；PRIVATE_* 用单点 X0/Y0
-         *  (Band type-chip hit rects (per band row, BUS_*); PRIVATE_* uses the single X0/Y0) */
-        public float[] bandTypeBtnX, bandTypeBtnY;
-        public float bandTypeBtnW, bandTypeBtnH;
-        public float bandTypeBtnX0, bandTypeBtnY0;
         /** BUS 总线名 EditBox（用于失焦/Enter 提交检测） (BUS name EditBox, for focus-lost / Enter commit detection) */
         public net.minecraft.client.gui.components.EditBox busBox;
         public GraphNode busNode;
@@ -678,7 +631,7 @@ public class GraphEditor {
      *  (SET_BLOCK_NAME, synced per keystroke — same as the PRIVATE/TEXT name boxes; the
      *  name is pure visual data with none of commitBusBox's heavy side effects, so no
      *  debounce is needed). */
-    private EditBox topBarNameEdit;
+    EditBox topBarNameEdit;
     /** 顶栏方块名框是否正在编辑（图名软锁上报用，GraphPresenceTracker 读取）。
      *  Whether the top-bar block-name box is being edited (read by GraphPresenceTracker for the graph-name soft lock). */
     boolean isGraphNameEditing() { return topBarNameEdit != null && topBarNameEdit.isFocused(); }
@@ -690,37 +643,37 @@ public class GraphEditor {
     public final ColorPickerWidget colorPicker = new ColorPickerWidget();
     // ── 框选 + 多选拖拽状态 (Box-select + multi-drag state) ──
     /** TAB 键是否按下（进入框选/多选模式）/ whether TAB is held (box-select/multi-select mode) */
-    private boolean tabHeld = false;
+    boolean tabHeld = false;
     /** 是否正在进行框选 / whether box-select is active */
     private boolean boxSelecting = false;
     /** 框选起止坐标（屏幕空间）/ box-select start and end coords (screen space) */
     private float boxSX, boxSY, boxEX, boxEY;
     /** 是否正在进行多选拖拽 / whether multi-drag is active */
-    private boolean multiDragging = false;
+    boolean multiDragging = false;
     /** 多选拖拽中被点击的节点 / the node clicked during multi-drag */
     private GraphNode multiClickedNode = null;
     /** 多选节点组的几何中心 / geometric center of the multi-selected node group */
     private float multiCenterX, multiCenterY;
-    private long prevGpadButtons = 0; // for gamepad button edge detection in binding mode (手柄按键边缘检测)
+    long prevGpadButtons = 0; // for gamepad button edge detection in binding mode (手柄按键边缘检测)
     /** 多选拖拽时每个节点的起始位置 / per-node starting positions during multi-drag */
-    private final java.util.Map<GraphNode, float[]> multiDragOrigins = new java.util.HashMap<>();
+    final java.util.Map<GraphNode, float[]> multiDragOrigins = new java.util.HashMap<>();
     // ── 鼠标坐标缓存（供 X 键删除用） (Cached mouse coords for X-key deletion) ──
     /** 上次记录的鼠标坐标（图空间）/ last recorded mouse position (graph space)
      *  （包级：GraphPresenceTracker 上报临场光标时取用 / package level: read by GraphPresenceTracker for the presence cursor） */
     double lastMouseX, lastMouseY;
 
     // ── Z-order (B-layer) drag state ──
-    private int preDragSortB = 0;
-    private final java.util.Map<GraphNode, Integer> preDragSortBs = new java.util.HashMap<>();
-    private final java.util.List<GraphNode> containedDragNodes = new java.util.ArrayList<>();
+    int preDragSortB = 0;
+    final java.util.Map<GraphNode, Integer> preDragSortBs = new java.util.HashMap<>();
+    final java.util.List<GraphNode> containedDragNodes = new java.util.ArrayList<>();
     // Comment push-aside: nodes pushed out of the way during comment drag (sync + undo)
     // 注释撞开：拖动注释时被推开的框外节点（同步+撤销）
-    private final java.util.Set<GraphNode> pushedDragNodes = new java.util.HashSet<>();
-    private final java.util.Map<Integer, float[]> pushOrigins = new java.util.HashMap<>();
-    private final java.util.Map<Integer, float[]> containedOrigins = new java.util.HashMap<>();
-    private static final float PUSH_MARGIN = 4f;
+    final java.util.Set<GraphNode> pushedDragNodes = new java.util.HashSet<>();
+    final java.util.Map<Integer, float[]> pushOrigins = new java.util.HashMap<>();
+    final java.util.Map<Integer, float[]> containedOrigins = new java.util.HashMap<>();
+    static final float PUSH_MARGIN = 4f;
     // Old position for MOVE_NODE undo (移动撤销旧坐标)
-    private float preDragX, preDragY;
+    float preDragX, preDragY;
     private final java.util.Map<Integer, float[]> preDragPositions = new java.util.HashMap<>(); // H7: per-node pre-drag coords (每节点拖动前坐标)
 
     // ── P2 Presence（已拆至 GraphPresenceTracker，下方保留门面委托 / split into GraphPresenceTracker; thin facade delegates below）──
@@ -734,8 +687,8 @@ public class GraphEditor {
     // (commit on release).
     final GraphDragStreamTracker dragStream = new GraphDragStreamTracker(this);
     // 拖拽 op 限频（非 presence——供拖拽路径的 submit 入流节流） (Drag send throttle, not presence — gates the drag paths' stream submissions)
-    private long lastDragSendTime = 0;
-    private static final long DRAG_SEND_INTERVAL_MS = 50;
+    long lastDragSendTime = 0;
+    static final long DRAG_SEND_INTERVAL_MS = 50;
 
     /** True if any remote player is currently editing the given node (pixel editor etc).
      *  节点软锁（实现见 GraphPresenceTracker）。/ Node soft lock (see GraphPresenceTracker). */
@@ -753,12 +706,12 @@ public class GraphEditor {
      *  Delete guard: the encapsulation has players editing inside (advisory presence soft
      *  lock, same tier as isNodeLocked — the server merely relays presence, so an
      *  authoritative guard would need a server-side store first). */
-    private boolean encapOccupiedByOthers(GraphNode n) {
+    boolean encapOccupiedByOthers(GraphNode n) {
         return n.type == NodeType.ENCAPSULATION && presence.encapOccupied(n.id);
     }
 
     /** 占用删除提示（动作栏）。 / Occupied-deletion hint (action bar). */
-    private void hintEncapOccupied() {
+    void hintEncapOccupied() {
         var p = Minecraft.getInstance().player;
         if (p != null) p.displayClientMessage(net.minecraft.network.chat.Component.literal(
             "§c⚠ " + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.encap_occupied")), true);
@@ -797,56 +750,21 @@ public class GraphEditor {
     public void renderPresenceOverlay(GuiGraphics g) { presence.renderPresenceOverlay(g); }
 
     // ── Comment node interaction state ──
-    private long lastClickTimeMs = 0;
-    private int lastClickNodeId = -1;
     /** 正在调整大小的注释节点（包级：GraphOpHistory / GraphRemoteApplier 的 ID 重映射触达 /
      * package level: reached by GraphOpHistory / GraphRemoteApplier ID remapping) */
     GraphNode resizingComment = null;
-    private float resizeStartW, resizeStartH;
-    private final java.util.Map<Integer, float[]> resizeStartNodePositions = new java.util.HashMap<>();
-    /** 正在编辑颜色弹窗的注释节点（包级：GraphViewBookmarks 书签面板点击门禁读取 /
-     * package level: read by GraphViewBookmarks' bookmark-panel click gate) */
-    GraphNode editingCommentColorNode = null;
-    private ColorPickerButton[] commentButtons = null; // created when popup opens
-    private final java.util.Map<Integer, Integer> commentScrollOffsets = new java.util.HashMap<>();
+
     // Scrollbar drag state（注释/导入/书签滚动条共享；包级：GraphViewBookmarks 书签滚动条写入 /
     // shared by the comment/import/bookmark scrollbars; package level: written by GraphViewBookmarks' bookmark scrollbar）
-    private GraphNode scrollingComment = null;
     float scrollDragStartY = 0;
     int scrollDragStartOff = 0;
-    private boolean scrollingImport = false;
+    boolean scrollingImport = false;
     private boolean scrollingMenu = false;        // 菜单滚动条拖拽 / menu scrollbar drag
     private float menuScrollDragStartY = 0;
     private int menuScrollDragStartOff = 0;
 
     // ── Ctrl+D 复制待发送数据（等待服务端 ACK 分配真实 ID 后批量发送）
     // Pending copy data (deferred until server ACK assigns real IDs for all nodes in the batch)
-    /**
-     * Groups all nodes, connections, and data ops for a single Ctrl+D copy operation.
-     * 将单次 Ctrl+D 复制操作的所有节点、连线和数据 op 分组。
-     * <p>
-     * Copy operations use a two-phase protocol: (1) send ADD_NODE_REQUEST for each cloned node,
-     * (2) after server ACK assigns real IDs to all nodes, flush deferred data ops (params, formula,
-     * connections, etc.) in a batch. This avoids data loss from stale local IDs.
-     * 复制操作使用两阶段协议：(1) 为每个克隆节点发送 ADD_NODE_REQUEST，
-     * (2) 在服务器 ACK 为所有节点分配真实 ID 后，批量发送延迟的数据 op（参数、公式、连线等）。
-     * 这避免了因本地 ID 过期导致的数据丢失。
-     */
-    private static class PendingCopyGroup {
-        /** 待发送连线：tempIds + 稳定 pinId / pending wire: tempIds + stable pinIds */
-        record PendingConn(int fromId, String fromPinId, int fromPin,
-                           int toId, String toPinId, int toPin) {}
-        final java.util.Map<Integer, Integer> tempToReal = new java.util.HashMap<>(); // tempId → realId (-1 = pending)
-        final java.util.List<GraphNode> nodes = new java.util.ArrayList<>();
-        final java.util.List<PendingConn> conns = new java.util.ArrayList<>(); // tempIds + pinIds
-        final int oid; final net.minecraft.core.BlockPos gpos; final java.util.UUID uid;
-        PendingCopyGroup(int oid, net.minecraft.core.BlockPos gpos, java.util.UUID uid) {
-            this.oid = oid; this.gpos = gpos; this.uid = uid;
-        }
-        boolean allRemapped() { return !tempToReal.containsValue(-1); }
-    }
-    final java.util.Map<Integer, PendingCopyGroup> pendingCopyGroups = new java.util.HashMap<>();
-    int nextCopyGroupId = 1;
 
     // ── 子图编辑栈（封装节点） (Sub-graph edit stack for encapsulation nodes) ──
     /** 快照视图状态（相机位置 + 缩放 + 过滤器），用于进入/退出子图时恢复。
@@ -869,7 +787,7 @@ public class GraphEditor {
      *  Get the encapsulation parent node currently being edited (null = editing main graph). */
     public GraphNode getEncapsulationParent() { return encapsulationParent; }
     /** Get sub-graph flipflop states for the current encapsulation (synced from server). */
-    private Map<Integer, Boolean> getSubFlipflopStates() {
+    Map<Integer, Boolean> getSubFlipflopStates() {
         if (!isInSubGraph()) return null;
         // 经 Host 能力查询读取（反向包边解环 2026-10-31）：宿主屏答自其 BE
         // （GraphBlockEntity 接口，继承线与组合线两类宿主同款）。
@@ -1052,18 +970,12 @@ public class GraphEditor {
 
     /** 创建节点的编辑状态（实现拆至 NodeEditStateFactory，docs/gui-decomposition-plan.md 步骤 6a）。
      *  Create a node's edit state (implementation extracted to NodeEditStateFactory). */
-    private EditState createEditState(GraphNode node) {
+    EditState createEditState(GraphNode node) {
         return NodeEditStateFactory.create(this, node);
     }
 
-    /** 处理 DEBUG_SIGNAL_GEN 模式切换点击（实现拆至 NodeEditStateFactory，步骤 6a）。
-     *  Handle DEBUG_SIGNAL_GEN mode-toggle clicks (implementation extracted to NodeEditStateFactory). */
-    private void handleModeToggleClick(GraphNode node, EditState st, String hit) {
-        NodeEditStateFactory.handleModeToggleClick(this, node, st, hit);
-    }
-
     /** 切换节点展开/折叠（封装节点双击进入子图编辑，其余节点内联展开） (Toggle node expand/collapse; encapsulation nodes enter sub-graph, others inline-expand) */
-    private void toggleExpand(GraphNode node) {
+    void toggleExpand(GraphNode node) {
         if (presence.isNodeLockedByOther(node.id, ownerNodeId())) return; // soft lock (same scope only)
         if (node.type == NodeType.ENCAPSULATION) {
             enterSubGraph(node);
@@ -1102,7 +1014,7 @@ public class GraphEditor {
         // console lives in the sidebar terminal panel; the "/" opener is retired.
         this.console = new io.github.y15173334444.create_schematic_compute.client.GraphConsole(
             new io.github.y15173334444.create_schematic_compute.client.GraphConsole.Wiring(
-                this::clearEditBoxFocusForConsole,
+                keys::clearEditBoxFocusForConsole,
                 line -> io.github.y15173334444.create_schematic_compute.network.ConsoleQueryPacket.send(
                     host.getBlockPos(), line)));
         // 临时视角恢复（按方块位置，session 内同方块跨编辑器实例恢复）
@@ -1158,7 +1070,7 @@ public class GraphEditor {
     /** 子图结构变更后，重建父图的输入缓存，使封装节点的外部连线引脚位置跟随子节点变化。
      *  Rebuild parent graph input cache after sub-graph structural changes,
      *  so that external connection pin positions on ENCAPSULATION follow sub-node changes. */
-    private void rebuildParentCacheIfInSubGraph() {
+    void rebuildParentCacheIfInSubGraph() {
         if (isInSubGraph() && host.getGraph() != null) {
             host.getGraph().rebuildInputCache();
         }
@@ -1201,7 +1113,7 @@ public class GraphEditor {
      *  完整节点高度（含展开编辑面板），用于遮挡/AABB 计算。
      *  @param n 目标节点 / the target node
      *  @return 包含展开区域的完整节点高度 / total height including expanded edit area */
-    private float fullNodeHeight(GraphNode n) {
+    float fullNodeHeight(GraphNode n) { // 包级：GraphHitTester 命中盒 / package-level: GraphHitTester hit boxes
         float h = NodeRenderer.nh(n);
         if (expandedNodeIds.contains(n.id)) {
             h += EditPanel.expandedEditHeight(n, nodeEditStatesById.get(n.id));
@@ -1233,7 +1145,7 @@ public class GraphEditor {
      *  Called when sortB values approach Integer.MAX_VALUE to prevent overflow.
      *  当 sortB 值接近 Integer.MAX_VALUE 时调用，防止溢出。
      *  @param graph 目标图 / the target graph */
-    private void renormalizeSortB(NodeGraph graph) {
+    void renormalizeSortB(NodeGraph graph) {
         var sorted = graph.nodes.stream()
             .sorted((a, b) -> Integer.compare(a.sortB, b.sortB))
             .toList();
@@ -1368,106 +1280,11 @@ public class GraphEditor {
         return null;
     }
 
-    /** 服务端 ACK 到达后，发送复制节点的所有数据 op 和连接。
-     *  Called after server ACK assigns real IDs to all nodes in a copy batch.
-     *  Sends all data ops (params, formula, displayText, comment, image, debug) + connections. */
-    void flushCopyGroup(PendingCopyGroup g) {
-        for (var dup : g.nodes) {
-            int realId = g.tempToReal.get(dup.id);
-            if (realId < 0) continue;
-            // 参数 / params
-            if (dup.params != null) {
-                for (int pi = 0; pi < dup.params.length; pi++) {
-                    if (dup.params[pi] != 0) sendOp(
-                        io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(g.gpos, g.oid, realId, pi, dup.params[pi], g.uid));
-                }
-            }
-            // 公式 / formula
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.FORMULA && dup.formula != null && !dup.formula.isEmpty())
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setFormula(g.gpos, g.oid, realId, dup.formula, g.uid));
-            // 显示文本 / displayText
-            if (dup.displayText != null && !dup.displayText.isEmpty()) sendOp(
-                new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                    io.github.y15173334444.create_schematic_compute.graph.OpType.SET_DISPLAY_TEXT, g.gpos, g.oid, realId,
-                    0, null, 0f, 0f, 0, 0, 0, 0, 0, 0f, dup.displayText, 0, 0, 0, 0, null, 0, 0, 0,
-                    net.minecraft.world.item.ItemStack.EMPTY, 0L, g.uid));
-            // 文字颜色 / text color
-            if (dup.textColor != 0) sendOp(
-                io.github.y15173334444.create_schematic_compute.graph.GraphOp.setTextColor(g.gpos, g.oid, realId, dup.textColor, g.uid));
-            // 物品栏 / hotbar items
-            if (dup.itemParams != null) {
-                for (int si = 0; si < dup.itemParams.length; si++) {
-                    if (!dup.itemParams[si].isEmpty())
-                        sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setHotbarItem(g.gpos, g.oid, realId, si, dup.itemParams[si], g.uid));
-                }
-            }
-            // 信号频段 / signal bands
-            if (dup.signalBands != null && !dup.signalBands.isEmpty())
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setBands(g.gpos, g.oid, realId, dup.signalBands, g.uid));
-            // 注释节点 / comment node
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.COMMENT) {
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(g.gpos, g.oid, realId, dup.commentWidth, dup.commentHeight, g.uid));
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(g.gpos, g.oid, realId, dup.commentBgColor, dup.commentBorderColor, dup.commentTextColor, g.uid));
-            }
-            // 图像像素 / image pixels
-            if ((dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.IMAGE || dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.IMAGE_SEQUENCE) && dup.imagePixels != null)
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setImagePixels(g.gpos, g.oid, realId, 0, dup.imagePixels, g.uid));
-            // 图像序列剩余帧 / remaining image sequence frames
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.IMAGE_SEQUENCE
-                && dup.imageSequenceFrames != null && dup.imageSequenceFrames.size() > 1) {
-                for (int fi = 1; fi < dup.imageSequenceFrames.size(); fi++) {
-                    int[] frame = dup.imageSequenceFrames.get(fi);
-                    if (frame != null)
-                        sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setImagePixels(g.gpos, g.oid, realId, fi, frame, g.uid));
-                }
-            }
-            // 曲目数据 / song data (MUSIC 节点数据面；SET_SONG 走 blob 分片 + 引用 op)
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.MUSIC && dup.song != null)
-                io.github.y15173334444.create_schematic_compute.network.SongSync.upload(
-                    g.gpos, g.oid, realId, dup.song, g.uid, this::sendOp);
-            // DEBUG 控制点 / DEBUG control points
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.DEBUG_SIGNAL_GEN && dup.curveX != null && dup.curveY != null
-                && dup.curveX.length > 0)
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCtrlPoints(g.gpos, g.oid, realId, dup.curveX, dup.curveY, g.uid));
-            // 显示布局 / display layout (layoutX, layoutY, displayScale, displayRotation, moveScale)
-            sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setDisplayLayout(
-                g.gpos, g.oid, realId,
-                dup.layoutX, dup.layoutY,
-                dup.displayScale, dup.displayRotation,
-                dup.moveScale, g.uid));
-            // Z 序 / z-order (sortB)
-            if (dup.sortB != 0) sendOp(
-                io.github.y15173334444.create_schematic_compute.graph.GraphOp.setZOrder(g.gpos, g.oid, realId, dup.sortB, g.uid));
-            // 展开状态 / expand state
-            if (dup.expanded) sendOp(new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                io.github.y15173334444.create_schematic_compute.graph.OpType.EXPAND_NODE, g.gpos, g.oid, realId, g.uid));
-        }
-        // 发送内部连接（重映射 ID + 稳定 pinId）/ send internal connections (remapped IDs + stable pinIds)
-        for (var c : g.conns) {
-            int fromReal = g.tempToReal.getOrDefault(c.fromId(), -1);
-            int toReal = g.tempToReal.getOrDefault(c.toId(), -1);
-            if (fromReal >= 0 && toReal >= 0) {
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.addConn(
-                    g.gpos, g.oid, fromReal, c.fromPin(), toReal, c.toPin(),
-                    c.fromPinId(), c.toPinId(), g.uid));
-            }
-        }
-        // 封装节点含子图时，递归发送子图内所有节点/连线/数据
-        // For ENCAPSULATION nodes with sub-graphs, recursively send all subGraph content
-        for (var dup : g.nodes) {
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION
-                && dup.subGraph != null && !dup.subGraph.nodes.isEmpty()) {
-                int encapRealId = g.tempToReal.get(dup.id);
-                if (encapRealId > 0) sendSubGraphOps(dup.subGraph, encapRealId, g.gpos, g.uid);
-            }
-        }
-    }
-
     /** 递归发送子图中所有节点的 ADD_NODE + 数据 op + 连线。
      *  新创建的子图（来自复制）为空命名空间，直接用本地 ID 发送 ADD_NODE 是安全的。
      *  Recursively send ADD_NODE + data ops + connections for all nodes in a subGraph.
      *  Safe to use local IDs with ADD_NODE because the subGraph is freshly created (empty namespace). */
-    private void sendSubGraphOps(io.github.y15173334444.create_schematic_compute.graph.NodeGraph subGraph,
+    void sendSubGraphOps(io.github.y15173334444.create_schematic_compute.graph.NodeGraph subGraph,
                                   int ownerNodeId, net.minecraft.core.BlockPos gpos, java.util.UUID uid) {
         // 先发所有节点 / send all nodes first
         for (var sn : subGraph.nodes) {
@@ -1695,15 +1512,15 @@ public class GraphEditor {
             // The encapsulation-mode indicator lives in the sidebar "Graph" section
             // (renderGraphPanelBody's sub-graph branch).
             // 导入/导出反馈文字 (Import/export feedback text)
-            renderImportFeedback(g);
+            popups.renderImportFeedback(g);
             // 导出封装节点对话框 (Export encapsulation node dialog)
-            renderExportDialog(g);
+            popups.renderExportDialog(g);
             // 书签列表面板 + 命名对话框（已拆至 GraphViewBookmarks，逐字搬迁 / split into GraphViewBookmarks, bodies moved verbatim）
             viewBookmarks.render(g, mx, my);
             // 导入封装节点对话框 (Import encapsulation node dialog)
-            renderImportDialog(g, mx, my);
+            popups.renderImportDialog(g, mx, my);
             // 热栏弹出（点击频率槽后在节点下方显示） (Hotbar popup, shown below node after clicking frequency slot)
-            renderHotbarPopup(g);
+            popups.renderHotbarPopup(g);
         } finally {
             dragStream.endFrame(graph);
         }
@@ -1713,7 +1530,7 @@ public class GraphEditor {
         //     tooltip tier; no node body or A=4 overlay can cover it)
         renderer.flushPendingOverlay(g);
         // Comment color edit popup — fixed left-aligned, vertically centered
-        renderCommentColorPopup(g, mx, my);
+        popups.renderCommentColorPopup(g, mx, my);
         // Color picker popup — renders LAST to stay on top of all other overlays
         if (colorPicker.isVisible()) colorPicker.render(g, mx, my);
         // 顶栏（名称 + 设置）固定在节点/工具栏之上。
@@ -1728,7 +1545,7 @@ public class GraphEditor {
         // 框选矩形 (Box-select rectangle)
         renderBoxSelectRect(g);
         // GAMEPAD_BUTTON binding capture: poll gamepad each frame since gamepad buttons don't fire key events
-        pollGamepadBindings();
+        keys.pollGamepadBindings();
         // ── P2 Presence ──
         sendPresenceIfNeeded(); // periodic keep-alive even without mouse movement
         // 渲染已在 A=3 节点之后完成（见上）；此处只做数据面心跳。
@@ -1837,204 +1654,12 @@ public class GraphEditor {
 
     /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
      *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void renderImportFeedback(GuiGraphics g) {
-        if (System.currentTimeMillis() >= importFeedbackUntil || saveFeedbackText.isEmpty()) return;
-        var mc = Minecraft.getInstance();
-        int tw = mc.font.width(saveFeedbackText) + 20;
-        int fy = NodeRenderer.isToolbarBottom() ? host.asScreen().height - 60 : 26;
-        g.fill(host.asScreen().width / 2 - tw / 2, fy, host.asScreen().width / 2 + tw / 2, fy + 18, 0xCC2A3A2A);
-        g.renderOutline(host.asScreen().width / 2 - tw / 2, fy, tw, 18, 0xFF6A8A4A);
-        g.drawString(mc.font, saveFeedbackText, host.asScreen().width / 2 - tw / 2 + 10, fy + 4, 0xFFFFFFFF, false);
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void renderExportDialog(GuiGraphics g) {
-        if (!(showExportDialog && exportNameEdit != null && selectedNode != null)) return;
-        var mc = Minecraft.getInstance();
-        int w = 280, h = 80;
-        int cx = (host.asScreen().width - w) / 2, cy = (host.asScreen().height - h) / 2;
-        g.fill(cx, cy, cx + w, cy + h, NodeRenderer.withAlpha(EditorTheme.get().panelBg(), 0xEE));
-        g.renderOutline(cx, cy, w, h, EditorTheme.get().sysBorder());
-        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.encap_export"), cx + 8, cy + 6, 0xFFFFCC88, false);
-        exportNameEdit.setX(cx + 8);
-        exportNameEdit.setY(cy + 26);
-        exportNameEdit.setWidth(w - 70);
-        exportNameEdit.render(g, 0, 0, 0);
-        // 保存按钮 (Save button)
-        int sx = cx + w - 60, sy = cy + 24;
-        g.fill(sx, sy, sx + 50, sy + 20, 0xFF3A5A2A);
-        g.renderOutline(sx, sy, 50, 20, 0xFF6A8A4A);
-        g.drawString(mc.font, "§a" + I18n.get("gui.create_schematic_compute.save"), sx + 8, sy + 5, 0xFFFFFFFF, false);
-        // 取消按钮 (Cancel button)
-        g.fill(cx + 8, cy + 50, cx + 58, cy + 68, 0xFF4A3030);
-        g.renderOutline(cx + 8, cy + 50, 50, 18, 0xFF8B5333);
-        g.drawString(mc.font, "§c" + I18n.get("gui.create_schematic_compute.cancel"), cx + 12, cy + 53, 0xFFFFFFFF, false);
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void renderImportDialog(GuiGraphics g, int mx, int my) {
-        if (!showImportDialog) return;
-        var mc = Minecraft.getInstance();
-        int w = 280, visRows = 8;
-        int fileCount = importFiles != null ? importFiles.size() : 0;
-        int listH = Math.min(fileCount, visRows) * 18;
-        int h = 56 + listH + 30; // 标题 + 列表 + 按钮区 (Title + list + button area)
-        int cx = (host.asScreen().width - w) / 2, cy = (host.asScreen().height - h) / 2;
-        g.fill(cx, cy, cx + w, cy + h, NodeRenderer.withAlpha(EditorTheme.get().panelBg(), 0xEE));
-        g.renderOutline(cx, cy, w, h, EditorTheme.get().sysBorder());
-        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.encap_import"), cx + 8, cy + 6, EditorTheme.get().accent(), false);
-        if (fileCount == 0) {
-            g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.encap_import_failed"), cx + 8, cy + 30, 0xFFFFFFFF, false);
-        } else {
-            int maxScroll = Math.max(0, fileCount - visRows);
-            if (importScrollOff < 0) importScrollOff = 0;
-            if (importScrollOff > maxScroll) importScrollOff = maxScroll;
-            int listY = cy + 28;
-            int endIdx = Math.min(fileCount, importScrollOff + visRows);
-            for (int i = importScrollOff; i < endIdx; i++) {
-                var p = importFiles.get(i);
-                String name = p.getFileName().toString();
-                if (name.endsWith(".nbt")) name = name.substring(0, name.length() - 4);
-                int ry = listY + (i - importScrollOff) * 18;
-                boolean hover = mx >= cx + 4 && mx <= cx + w - 20 && my >= ry && my <= ry + 16;
-                if (hover) g.fill(cx + 4, ry, cx + w - 20, ry + 16, EditorTheme.get().hover());
-                g.drawString(mc.font, (hover ? "§e" : "§7") + name, cx + 8, ry + 3, 0xFFFFFFFF, false);
-            }
-            // 右侧滚动条 (Right-side scrollbar)
-            if (maxScroll > 0) {
-                int sbX = cx + w - 14, sbY = listY, sbH = visRows * 18;
-                g.fill(sbX, sbY, sbX + 8, sbY + sbH, 0xFF2A2822);
-                float thumbTop = sbY + (float) importScrollOff / maxScroll * (sbH - 12);
-                g.fill(sbX + 1, (int) thumbTop, sbX + 7, (int) thumbTop + 12, EditorTheme.get().sysBorder());
-            }
-        }
-        // 取消按钮 (Cancel)
-        int cby = cy + h - 22;
-        g.fill(cx + 8, cby, cx + 58, cby + 16, 0xFF4A3030);
-        g.renderOutline(cx + 8, cby, 50, 16, 0xFF8B5333);
-        g.drawString(mc.font, "§c" + I18n.get("gui.create_schematic_compute.cancel"), cx + 12, cby + 2, 0xFFFFFFFF, false);
-    }
-
-    /** 热栏弹窗矩形（单源）：渲染（renderHotbarPopup）与点击判定共用同一计算——两处各
-     *  算一份就是几何漂移陷阱（559202d 悬停错位同族）。REDSTONE：槽位行之下；CUSTOM
-     *  （批 D，ITEM 槽行随 schema 数量）：整个编辑区之下，走 expandedEditHeight 实测口径。
-     *  The hotbar popup rect (single source): the render (renderHotbarPopup) and the click
-     *  test share one computation — two copies would be the geometry-drift trap family
-     *  (559202d's hover misalignment). REDSTONE: under the slot row; CUSTOM (batch D —
-     *  the ITEM slot row count follows the schema): under the whole edit panel, via the
-     *  measured expandedEditHeight. */
-    private int[] hotbarPopupRect() {
-        // 弹窗随节点吸附（JIT-1）：渲染/点击共用本矩形，吸附后弹窗与节点框锁死同步。
-        // The popup snaps with the node (JIT-1): render and click share this rect, so the
-        // popup stays locked to the node frame.
-        float nsx = ScreenTransform.nodeX(this::c2sX, hotbarNode), nsy = ScreenTransform.nodeY(this::c2sY, hotbarNode);
-        float nch = (HH + PH*(hotbarNode.functionalInputs() + hotbarNode.outputs()))*zoom+4;
-        var st = hotbarNode != null ? nodeEditStatesById.get(hotbarNode.id) : null;
-        int pw = 196, ph = 36;
-        int px = (int)(nsx + NW*zoom/2 - pw/2);
-        int py;
-        if (hotbarNode.type == NodeType.CUSTOM) {
-            py = (int)(nsy + nch + EditPanel.expandedEditHeight(hotbarNode, st) * zoom + 4);
-        } else {
-            int numRows = st != null ? st.fields.size() : 0;
-            int editLocalY = (int)(HH + PH*(hotbarNode.functionalInputs() + hotbarNode.outputs()) + 4/zoom);
-            int freqLocalY = editLocalY + 4 + numRows * 18;
-            py = (int)(nsy + nch + (freqLocalY - editLocalY + 20 + 4) * zoom);
-        }
-        return new int[]{px, py, pw, ph};
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void renderHotbarPopup(GuiGraphics g) {
-        if (hotbarNode == null) return;
-        var mc = Minecraft.getInstance();
-        if (mc.player != null) {
-            int[] r = hotbarPopupRect();
-            int px = r[0], py = r[1], pw = r[2], ph = r[3];
-            g.fill(px, py, px+pw, py+ph, 0xFF2A2822);
-            g.renderOutline(px, py, pw, ph, EditorTheme.get().sysBorder());
-            g.drawString(mc.font, "§6§l" + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.hotbar.select"), px + 4, py + 2, 0xFFFFFFFF, false);
-            for (int i = 0; i < 9; i++) {
-                int hx = px + 4 + i * 20;
-                g.fill(hx, py + 16, hx + 18, py + 34, 0xFF1A1814);
-                g.renderOutline(hx, py + 16, 18, 18, EditorTheme.get().border());
-                var item = mc.player.getInventory().items.get(i);
-                if (!item.isEmpty()) { com.mojang.blaze3d.systems.RenderSystem.depthMask(false); g.renderItem(item, hx + 1, py + 17); com.mojang.blaze3d.systems.RenderSystem.depthMask(true); }
-            }
-        }
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void renderCommentColorPopup(GuiGraphics g, int mx, int my) {
-        if (editingCommentColorNode == null || commentButtons == null) return;
-        int pw = 200, ph = 74;
-        int px = 8;
-        int py = Math.max(4, (host.asScreen().height - ph) / 2);
-        g.fill(px, py, px + pw, py + ph, 0xFF2A2822);
-        g.renderOutline(px, py, pw, ph, EditorTheme.get().sysBorder());
-        String[] labels = {
-            I18n.get("gui.create_schematic_compute.comment.bg_color"),
-            I18n.get("gui.create_schematic_compute.comment.border_color"),
-            I18n.get("gui.create_schematic_compute.comment.text_color")
-        };
-        for (int row = 0; row < 3; row++) {
-            int ry = py + 4 + row * 22;
-            g.drawString(Minecraft.getInstance().font, labels[row], px + 6, ry + 2, 0xFFCCCCCC, false);
-            // Color swatch button
-            commentButtons[row].setPosition(px + pw - 100, ry);
-            commentButtons[row].render(g, mx, my);
-        }
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
     private void renderBoxSelectRect(GuiGraphics g) {
         if (!boxSelecting) return;
         float x1 = Math.min(boxSX, boxEX), y1 = Math.min(boxSY, boxEY);
         float x2 = Math.max(boxSX, boxEX), y2 = Math.max(boxSY, boxEY);
         g.fill((int)x1, (int)y1, (int)x2, (int)y2, 0x22D4A017);
         g.renderOutline((int)x1, (int)y1, (int)(x2-x1), (int)(y2-y1), EditorTheme.get().accent());
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void pollGamepadBindings() {
-        if (nodeEditStatesById.isEmpty()) return;
-        var gamepadNodes = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.graph.GraphNode>();
-        for (var en : getGraph().nodes) {
-            var es = nodeEditStatesById.get(en.id);
-            if (es != null && es.listeningForKey && en.type == NodeType.GAMEPAD_BUTTON)
-                gamepadNodes.add(en);
-        }
-        if (!gamepadNodes.isEmpty()) {
-            long curBtns = 0;
-            var gState = org.lwjgl.glfw.GLFWGamepadState.malloc();
-            try {
-                if (org.lwjgl.glfw.GLFW.glfwGetGamepadState(org.lwjgl.glfw.GLFW.GLFW_JOYSTICK_1, gState)) {
-                    var btns = gState.buttons();
-                    for (int bi = 0; bi < 15 && bi < btns.capacity(); bi++)
-                        if (btns.get(bi) == 1) curBtns |= (1L << bi);
-                }
-            } finally { gState.free(); }
-            long rising = curBtns & ~prevGpadButtons; // edge detect: 0→1
-            if (rising != 0) {
-                int bi = Long.numberOfTrailingZeros(rising);
-                // 经 commitKeyBinding 走 SET_KEY_BINDING 上传（此前只写本地值，绑定不上服务器）
-                // Upload via commitKeyBinding / SET_KEY_BINDING (used to be local-only)
-                for (var en : gamepadNodes) { commitKeyBinding(en, bi); }
-                for (var en : gamepadNodes) {
-                    var es = nodeEditStatesById.get(en.id);
-                    if (es != null) es.listeningForKey = false;
-                }
-            }
-            prevGpadButtons = curBtns;
-        } else {
-            prevGpadButtons = 0; // reset when not listening
-        }
     }
 
     /** 处理鼠标点击事件——节点选择、拖拽、连线、菜单、按钮等所有点击交互。
@@ -2090,10 +1715,10 @@ public class GraphEditor {
         if (viewBookmarks.handleNameDialogClick(mx, my)) return true;
         // 书签面板交互（仅在面板显示、无弹窗、无命名对话框时；门禁随方法内迁）
         if (viewBookmarks.handlePanelClick(mx, my, btn)) return true;
-        if (tryDebugChartClick(mx, my, btn, graph)) return true;
-        if (tryCommentColorPopupClick(mx, my, btn)) return true;
-        if (tryExportDialogClick(mx, my, btn)) return true;
-        if (tryImportDialogClick(mx, my, btn)) return true;
+        if (chart.tryDebugChartClick(mx, my, btn, graph)) return true;
+        if (popups.tryCommentColorPopupClick(mx, my, btn)) return true;
+        if (popups.tryExportDialogClick(mx, my, btn)) return true;
+        if (popups.tryImportDialogClick(mx, my, btn)) return true;
         commitFocusedEnterActions();
         if (tryChromeClick(mx, my, btn, graph)) return true;
         if (tryAddMenuClick(mx, my, btn, graph)) return true;
@@ -2109,8 +1734,8 @@ public class GraphEditor {
             | (net.minecraft.client.gui.screens.Screen.hasShiftDown() ? EditorKeys.MOD_SHIFT : 0)
             | (net.minecraft.client.gui.screens.Screen.hasAltDown() ? EditorKeys.MOD_ALT : 0);
         var clickHit = EditorKeys.feedClick(btn, clickMods, System.currentTimeMillis(), EditorKeys.Scope.GRAPH);
-        if (clickHit != null && clickHit != EditorKeys.Action.PAN && dispatchActionByMouse(clickHit, mx, my)) return true;
-        if (tryHotbarPopupClick(mx, my, btn)) return true;
+        if (clickHit != null && clickHit != EditorKeys.Action.PAN && actions.execute(clickHit, mx, my, false)) return true;
+        if (popups.tryHotbarPopupClick(mx, my, btn)) return true;
         cancelKeyboardBinding(mx, my, btn);
         // Color picker (after panels — absorbs clicks on picker, closes if outside)
         if (colorPicker.isVisible()) {
@@ -2146,15 +1771,15 @@ public class GraphEditor {
             }
             // 预计算 z-order 排序候选（供每个展开节点做遮挡判断） (Pre-compute z-order sorted candidates for occlusion checks on each expanded node)
             var clickCandidates = spatialIndex.queryPoint(s2cX(mx), s2cY(my)).stream()
-                .sorted(GraphEditor::compareHitOrder)
+                .sorted(GraphHitTester::compareHitOrder)
                 .collect(java.util.stream.Collectors.toList());
-        if (tryExpandedEditAreaClicks(mx, my, panOnlyClick, clickCandidates, graph)) return true;
+        if (editArea.tryExpandedEditAreaClicks(mx, my, panOnlyClick, clickCandidates, graph)) return true;
         if (tryTabInteractions(mx, my, btn, panOnlyClick, graph)) return true;
             // ▶/▼ 折叠展开按钮（优先检测，不依赖选中状态） (Expand/collapse button, checked first, independent of selection state)
-            var expandHit = panOnlyClick ? null : hitExpandIndicator(mx, my, graph);
+            var expandHit = panOnlyClick ? null : hits.hitExpandIndicator(mx, my, graph);
             if (expandHit != null) { toggleExpand(expandHit); return true; }
-        var nonCommentHit = hitNode(mx, my);
-        if (tryCommentClick(mx, my, btn, panOnlyClick, nonCommentHit)) return true;
+        var nonCommentHit = hits.hitNode(mx, my);
+        if (commentOps.tryCommentClick(mx, my, btn, panOnlyClick, nonCommentHit)) return true;
         if (tryWirePinClick(mx, my, panOnlyClick)) return true;
         if (tryNodeClickAndBlank(mx, my, btn, panOnlyClick, nonCommentHit)) return true;
         }
@@ -2176,7 +1801,7 @@ public class GraphEditor {
     // 重绑平移键：不选中不拖动节点 —— 命中与否由下方非空判断统一处理。
     // Rebound pan button: never selects or drags a node — handled by the
     // not-blank guard below.
-    var hit = panOnlyClick ? null : hitNode(mx,my);
+    var hit = panOnlyClick ? null : hits.hitNode(mx,my);
     if(hit!=null && presence.isNodeLockedByOther(hit.id, ownerNodeId())) hit = null; // soft lock (same scope only)
     if(hit!=null){
         // 仅在非 ▶/▼ 区域允许拖拽 (Only allow drag outside the expand indicator area)
@@ -2265,7 +1890,7 @@ public class GraphEditor {
                 if (n == null || n.type != NodeType.BUS_OUT || n.signalBands == null) continue;
                 float sx = c2sX(n.x), sy = c2sY(n.y);
                 for (int bi = 0; bi < n.signalBands.size(); bi++) {
-                    float py = sy + bandPinY(n, bi, zoom) * zoom;
+                    float py = sy + EditAreaGeometry.bandPinY(n, bi, zoom) * zoom;
                     float px = sx + 10*zoom;
                     float dx = (float)Math.abs(mx - px), dy = (float)Math.abs(my - py);
                     if (dx < 16*zoom && dy < 10*zoom && wireFromNode != nid) {
@@ -2287,13 +1912,13 @@ public class GraphEditor {
     // （重绑平移键：跳过引脚连线拖动 / rebound pan button: skip pin wire drags）
     var pinCandidates = spatialIndex.queryPoint(s2cX(mx), s2cY(my));
     if (panOnlyClick) pinCandidates.clear();
-    pinCandidates.sort(GraphEditor::compareHitOrder);
+    pinCandidates.sort(GraphHitTester::compareHitOrder);
     for (var node : pinCandidates) {
         if (node.type != NodeType.BUS_IN || !expandedNodeIds.contains(node.id) || node.signalBands == null) continue;
         float sx = c2sX(node.x), sy = c2sY(node.y);
         int nw = io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer.nw(node);
         for (int i = 0; i < node.signalBands.size(); i++) {
-            float py = sy + bandPinY(node, i, zoom) * zoom;
+            float py = sy + EditAreaGeometry.bandPinY(node, i, zoom) * zoom;
             float pinCenterX = sx + (nw - 12) * zoom; // EditPanel 引脚绘于 px+pw-12=128 (EditPanel pin drawn at px+pw-12)
             if (Math.abs(mx - pinCenterX) < 8 && Math.abs(my - py) < PH * zoom / 2f + 2) {
                 draggingWire = true; wireFromNode = node.id; wireFromPin = i;
@@ -2322,504 +1947,9 @@ public class GraphEditor {
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryCommentClick(double mx, double my, int btn, boolean panOnlyClick, GraphNode nonCommentHit) {
-    // ── Comment node interaction / 注释节点交互 ──
-    // Only handle clicks on COMMENT chrome (resize, color dot) or
-    // body clicks — spatial-index candidates sorted by compareHitOrder
-    // (A=3 nodes first, then A=1 comments by B descending = innermost first)
-    boolean hitIsNonComment = nonCommentHit != null && nonCommentHit.type != NodeType.COMMENT;
-    var commentCandidates = collectCommentCandidates(mx, my);
-    for (var n2 : commentCandidates) {
-        float sx2 = c2sX(n2.x), sy2 = c2sY(n2.y);
-        float sw2 = n2.commentWidth * zoom, sh2 = n2.commentHeight * zoom;
-        if (mx < sx2 || mx > sx2 + sw2 || my < sy2 || my > sy2 + sh2) continue;
-        float locX = (float)(mx - sx2) / zoom;
-        float locY = (float)(my - sy2) / zoom;
-        boolean onResize = locX > n2.commentWidth - 22 && locY > n2.commentHeight - 22;
-        boolean onColorDot = locX < 18 && locY < 18;
-        // Scrollbar thumb drag — check before resize for better UX
-        if (tryCommentScrollbarThumbPress(n2, mx, my, panOnlyClick, sx2, sy2, sw2, sh2)) return true;
-        // Resize handle (bottom-right) — checked after scrollbar
-        if (beginCommentResize(n2, onResize, panOnlyClick)) return true;
-        // Edit button (top-right 14x14) — open 3-color edit panel
-        if (openCommentColorEditor(n2, onColorDot, panOnlyClick)) return true;
-        // Body double-click → toggle expand (works regardless of expand state)
-        long now2 = System.currentTimeMillis();
-        if (!panOnlyClick && n2.id == lastClickNodeId && (now2 - lastClickTimeMs) < 400) {
-            toggleExpand(n2);
-            lastClickNodeId = -1;
-            return true;
-        }
-        lastClickTimeMs = now2; lastClickNodeId = n2.id;
-        // Only drag by header bar; expanded comments stay expanded — absorb click
-        if (hitIsNonComment) continue;
-        if (presence.isNodeLockedByOther(n2.id, ownerNodeId())) continue; // soft lock (same scope only)
-        if (expandedNodeIds.contains(n2.id)) {
-            // 展开注释的正文就是编辑区 —— 平移键既不平移也不选中。
-            // An expanded comment's body IS its edit area — the pan button neither pans nor selects.
-            if (panOnlyClick) continue;
-            // Keep this comment focused, don't let click fall through to nodes behind
-            if (selectedNode != n2) {
-                selectedNode = n2; selectedNodes.clear(); selectedNodes.add(n2);
-            }
-            return true;
-        }
-        // Header bar in local coords: headerH/zoom pixels from the top edge
-        float commentHeaderLocal = Math.max(6f / zoom, 12f);
-        boolean inCommentHeader = locY >= 0 && locY < commentHeaderLocal;
-        if (!inCommentHeader) {
-            // 非平移键（重绑后的左键）点正文：只选中，不平移。
-            // 绑了按住组合键后左键同样只选中（组合键是唯一触发）。
-            // Non-pan button (left click after a rebind): select only, no panning.
-            // With a hold-combo key bound, left-click selects only as well (the combo is
-            // the only trigger).
-            if (btn != EditorKeys.panMouseButton() || EditorKeys.panKeyBound()) {
-                if (selectedNode != n2) {
-                    selectedNode = n2; selectedNodes.clear(); selectedNodes.add(n2);
-                }
-                return true;
-            }
-            // 平移键（默认左键）点正文：选中并允许平移穿过；
-            // 重绑后（panOnlyClick）只平移不选中。
-            // Pan button (left by default): a body click selects and lets panning
-            // through; when rebound (panOnlyClick) it pans without selecting.
-            if (!panOnlyClick && selectedNode != n2) {
-                selectedNode = n2; selectedNodes.clear(); selectedNodes.add(n2);
-            }
-            panning = true; panLastX = (float) mx; panLastY = (float) my;
-            return true;
-        }
-        // 标题栏等 chrome 只认左键 —— 平移键不拖动注释。
-        // Header chrome is left-button only — the pan button never drags a comment.
-        if (panOnlyClick) continue;
-        // Header click → drag / select
-        if (!tabHeld) {
-            if (selectedNode != n2) { selectedNode = n2; selectedNodes.clear(); selectedNodes.add(n2); }
-        } else {
-            if (selectedNodes.contains(n2)) selectedNodes.remove(n2);
-            else selectedNodes.add(n2);
-            selectedNode = selectedNodes.isEmpty() ? null : selectedNodes.iterator().next();
-            if (selectedNodes.isEmpty()) {
-                // 平移只在平移键上启动 —— 重绑后左键清空多选不再引发粘滞平移；
-                // 绑了按住组合键后按钮拖动整体停用。
-                // Panning starts on the pan button only — after a rebind, emptying the
-                // multi-selection with left-click no longer causes sticky panning; with
-                // a hold-combo key bound the button drag is disabled entirely.
-                if (btn == EditorKeys.panMouseButton() && !EditorKeys.panKeyBound()) {
-                    panning = true; panLastX = (float)mx; panLastY = (float)my;
-                }
-                return true;
-            }
-        }
-        // Start drag with parent-move snapshot + z-order top
-        beginCommentDrag(n2, mx, my);
-        return true;
-    }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 tryCommentClick 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
-    private java.util.List<GraphNode> collectCommentCandidates(double mx, double my) {
-        return spatialIndex.queryPoint(s2cX(mx), s2cY(my)).stream()
-            .filter(n -> n.type == NodeType.COMMENT)
-            .sorted(GraphEditor::compareHitOrder)
-            .collect(java.util.stream.Collectors.toList());
-    }
-
-    /** 6f 后半拆出：原 tryCommentClick 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
-    private boolean tryCommentScrollbarThumbPress(GraphNode n2, double mx, double my, boolean panOnlyClick,
-                                                  float sx2, float sy2, float sw2, float sh2) {
-        if (panOnlyClick || n2.displayText.isEmpty()) return false;
-        float headerH2 = Math.max(6f, 12f * zoom);
-        int sbXc = (int) (sx2 + sw2 - 10 * zoom);
-        int sbYc = (int) (sy2 + headerH2 + 4 * zoom);
-        int sbHc = (int) (sh2 - headerH2 - 8 * zoom);
-        int maxTextW2 = Math.max(1, (int) ((sw2 - 26 * zoom) / zoom));
-        int visibleH2 = Math.max(1, (int) ((sh2 - 16 * zoom) / zoom));
-        int maxVis2b = Math.max(1, visibleH2 / 12);
-        int totalWraps2b = countWrappedLines(n2.displayText, maxTextW2);
-        int scrollMax2b = Math.max(0, totalWraps2b - maxVis2b);
-        if (scrollMax2b > 0 && mx >= sbXc && mx <= sbXc + Math.max(2, (int)(6 * zoom))
-            && my >= sbYc && my <= sbYc + sbHc) {
-            float thumbH2b = Math.max(12 * zoom, (float) maxVis2b / totalWraps2b * sbHc);
-            float thumbYc = sbYc + (float) n2.commentScrollOff / scrollMax2b * (sbHc - thumbH2b);
-            if (my >= thumbYc && my <= thumbYc + thumbH2b) {
-                scrollingComment = n2;
-                scrollDragStartY = (float) my;
-                scrollDragStartOff = n2.commentScrollOff;
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 tryCommentClick 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
-    private boolean beginCommentResize(GraphNode n2, boolean onResize, boolean panOnlyClick) {
-        if (!onResize || panOnlyClick) return false;
-        resizingComment = n2; resizeStartW = n2.commentWidth; resizeStartH = n2.commentHeight;
-        // Capture contained node positions before resize for undo
-        resizeStartNodePositions.clear();
-        var depthMap2 = new java.util.HashMap<GraphNode, Integer>();
-        collectContainedNodesDepth(n2, depthMap2, 0);
-        for (var cn2 : depthMap2.keySet())
-            resizeStartNodePositions.put(cn2.id, new float[]{cn2.x, cn2.y});
-        return true;
-    }
-
-    /** 6f 后半拆出：原 tryCommentClick 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
-    private boolean openCommentColorEditor(GraphNode n2, boolean onColorDot, boolean panOnlyClick) {
-        if (!onColorDot || panOnlyClick) return false;
-        editingCommentColorNode = n2;
-        // Capture old colors for undo (saved per-change in recordOp)
-        // 捕获旧颜色用于撤销（每次变更时在 recordOp 中保存）
-        final int[] oldColors = {
-            n2.commentBgColor, n2.commentBorderColor, n2.commentTextColor
-        };
-        commentButtons = new ColorPickerButton[3];
-        for (int ci = 0; ci < 3; ci++) {
-            final int idx = ci;
-            commentButtons[ci] = new ColorPickerButton(
-                () -> {
-                    if (editingCommentColorNode == null) return 0xFF000000;
-                    return switch (idx) {
-                        case 0 -> editingCommentColorNode.commentBgColor;
-                        case 1 -> editingCommentColorNode.commentBorderColor;
-                        case 2 -> editingCommentColorNode.commentTextColor;
-                        default -> 0xFF000000;
-                    };
-                },
-                c -> {
-                    if (editingCommentColorNode == null) return;
-                    // Save pre-change color for undo / 保存变更前颜色用于撤销
-                    int oldC = switch (idx) {
-                        case 0 -> editingCommentColorNode.commentBgColor;
-                        case 1 -> editingCommentColorNode.commentBorderColor;
-                        case 2 -> editingCommentColorNode.commentTextColor;
-                        default -> 0;
-                    };
-                    switch (idx) {
-                        case 0 -> editingCommentColorNode.commentBgColor = c;
-                        case 1 -> editingCommentColorNode.commentBorderColor = c;
-                        case 2 -> editingCommentColorNode.commentTextColor = c;
-                    }
-                    markDirty();
-                    var ccOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(
-                        host.getBlockPos(), ownerNodeId(), editingCommentColorNode.id,
-                        editingCommentColorNode.commentBgColor,
-                        editingCommentColorNode.commentBorderColor,
-                        editingCommentColorNode.commentTextColor,
-                        host.getPlayerUUID());
-                    sendOp(ccOp); recordOp(ccOp,
-                        oldColors[0], oldColors[1], oldColors[2], null);
-                },
-                colorPicker
-            );
-        }
-        // Auto-open picker alongside comment popup
-        openColorPickerForComment(0);
-        lastClickNodeId = -1;
-        return true;
-    }
-
-    /** 6f 后半拆出：原 tryCommentClick 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former tryCommentClick. */
-    private void beginCommentDrag(GraphNode n2, double mx, double my) {
-        beginUndoBatch(); // batch all contained-node moves + comment move as one undo unit
-        preDragSortB = n2.sortB;
-        // Pin contained nodes with depth-based B: outermost=lowest B
-        // (rendered first=behind), innermost=highest B (rendered last=on top)
-        preDragSortBs.clear();
-        containedDragNodes.clear();
-        containedOrigins.clear();
-        var depthMap = new java.util.HashMap<GraphNode, Integer>();
-        collectContainedNodesDepth(n2, depthMap, 1);
-        containedDragNodes.addAll(depthMap.keySet());
-        for (var cn : depthMap.keySet())
-            containedOrigins.put(cn.id, new float[]{cn.x, cn.y});
-        int maxDepth = depthMap.values().stream().mapToInt(Integer::intValue).max().orElse(0);
-        for (var e : depthMap.entrySet()) {
-            GraphNode cn = e.getKey();
-            int depth = e.getValue();
-            preDragSortBs.put(cn, cn.sortB);  // save original
-            cn.sortB = Integer.MAX_VALUE - (maxDepth - depth + 1);
-        }
-        // Outermost comment = lowest B (MAX_VALUE - maxDepth - 1)
-        n2.sortB = Integer.MAX_VALUE - maxDepth - 2;
-        draggingNode = n2; dragOffX = n2.x - s2cX(mx); dragOffY = n2.y - s2cY(my);
-        preDragX = n2.x; preDragY = n2.y; // for undo
-    }
-
-    /** 鼠标事件完成序列后的动作派发（feedClick 完整命中）：与按键路径共用同一实现。
-     *  返回 true = 已消费。PAN 不在此表（拖拽管线）。
-     *  Dispatch for an action completed by a mouse event (feedClick full match):
-     *  shares the exact implementations with the key paths. Returns true = consumed.
-     *  PAN is not routed here (drag pipeline). */
-    private boolean dispatchActionByMouse(EditorKeys.Action a, double mx, double my) {
-        return switch (a) {
-            case CONTEXT_MENU -> { menuX=(float)mx; menuY=(float)my; showMenu=true; renderer.resetMenuSearch(); yield true; }
-            case DELETE_NODE -> deleteHoveredNode(mx, my);
-            case DELETE_WIRE -> deleteHoveredWire(mx, my);
-            case DELETE_SELECTED -> { if (selectedNodes.isEmpty()) yield false; deleteSelectedNodes(); yield true; }
-            case DUPLICATE -> duplicateSelection();
-            case UNDO -> { commitFocusedEditBox(); history.opUndo(); yield true; }
-            case REDO -> { commitFocusedEditBox(); history.opRedo(); yield true; }
-            case RESET_VIEW -> { viewBookmarks.startTransition(0, 0, 1f); yield true; }
-            case SAVE_BOOKMARK -> { viewBookmarks.beginKeybindDraft(); yield true; }
-            default -> false;
-        };
-    }
-
-    /** 把触及给定节点集的连线逐条摘下，并以 REMOVE_CONN（携带稳定 pinId）入同一撤销批 +
-     *  同步协作者。必须在 removeNode **之前**调用——removeNode 会静默剪线、丢掉 pinId。
-     *  多选删除时先收集成一条去重列表再摘，避免两节点互连被记两次。
-     *  撤销时 batch 逆序 = 先 ADD_NODE 恢复节点、再 ADD_CONN 按 pinId 接线；
-     *  pinId 解析不到或输入脚已被占用则静默跳过该条（见 OpExecutor.ADD_CONN）。
-     *  Drop every connection touching the given node ids, recording each as a pinId-carrying
-     *  REMOVE_CONN in the current undo batch and syncing collaborators. MUST run before
-     *  {@code removeNode} — which silently prunes wires and loses their pinIds. Multi-delete
-     *  collects a de-duplicated list first so an A↔B wire is recorded once. Undo's reverse
-     *  batch order restores nodes first, then rewires by pinId; unresolvable / occupied
-     *  input pins are skipped silently (see OpExecutor.ADD_CONN). */
-    private void removeAndRecordDoomedConnections(java.util.Collection<Integer> doomedIds) {
-        if (doomedIds.isEmpty()) return;
-        var graph = getGraph();
-        // 去重键：List 作 key（equals/hashCode 天然按字段比较），pinId 为 null 时以索引参与，
-        // 不用字符串拼接——pinId 可能含任意字符（如 '>'），拼接会碰撞漏捕获。
-        // Dedupe key: a field-wise List key (null-safe equals/hashCode). Avoid string
-        // concatenation — pinIds may contain arbitrary chars (e.g. '>') and would collide.
-        var seen = new java.util.HashSet<java.util.List<Object>>();
-        var doomed = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.graph.NodeConnection>();
-        for (var c : List.copyOf(graph.connections)) {
-            if (!doomedIds.contains(c.fromId) && !doomedIds.contains(c.toId)) continue;
-            java.util.List<Object> key = java.util.Arrays.asList(c.fromId, c.fromPinId, c.fromPin, c.toId, c.toPinId, c.toPin);
-            if (!seen.add(key)) continue;
-            doomed.add(c);
-        }
-        for (var c : doomed) {
-            if (c.fromPinId != null && c.toPinId != null) {
-                graph.removeConnectionByPinIds(c.fromId, c.fromPinId, c.toId, c.toPinId);
-            } else {
-                graph.removeConnection(c.fromId, c.fromPin, c.toId, c.toPin);
-            }
-            var rcOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.removeConn(
-                host.getBlockPos(), ownerNodeId(),
-                c.fromId, c.fromPin, c.toId, c.toPin,
-                c.fromPinId, c.toPinId, host.getPlayerUUID());
-            sendOp(rcOp);
-            recordOp(rcOp, c.fromId, c.fromPin, c.toId, null);
-        }
-    }
-
-    /** 删除悬停节点——「删除节点」键（默认 X）触发。
-     *  返回是否真的删除（悬空 / 软锁 / 占用封装 = false，调用方按键路径照常消费）。
-     *  Deletes the hovered node — fired by the Delete-Node key (default X). Returns
-     *  whether a node was actually deleted (null hover / soft lock / occupied
-     *  encapsulation = false; the key path consumes regardless). */
-    private boolean deleteHoveredNode(double mx, double my) {
-        var g2 = getGraph();
-        var hit = hitNode(mx, my);
-        if (hit == null || isNodeLocked(hit.id, ownerNodeId())) return false;
-        // 有玩家在该封装子图内编辑 → 禁删并提示（防把正在编辑的对端连人带图拽出来）。
-        // Players editing inside this encapsulation → refuse the delete with a hint
-        // (don't yank their editor out from under them).
-        if (encapOccupiedByOthers(hit)) { hintEncapOccupied(); return false; }
-        beginUndoBatch();
-        // 先记连线再删节点：撤销逆序 = 先恢复节点、再按 pinId 接回连线。
-        // Record wires before the node: undo's reverse order restores the node first, then rewires by pinId.
-        removeAndRecordDoomedConnections(java.util.Set.of(hit.id));
-        var savedX = hit.x; var savedY = hit.y; var savedType = hit.type.ordinal();
-        var savedNbt = saveNodeNbt(hit); // 撤销恢复用快照 / snapshot for undo restore
-        g2.removeNode(hit.id);
-        rebuildParentCacheIfInSubGraph(); // rebuild parent ENCAP pin mapping
-        var removeOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-            io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE,
-            host.getBlockPos(), ownerNodeId(), hit.id, host.getPlayerUUID());
-        sendOp(removeOp);
-        recordOp(removeOp, savedX, savedY, savedType, savedNbt);
-        endUndoBatch();
-        expandedNodeIds.remove(hit.id);
-        nodeEditStatesById.remove(hit.id);
-        selectedNodes.remove(hit);
-        if (selectedNode == hit) selectedNode = null;
-        return true;
-    }
-
-    /** 删除选中节点——「删除选中」键（默认 Delete）触发
-     *  （软锁 / 占用封装跳过，跳过时动作栏提示）。
-     *  Deletes the selected nodes — fired by the Delete-Selected key (default Delete)
-     *  (soft-locked / occupied encapsulations skipped with an action-bar hint when any
-     *  were skipped). */
-    private void deleteSelectedNodes() {
-        var graph = getGraph();
-        boolean skippedOccupiedEncap = false; // 有玩家在子图内编辑的封装被跳过 / an occupied encapsulation was skipped
-        beginUndoBatch();
-        // 先筛出真正要删的节点，再统一摘连线（互连只记一次），最后删节点。
-        // 撤销逆序 = 先恢复全部节点、再按 pinId 接回连线（含多选节点间互连）。
-        // Filter the doomed set first, drop wires once (A↔B recorded once), then remove nodes.
-        // Undo's reverse order restores all nodes first, then rewires by pinId (incl. inter-node wires).
-        var doomed = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.graph.GraphNode>();
-        for (var n : List.copyOf(selectedNodes)) {
-            if (isNodeLocked(n.id, ownerNodeId())) continue;
-            if (encapOccupiedByOthers(n)) { skippedOccupiedEncap = true; continue; }
-            doomed.add(n);
-        }
-        var doomedIds = new java.util.ArrayList<Integer>(doomed.size());
-        for (var n : doomed) doomedIds.add(n.id);
-        removeAndRecordDoomedConnections(doomedIds);
-        for (var n : doomed) {
-            if (n.type == NodeType.BUS_OUT && !n.signalName.isEmpty()) {
-                // 删除 = 确证离开：统一释放（owner 门控 + 候选感知退役）。旧实现的
-                // SignalBus.clearBus 不带 owner 门、只扫同图同名，会把跨图 owner 的
-                // 频段定义与值连带清掉（用户症状：A 的频段被一起清理，BUS_IN 搜索不到）。
-                // Delete = provable departure: the unified release (owner-gated +
-                // claimant-aware retire). The old owner-less clearBus scanned only the
-                // same graph and wiped a cross-graph owner's definition and values along
-                // with the deleted node.
-                io.github.y15173334444.create_schematic_compute.network.SignalBus.releaseChannel(
-                    n.signalName, new io.github.y15173334444.create_schematic_compute.network.ChannelOwner(
-                        // ownerNodeId = 编辑器当前图域——子图内删除时 owner 键带 ENC 域，
-                        // 不误匹配主图同号节点（known-open-issues 条目『频道清理残余豁口』①）。
-                        // ownerNodeId = the editor's current graph domain — a deletion inside a
-                        // sub-graph keys the owner to the ENC domain, never false-matching a
-                        // same-numbered main-graph node.
-                        host.getBlockPos(), ownerNodeId(), n.id));
-            }
-            var savedX = n.x; var savedY = n.y; var savedType = n.type.ordinal();
-            var savedNbt = saveNodeNbt(n); // 撤销恢复用快照 / snapshot for undo restore
-            graph.removeNode(n.id);
-            var removeOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE,
-                host.getBlockPos(), ownerNodeId(), n.id, host.getPlayerUUID());
-            sendOp(removeOp);
-            recordOp(removeOp, savedX, savedY, savedType, savedNbt);
-        }
-        endUndoBatch();
-        if (skippedOccupiedEncap) hintEncapOccupied();
-        if (selectedNode != null) {
-            expandedNodeIds.remove(selectedNode.id);
-            nodeEditStatesById.remove(selectedNode.id);
-        }
-        selectedNodes.clear();
-        selectedNode = null;
-    }
-
-    /** 复制选中——「复制」键（默认 Ctrl+D）触发（服务端权威 ID 分配的两阶段协议）。
-     *  返回是否执行（无选中 = false，调用方回落常规点击处理）。
-     *  Duplicates the selection — fired by the Duplicate key (default Ctrl+D; the
-     *  server-authoritative two-phase ID protocol). Returns whether it ran (empty
-     *  selection = false; the caller falls back to normal clicks). */
-    private boolean duplicateSelection() {
-        if (selectedNodes.isEmpty()) return false;
-        var graph = getGraph();
-        beginUndoBatch();
-        var idMap = new java.util.HashMap<Integer, Integer>();
-        var newNodes = new java.util.ArrayList<GraphNode>();
-        float ofs = 30;
-        var uid = host.getPlayerUUID();
-        var gpos = host.getBlockPos();
-        int oid = ownerNodeId();
-        var group = new PendingCopyGroup(oid, gpos, uid);
-        // 克隆所有选中节点（含子图等所有字段） / Clone all selected nodes (incl. sub-graphs, all fields)
-        for (var n : selectedNodes) {
-            int tempId = graph.nextNodeId++;
-            var dup = n.shallowCopyWithNewId(tempId);
-            dup.x += ofs; dup.y += ofs;
-            // BUS_OUT 复制后清空频道名（防止两个 BUS_OUT 同频道冲突）。
-            // BUS_IN 保留频道名——多个 BUS_IN 读同一频道是合法场景。
-            // Clear channel name on BUS_OUT duplicate to prevent conflicts.
-            // BUS_IN keeps its name — multiple readers on the same channel is valid.
-            if (dup.type == NodeType.BUS_OUT) {
-                dup.signalName = "";
-                dup.displayText = "";
-            }
-            graph.adoptNode(dup);
-            idMap.put(n.id, dup.id);
-            newNodes.add(dup);
-            group.nodes.add(dup);
-            group.tempToReal.put(tempId, -1); // pending
-            // 复制展开状态（本地） / Copy expand state (local only)
-            if (n.expanded) {
-                expandedNodeIds.add(dup.id);
-                nodeEditStatesById.put(dup.id, createEditState(dup));
-            }
-            // 发送 ADD_NODE_REQUEST（服务端分配真实 ID）/ Send ADD_NODE_REQUEST (server assigns real ID)
-            var anOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(gpos, oid, tempId, dup.type, dup.x, dup.y, uid);
-            sendOp(anOp); recordOp(anOp, 0, 0, dup.id, null); // oldVal=localId
-        }
-        // 复制选中节点之间的连接（本地 + 待发送，带稳定 pinId）
-        // Copy connections between selected nodes (local + pending, with stable pinIds)
-        for (var c : List.copyOf(graph.connections)) {
-            if (idMap.containsKey(c.fromId) && idMap.containsKey(c.toId)) {
-                int fromNew = idMap.get(c.fromId);
-                int toNew = idMap.get(c.toId);
-                if (c.fromPinId != null && c.toPinId != null) {
-                    graph.addConnectionWithPinIds(fromNew, c.fromPinId, toNew, c.toPinId);
-                } else {
-                    graph.addConnection(fromNew, c.fromPin, toNew, c.toPin);
-                }
-                group.conns.add(new PendingCopyGroup.PendingConn(
-                    fromNew, c.fromPinId, c.fromPin, toNew, c.toPinId, c.toPin));
-            }
-        }
-        endUndoBatch();
-        // 更新选中为新节点 / Update selection to new nodes
-        selectedNodes.clear();
-        selectedNodes.addAll(newNodes);
-        selectedNode = newNodes.isEmpty() ? null : newNodes.get(0);
-        // 注册待发送组 — handleAck 在所有节点获得服务端真实 ID 后批量发送数据 op
-        // Register pending group — handleAck flushes data ops once all nodes have real IDs
-        int groupId = nextCopyGroupId++;
-        pendingCopyGroups.put(groupId, group);
-        return true;
-    }
-
-    /** 删除悬停连线——「删除连线」键（出厂 = Tab → 左键，键位可改）与旧的 Tab+左键 组合共用这一条路径
-     *  （语义 / 撤销 / op 流完全一致）。
-     *  Deletes the hovered connection — one path shared by the Delete-Wire key (factory =
-     *  the Tab → left-click chord, rebindable)
-     *  and the legacy Tab+click chord (identical semantics, undo and op flow). */
-    private boolean deleteHoveredWire(double mx, double my) {
-        var graph = getGraph();
-        var hc = hitConn(mx, my);
-        if (hc == null) return false;
-        graph.removeConnection(hc.fromId, hc.fromPin, hc.toId, hc.toPin);
-        // 带上稳定 pinId：撤销接回时按 pinId 解析，占用/失效静默跳过（OpExecutor.ADD_CONN）。
-        // Carry stable pinIds: undo rewires by pinId and skips occupied/unresolvable pins.
-        var rcOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.removeConn(
-            host.getBlockPos(), ownerNodeId(), hc.fromId, hc.fromPin, hc.toId, hc.toPin,
-            hc.fromPinId, hc.toPinId, host.getPlayerUUID());
-        sendOp(rcOp); recordOp(rcOp, hc.fromId, hc.fromPin, hc.toId, null);
-        var tn = graph.findNode(hc.toId);
-        // 上游断开回灰的同步编排（+ 按钮同口径）：BUS_OUT 频段脚被摘线后槽位已随
-        // removeConnection 回空；同频道对齐 + 定义上传让订阅侧经收敛剪下游线。
-        // The sync orchestration for the upstream grey-out (the + button's discipline): a
-        // BUS_OUT band slot already reverted to empty with removeConnection; the same-channel
-        // align plus the definition upload let subscribers prune downstream wires via the
-        // convergence.
-        if (tn != null && tn.type == NodeType.BUS_OUT
-            && hc.toPin >= 0 && tn.signalBands != null && hc.toPin < tn.signalBands.size()) {
-            bus.syncBusBands(tn);
-            net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                    host.getBlockPos(), tn.signalName, tn.signalBands, tn.id));
-        }
-        // 删除参数引脚连线后刷新编辑区（恢复输入框） (Refresh edit area after removing param pin connection, restoring input box)
-        if (tn != null && hc.toPin >= tn.functionalInputs() && expandedNodeIds.contains(hc.toId)) {
-            nodeEditStatesById.remove(hc.toId);
-            nodeEditStatesById.put(hc.toId, createEditState(tn));
-        }
-        return true;
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
     private boolean tryTabInteractions(double mx, double my, int btn, boolean panOnlyClick, NodeGraph graph) {    // TAB+左键 → 多选 / 框选，连线删除已并入统一序列引擎的鼠标步 (TAB+left-click → multi-select / box-select; wire delete moved into the unified sequence engine's mouse step — DELETE_WIRE's Tab → left-click)
     if (tabHeld && !panOnlyClick && btn == 0) {
-        var hit = hitNode(mx, my);
+        var hit = hits.hitNode(mx, my);
         if (hit != null && selectedNodes.contains(hit)) {
             multiDragging = true; multiClickedNode = hit; multiDragOrigins.clear();
             multiCenterX = 0; multiCenterY = 0;
@@ -2833,684 +1963,6 @@ public class GraphEditor {
         boxSelecting = true; boxSX = boxEX = (float)mx; boxSY = boxEY = (float)my;
         return true;
     }
-        return false;
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryExpandedEditAreaClicks(double mx, double my, boolean panOnlyClick, java.util.List<GraphNode> clickCandidates, NodeGraph graph) {
-    // 内联编辑区交互（局部坐标，与 pose 内渲染一致） (Inline edit-area interaction, local coords matching pose rendering)
-    for (var en : getGraph().nodes) {
-        if (panOnlyClick) break; // 重绑平移键不进编辑区交互 / the rebound pan button never enters edit areas
-        if (!expandedNodeIds.contains(en.id)) continue;
-        if (presence.isNodeLockedByOther(en.id, ownerNodeId())) continue; // soft lock (same scope only)
-        // 逐个检查：是否有更高 z-order 的非 Comment 节点实际遮挡了点击位置 (Check: does a higher-z non-Comment node actually occlude the click?)
-        boolean occluded = false;
-        for (var n : clickCandidates) {
-            // z 序门控按比较判定，不依赖「排序候选里能遇到 en 就 break」：候选表由索引估算
-            // 构建，估算短于渲染面板时 en 缺席，break 式门控会把身后的节点误判成遮挡者。
-            // The z gate compares hit order directly instead of "break on meeting en in the
-            // sorted candidates": the list comes from the index estimate, and when that falls
-            // short of the rendered panel en is absent, which made the break form misjudge
-            // behind-nodes as occluders.
-            if (!isOccluderInHitOrder(n, en)) continue;
-            if (n.type == NodeType.COMMENT) continue;
-            // 遮挡盒与 drawNode 的涂盖框同口径（JIT-1）：吸附原点 + 一次取整的宽。
-            // The occluder box matches drawNode's painted frame (JIT-1): snapped origin plus
-            // one rounded width.
-            float sx = ScreenTransform.nodeX(this::c2sX, n), sy = ScreenTransform.nodeY(this::c2sY, n);
-            float sw = NodeRenderer.nw(n) * zoom;
-            float nh = NodeRenderer.nh(n) * zoom + 4; // nh() 含图表区域 / includes chart area
-            if (expandedNodeIds.contains(n.id))
-                nh += EditPanel.expandedEditHeight(n, nodeEditStatesById.get(n.id)) * zoom;
-            if (mx >= sx && mx <= sx + ScreenTransform.px(sw) && my >= sy && my <= sy + ScreenTransform.px(nh)) {
-                occluded = true;
-                break;
-            }
-        }
-        if (occluded) {
-            var st0 = nodeEditStatesById.get(en.id);
-            if (st0 != null) for (var b : st0.fields) b.setFocused(false);
-            continue;
-        }
-        var st = nodeEditStatesById.get(en.id);
-        if (st == null) continue;
-        // 局部鼠标换算与 drawNode 同源（JIT-1）：吸附原点 + 同一截断口径——悬停高亮与点击
-        // 落点逐像素一致。 / Local mouse conversion shares drawNode's source (JIT-1): the
-        // snapped origin plus the same truncation rule — hover highlight and click resolve
-        // to the same pixel.
-        float nsx = ScreenTransform.nodeX(this::c2sX, en), nsy = ScreenTransform.nodeY(this::c2sY, en);
-        int lmx = (int)((mx - nsx) / zoom), lmy = (int)((my - nsy) / zoom);
-        int editLocalY = (int)(NodeRenderer.nh(en) + 4/zoom); // 使用 nh() 含图表区域 / use nh() to include chart area
-        int numRows = st.fields.size();
-        if (tryEditAreaToggleButtons(en, st, lmx, lmy, editLocalY, numRows)) return true;
-        if (tryAudioPanelClicks(en, lmx, lmy, editLocalY, numRows)) return true;
-        if (tryBusBandButtons(en, st, lmx, lmy, graph)) return true;
-        if (tryEditAreaFieldClicks(en, st, mx, my, lmx, lmy, nsx, nsy, editLocalY, numRows)) return true;
-    }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 tryExpandedEditAreaClicks 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  开关钮族：REDSTONE_IN/OUT 频段槽、BOOL/MOUSE_JOYSTICK/GATE/T_FLIPFLOP/LATCH 翻转、
-     *  「当前状态」行（TOGGLE_CUR_STATE 乐观镜像）与 MOVE/ROTATE/TX_OUT/SPEED_CTRL 正反转钮。
-     *  6f second-half extraction: a verbatim inline block of the former tryExpandedEditAreaClicks.
-     *  The toggle-button family: REDSTONE_IN/OUT frequency slots, the BOOL/MOUSE_JOYSTICK/
-     *  GATE/T_FLIPFLOP/LATCH flips, the "current state" row (optimistic TOGGLE_CUR_STATE
-     *  mirror) and the MOVE/ROTATE/TX_OUT/SPEED_CTRL forward/reverse buttons. */
-    private boolean tryEditAreaToggleButtons(GraphNode en, EditState st, int lmx, int lmy, int editLocalY, int numRows) {
-        // Frequency slots only exist for REDSTONE_IN/OUT nodes
-        if (en.type == NodeType.REDSTONE_IN || en.type == NodeType.REDSTONE_OUT) {
-            int freqLocalY = editLocalY + 8 + numRows * 18;
-            for (int fi = 0; fi < 2; fi++) {
-                int bx = 4 + fi * 24;
-                if (lmx >= bx && lmx <= bx + 20 && lmy >= freqLocalY && lmy <= freqLocalY + 20)
-                {
-                    // 切换热栏弹窗时，先复位旧节点的高亮态 (Reset old node's highlight when switching hotbar)
-                    if (hotbarNode != null && hotbarNode != en) {
-                        var old = nodeEditStatesById.get(hotbarNode.id);
-                        if (old != null) old.freqSlotSelected = -1;
-                    }
-                    st.freqSlotSelected = fi;
-                    hotbarNode = (hotbarNode == en) ? null : en;
-                    return true;
-                }
-            }
-        }
-        if (en.type == NodeType.BOOL && en.params.length > 0) {
-            int boolLocalY = editLocalY + 4 + numRows * 18;
-            if (lmx >= 4 && lmx <= NW - 4 && lmy >= boolLocalY && lmy <= boolLocalY + 16)
-            { en.params[0] = en.params[0] > 0.5f ? 0 : 1;
-            var tOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                io.github.y15173334444.create_schematic_compute.graph.OpType.TOGGLE_BOOL,
-                host.getBlockPos(), ownerNodeId(), en.id, host.getPlayerUUID());
-            sendOp(tOp); recordOp(tOp, 0, 0, 0, null);
-            return true; }}
-        // CUSTOM BOOL 控件行点击（公开 API 波 1 批 C）：几何与 EditPanel 绘制、
-        // SpatialIndex.editHeight 同一账本（字段行后的连续 16px 行）；paramIndex 承载
-        // 目标控件序位（执行器按 schema 校验 kind==BOOL）。
-        // CUSTOM BOOL row clicks (wave 1 batch C): geometry shares the ledger with the
-        // EditPanel draw and SpatialIndex.editHeight (consecutive 16px rows after the
-        // fields); paramIndex carries the target control slot (the executor validates
-        // kind==BOOL against the schema).
-        if (en.type == NodeType.CUSTOM) {
-            var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(en.customId);
-            if (spec != null) {
-                var cst = nodeEditStatesById.get(en.id);
-                int fieldRows = cst != null ? cst.fields.size() : 0;
-                int boolRow = 0;
-                var params = spec.params();
-                for (int bi = 0; bi < params.size(); bi++) {
-                    if (params.get(bi).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.BOOL) continue;
-                    int rowLocalY = editLocalY + 4 + (fieldRows + boolRow) * 18;
-                    if (lmx >= 4 && lmx <= NW - 4 && lmy >= rowLocalY && lmy <= rowLocalY + 16) {
-                        if (bi < en.params.length) en.params[bi] = en.params[bi] > 0.5f ? 0 : 1;
-                        var tOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                            io.github.y15173334444.create_schematic_compute.graph.OpType.TOGGLE_BOOL,
-                            host.getBlockPos(), ownerNodeId(), en.id,
-                            0, null, 0f, 0f, 0, 0, 0, 0, bi, 0f, null,
-                            0, 0, 0, 0, null, 0, 0, 0, null, 0L, host.getPlayerUUID());
-                        sendOp(tOp); recordOp(tOp, 0, 0, 0, null);
-                        return true;
-                    }
-                    boolRow++;
-                }
-                // CUSTOM ITEM 槽位点击（批 D，条目 17①）：REDSTONE 频率槽同款交互——
-                // 点击选中（freqSlotSelected = itemParams 序位）→ 热栏弹窗点击赋值
-                // （SET_HOTBAR_ITEM，服务端按 CUSTOM itemParams 界校验）。槽行紧跟
-                // BOOL 行之后，与 EditPanel 绘制、SpatialIndex.editHeight 三方同一账本。
-                // CUSTOM ITEM slot clicks (batch D, entry 17①): the REDSTONE
-                // frequency-slot interaction — click to select (freqSlotSelected = the
-                // itemParams index), then hotbar-popup click assigns (SET_HOTBAR_ITEM,
-                // the server validates against the CUSTOM itemParams bound). Slot rows
-                // follow the BOOL rows, one ledger across the EditPanel draw and
-                // SpatialIndex.editHeight.
-                int itemRow = 0, itemIdx = 0;
-                var mcI = Minecraft.getInstance();
-                for (int ii = 0; ii < params.size(); ii++) {
-                    if (params.get(ii).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.ITEM) continue;
-                    int slotLocalY = editLocalY + 4 + (fieldRows + boolRow + itemRow) * 18;
-                    int labelW = mcI.font.width(params.get(ii).key() + ":");
-                    int ibx = 4 + labelW + 6;
-                    if (lmx >= ibx && lmx <= ibx + 18 && lmy >= slotLocalY && lmy <= slotLocalY + 18) {
-                        // 切换热栏弹窗时，先复位旧节点的高亮态（与 REDSTONE 槽同款）。
-                        // Reset the old node's highlight when switching hotbar popups
-                        // (same as the REDSTONE slots).
-                        if (hotbarNode != null && hotbarNode != en) {
-                            var old2 = nodeEditStatesById.get(hotbarNode.id);
-                            if (old2 != null) old2.freqSlotSelected = -1;
-                        }
-                        if (st != null) st.freqSlotSelected = itemIdx;
-                        hotbarNode = (hotbarNode == en) ? null : en;
-                        return true;
-                    }
-                    itemRow++; itemIdx++;
-                }
-            }
-        }
-        if (en.type == NodeType.MOUSE_JOYSTICK && en.params.length > 0) {
-            // Toggle absolute/incremental mode via TOGGLE_BOOL op (same pipeline as BOOL)
-            int mjLocalY = editLocalY + 4 + numRows * 18;
-            if (lmx >= 4 && lmx <= NW - 4 && lmy >= mjLocalY && lmy <= mjLocalY + 16)
-            { en.params[0] = en.params[0] > 0.5f ? 0 : 1;
-            var tOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                io.github.y15173334444.create_schematic_compute.graph.OpType.TOGGLE_BOOL,
-                host.getBlockPos(), ownerNodeId(), en.id, host.getPlayerUUID());
-            sendOp(tOp); recordOp(tOp, 0, 0, 0, null);
-            return true; }
-        }
-        // 「当前状态」行 = 手动切换按钮（GATE / T_FLIPFLOP / LATCH，首个开关行，行高 16px）。
-        // （旧「初始状态」行已随 1.3.0 退役：服务端权威下编译不重置时序态，该参数无存活
-        // 语义——求值缺席播种改读 params[1] 状态镜像，本行随之成为首个开关行。）
-        // 本地乐观翻 params[1] 与本地运行时显示镜像（按下即亮，不必等差分包）；权威落地走
-        // TOGGLE_CUR_STATE op —— 服务端 OpExecutor 翻 params[1] 镜像、applyCurrentState 写
-        // 运行时触发器映射并立即差分广播；op 自反，撤销/重做无需旧值。
-        // The "Current state" row is a manual toggle button (GATE / T_FLIPFLOP / LATCH, the
-        // first toggle row, 16px tall). (The old "initial state" row is retired in 1.3.0:
-        // under server authority compiles no longer reset sequential state, so that
-        // parameter had no living semantics — the absent-state seed now reads the params[1]
-        // mirror and this row became the first toggle row.) Flips params[1] and the local
-        // runtime display mirror optimistically (lights up on press, no diff-packet wait);
-        // the authoritative landing rides the TOGGLE_CUR_STATE op — server-side OpExecutor
-        // flips the params[1] mirror, applyCurrentState writes the runtime trigger map and
-        // broadcasts the diff at once. The op is self-inverse, so undo/redo needs no
-        // recorded old value.
-        if ((en.type == NodeType.GATE || en.type == NodeType.T_FLIPFLOP || en.type == NodeType.LATCH)
-            && en.params.length > 1) {
-            int curLocalY = editLocalY + 4 + numRows * 18;
-            if (lmx >= 4 && lmx <= NW - 4 && lmy >= curLocalY && lmy <= curLocalY + 16) {
-                en.params[1] = en.params[1] > 0.5f ? 0 : 1;
-                var ff = isInSubGraph() ? getSubFlipflopStates() : host.getFlipflopStates();
-                if (ff != null && ff.containsKey(en.id)) ff.put(en.id, en.params[1] > 0.5f);
-                var tOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.toggleCurState(
-                    host.getBlockPos(), ownerNodeId(), en.id, host.getPlayerUUID());
-                sendOp(tOp); recordOp(tOp, 0, 0, 0, null);
-                return true;
-            }
-        }
-        // 正/反转按钮：只翻 rev 槽（SET_PARAM 精确写 0/1），不改数值 EditBox——数值可被
-        // 引脚覆盖，翻符号会改到一个运行时被忽略的陈旧值。MOVE/ROTATE 的 rev 在 params[1]
-        // （params[0] 是可接线的行程数）。
-        // Forward/reverse: SET_PARAM only on the rev slot (exact 0/1) — never touches
-        // the value EditBox (wire-overridable; flipping its sign would edit a value
-        // the runtime ignores). MOVE/ROTATE keep rev at params[1] (params[0] is the
-        // wireable travel amount).
-        if (en.type == NodeType.MOVE || en.type == NodeType.ROTATE
-            || en.type == NodeType.TX_OUT || en.type == NodeType.SPEED_CTRL) {
-            int revLocalY = editLocalY + 4 + numRows * 18;
-            if (lmx >= 4 && lmx <= NW - 4 && lmy >= revLocalY && lmy <= revLocalY + 16) {
-                int revIdx = (en.type == NodeType.MOVE || en.type == NodeType.ROTATE) ? 1 : 0;
-                if (en.params.length > revIdx) {
-                    float oldR = en.params[revIdx];
-                    float newR = oldR > 0.5f ? 0f : 1f;
-                    en.params[revIdx] = newR;
-                    var sOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
-                        host.getBlockPos(), ownerNodeId(), en.id, revIdx, newR, host.getPlayerUUID());
-                    sendOp(sOp);
-                    recordOp(sOp, 0, 0, oldR, null);
-                }
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 tryExpandedEditAreaClicks 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  音频与分段面板族：MUSIC 播放三行段、CHANNEL 布局预设（含幽灵线本地镜像）、
-     *  HUD_PITCH_LADDER 行、FORMULA warm 与 ANGLE_UNWRAP 折返两段式。
-     *  6f second-half extraction: a verbatim inline block of the former tryExpandedEditAreaClicks.
-     *  The audio & segmented-panel family: the MUSIC playback rows, CHANNEL layout presets
-     *  (with the ghost-wire local mirror), HUD_PITCH_LADDER rows, and the FORMULA warm /
-     *  ANGLE_UNWRAP segmented toggles. */
-    private boolean tryAudioPanelClicks(GraphNode en, int lmx, int lmy, int editLocalY, int numRows) {
-        // ── v1.2.6 音频节点编辑区按钮 / audio-node edit-panel buttons ──
-        // 几何与 EditPanel.renderAt 对应段落逐行对齐（editLocalY + 4 + numRows*18 起）。
-        if (en.type == NodeType.MUSIC && en.params.length > 0) {
-            // 播放编辑区三行点击段（与 EditPanel.renderAt 几何一致）：
-            // 行0 输入激活 [高电平](p1=1)/[上升沿](p1=0)、行1 播放 [从头](p2=1)/[继续](p2=0)、
-            // 行2 循环开关（p0 翻转）。
-            // Playback edit-panel click segments (geometry matches EditPanel.renderAt):
-            // row 0 activation [high](p1=1)/[edge](p1=0), row 1 playback
-            // [from head](p2=1)/[continue](p2=0), row 2 the loop toggle (flips p0).
-            int segGap = 4, segW = (NW - 12 - segGap) / 2;
-            for (int r = 0; r < 2; r++) {
-                int segY = editLocalY + 4 + (numRows + r) * 18;
-                if (lmy < segY || lmy > segY + 16) continue;
-                for (int i = 0; i < 2; i++) {
-                    int bx = 4 + i * (segW + segGap);
-                    if (lmx < bx || lmx > bx + segW) continue;
-                    int pIdx = r == 0 ? 1 : 2;
-                    float target = i == 0 ? 1f : 0f; // 左 = 高电平/从头 / left = high/from head
-                    if (en.params.length > pIdx && en.params[pIdx] != target) {
-                        float oldV = en.params[pIdx];
-                        en.params[pIdx] = target;
-                        var sOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
-                            host.getBlockPos(), ownerNodeId(), en.id, pIdx, target, host.getPlayerUUID());
-                        sendOp(sOp); recordOp(sOp, 0, 0, oldV, null);
-                    }
-                    return true;
-                }
-            }
-            int rowY = editLocalY + 4 + (numRows + 2) * 18;
-            if (lmx >= 4 && lmx <= NW - 4 && lmy >= rowY && lmy <= rowY + 16) {
-                float oldV = en.params[0];
-                float newV = oldV > 0.5f ? 0f : 1f;
-                en.params[0] = newV;
-                var sOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
-                    host.getBlockPos(), ownerNodeId(), en.id, 0, newV, host.getPlayerUUID());
-                sendOp(sOp); recordOp(sOp, 0, 0, oldV, null);
-                return true;
-            }
-        }
-        if (en.type == NodeType.CHANNEL && en.params.length > 0) {
-            // 布局预设两行（3+2）点击段，几何与 EditPanel 一致 / layout presets, two rows
-            int gap = 4;
-            int btnW = (NW - 12 - 2 * gap) / 3;
-            for (int idx = 0; idx < io.github.y15173334444.create_schematic_compute.graph.ChannelLayout.layoutCount(); idx++) {
-                int bx = 4 + (idx % 3) * (btnW + gap);
-                int rowY = editLocalY + 4 + (numRows + idx / 3) * 18;
-                if (lmy >= rowY && lmy <= rowY + 16 && lmx >= bx && lmx <= bx + btnW) {
-                    if ((int) en.params[0] != idx) {
-                        float oldV = en.params[0];
-                        en.params[0] = idx;
-                        var sOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
-                            host.getBlockPos(), ownerNodeId(), en.id, 0, idx, host.getPlayerUUID());
-                        sendOp(sOp); recordOp(sOp, 0, 0, oldV, null);
-                        // 服务端 apply 会随 SET_PARAM 做引脚集合整体替换（ensureChannelBands）
-                        // + stale 连线剪枝（rebuildInputCache），但这条 op 的回显要么不达发起者、
-                        // 要么被未变守卫跳过（params 已手写）——本地不补这两步，旧声道 pinId 上的
-                        // 连线就成了幽灵线：服务端已剪、本地还画着，下一次权威同步一到整批消失
-                        //（「连线回退」），且此后画的新线可能携旧声道名被服务端静默跳过。
-                        // The server apply rebuilds the pin set wholesale (ensureChannelBands)
-                        // and prunes stale wires (rebuildInputCache) with SET_PARAM, but this
-                        // op's echo either never reaches the originator or is skipped by the
-                        // unchanged guard (params written by hand) - without mirroring both
-                        // steps locally, wires on old channel pinIds become ghosts (pruned
-                        // server-side, still drawn locally) that the next authoritative sync
-                        // wipes ("wires revert"), and wires drawn afterwards can carry stale
-                        // channel names the server silently skips.
-                        en.ensureChannelBands();
-                        getGraph().rebuildInputCache();
-                    }
-                    return true;
-                }
-            }
-        }
-        if (en.type == NodeType.HUD_PITCH_LADDER && en.params.length > 1) {
-            for (int r = 0; r < 2; r++) {
-                int rowY = editLocalY + 4 + (numRows + r) * 18;
-                if (lmx >= 4 && lmx <= NW - 4 && lmy >= rowY && lmy <= rowY + 16) {
-                    int dir = lmx <= 20 ? -1 : (lmx >= NW - 20 ? 1 : 0);
-                    if (dir != 0) {
-                        int cur = (int) en.params[r];
-                        int lo = r == 0 ? 5 : 1, hi = r == 0 ? 90 : 30;
-                        int newV = Math.max(lo, Math.min(hi, cur + dir * (r == 0 ? 5 : 1)));
-                        if (newV != cur) {
-                            en.params[r] = newV;
-                            var sOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
-                                host.getBlockPos(), ownerNodeId(), en.id, r, newV, host.getPlayerUUID());
-                            sendOp(sOp); recordOp(sOp, 0, 0, cur, null);
-                        }
-                    }
-                    return true;
-                }
-            }
-        }
-        // FORMULA warm 两段式切换（刀5）：摘要行后第一行；求值策略设置、无引脚。
-        // 左半=严格冻结(0)、右半=温启动(1)，SET_PARAM 精确设值（信号发生器模式切换同款 op）。
-        // FORMULA warm segmented toggle (knife 5): first row after the summary; pinless eval-policy
-        // setting. Left = strict freeze (0), right = warm (1) — exact-value SET_PARAM (same op as the
-        // signal generator's mode switch).
-        if (en.type == NodeType.FORMULA && en.params.length > 0) {
-            int warmLocalY = editLocalY + 4 + 18; // 摘要行(row 0)之后 / after the summary row
-            int warmW = NodeRenderer.nw(en); // FORMULA = WIDE_NW / wide node panel width
-            int gap = 4, btnW = (warmW - 12 - gap) / 2;
-            for (int i = 0; i < 2; i++) {
-                int bx = 4 + i * (btnW + gap);
-                if (lmy >= warmLocalY && lmy <= warmLocalY + 16 && lmx >= bx && lmx <= bx + btnW) {
-                    int target = i; // 0=严格冻结 1=温启动 / 0 = strict freeze, 1 = warm
-                    if ((en.params[0] > 0.5f ? 1 : 0) != target) {
-                        float oldWarm = en.params[0];
-                        en.params[0] = target;
-                        var wOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
-                            host.getBlockPos(), ownerNodeId(), en.id, 0, (float) target, host.getPlayerUUID());
-                        sendOp(wOp); recordOp(wOp, 0, 0, oldWarm, null);
-                    }
-                    return true;
-                }
-            }
-        }
-        // ANGLE_UNWRAP 折返区间两段式切换（FORMULA warm 同款几何，节点行 0）：
-        // 左 = 双向最短步进 (-180,180]，右 = 单向前进一步 [0,360)。
-        // SET_PARAM 精确设值（信号发生器模式切换同款 op）。
-        // ANGLE_UNWRAP fold-range segmented toggle (FORMULA warm geometry, node row 0):
-        // left = shortest-step (-180,180], right = always-forward [0,360).
-        // Exact-value SET_PARAM (same op as the signal generator's mode switch).
-        if (en.type == NodeType.ANGLE_UNWRAP && en.params.length > 0) {
-            int modeLocalY = editLocalY + 4;
-            int modeW = NodeRenderer.nw(en);
-            int gap = 4, btnW = (modeW - 12 - gap) / 2;
-            for (int i = 0; i < 2; i++) {
-                int bx = 4 + i * (btnW + gap);
-                if (lmy >= modeLocalY && lmy <= modeLocalY + 16 && lmx >= bx && lmx <= bx + btnW) {
-                    int target = i; // 0 = -180~+180 折返，1 = 0~360 折返 / fold range pick
-                    if ((en.params[0] > 0.5f ? 1 : 0) != target) {
-                        float oldV = en.params[0];
-                        en.params[0] = target;
-                        var mOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
-                            host.getBlockPos(), ownerNodeId(), en.id, 0, (float) target, host.getPlayerUUID());
-                        sendOp(mOp); recordOp(mOp, 0, 0, oldV, null);
-                    }
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 tryExpandedEditAreaClicks 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  BUS_IN/OUT 频段 +/-：先提交未保存 busBox，再按 pinId（频段名）清连线（旧索引回退保留）。
-     *  6f second-half extraction: a verbatim inline block of the former tryExpandedEditAreaClicks.
-     *  The BUS_IN/OUT band +/- buttons: commit any unsaved busBox first, then prune
-     *  connections by pinId (band name), keeping the legacy index fallback. */
-    private boolean tryBusBandButtons(GraphNode en, EditState st, int lmx, int lmy, NodeGraph graph) {
-        // 类型片为只读指示器（2026-11-08 拍板）：类型定义由连线驱动（落线即声明、摘线即
-        // 回灰），芯片只显示当前类型、不再切换——点击处理退役。
-        // The type chip is a read-only indicator (2026-11-08 decision): types are wire-driven
-        // (landing a wire declares, removing it greys), so the chip only shows the current
-        // type and no longer switches it — the click handling is retired.
-        // BUS_IN/OUT 频段 +/- 按钮（先提交未保存的 busBox，防止名称丢失） (BUS_IN/OUT band +/- buttons; commit unsaved busBox first to avoid name loss)
-        if ((en.type == NodeType.BUS_IN || en.type == NodeType.BUS_OUT) && st.bandAddBtnW > 0) {
-            // 提交当前节点的 busBox（如有未保存的频道名编辑） (Commit current node's busBox if unsaved channel name edits exist)
-            if (st.busBox != null && st.busNode != null
-                && !st.busBox.getValue().equals(st.busNode.signalName))
-                bus.commitBusBox(st);
-        }
-        if ((en.type == NodeType.BUS_IN || en.type == NodeType.BUS_OUT) && st.bandAddBtnW > 0) {
-            if (lmx >= st.bandAddBtnX && lmx <= st.bandAddBtnX + st.bandAddBtnW
-                && lmy >= st.bandAddBtnY && lmy <= st.bandAddBtnY + st.bandAddBtnH) {
-                // + 按钮：添加新频段（初始 EMPTY，灰态；类型由连线驱动声明），同步同总线名节点
-                // (+ button: add a new band starting EMPTY — grey; the type is declared by
-                // the wire that lands on it)
-                if (en.signalBands == null) en.signalBands = new java.util.ArrayList<>();
-                String name = "band_" + en.signalBands.size();
-                en.signalBands.add(name);
-                en.bandTypes.add(PinType.EMPTY);
-                en.bandsDirty = true;
-                bus.syncBusBands(en);
-                // 结构上传不因冲突跳过（服务端按结构/定义两层仲裁）/ server arbitrates
-                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                    new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                        host.getBlockPos(), en.signalName, en.signalBands, en.id));
-                nodeEditStatesById.put(en.id, createEditState(en));
-                return true;
-            }
-            if (lmx >= st.bandRemoveBtnX && lmx <= st.bandRemoveBtnX + st.bandRemoveBtnW
-                && lmy >= st.bandRemoveBtnY && lmy <= st.bandRemoveBtnY + st.bandRemoveBtnH) {
-                if (en.signalBands != null && !en.signalBands.isEmpty()) {
-                    int removedPin = en.signalBands.size() - 1;
-                    String removedBand = en.signalBands.get(removedPin);
-                    // Remove connections by pinId param (band name), not by index.
-                    // 按 pinId 参段（频段名）而非索引清理连线。
-                    graph.connections.removeIf(c ->
-                        (c.fromId == en.id && removedBand.equals(PinId.paramOf(c.fromPinId)))
-                        || (c.toId == en.id && removedBand.equals(PinId.paramOf(c.toPinId))));
-                    // Legacy fallback: also remove by index for unmigrated connections
-                    graph.connections.removeIf(c ->
-                        (c.fromId == en.id && c.fromPin == removedPin && c.fromPinId == null)
-                        || (c.toId == en.id && c.toPin == removedPin && c.toPinId == null));
-                    graph.rebuildNodeMap();
-                    graph.rebuildInputCache();
-                    en.signalBands.remove(removedPin);
-                    if (removedPin < en.bandTypes.size()) en.bandTypes.remove(removedPin);
-                    en.bandsDirty = true;
-                    bus.syncBusBands(en);
-                    // 结构上传不因冲突跳过（服务端按结构/定义两层仲裁）/ server arbitrates
-                    net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                        new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                            host.getBlockPos(), en.signalName, en.signalBands, en.id));
-                    nodeEditStatesById.put(en.id, createEditState(en));
-                }
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 声明引脚载荷类型（SET_PIN_TYPE 本地镜像 + 上行；BUS_OUT 改声明后同步频段定义）。
-     *  Declare a pin's payload type (SET_PIN_TYPE local mirror + upload; a BUS_OUT
-     *  redeclaration then re-syncs the band definition). */
-    private void applyPinType(GraphNode n, int pin,
-                              io.github.y15173334444.create_schematic_compute.graph.PinType t) {
-        var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setPinType(
-            host.getBlockPos(), ownerNodeId(), n.id, pin, t.code, host.getPlayerUUID());
-        io.github.y15173334444.create_schematic_compute.graph.OpExecutor.apply(getGraph(), op);
-        sendOp(op);
-        if (n.type == NodeType.BUS_OUT) bus.syncBusBands(n);
-        nodeEditStatesById.put(n.id, createEditState(n));
-    }
-
-    /** 连接时声明（全切换）：拖线连上 BUS_OUT 频段脚时，声明切成对端引脚类型——空槽补声明、
-     *  显式声明随连接改写（判定单源见 {@link PinType#autoDeclareFrom}；对端为空/
-     *  同型不动）。改声明走 reconcile 类型换段重绑，对端不匹配的线剪除（本路径下即被替换
-     *  的旧线）——「类型合法性优先于保线」契约按声明语义生效。
-     *  Declare at connect (full switch): when a drag-connect lands on a BUS_OUT band pin,
-     *  the declaration switches to the peer pin's type — empty slots fill, explicit
-     *  declarations rewrite (the decision lives in {@link PinType#autoDeclareFrom};
-     *  an empty/matching peer is inert). A redeclaration runs reconcile's type-segment
-     *  rebind, pruning peer-mismatched wires (here: the wire being replaced). */
-    private void maybeAutoDeclareBandType(int fromId, int fromPin, int toId, int toPin) {
-        var toN = getGraph().findNode(toId);
-        var fromN = getGraph().findNode(fromId);
-        if (toN == null || fromN == null
-            || (toN.type != NodeType.BUS_OUT && toN.type != NodeType.PRIVATE_OUT)) return;
-        if (toN.type == NodeType.BUS_OUT) {
-            if (toN.signalBands == null || toPin < 0 || toPin >= toN.signalBands.size()) return;
-        } else if (toPin != 0) return;
-        var peer = fromN.outputType(fromPin);
-        var declared = PinType.autoDeclareFrom(toN.bandType(toPin), peer);
-        if (declared != null) applyPinType(toN, toPin, declared);
-    }
-
-    /** 落线前替换：目标是 BUS_OUT 频段脚且已有入线时先摘旧线（REMOVE_CONN 同款镜像 + 撤销
-     *  记录），腾出输入位——「落到已占用频段脚 = 替换旧线」的全切换语义（同一条线重放不动）。
-     *  Replace before landing: when a BUS_OUT band-pin target already carries a wire,
-     *  remove it first (the REMOVE_CONN mirror + undo record) to free the input slot —
-     *  the full-switch "drop on an occupied band pin replaces the old wire" semantics
-     *  (redropping the very same wire is left alone). */
-    private void replaceOccupiedBandTarget(int fromId, int fromPin, int toId, int toPin) {
-        var toN = getGraph().findNode(toId);
-        if (toN == null || toN.type != NodeType.BUS_OUT
-            || toN.signalBands == null || toPin < 0 || toPin >= toN.signalBands.size()) return;
-        // 暗源落不上新线（对端未声明），不动旧线——避免「替换吞了旧线、新线又被拒」。
-        // A dark source cannot land the new wire (peer undeclared) — never touch the old wire,
-        // so a replace cannot swallow it and leave nothing.
-        var fromN = getGraph().findNode(fromId);
-        if (fromN == null || fromN.outputType(fromPin) == PinType.EMPTY) return;
-        var old = getGraph().connections.stream()
-            .filter(c -> c.toId == toId && c.toPin == toPin).findFirst().orElse(null);
-        if (old == null || (old.fromId == fromId && old.fromPin == fromPin)) return;
-        getGraph().removeConnection(old.fromId, old.fromPin, old.toId, old.toPin);
-        var rcOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.removeConn(
-            host.getBlockPos(), ownerNodeId(), old.fromId, old.fromPin, old.toId, old.toPin,
-            old.fromPinId, old.toPinId, host.getPlayerUUID());
-        sendOp(rcOp);
-        recordOp(rcOp, old.fromId, old.fromPin, old.toId, null);
-    }
-
-    /** 6f 后半拆出：原 tryExpandedEditAreaClicks 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  字段聚焦族：IMAGE 帧开关、KEYBOARD/GAMEPAD 面板、DSG 模式切换、FORMULA/COMMENT 的
-     *  MLE + 补全弹窗、DSG 条件字段与通用字段/取色钮。
-     *  6f second-half extraction: a verbatim inline block of the former tryExpandedEditAreaClicks.
-     *  The field-focus family: IMAGE frame toggles, the KEYBOARD/GAMEPAD panel, the DSG
-     *  mode toggles, the FORMULA/COMMENT MLE with its suggestion popup, and the DSG
-     *  conditional / generic fields + colour button. */
-    private boolean tryEditAreaFieldClicks(GraphNode en, EditState st, double mx, double my, int lmx, int lmy,
-                                           float nsx, float nsy, int editLocalY, int numRows) {
-        if ((en.type == NodeType.IMAGE || en.type == NodeType.IMAGE_SEQUENCE) && en.params.length > 3) {
-            for (int ti = 0; ti < 2; ti++) {
-                int tgY = editLocalY + 4 + (numRows + ti) * 18;
-                if (lmx >= 4 && lmx <= NW - 4 && lmy >= tgY && lmy <= tgY + 14) {
-                    en.params[3 + ti] = en.params[3 + ti] > 0.5f ? 0 : 1;
-                    var toggleOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                        io.github.y15173334444.create_schematic_compute.graph.OpType.SET_IMAGE_FRAME_TOGGLE,
-                        host.getBlockPos(), ownerNodeId(), en.id, 0, null, 0f, 0f,
-                        0, 0, 0, 0, 0, 0f, null, 0, 0, 0, 0, null, 0, ti, 0,
-                        net.minecraft.world.item.ItemStack.EMPTY, 0L, host.getPlayerUUID());
-                    sendOp(toggleOp); recordOp(toggleOp, 0, 0, 0, null);
-                    return true; }
-            }
-        }
-        if (en.type == NodeType.KEYBOARD || en.type == NodeType.GAMEPAD_BUTTON) {
-            int kbLocalY = editLocalY + 4;
-            if (EditPanel.handleKeyboardClick(en, st, lmx, lmy - kbLocalY, io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer.nw(en))) return true;
-        }
-        // DEBUG_SIGNAL_GEN mode toggle buttons
-        if (en.type == NodeType.DEBUG_SIGNAL_GEN) {
-            String hit = EditPanel.hitModeToggle(0, editLocalY, NodeRenderer.nw(en), en, lmx, lmy);
-            if (hit != null) {
-                handleModeToggleClick(en, st, hit);
-                return true;
-            }
-        }
-        // FORMULA multi-line editor: single MultiLineEditBox covers full edit panel height
-        int enW = io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer.nw(en);
-        // EditBox focus/click
-        // FORMULA / COMMENT multi-line editor: MultiLineEditBox covers full edit panel height
-        if (en.type == NodeType.FORMULA || en.type == NodeType.COMMENT) {
-            // 刀5:FORMULA 的 MLE 在摘要行 + warm 参数行之后,偏移 = 4 + (1 + 参数行数) * 18
-            // Knife 5: FORMULA's MLE sits below the summary + warm param rows; offset = 4 + (1 + paramRows) * 18
-            int mleRowOff = en.type == NodeType.FORMULA ? 4 + (1 + en.type.editableParamCount()) * 18 : -1;
-            for (int fi = 0; fi < st.fields.size(); fi++) {
-                var b = st.fields.get(fi);
-                // Check suggestion popup first (rendered on top of the MLE)
-                if (b instanceof io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox mleBox) {
-                    var popup = mleBox.getSuggestPopup();
-                    if (popup.isVisible()) {
-                        // popup rendered at C=5.5 in screen space → use screen coords
-                        // 候选框在 C=5.5 屏幕空间渲染 → 使用屏幕坐标
-                        String accepted = popup.mouseClicked((int)mx, (int)my);
-                        if (accepted != null) {
-                            b.setFocused(true);
-                            mleBox.replaceCurrentWordForPopup(accepted);
-                            return true;
-                        }
-                        // Click outside popup but on MLE: close popup, don't steal focus
-                        int mleY2, mleH2;
-                        if (en.type == NodeType.COMMENT) {
-                            mleY2 = 6;
-                            mleH2 = Math.round(en.commentHeight) - 12;
-                        } else {
-                            mleY2 = editLocalY + mleRowOff;
-                            mleH2 = Math.max(b.getHeight(), 18);
-                        }
-                        if (lmx >= 0 && lmx <= enW && lmy >= mleY2 && lmy <= mleY2 + mleH2) {
-                            popup.close();
-                            // fall through: let normal MLE handling below focus & position cursor
-                        } else {
-                            continue; // click outside both popup and MLE
-                        }
-                    }
-                }
-                int mleY, mleH;
-                if (en.type == NodeType.COMMENT) {
-                    // MLE fills body minus edit button: X=6..w-18, Y=6, H=body-12
-                    mleY = 6;
-                    mleH = Math.round(en.commentHeight) - 12;
-                    enW = Math.round(en.commentWidth) - 28; // leave room for left button
-                } else {
-                    mleY = editLocalY + mleRowOff;
-                    mleH = Math.max(b.getHeight(), 18);
-                }
-                if (lmx >= 0 && lmx <= enW && lmy >= mleY && lmy <= mleY + mleH) {
-                    b.setFocused(true);
-                    // MLE coordinates are graph-space; convert mouse to graph-space
-                    // MLE 坐标为图空间，将鼠标转换为图空间坐标
-                    float gx = (float)((mx - nsx) / zoom), gy = (float)((my - nsy) / zoom);
-                    if (b.mouseClicked(gx, gy, 0)) editBoxDragNodeId = en.id;
-                    if (!tabHeld && selectedNode != en) {
-                        selectedNode = en; selectedNodes.clear(); selectedNodes.add(en);
-                    }
-                } else b.setFocused(false);
-            }
-        } else if (en.type == NodeType.DEBUG_SIGNAL_GEN) {
-            // EditBox positions match EditPanel.renderAt layout: mode toggles (2 rows) + conditional fields
-            int dsgFieldRow = 2; // mode toggle rows come first
-            int setMode = en.params.length > 0 ? (int) en.params[0] : 0;
-            int outMode = en.params.length > 1 ? (int) en.params[1] : 0;
-            int fieldIdx = 0;
-            // formula field (if SET_FORMULA)
-            if (setMode == io.github.y15173334444.create_schematic_compute.graph.DebugSignals.SET_FORMULA) {
-                if (fieldIdx < st.fields.size()) {
-                    var b = st.fields.get(fieldIdx);
-                    int fy = editLocalY + 4 + dsgFieldRow * 18;
-                    if (lmx >= 0 && lmx <= enW && lmy >= fy && lmy <= fy + 18) {
-                        b.setFocused(true); b.mouseClicked(mx, my, 0);
-                        if (!tabHeld && selectedNode != en) {
-                            selectedNode = en; selectedNodes.clear(); selectedNodes.add(en);
-                        }
-                    } else b.setFocused(false);
-                    fieldIdx++;
-                }
-                dsgFieldRow++;
-            }
-            // speed (manual+OUT_FREQ), amplitude (manual only)
-            for (int ci = 0; ci < 2; ci++) {
-                boolean visible = switch (ci) {
-                    case 0 -> setMode == io.github.y15173334444.create_schematic_compute.graph.DebugSignals.SET_MANUAL
-                        && outMode == io.github.y15173334444.create_schematic_compute.graph.DebugSignals.OUT_FREQ;
-                    case 1 -> setMode == io.github.y15173334444.create_schematic_compute.graph.DebugSignals.SET_MANUAL;
-                    default -> false;
-                };
-                if (!visible) continue;
-                if (fieldIdx < st.fields.size()) {
-                    var b = st.fields.get(fieldIdx);
-                    int fy = editLocalY + 4 + dsgFieldRow * 18;
-                    if (lmx >= 0 && lmx <= enW && lmy >= fy && lmy <= fy + 18) {
-                        b.setFocused(true); b.mouseClicked(mx, my, 0);
-                        if (!tabHeld && selectedNode != en) {
-                            selectedNode = en; selectedNodes.clear(); selectedNodes.add(en);
-                        }
-                    } else b.setFocused(false);
-                    fieldIdx++;
-                }
-                dsgFieldRow++;
-            }
-            // Unfocus remaining fields
-            while (fieldIdx < st.fields.size()) {
-                st.fields.get(fieldIdx).setFocused(false);
-                fieldIdx++;
-            }
-        } else if (en.type != NodeType.COMMENT) {
-            // Color button click for TEXT/DATA nodes
-            if ((en.type == NodeType.TEXT || en.type == NodeType.DATA) && st.colorButton != null) {
-                // Color swatch is rendered after the generic fields, at row = st.fields.size()
-                int colorFieldRow = st.fields.size();
-                int swatchLabelW = Minecraft.getInstance().font.width(
-                    net.minecraft.client.resources.language.I18n.get("param.create_schematic_compute.color") + ":") + 6;
-                int swatchX = 4 + swatchLabelW;
-                int swatchY = editLocalY + 4 + colorFieldRow * 18;
-                int swatchSize = 16;
-                if (lmx >= swatchX && lmx <= swatchX + swatchSize
-                    && lmy >= swatchY && lmy <= swatchY + swatchSize) {
-                    st.colorButton.setPosition(swatchX, swatchY);
-                    st.colorButton.mouseClicked(lmx, lmy, 0);
-                    return true;
-                }
-            }
-            for (int fi = 0; fi < st.fields.size(); fi++) {
-                var b = st.fields.get(fi);
-                int fy = editLocalY + 4 + fi * 18;
-                if (lmx >= 0 && lmx <= enW && lmy >= fy && lmy <= fy + 18) {
-                    b.setFocused(true); b.mouseClicked(mx, my, 0);
-                    // 点击编辑区时自动选中所属节点 (auto-select owning node on edit-area click)
-                    if (!tabHeld && selectedNode != en) {
-                        selectedNode = en; selectedNodes.clear(); selectedNodes.add(en);
-                    }
-                }
-                else b.setFocused(false);
-            }
-        }
         return false;
     }
 
@@ -3531,50 +1983,13 @@ public class GraphEditor {
                 float nsx = ScreenTransform.nodeX(this::c2sX, en), nsy = ScreenTransform.nodeY(this::c2sY, en);
                 int lmx = (int)((mx - nsx) / zoom), lmy = (int)((my - nsy) / zoom);
                 int editLocalY = (int)(HH + PH*(en.functionalInputs() + en.outputs()) + 4/zoom);
-                int kbLocalY = editLocalY + 4;
+                int kbLocalY = EditAreaGeometry.rowY(editLocalY, 0);
                 if (!(lmx >= 4 && lmx <= NW && lmy >= kbLocalY && lmy <= kbLocalY + 18)) {
                     st.listeningForKey = false;
                 }
             }
         }
     }
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryHotbarPopupClick(double mx, double my, int btn) {
-    // 热栏弹出交互 (Hotbar popup interaction)
-    if (hotbarNode != null && btn == 0) {
-        var mc2 = Minecraft.getInstance();
-        var st = hotbarNode != null ? nodeEditStatesById.get(hotbarNode.id) : null;
-        // 弹窗矩形走单源 helper（与渲染同一计算，批 D）——原处各算一份即几何漂移陷阱。
-        // The popup rect rides the single-source helper (one computation with the render,
-        // batch D) — a second copy here was the geometry-drift trap.
-        int[] r2 = hotbarPopupRect();
-        int px2 = r2[0], py2 = r2[1], pw2 = r2[2], ph2 = r2[3];
-        // 点击热栏面板内部 (Click inside hotbar panel)
-        if (mx >= px2 && mx <= px2 + pw2 && my >= py2 && my <= py2 + ph2) {
-            int si = (int)((mx - px2 - 4) / 20);
-            if (si >= 0 && si < 9 && mc2.player != null && hotbarNode.itemParams != null && st != null
-                && st.freqSlotSelected >= 0 && st.freqSlotSelected < hotbarNode.itemParams.length) {
-                var inv = mc2.player.getInventory().items.get(si);
-                var is = inv.isEmpty() ? ItemStack.EMPTY : inv.copy();
-                if (!inv.isEmpty()) is.setCount(1);
-                // Save old item for undo / 保存旧物品用于撤销
-                var oldItem = hotbarNode.itemParams[st.freqSlotSelected];
-                String oldItemNbt = oldItem.isEmpty() ? "" :
-                    oldItem.saveOptional(mc2.level.registryAccess()).toString();
-                hotbarNode.itemParams[st.freqSlotSelected] = is;
-                var hoOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setHotbarItem(
-                    host.getBlockPos(), ownerNodeId(), hotbarNode.id, st.freqSlotSelected, is, host.getPlayerUUID());
-                sendOp(hoOp); recordOp(hoOp, 0, 0, 0, oldItemNbt);
-            }
-            hotbarNode = null; // 点击面板内始终关闭 (Always close on click inside panel)
-            return true;
-        }
-        hotbarNode = null; // 点击面板外部 → 关闭 (Click outside panel → close)
-    }
-        return false;
     }
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
@@ -3661,199 +2076,32 @@ public class GraphEditor {
     void openEncapImportExport() {
         boolean hasEncapSelected = selectedNode != null && selectedNode.type == NodeType.ENCAPSULATION && selectedNodes.size() == 1;
         if (hasEncapSelected) {
-            showExportDialog = true;
+            popups.showExportDialog = true;
             String defName = selectedNode.displayText.isEmpty() ? "encap" : selectedNode.displayText;
-            exportNameEdit = new EditBox(Minecraft.getInstance().font, host.asScreen().width / 2 - 80, host.asScreen().height / 2 - 10, 160, 20, Component.literal(defName));
-            exportNameEdit.setValue(defName);
-            exportNameEdit.setFocused(true);
+            popups.exportNameEdit = new EditBox(Minecraft.getInstance().font, host.asScreen().width / 2 - 80, host.asScreen().height / 2 - 10, 160, 20, Component.literal(defName));
+            popups.exportNameEdit.setValue(defName);
+            popups.exportNameEdit.setFocused(true);
         } else {
-            showImportDialog = true;
-            importScrollOff = 0;
+            popups.showImportDialog = true;
+            popups.importScrollOff = 0;
             try {
-                var dir = getExportPath().getParent();
+                var dir = popups.getExportPath().getParent();
                 if (Files.exists(dir)) {
                     try (var s = Files.list(dir)) {
-                        importFiles = s.filter(p -> p.toString().endsWith(".nbt")).sorted().toList();
+                        popups.importFiles = s.filter(p -> p.toString().endsWith(".nbt")).sorted().toList();
                     }
-                } else importFiles = java.util.Collections.emptyList();
-            } catch (Exception e) { LOGGER.warn("Failed to list import files: {}", e.getMessage()); importFiles = java.util.Collections.emptyList(); }
+                } else popups.importFiles = java.util.Collections.emptyList();
+            } catch (Exception e) { LOGGER.warn("Failed to list import files: {}", e.getMessage()); popups.importFiles = java.util.Collections.emptyList(); }
         }
     }
 
-    private void commitFocusedEnterActions() {
+    void commitFocusedEnterActions() {
     // 失焦提交：enterActions（频段 EditBox 等通过 enterActions 注册的控件） (Focus-lost commit via enterActions for band EditBoxes etc. registered via enterActions)
     boolean committed = false;
     for (var e : enterActions.entrySet()) {
         if (e.getKey().isFocused()) { e.getValue().run(); committed = true; break; }
     }
     if (committed) markDirty();
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryImportDialogClick(double mx, double my, int btn) {
-    // ── 导入对话框处理 ──
-    if (showImportDialog && btn == 0) {
-        int w = 280, visRows = 8;
-        int fileCount = importFiles != null ? importFiles.size() : 0;
-        int listH = Math.min(fileCount, visRows) * 18;
-        int h = 56 + listH + 30;
-        int cx = (host.asScreen().width - w) / 2, cy = (host.asScreen().height - h) / 2;
-        // Cancel 按钮
-        int cby = cy + h - 22;
-        if (mx >= cx + 8 && mx <= cx + 58 && my >= cby && my <= cby + 16) {
-            showImportDialog = false; importFiles = null; return true;
-        }
-        // 点击对话框外部 (Click outside dialog)
-        if (mx < cx || mx > cx + w || my < cy || my > cy + h) {
-            showImportDialog = false; importFiles = null; return true;
-        }
-        // 滚动条拖动 (Scrollbar drag)
-        if (fileCount > 0) {
-            int listY2 = cy + 28, sbX2 = cx + w - 14;
-            int maxScroll2 = Math.max(0, fileCount - visRows);
-            if (maxScroll2 > 0) {
-                int sbH2 = visRows * 18;
-                float thumbY2 = listY2 + (float) importScrollOff / maxScroll2 * (sbH2 - 12);
-                if (mx >= sbX2 && mx <= sbX2 + 8 && my >= (int) thumbY2 && my <= (int) thumbY2 + 12) {
-                    scrollingImport = true;
-                    scrollDragStartY = (float) my;
-                    scrollDragStartOff = importScrollOff;
-                    return true;
-                }
-            }
-        }
-        // 文件列表点击（留出滚动条区域） (File list click, leaving room for scrollbar)
-        if (fileCount > 0) {
-            int endIdx = Math.min(fileCount, importScrollOff + visRows);
-            for (int i = importScrollOff; i < endIdx; i++) {
-                int ry = cy + 28 + (i - importScrollOff) * 18;
-                if (mx >= cx + 4 && mx <= cx + w - 20 && my >= ry && my <= ry + 16) {
-                    importEncapNode(importFiles.get(i));
-                    showImportDialog = false; importFiles = null; return true;
-                }
-            }
-        }
-        return true;
-    }
-        return false;
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryExportDialogClick(double mx, double my, int btn) {
-    // ── 导出对话框处理 (Export dialog handling) ──
-    if (showExportDialog && btn == 0) {
-        int w = 280, h = 80;
-        int cx = (host.asScreen().width - w) / 2, cy = (host.asScreen().height - h) / 2;
-        // Save 按钮 (Save button)
-        if (mx >= cx + w - 60 && mx <= cx + w - 10 && my >= cy + 24 && my <= cy + 44) {
-            if (exportNameEdit != null && selectedNode != null) {
-                String name = exportNameEdit.getValue().trim();
-                if (!name.isEmpty()) exportEncapNode(selectedNode, name);
-            }
-            showExportDialog = false; exportNameEdit = null; return true;
-        }
-        // Cancel 按钮
-        if (mx >= cx + 8 && mx <= cx + 58 && my >= cy + 50 && my <= cy + 68) {
-            showExportDialog = false; exportNameEdit = null; return true;
-        }
-        // 点击对话框外部 → 关闭 (Click outside dialog → close)
-        if (mx < cx || mx > cx + w || my < cy || my > cy + h) {
-            showExportDialog = false; exportNameEdit = null; return true;
-        }
-        if (exportNameEdit != null) { exportNameEdit.mouseClicked(mx, my, btn); }
-        return true;
-    }
-        return false;
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryCommentColorPopupClick(double mx, double my, int btn) {
-    // ── Comment color edit popup (handled BEFORE picker so buttons can rebind) ──
-    // Comment popup: skip if picker is open and click is on it
-    if (editingCommentColorNode != null && commentButtons != null && btn == 0
-        && !(colorPicker.isVisible() && colorPicker.contains((int)mx, (int)my))) {
-        int pw = 200, ph = 74;
-        int px = 8;
-        int py = Math.max(4, (host.asScreen().height - ph) / 2);
-        if (mx < px || mx > px + pw || my < py || my > py + ph) {
-            closeCommentColorPopup();
-            return true;
-        }
-        // Click inside → delegate to comment buttons, keep picker persistent
-        colorPicker.setPersistent(true);
-        for (int ci = 0; ci < 3; ci++) {
-            if (commentButtons[ci].mouseClicked(mx, my, btn)) return true;
-        }
-        return true;
-    }
-        return false;
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryDebugChartClick(double mx, double my, int btn, NodeGraph graph) {
-    // DEBUG_SIGNAL_GEN 控制点交互（仅在无弹窗时）
-    if (!showExportDialog && !showImportDialog && !colorPicker.isVisible() && editingCommentColorNode == null) {
-        if (btn == 0) {
-            // 1. 控制点命中 → 开始拖拽
-            int[] cpHit = hitControlPoint(mx, my);
-            if (cpHit != null) {
-                draggingCtrlNode = cpHit[0];
-                draggingCtrlIdx = cpHit[1];
-                // Save pre-drag control points for undo / 保存拖拽前控制点用于撤销
-                GraphNode pcn = graph.findNode(cpHit[0]);
-                if (pcn != null && pcn.curveX != null)
-                    preDragCtrlStr = encodeCtrlPoints(pcn.curveX, pcn.curveY);
-                ctrlPointsChanged = true;
-                lastClickMs = 0;
-                return true;
-            }
-            // 1.5. x 标记线命中（OUT_INPUT 模式）→ 开始拖拽
-            int xmNode = hitXMarker(mx, my);
-            if (xmNode >= 0) {
-                draggingXMarkerNode = xmNode;
-                lastClickMs = 0;
-                return true;
-            }
-            // 2. 双击空白处添加控制点（仅在 XY 图区域内）
-            long now = System.currentTimeMillis();
-            boolean isDoubleClick = (now - lastClickMs < 300);
-            lastClickMs = now;
-            if (isDoubleClick) {
-                GraphNode hover = hitNode(mx, my);
-                if (hover != null && hover.isCurveNode()) {
-                    // DEBUG 仅手动曲线模式加点；AMP/WSHAPE 恒可编辑。
-                    // DEBUG adds points in manual mode only; AMP/WSHAPE are always editable.
-                    boolean editable = hover.type != NodeType.DEBUG_SIGNAL_GEN
-                        || (hover.params.length > 0
-                            && (int) hover.params[0] == io.github.y15173334444.create_schematic_compute.graph.DebugSignals.SET_MANUAL);
-                    if (editable) {
-                        // 仅在 XY 图区域内添加控制点 / only add within chart area
-                        if (isInChartArea(hover, mx, my)) {
-                            addControlPoint(hover, mx, my);
-                            return true;
-                        }
-                    }
-                }
-                // DEBUG_PROBE 双击切换冻结
-                if (hover != null && hover.type == NodeType.DEBUG_PROBE) {
-                    hover.probeFrozen = !hover.probeFrozen;
-                    return true;
-                }
-            }
-        }
-        if (btn == 1) {
-            int[] cpHit = hitControlPoint(mx, my);
-            if (cpHit != null) {
-                removeControlPoint(graph.findNode(cpHit[0]), cpHit[1]);
-                return true;
-            }
-        }
-    }
-        return false;
     }
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
@@ -3924,8 +2172,8 @@ public class GraphEditor {
                 st.freqSlotSelected = -1;
             }
         }
-        if (hotbarNode != null && (sel == null || hotbarNode.id != sel.id)) {
-            hotbarNode = null;
+        if (popups.hotbarNode != null && (sel == null || popups.hotbarNode.id != sel.id)) {
+            popups.hotbarNode = null;
         }
     }
 
@@ -3952,16 +2200,16 @@ public class GraphEditor {
         var graph = getGraph();
         editBoxDragNodeId = -1;
         // 清除 DEBUG_SIGNAL_GEN 控制点拖拽状态 — 若有变更则同步
-        finishCtrlPointDrag(graph);
+        chart.finishCtrlPointDrag(graph);
         // 清除 DEBUG_SIGNAL_GEN x 标记拖拽状态 — 同步 inputX 参数
-        finishXMarkerDrag(graph);
+        chart.finishXMarkerDrag(graph);
         // Comment resize complete
-        if (finishCommentResize()) return;
+        if (commentOps.finishCommentResize()) return;
         // Scrollbar drag release
         if (scrollingMenu) { scrollingMenu = false; return; }
         if (viewBookmarks.handleRelease(my)) return;
-        if (scrollingComment != null || scrollingImport) {
-            scrollingComment = null;
+        if (commentOps.scrollingComment != null || scrollingImport) {
+            commentOps.scrollingComment = null;
             scrollingImport = false;
             return;
         }
@@ -3975,67 +2223,6 @@ public class GraphEditor {
         // A pan started by the hold-combo key is untouched by mouse releases (panByKey
         // tells the routes apart; only the key release ends it).
         if(btn == EditorKeys.panMouseButton()&&panning&&!panByKey)panning=false;
-    }
-
-    /** 6f 后半拆出：原 mouseReleased 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseReleased. */
-    private void finishCtrlPointDrag(NodeGraph graph) {
-        if (draggingCtrlNode >= 0 && ctrlPointsChanged) {
-            GraphNode cn = graph.findNode(draggingCtrlNode);
-            if (cn != null && cn.curveX != null && cn.curveY != null) {
-                var cpOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCtrlPoints(
-                    host.getBlockPos(), ownerNodeId(), cn.id, cn.curveX, cn.curveY, host.getPlayerUUID());
-                sendOp(cpOp);
-                if (!preDragCtrlStr.isEmpty()) {
-                    recordOp(cpOp, 0, 0, 0, preDragCtrlStr);
-                    preDragCtrlStr = "";
-                }
-            }
-        }
-        draggingCtrlNode = -1;
-        draggingCtrlIdx = -1;
-        ctrlPointsChanged = false;
-    }
-
-    /** 6f 后半拆出：原 mouseReleased 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseReleased. */
-    private void finishXMarkerDrag(NodeGraph graph) {
-        if (draggingXMarkerNode >= 0) {
-            GraphNode xn = graph.findNode(draggingXMarkerNode);
-            if (xn != null && xn.params.length > 4) {
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
-                    host.getBlockPos(), ownerNodeId(), xn.id, 4, xn.params[4], host.getPlayerUUID()));
-            }
-        }
-        draggingXMarkerNode = -1;
-    }
-
-    /** 6f 后半拆出：原 mouseReleased 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseReleased. */
-    private boolean finishCommentResize() {
-        if (resizingComment == null) return false;
-        if (Math.abs(resizingComment.commentWidth - resizeStartW) > 1
-            || Math.abs(resizingComment.commentHeight - resizeStartH) > 1) {
-            beginUndoBatch();
-            var csOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(
-                host.getBlockPos(), ownerNodeId(), resizingComment.id,
-                resizingComment.commentWidth, resizingComment.commentHeight, host.getPlayerUUID());
-            sendOp(csOp); recordOp(csOp, resizeStartW, resizeStartH, 0, null);
-            // Sync positions of nodes that were pushed/contained by the resize
-            var pushed = new java.util.HashMap<GraphNode, Integer>();
-            collectContainedNodesDepth(resizingComment, pushed, 0);
-            for (var cn : pushed.keySet()) {
-                var mnOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.moveNode(
-                    host.getBlockPos(), ownerNodeId(), cn.id, cn.x, cn.y, host.getPlayerUUID());
-                sendOp(mnOp);
-                float[] old = resizeStartNodePositions.get(cn.id);
-                if (old != null) recordOp(mnOp, old[0], old[1], 0, null);
-            }
-            resizeStartNodePositions.clear();
-            endUndoBatch();
-        }
-        resizingComment = null;
-        return true;
     }
 
     /** 6f 后半拆出：原 mouseReleased 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
@@ -4145,7 +2332,7 @@ public class GraphEditor {
             }
         }
         // BUS_OUT 编辑区输入引脚 (BUS_OUT edit-area input pins)
-        if(bestNodeId<0){for(int nid:expandedNodeIds){var n=graph.findNode(nid);if(n==null||n.type!=NodeType.BUS_OUT||n.signalBands==null)continue;float sx=c2sX(n.x),sy2=c2sY(n.y);for(int bi=0;bi<n.signalBands.size();bi++){float py2=sy2+bandPinY(n,bi,zoom)*zoom;float px2=sx+10*zoom;float dx2=(float)Math.abs(mx-px2),dy2=(float)Math.abs(my-py2);if(dx2<16*zoom&&dy2<10*zoom&&wireFromNode!=nid){float dist2=dx2+dy2;if(dist2<bestDist){bestDist=dist2;bestNodeId=nid;bestPin=bi;}}}}}
+        if(bestNodeId<0){for(int nid:expandedNodeIds){var n=graph.findNode(nid);if(n==null||n.type!=NodeType.BUS_OUT||n.signalBands==null)continue;float sx=c2sX(n.x),sy2=c2sY(n.y);for(int bi=0;bi<n.signalBands.size();bi++){float py2=sy2+EditAreaGeometry.bandPinY(n,bi,zoom)*zoom;float px2=sx+10*zoom;float dx2=(float)Math.abs(mx-px2),dy2=(float)Math.abs(my-py2);if(dx2<16*zoom&&dy2<10*zoom&&wireFromNode!=nid){float dist2=dx2+dy2;if(dist2<bestDist){bestDist=dist2;bestNodeId=nid;bestPin=bi;}}}}}
         if(bestNodeId>=0){
             // 全切换语义（连接即声明）：目标是 BUS_OUT 频段脚时——① 已占用先摘旧线（替换）；
             // ② 声明切成对端类型（SET_PIN_TYPE 先于 ADD_CONN——addConnection 的声明类型
@@ -4159,8 +2346,8 @@ public class GraphEditor {
             // this retires both the "chip-cycle first, then wire" step and the silent
             // refusal on type mismatch); (3) land the wire. The op sequence is
             // REMOVE_CONN → SET_PIN_TYPE → ADD_CONN, converging when applied in order.
-            replaceOccupiedBandTarget(wireFromNode, wireFromPin, bestNodeId, bestPin);
-            maybeAutoDeclareBandType(wireFromNode, wireFromPin, bestNodeId, bestPin);
+            editArea.replaceOccupiedBandTarget(wireFromNode, wireFromPin, bestNodeId, bestPin);
+            editArea.maybeAutoDeclareBandType(wireFromNode, wireFromPin, bestNodeId, bestPin);
             graph.addConnection(wireFromNode,wireFromPin,bestNodeId,bestPin);
             // 记下创建时的稳定 pinId，撤销删除/重做接回时按 pinId 解析。
             // Capture the stable pinIds at creation so undo/redo rewire by pinId.
@@ -4287,180 +2474,6 @@ public class GraphEditor {
     // ── DEBUG_SIGNAL_GEN 控制点辅助方法 ──
     // Control point helper methods for DEBUG_SIGNAL_GEN
 
-    /** 获取节点的 Y 轴映射参数。返回 {minV, scale, chartY, chartH}。
-     *  Get Y-axis mapping params for a node. Returns {minV, scale, chartY, chartH}.
-     *  Screen-Y → value: v = minV + (chartY + chartH - screenY) / scale */
-    private float[] yScale(GraphNode n) {
-        float bodyH = NodeRenderer.HH + NodeRenderer.PH * (n.functionalInputs() + n.outputs());
-        int chartY = (int) bodyH, chartH = 80;
-        // AMP/WSHAPE：固定值域（AMP 0..1；WSHAPE 0..2 允许过驱），无自动缩放。
-        // AMP/WSHAPE: fixed ranges (AMP 0..1; WSHAPE 0..2 allows overdrive), no auto-scale.
-        if (n.type == NodeType.AMP || n.type == NodeType.WSHAPE) {
-            float yMax = n.type == NodeType.WSHAPE ? 2f : 1f;
-            return new float[]{0f, chartH / yMax, chartY, chartH};
-        }
-        int setMode = n.params.length > 0 ? (int) n.params[0] : 0;
-        float[] vr = io.github.y15173334444.create_schematic_compute.graph.DebugSignals.computeVisibleRange(
-            setMode, n.curveX, n.curveY, n.formula, n.debugFormulaRpn);
-        return new float[]{vr[0], chartH / vr[2], chartY, chartH};
-    }
-
-    /** 将屏幕 Y 坐标转为曲线值。 / Convert screen Y to curve value. */
-    private float screenYToValue(float[] ys, float screenY) {
-        return ys[0] + (ys[2] + ys[3] - screenY) / ys[1];
-    }
-
-    /** 将曲线值转为屏幕 Y 坐标。 / Convert curve value to screen Y. */
-    private float valueToScreenY(float[] ys, float v) {
-        return ys[2] + ys[3] - (v - ys[0]) * ys[1];
-    }
-
-    /** 检测鼠标是否命中控制点。返回 [nodeId, ctrlIdx] 或 null。 */
-    private int[] hitControlPoint(double mx, double my) {
-        for (GraphNode n : getGraph().nodes) {
-            if (!n.isCurveNode() || n.curveX == null) continue;
-            if (n.type == NodeType.DEBUG_SIGNAL_GEN) {
-                // DEBUG 仅手动曲线模式可拖点 / DEBUG points are draggable in manual mode only
-                int setMode = n.params.length > 0 ? (int) n.params[0] : 0;
-                if (setMode != io.github.y15173334444.create_schematic_compute.graph.DebugSignals.SET_MANUAL) continue;
-            }
-            float sx = c2sX(n.x), sy = c2sY(n.y);
-            int nodeW = NodeRenderer.WIDE_NW;
-            float[] ys = yScale(n);
-            int chartX = 2, chartW = nodeW - 4;
-            for (int i = 0; i < n.curveX.length; i++) {
-                float cpx = sx + (chartX + n.curveX[i] * chartW) * zoom;
-                float cpy = sy + valueToScreenY(ys, n.curveY[i]) * zoom;
-                if (Math.abs(mx - cpx) <= 5 * zoom && Math.abs(my - cpy) <= 5 * zoom) {
-                    return new int[]{n.id, i};
-                }
-            }
-        }
-        return null;
-    }
-
-    /** 检测鼠标是否命中 x 标记线（仅 OUT_INPUT 模式可拖拽）。返回 nodeId 或 -1。 */
-    private int hitXMarker(double mx, double my) {
-        for (GraphNode n : getGraph().nodes) {
-            if (n.type != NodeType.DEBUG_SIGNAL_GEN) continue;
-            int outMode = n.params.length > 1 ? (int) n.params[1] : 0;
-            if (outMode != io.github.y15173334444.create_schematic_compute.graph.DebugSignals.OUT_INPUT) continue;
-            float sx = c2sX(n.x), sy = c2sY(n.y);
-            int nodeW = NodeRenderer.WIDE_NW;
-            float bodyH = NodeRenderer.HH + NodeRenderer.PH * (n.functionalInputs() + n.outputs());
-            int chartX = 2, chartY = (int) bodyH, chartW = nodeW - 4, chartH = 80;
-            float xPos = n.params.length > 4 ? n.params[4] : 0.5f;
-            float mxLine = sx + (chartX + xPos * chartW) * zoom;
-            float myTop = sy + chartY * zoom;
-            float myBot = sy + (chartY + chartH) * zoom;
-            if (Math.abs(mx - mxLine) <= 5 * zoom && my >= myTop && my <= myBot) {
-                return n.id;
-            }
-        }
-        return -1;
-    }
-
-    /** 拖拽时更新 x 标记的 x 值。 */
-    private void updateXMarkerX(GraphNode n, double mx) {
-        float sx = c2sX(n.x);
-        int nodeW = NodeRenderer.WIDE_NW;
-        int chartX = 2, chartW = nodeW - 4;
-        float graphX = (float) ((mx - sx) / zoom);
-        float t = (graphX - chartX) / chartW;
-        t = Math.max(0f, Math.min(1f, t));
-        if (n.params.length > 4) n.params[4] = t;
-    }
-
-    /** 检测鼠标是否在节点 XY 图区域内。 */
-    private boolean isInChartArea(GraphNode n, double mx, double my) {
-        float sx = c2sX(n.x), sy = c2sY(n.y);
-        int nodeW = NodeRenderer.WIDE_NW;
-        float bodyH = NodeRenderer.HH + NodeRenderer.PH * (n.functionalInputs() + n.outputs());
-        int chartX = 2, chartY = (int) bodyH, chartW = nodeW - 4, chartH = 80;
-        float cx = sx + chartX * zoom;
-        float cy = sy + chartY * zoom;
-        float cw = chartW * zoom;
-        float ch = chartH * zoom;
-        return mx >= cx && mx <= cx + cw && my >= cy && my <= cy + ch;
-    }
-
-    /** 拖拽时更新控制点 X 和 Y 值（X 被夹在相邻点之间，保证不跨越）。
-     *  Update control point X and Y during drag (X clamped between neighbors to prevent crossing). */
-    private void updateControlPoint(GraphNode n, int idx, double mx, double my) {
-        float sx = c2sX(n.x), sy = c2sY(n.y);
-        int nodeW = NodeRenderer.WIDE_NW;
-        float[] ys = yScale(n);
-        int chartX = 2, chartW = nodeW - 4;
-        // Y: 自动缩放范围
-        float graphY = (float) ((my - sy) / zoom);
-        n.curveY[idx] = screenYToValue(ys, graphY);
-        // Y: 钳制在可见范围内 / Y: clamp to visible range
-        float minV = ys[0], maxV = ys[0] + ys[3] / ys[1];
-        if (n.curveY[idx] < minV) n.curveY[idx] = minV;
-        if (n.curveY[idx] > maxV) n.curveY[idx] = maxV;
-        // X: 夹在前后点之间（首点≥0，末点≤1）
-        float graphX = (float) ((mx - sx) / zoom);
-        float t = (graphX - chartX) / chartW;
-        float minX = (idx > 0) ? n.curveX[idx - 1] : 0f;
-        float maxX = (idx < n.curveX.length - 1) ? n.curveX[idx + 1] : 1f;
-        n.curveX[idx] = Math.max(minX, Math.min(maxX, t));
-    }
-
-    /** 在鼠标位置添加控制点（按 X 升序插入）。 */
-    private void addControlPoint(GraphNode n, double mx, double my) {
-        float sx = c2sX(n.x), sy = c2sY(n.y);
-        int nodeW = NodeRenderer.WIDE_NW;
-        float[] ys = yScale(n);
-        int chartX = 2, chartW = nodeW - 4;
-        float graphX = (float) ((mx - sx) / zoom);
-        float graphY = (float) ((my - sy) / zoom);
-        float t = (graphX - chartX) / chartW;
-        float v = screenYToValue(ys, graphY);
-        // Y: 钳制在可见范围内 / Y: clamp to visible range
-        float minV = ys[0], maxV = ys[0] + ys[3] / ys[1];
-        if (v < minV) v = minV;
-        if (v > maxV) v = maxV;
-        t = Math.max(0f, Math.min(1f, t));
-        int idx = 0;
-        while (idx < n.curveX.length && n.curveX[idx] < t) idx++;
-        var oldCtrlStr = encodeCtrlPoints(n.curveX, n.curveY);
-        n.curveX = insertFloat(n.curveX, idx, t);
-        n.curveY = insertFloat(n.curveY, idx, v);
-        ctrlPointsChanged = true;
-        var cpOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCtrlPoints(
-            host.getBlockPos(), ownerNodeId(), n.id, n.curveX, n.curveY, host.getPlayerUUID());
-        sendOp(cpOp); recordOp(cpOp, 0, 0, 0, oldCtrlStr);
-    }
-
-    /** 删除指定控制点（保留至少 2 个）。 */
-    private void removeControlPoint(GraphNode n, int idx) {
-        if (n == null || n.curveX == null || n.curveX.length <= 2) return;
-        var oldCtrlStr = encodeCtrlPoints(n.curveX, n.curveY);
-        n.curveX = removeFloat(n.curveX, idx);
-        n.curveY = removeFloat(n.curveY, idx);
-        ctrlPointsChanged = true;
-        var cpOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCtrlPoints(
-            host.getBlockPos(), ownerNodeId(), n.id, n.curveX, n.curveY, host.getPlayerUUID());
-        sendOp(cpOp); recordOp(cpOp, 0, 0, 0, oldCtrlStr);
-    }
-
-    /** 在浮点数组指定索引处插入值，返回新数组。 / Insert a float into an array at the given index, returns a new array. */
-    private static float[] insertFloat(float[] arr, int idx, float val) {
-        float[] r = new float[arr.length + 1];
-        System.arraycopy(arr, 0, r, 0, idx);
-        r[idx] = val;
-        System.arraycopy(arr, idx, r, idx + 1, arr.length - idx);
-        return r;
-    }
-
-    /** 从浮点数组中删除指定索引处的值，返回新数组。 / Remove a float at the given index from the array, returns a new array. */
-    private static float[] removeFloat(float[] arr, int idx) {
-        float[] r = new float[arr.length - 1];
-        System.arraycopy(arr, 0, r, 0, idx);
-        System.arraycopy(arr, idx + 1, r, idx, arr.length - idx - 1);
-        return r;
-    }
-
     /** 处理鼠标移动——更新拖拽中的节点/注释位置，处理滚动条拖拽，发送在线状态。
      *  Handle mouse move — update node/comment position during drag, handle scrollbar drags, send presence.
      *  @param mx 鼠标 X（屏幕坐标）/ mouse X (screen coords)
@@ -4469,18 +2482,18 @@ public class GraphEditor {
         lastMouseX = mx; lastMouseY = my;
         sendPresenceIfNeeded();
         // Comment resize
-        if (handleCommentResize(mx, my)) return;
+        if (commentOps.handleCommentResize(mx, my)) return;
         // 书签拖拽排序 / bookmark drag reorder（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
         if (viewBookmarks.handleDragReorder(my)) return;
         // 菜单滚动条拖拽 / menu scrollbar drag
         if (handleMenuScrollbarDrag(my)) return;
         // 书签滚动条拖拽 / bookmark scrollbar drag
         if (viewBookmarks.handleScrollbarDrag(my)) return;
-        if (handleCommentScrollbarDrag(my)) return;
+        if (commentOps.handleCommentScrollbarDrag(my)) return;
         // Import dialog scrollbar drag
-        if (handleImportScrollbarDrag(my)) return;
+        if (popups.handleImportScrollbarDrag(my)) return;
         // Comment parent-move
-        if (handleCommentParentMove(mx, my)) return;
+        if (commentOps.handleCommentParentMove(mx, my)) return;
         // Drag-select in expanded FORMULA/COMMENT EditBox
         if (handleEditBoxDragSelect(mx, my)) return;
         if(boxSelecting){boxEX=(float)mx;boxEY=(float)my;return;}
@@ -4488,35 +2501,6 @@ public class GraphEditor {
         handleKeyPanMove(mx, my);
         handleNodeDrag(mx, my);
         if(draggingWire){wireEndX=s2cX(mx);wireEndY=s2cY(my);}
-    }
-
-    /** 6f 后半拆出：原 mouseMoved 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseMoved. */
-    private boolean handleCommentResize(double mx, double my) {
-        if (resizingComment == null) return false;
-        float newW = resizeStartW + (float)(mx / zoom - (c2sX(resizingComment.x) + resizeStartW * zoom) / zoom);
-        float newH = resizeStartH + (float)(my / zoom - (c2sY(resizingComment.y) + resizeStartH * zoom) / zoom);
-        newW = Math.max(80, Math.min(8000, newW));
-        newH = Math.max(40, Math.min(6000, newH));
-        if (gridSnapEnabled) {
-            newW = Math.round(newW / NodeRenderer.GS) * NodeRenderer.GS;
-            newH = Math.round(newH / NodeRenderer.GS) * NodeRenderer.GS;
-        }
-        resizingComment.commentWidth = newW;
-        resizingComment.commentHeight = newH;
-        // 实时尺寸协作改走拖动临场流（批 1）：拖动中不再逐窗口发 SET_COMMENT_SIZE op，
-        // 松手时 finishCommentResize 仍发持久 op（松手即提交）。
-        // Live size collaboration now rides the drag presence stream (batch 1): no
-        // per-window SET_COMMENT_SIZE op while resizing — finishCommentResize still sends
-        // the durable op on release (commit on release).
-        long nowRs = System.currentTimeMillis();
-        if (nowRs - lastDragSendTime >= DRAG_SEND_INTERVAL_MS) {
-            lastDragSendTime = nowRs;
-            dragStream.submit(java.util.List.of(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.commentSize(
-                resizingComment.id, newW, newH)));
-        }
-        markDirty();
-        return true;
     }
 
     /** 6f 后半拆出：原 mouseMoved 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
@@ -4531,90 +2515,6 @@ public class GraphEditor {
             float delta = (float)(my - menuScrollDragStartY) / (trackH - thumbH);
             renderer.setMenuScrollOff(menuScrollDragStartOff + Math.round(delta * maxOff));
         }
-        return true;
-    }
-
-    /** 6f 后半拆出：原 mouseMoved 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseMoved. */
-    private boolean handleCommentScrollbarDrag(double my) {
-        if (scrollingComment == null) return false;
-        int maxTextW = Math.max(1, Math.round(scrollingComment.commentWidth) - 26);
-        int visibleH = Math.max(1, Math.round(scrollingComment.commentHeight) - 16);
-        int maxVis = Math.max(1, visibleH / 12);
-        int totalWraps = countWrappedLines(scrollingComment.displayText, maxTextW);
-        int scrollMax = Math.max(0, totalWraps - maxVis);
-        float sbH = Math.round(scrollingComment.commentHeight * zoom) - Math.max(6f, 12f * zoom) - 8 * zoom;
-        float thumbH = Math.max(12 * zoom, (float) maxVis / totalWraps * sbH);
-        float delta = (float) (my - scrollDragStartY) / (sbH - thumbH);
-        int newOff = scrollDragStartOff + Math.round(delta * scrollMax);
-        if (newOff < 0) newOff = 0;
-        if (newOff > scrollMax) newOff = scrollMax;
-        scrollingComment.commentScrollOff = newOff;
-        return true;
-    }
-
-    /** 6f 后半拆出：原 mouseMoved 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseMoved. */
-    private boolean handleImportScrollbarDrag(double my) {
-        if (!scrollingImport) return false;
-        int fileCount = importFiles != null ? importFiles.size() : 0;
-        int visRows = 8;
-        int maxScroll = Math.max(0, fileCount - visRows);
-        float sbH = visRows * 18;
-        float thumbH = 12;
-        float delta = (float) (my - scrollDragStartY) / (sbH - thumbH);
-        int newOff = scrollDragStartOff + Math.round(delta * maxScroll);
-        if (newOff < 0) newOff = 0;
-        if (newOff > maxScroll) newOff = maxScroll;
-        importScrollOff = newOff;
-        return true;
-    }
-
-    /** 6f 后半拆出：原 mouseMoved 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseMoved. */
-    private boolean handleCommentParentMove(double mx, double my) {
-        if (draggingNode == null || draggingNode.type != NodeType.COMMENT) return false;
-        float oldX = draggingNode.x, oldY = draggingNode.y;
-        float nx = s2cX(mx) + dragOffX, ny = s2cY(my) + dragOffY;
-        if (gridSnapEnabled) {
-            nx = Math.round(nx / NodeRenderer.GS) * NodeRenderer.GS;
-            ny = Math.round(ny / NodeRenderer.GS) * NodeRenderer.GS;
-        }
-        float dx = nx - oldX, dy = ny - oldY;
-        draggingNode.x = nx; draggingNode.y = ny;
-        moveContainedNodes(draggingNode, dx, dy);
-        // Push aside overlapping out-of-bounds nodes (MTV on shortest axis)
-        // 撞开重叠的框外节点（最短轴 MTV）
-        pushedDragNodes.clear();
-        pushAsideNodes(draggingNode, pushedDragNodes);
-        if (gridSnapEnabled) {
-            for (var pn : pushedDragNodes) {
-                pn.x = Math.round(pn.x / NodeRenderer.GS) * NodeRenderer.GS;
-                pn.y = Math.round(pn.y / NodeRenderer.GS) * NodeRenderer.GS;
-            }
-        }
-        // 实时拖动协作改走拖动临场流（批 1）：注释框 + 框内 + 被撞开节点整批一包，拖动中
-        // 不再逐节点发 MOVE op；松手时 finishNodeDrop 仍发持久 op（松手即提交）。
-        // Live drag collaboration now rides the drag presence stream (batch 1): the comment
-        // box + contained + pushed-aside nodes go as one packet; no per-node MOVE ops while
-        // dragging — finishNodeDrop still sends the durable ops on release (commit on release).
-        long now3 = System.currentTimeMillis();
-        if (now3 - lastDragSendTime >= DRAG_SEND_INTERVAL_MS) {
-            lastDragSendTime = now3;
-            var es = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry>(
-                1 + containedDragNodes.size() + pushedDragNodes.size());
-            es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(draggingNode.id, nx, ny));
-            for (var cn : containedDragNodes)
-                es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(cn.id, cn.x, cn.y));
-            for (var pn : pushedDragNodes)
-                es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(pn.id, pn.x, pn.y));
-            dragStream.submit(es);
-        }
-        // 不在此处 markDirty()：拖拽中每帧 bump 代际会触发 renderBg 重建全部展开节点的
-        // 编辑区（20Hz 全量刷新）。注释移动是纯视觉操作——松手时的 op 已负责持久化与协作同步。
-        // No per-move markDirty() here: bumping the generation every frame makes renderBg
-        // rebuild every expanded EditState (full refresh at drag rate). Comment moves are
-        // purely visual — the drop ops already handle persistence and collaboration sync.
         return true;
     }
 
@@ -4728,18 +2628,18 @@ public class GraphEditor {
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (colorPicker.isVisible()) return colorPicker.mouseDragged(mx, my, btn, dx, dy);
         // DEBUG_SIGNAL_GEN 控制点拖拽（X 被夹在相邻点之间 / X clamped between neighbors）
-        if (draggingCtrlNode >= 0 && draggingCtrlIdx >= 0) {
-            GraphNode cn = getGraph().findNode(draggingCtrlNode);
-            if (cn != null && cn.curveY != null && draggingCtrlIdx < cn.curveY.length) {
-                updateControlPoint(cn, draggingCtrlIdx, mx, my);
-                ctrlPointsChanged = true;
+        if (chart.draggingCtrlNode >= 0 && chart.draggingCtrlIdx >= 0) {
+            GraphNode cn = getGraph().findNode(chart.draggingCtrlNode);
+            if (cn != null && cn.curveY != null && chart.draggingCtrlIdx < cn.curveY.length) {
+                chart.updateControlPoint(cn, chart.draggingCtrlIdx, mx, my);
+                chart.ctrlPointsChanged = true;
             }
             return true;
         }
         // DEBUG_SIGNAL_GEN x 标记拖拽
-        if (draggingXMarkerNode >= 0) {
-            GraphNode xn = getGraph().findNode(draggingXMarkerNode);
-            if (xn != null) updateXMarkerX(xn, mx);
+        if (chart.draggingXMarkerNode >= 0) {
+            GraphNode xn = getGraph().findNode(chart.draggingXMarkerNode);
+            if (xn != null) chart.updateXMarkerX(xn, mx);
             return true;
         }
         for (var en : getGraph().nodes) {
@@ -4769,8 +2669,8 @@ public class GraphEditor {
         if (colorPicker.isVisible() && colorPicker.mouseScrolled(mx, my, sy)) return true;
         if (showMenu) { renderer.scrollMenu((float)(-sy * 14)); return true; }
         if (sidebar.mouseScrolled(mx, my, sy)) return true;
-        if (showImportDialog) { importScrollOff += (sy > 0) ? -1 : 1; if (importScrollOff < 0) importScrollOff = 0; return true; }
-        if (showExportDialog) return true;
+        if (popups.showImportDialog) { popups.importScrollOff += (sy > 0) ? -1 : 1; if (popups.importScrollOff < 0) popups.importScrollOff = 0; return true; }
+        if (popups.showExportDialog) return true;
         // 书签面板滚动 / bookmark panel scroll（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
         if (viewBookmarks.handleScroll(mx, sy)) return true;
         // Ctrl+scroll → comment text scroll; normal scroll → zoom
@@ -4825,433 +2725,6 @@ public class GraphEditor {
         zoom = ScreenTransform.pinchStep(oz, scale);
         camX = ScreenTransform.anchorPanX(camX, cx, host.asScreen().width, oz, zoom);
         camY = ScreenTransform.anchorPanY(camY, cy, host.asScreen().height, oz, zoom);
-    }
-    /** 处理键盘按键——ESC 关闭面板、Enter 提交编辑、Ctrl+Z/Y 撤销重做、
-     *  Ctrl+D 复制、X 键删除、Delete 删除、C 键创建注释、TAB 框选模式等。
-     *  Handle keyboard input — ESC closes panels, Enter commits edits, Ctrl+Z/Y undo/redo,
-     *  Ctrl+D duplicate, X/Delete remove nodes, C create comment, TAB box-select mode, etc.
-     *  @param key GLFW 键码 / GLFW key code
-     *  @param sc 扫描码 / scan code
-     *  @param mod 修饰键位掩码 / modifier bitmask
-     *  @return true 如果事件被消费 / true if consumed */
-    public boolean keyPressed(int key, int sc, int mod) {
-        // 键序开菜单的吞字符标志只对紧随其后的 charTyped 有效：任何后续按键事件
-        // （含路由进搜索框 / 编辑框的）先作废旧标志——开菜单键不产生字符（如 Home）
-        // 时标志不会滞留、不会误吞下一个输入。开菜单分支随后重新置位。
-        // The menu-opened-by-key swallow flag is only valid for the charTyped that
-        // immediately follows: any later key event (including ones routed into the
-        // search box / edit boxes) voids a stale flag first — a char-less opener
-        // (e.g. Home) can't linger and eat the next input. The menu-open branch sets
-        // it again right after.
-        menuOpenedByKey = false;
-        // 侧栏终端输入行聚焦时：键全归控制台核心（Esc 失焦、Enter 提交、编辑/历史）；
-        // 聚焦输入框优先于其它守卫（含 Screen 的 ESC 关屏）。失焦时一律放行。
-        // While the sidebar terminal input row has focus, every key belongs to the console
-        // core (Esc blurs, Enter submits, editing/history); a focused input beats the rest of
-        // the guard chain (Screen's ESC close included). Blurred keys pass straight through.
-        if (console.core.isFocused()) return console.core.keyPressed(key, sc, mod);
-        var graph = getGraph();
-        // 键位绑定查表用的修饰键快照 / modifier snapshot for the binding lookups
-        boolean modC = net.minecraft.client.gui.screens.Screen.hasControlDown();
-        boolean modS = net.minecraft.client.gui.screens.Screen.hasShiftDown();
-        boolean modA = net.minecraft.client.gui.screens.Screen.hasAltDown();
-        // D: 搜索框菜单键盘 / search box menu keyboard
-        if (tryMenuKey(key)) return true;
-        // 书签命名对话框 / bookmark name dialog（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
-        if (viewBookmarks.handleKey(key)) return true;
-        // 导出对话框键盘 (Export dialog keyboard)
-        if (showExportDialog) return exportDialogKey(key, sc, mod);
-        // 导入对话框键盘 (Import dialog keyboard)
-        if (tryImportDialogKey(key)) return true;
-        // Color picker keyboard delegation (close callback handles panel cleanup)
-        if (colorPicker.isVisible()) return colorPickerKey(key, sc, mod);
-        // ESC closes open panels first, then falls through to close UI
-        if (tryEscClosePanels(key)) return true;
-        // Enter: 提交当前聚焦的编辑框 (Enter: commit current focused edit box)
-        if (tryCommitFocusedOnEnter(key)) return true;
-        // 框选键（BOX_SELECT 绑定，默认 Tab）按下时补全弹层优先 —— 弹层可见则由弹层消费，
-        // 不进入框选（原 258 硬编码行为；改绑后跟随绑定键）。
-        // While the box-select key (BOX_SELECT binding, Tab by default) is pressed, the
-        // suggestion popup takes priority — a visible popup consumes the key and no
-        // box-select starts (the old hardcoded-258 behavior; follows rebinds).
-        if (trySuggestPopupKey(key)) return true;
-        // KEYBOARD 按键绑定捕获（GAMEPAD_BUTTON 由 renderBg 每帧轮询处理） (KEYBOARD key binding capture; GAMEPAD_BUTTON polled by renderBg each frame)
-        if (tryKeyBindingCapture(key)) return true;
-        // 顶栏名称框键盘（Esc/Enter 提交并失焦，其余交给 EditBox）
-        // Top-bar name box keyboard (Esc/Enter commit + unfocus, the rest to the EditBox).
-        if (topBarNameEdit != null && topBarNameEdit.isFocused()) return topBarNameKey(key, sc, mod);
-        for (var st : nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.keyPressed(key, sc, mod);
-        // 键盘动作序列引擎（画布交互态 —— 输入框聚焦已在前转发 return）：
-        // 完整命中 → 分发执行；前缀推进 → 消费等待；无关键 → 落到后续硬编码键处理。
-        // Keyboard-action sequence engine (canvas state — focused inputs returned
-        // above): full match → dispatch, prefix advance → consumed while waiting,
-        // irrelevant keys fall through to the hardcoded handlers below.
-        int seqMods = (modC ? EditorKeys.MOD_CTRL : 0) | (modS ? EditorKeys.MOD_SHIFT : 0) | (modA ? EditorKeys.MOD_ALT : 0);
-        // PAN 按住组合键（键盘绑定路）：按住绑定键移动鼠标即拖动图（出厂未绑，默认仍
-        // 是左键拖动）。按下时锚定当前光标、由 mouseMoved 持续平移，keyReleased 松键
-        // 结束（panByKey 区分两条启动路，防鼠标释放误停）。菜单打开时不启动；键重复
-        // 事件重锚定增量为 0 无害；缓冲顺手清空（该键被手势消费，半截连招作废）。
-        // PAN hold-combo (keyboard route): hold the bound key (unbound by factory — the
-        // default pan stays left-drag) and move the mouse to drag the canvas. Press
-        // anchors at the cursor, mouseMoved pans while held, keyReleased ends it
-        // (panByKey tells the two start routes apart so a mouse release can't stop a
-        // key pan). Not started while the menu is open; key repeats re-anchor with a
-        // zero delta; the sequence buffer is cleared (the key is consumed by the
-        // gesture, voiding any partial combo).
-        if (tryStartKeyPan(key, seqMods)) return true;
-        // 菜单打开时引擎不喂键（模态菜单持有键盘）：搜索框打字不得误触动作（打
-        // "x" 删悬停节点、打 "c" 建注释节点）或重开菜单。
-        // While the menu is open the engine is not fed (the modal menu owns the
-        // keyboard): typing in the search box must not mis-fire actions ("x"
-        // deleting the hovered node, "c" creating a comment node) or reopen the menu.
-        var seqHit = showMenu ? null : EditorKeys.feedKey(key, seqMods, System.currentTimeMillis(), EditorKeys.Scope.GRAPH);
-        if (tryKeySequenceActions(seqHit)) return true;
-        // C key: Create comment node around selection（菜单打开时不建——模态 / not while the menu is open — the menu is modal）
-        if (tryCreateCommentWrapper(key, graph)) return true;
-        return false;
-    }
-
-    /** 聚焦清焦：终端输入行接管键盘前把全部 EditBox 失焦——顶栏名称框、节点编辑框（含总线
-     *  名框）与 enterActions 登记框（防双焦点）。焦点释放后，未聚焦跟随权威值的既有逻辑
-     *  照常把文本拉回服务端真值。
-     *  Focus clear: before the terminal input row takes the keyboard, unfocus every EditBox —
-     *  the top-bar name box, the node edit boxes (incl. bus-name boxes) and every
-     *  enterActions box (no double focus). After release, the existing
-     *  unfocused-follow-authoritative-value logic keeps pulling the text back to the server's
-     *  truth as usual. */
-    private void clearEditBoxFocusForConsole() {
-        if (topBarNameEdit != null) topBarNameEdit.setFocused(false);
-        for (var st : nodeEditStatesById.values()) {
-            if (st.busBox != null) st.busBox.setFocused(false);
-            for (var f : st.fields) f.setFocused(false);
-        }
-        for (var box : enterActions.keySet()) box.setFocused(false);
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryMenuKey(int key) {
-        boolean pinned = sidebar.isNodesOpen();
-        if (!showMenu && !pinned) return false;
-        if (renderer.isMenuSearchFocused()) {
-            if (key == 256) { renderer.setMenuSearchFocused(false); return true; } // Esc unfocus
-            if (key == 259) { renderer.menuSearchBackspace(); return true; }       // Backspace
-        } else {
-            if (key == 256) { // Esc close menu
-                if (showMenu) showMenu = false; else sidebar.close();
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  调用点保留 showExportDialog 守卫并**直返本方法结果**——EditBox 委托的 false 不得
-     *  继续下探到后续键处理器（原语义）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed.
-     *  The caller keeps the showExportDialog guard and returns this method's result
-     *  directly — a false from the EditBox delegation must NOT fall through to the
-     *  later handlers (original semantics). */
-    private boolean exportDialogKey(int key, int sc, int mod) {
-        if (key == 256) { showExportDialog = false; exportNameEdit = null; return true; } // Esc (退出)
-        if (key == 257 && exportNameEdit != null && selectedNode != null) { // Enter (确认)
-            String name = exportNameEdit.getValue().trim();
-            if (!name.isEmpty()) exportEncapNode(selectedNode, name);
-            showExportDialog = false; exportNameEdit = null; return true;
-        }
-        if (exportNameEdit != null) return exportNameEdit.keyPressed(key, sc, mod);
-        return true;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryImportDialogKey(int key) {
-        if (!showImportDialog) return false;
-        if (key == 256) { showImportDialog = false; importFiles = null; return true; } // Esc (退出)
-        return true;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  调用点保留 isVisible 守卫并**直返本方法结果**——委托的 false 不下探（原语义）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed.
-     *  The caller keeps the isVisible guard and returns this method's result
-     *  directly — a false from the delegation must NOT fall through (original semantics). */
-    private boolean colorPickerKey(int key, int sc, int mod) {
-        // ESC: close color picker AND comment color panel together
-        // ESC：同时关闭调色板与注释颜色面板
-        if (key == 256) {
-            colorPicker.close();
-            if (editingCommentColorNode != null && commentButtons != null) { closeCommentColorPopup(); return true; }
-            return true;
-        }
-        return colorPicker.keyPressed(key, sc, mod);
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryEscClosePanels(int key) {
-        if (key != 256) return false;
-        if (viewBookmarks.handleEscClose()) return true;
-        if (editingCommentColorNode != null && commentButtons != null) { closeCommentColorPopup(); return true; }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryCommitFocusedOnEnter(int key) {
-        if (key != 257) return false;
-        for (var e : enterActions.entrySet()) {
-            if (e.getKey().isFocused()) { e.getValue().run(); return true; }
-        }
-        for (var st : nodeEditStatesById.values()) {
-            if (st.busBox != null && st.busBox.isFocused()) { bus.commitBusBox(st); return true; }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean trySuggestPopupKey(int key) {
-        if (key != boxSelectKey()) return false;
-        for (var st : nodeEditStatesById.values()) {
-            for (var f : st.fields) {
-                if (f.isFocused() && f instanceof io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox mleBox) {
-                    var popup = mleBox.getSuggestPopup();
-                    if (popup.isVisible()) {
-                        String insert = popup.acceptSelected();
-                        if (insert != null) mleBox.replaceCurrentWordForPopup(insert);
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryKeyBindingCapture(int key) {
-        if (nodeEditStatesById.isEmpty()) return false;
-        for (var st : nodeEditStatesById.values()) {
-            if (st.listeningForKey) {
-                // GAMEPAD_BUTTON handled by renderBg() — only ESC cancels, other keys ignored (GAMEPAD_BUTTON由renderBg处理，仅ESC取消)
-                boolean isGpad = false;
-                for (var en : getGraph().nodes) {
-                    var es = nodeEditStatesById.get(en.id);
-                    if (es == st && en.type == NodeType.GAMEPAD_BUTTON) { isGpad = true; break; }
-                }
-                if (isGpad) {
-                    if (key == 256) { st.listeningForKey = false; return true; }
-                    return true; // consume event, let renderBg() handle capture
-                }
-                // 键盘绑定 (Keyboard binding)
-                if (key == 256) { st.listeningForKey = false; return true; }
-                int idx = io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.glfwKeyToIndex(key);
-                if (idx >= 0) {
-                    for (var en : getGraph().nodes) {
-                        var es = nodeEditStatesById.get(en.id);
-                        if (es == st && en.params.length > 0) {
-                            commitKeyBinding(en, idx);
-                            break; }
-                    }
-                    st.listeningForKey = false;
-                }
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  调用点保留聚焦守卫并**直返本方法结果**——EditBox 委托的 false 不下探（原语义）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed.
-     *  The caller keeps the focus guard and returns this method's result directly —
-     *  a false from the EditBox delegation must NOT fall through (original semantics). */
-    private boolean topBarNameKey(int key, int sc, int mod) {
-        if (key == 256 || key == 257) { topBarNameEdit.setFocused(false); return true; }
-        return topBarNameEdit.keyPressed(key, sc, mod);
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryStartKeyPan(int key, int seqMods) {
-        if (showMenu || !EditorKeys.matchesPanHold(key, seqMods)) return false;
-        panning = true; panByKey = true;
-        panLastX = (float) lastMouseX; panLastY = (float) lastMouseY;
-        EditorKeys.clearBuffer();
-        return true;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  序列引擎分派（含「触发但前置不满足也消费」与「前缀等待」两条收尾判定）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed.
-     *  The sequence-engine dispatch, including the two closing rules (a triggered
-     *  action with a failed precondition still consumes; a waiting prefix consumes). */
-    private boolean tryKeySequenceActions(EditorKeys.Action seqHit) {
-        if (seqHit == EditorKeys.Action.DELETE_NODE) {
-            // 删除悬停节点（替代右键删除防误触）/ delete the hovered node
-            deleteHoveredNode(lastMouseX, lastMouseY);
-            return true; // 触发即消费（悬空 / 锁定不满足也归引擎）/ triggered keys are consumed
-        } else if (seqHit == EditorKeys.Action.DELETE_WIRE) {
-            // 删除悬停连线（出厂 = Tab → 左键；原组合路径保留） / delete the hovered wire
-            // (factory = the Tab→click chord; the legacy chord path stays)
-            if (deleteHoveredWire(lastMouseX, lastMouseY)) return true;
-            return true; // 触发即消费（悬空不满足也归引擎）/ triggered keys are consumed
-        } else if (seqHit == EditorKeys.Action.CONTEXT_MENU) {
-            // 上下文菜单键序触发：开在光标当前位置；吞掉本次按键的字符输入，
-            // 防菜单搜索框吃到开菜单的键（如 D 开菜单 → 搜索框出现 "d"）。
-            // Context-menu via key sequence: opens at the cursor; swallow the opening
-            // key's character so the menu search box never sees it (D opens the menu
-            // without landing "d" in the search field).
-            menuX = (float) lastMouseX; menuY = (float) lastMouseY;
-            showMenu = true; renderer.resetMenuSearch();
-            menuOpenedByKey = true;
-            return true;
-        } else if (seqHit == EditorKeys.Action.UNDO) { commitFocusedEditBox(); history.opUndo(); return true; }
-        else if (seqHit == EditorKeys.Action.REDO) { commitFocusedEditBox(); history.opRedo(); return true; }
-        else if (seqHit == EditorKeys.Action.SAVE_BOOKMARK) { // 视角书签快捷键 / view bookmark shortcut
-            viewBookmarks.beginKeybindDraft();
-            return true;
-        } else if (seqHit == EditorKeys.Action.RESET_VIEW) { viewBookmarks.startTransition(0, 0, 1f); return true; }
-        else if (seqHit == EditorKeys.Action.BOX_SELECT) { tabHeld = true; return true; } // 按住框选 / hold to box-select
-        else if (seqHit == EditorKeys.Action.DUPLICATE && !selectedNodes.isEmpty()) {
-            // 复制选中（支持多选）— 走服务端权威 ID 分配流程 / duplicate (multi-select) via server-authoritative IDs
-            duplicateSelection();
-            return true;
-        }
-        else if (seqHit == EditorKeys.Action.DELETE_SELECTED && !selectedNodes.isEmpty()) {
-            // 删除选中节点（原 Backspace/Delete 硬编码，现可绑定，默认 Delete）
-            // Delete the selected nodes (was hardcoded to Backspace/Delete; bindable now, Delete by default)
-            deleteSelectedNodes();
-            return true;
-        }
-        if (seqHit != null) return true; // 触发但前置不满足也消费（动作拥有该键）/ triggered with a failed precondition still consumes
-        if (EditorKeys.bufferActive() || EditorKeys.mixedBufferActive()) return true; // 前缀等待：按键已被引擎消费 / prefix waiting: key consumed
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryCreateCommentWrapper(int key, NodeGraph graph) {
-        if (showMenu || key != 67 || net.minecraft.client.gui.screens.Screen.hasControlDown()
-            || selectedNodes.isEmpty()) return false;
-        boolean anyFocused = false;
-        for (var st : nodeEditStatesById.values())
-            for (var f : st.fields) if (f.isFocused()) { anyFocused = true; break; }
-        if (anyFocused) return false;
-        if (showExportDialog || showImportDialog) return false;
-        beginUndoBatch();
-        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
-        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
-        for (var n : selectedNodes) {
-            float nw = NodeRenderer.nw(n);
-            float nh = NodeRenderer.nh(n);
-            if (expandedNodeIds.contains(n.id)) {
-                var es = nodeEditStatesById.get(n.id);
-                nh += EditPanel.expandedEditHeight(n, es) + 4;
-            }
-            if (n.x < minX) minX = n.x;
-            if (n.y < minY) minY = n.y;
-            if (n.x + nw > maxX) maxX = n.x + nw;
-            if (n.y + nh > maxY) maxY = n.y + nh;
-        }
-        float padding = 30;
-        float cw = maxX - minX + padding * 2;
-        float ch = maxY - minY + padding * 2;
-        cw = Math.max(80, Math.min(8000, cw));
-        ch = Math.max(40, Math.min(6000, ch));
-        var comment = graph.addNode(NodeType.COMMENT, minX - padding, minY - padding);
-        comment.commentWidth = cw;
-        comment.commentHeight = ch;
-        // Ensure wrapper comment renders behind all contained nodes
-        int minSelSortB = Integer.MAX_VALUE;
-        for (var n : selectedNodes) {
-            if (n.sortB < minSelSortB) minSelSortB = n.sortB;
-        }
-        if (minSelSortB != Integer.MAX_VALUE) {
-            comment.sortB = minSelSortB - 1;
-            if (comment.sortB < 0) renormalizeSortB(graph);
-        }
-        var addOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-            io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE,
-            host.getBlockPos(), ownerNodeId(), comment.id,
-            comment.id, NodeType.COMMENT, minX - padding, minY - padding, 0, 0, 0, 0, 0, 0f,
-            null, 0, 0, 0, 0, null, 0, 0, 0,
-            net.minecraft.world.item.ItemStack.EMPTY, 0L, host.getPlayerUUID());
-        sendOp(addOp); recordOp(addOp, 0, 0, 0, null);
-        var szOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(
-            host.getBlockPos(), ownerNodeId(), comment.id, cw, ch, host.getPlayerUUID());
-        sendOp(szOp); recordOp(szOp, 0, 0, 0, null);
-        endUndoBatch();
-        return true;
-    }
-
-    /** 处理按键释放——框选键释放时退出框选模式（跟随 BOX_SELECT 绑定键）；PAN 按住
-     *  组合键释放时结束按键平移（仅结束由按键启动的平移，panByKey 区分）。
-     *  Handle key release — exits box-select mode when the bound BOX_SELECT key
-     *  (follows rebinds) is released, and ends a key-pan when PAN's hold-combo key is
-     *  released (only ends a key-started pan, per panByKey).
-     *  @return true 如果事件被消费 / true if consumed */
-    public boolean keyReleased(int key, int sc, int mod) {
-        if (EditorKeys.isPanHoldKey(key)) {
-            // 只结束按键平移：鼠标拖动平移期间松开该键不应打断（键可被随意敲击）。
-            // Only ends a key-pan: tapping the key during a button-drag pan must not
-            // interrupt it.
-            if (panByKey) { panning = false; panByKey = false; }
-            return true;
-        }
-        if (key == boxSelectKey()) { tabHeld = false; return true; }
-        return false;
-    }
-
-    /** 框选键（BOX_SELECT 绑定序列末步的键，默认 Tab）——单一来源在
-     *  {@link EditorKeys#boxSelectHoldKey}（设置界面展示「框选键+左键」组合同用）。
-     *  The box-select key (last step of the BOX_SELECT binding, Tab by default) — the
-     *  single source is {@link EditorKeys#boxSelectHoldKey} (the settings tab's
-     *  "box-select key + left-click" chord display shares it). */
-    private static int boxSelectKey() {
-        return EditorKeys.boxSelectHoldKey();
-    }
-    /** 处理字符输入——菜单搜索、书签命名、EditBox 文本输入。
-     *  Handle character input — menu search, bookmark naming, EditBox text input.
-     *  @param ch 输入的字符 / the typed character
-     *  @param mod 修饰键位掩码 / modifier bitmask
-     *  @return true 如果事件被消费 / true if consumed */
-    public boolean charTyped(char ch, int mod) {
-        // 侧栏终端输入行聚焦时字符全归控制台核心；失焦放行。
-        // While the sidebar terminal input row has focus every character belongs to the
-        // console core; blurred characters pass through.
-        if (console.core.isFocused()) return console.core.charTyped(ch, mod);
-        // 键序刚打开的菜单吞掉开菜单键的字符（防搜索框吃到一部分输入）。标志只在
-        // 紧随其后的本次 charTyped 有效——keyPressed 入口已先行作废旧标志，开菜单
-        // 键不产生字符（如 Home）也不会滞留误吞下一个输入。
-        // A menu just opened by a key sequence swallows the opening key's character
-        // (the search box never eats part of the input). The flag is valid only for
-        // the charTyped immediately following - the keyPressed entry already voided
-        // any stale flag, so a char-less opener (e.g. Home) can't linger and eat the
-        // next input.
-        if (showMenu && menuOpenedByKey) { menuOpenedByKey = false; return true; }
-        // D: 菜单搜索输入 / menu search input
-        if (showMenu) {
-            if (renderer.isMenuSearchFocused() || java.lang.Character.isLetterOrDigit(ch)
-                    || ch == ' ' || ch == '_' || ch == '-' || ch == '/') {
-                renderer.appendMenuSearch(ch);
-                renderer.setMenuSearchFocused(true);
-                return true;
-            }
-        }
-        // 钉住菜单非模态：仅搜索框已聚焦时收字（点击搜索框聚焦）。
-        // The pinned menu is non-modal: it only takes text while its search box is focused.
-        if (sidebar.isNodesOpen() && renderer.isMenuSearchFocused()) {
-            renderer.appendMenuSearch(ch);
-            return true;
-        }
-        if (viewBookmarks.handleChar(ch)) return true;
-        if (colorPicker.isVisible()) return colorPicker.charTyped(ch, mod);
-        if (showExportDialog && exportNameEdit != null) return exportNameEdit.charTyped(ch, mod);
-        if (topBarNameEdit != null && topBarNameEdit.isFocused()) return topBarNameEdit.charTyped(ch, mod);
-        for (var st : nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.charTyped(ch, mod);
-        return false;
     }
 
     /** 侧边栏「图」板块体（原顶栏整条搬入）：主图 = 图名编辑；子图 = 模式标识 + 返回。
@@ -5372,82 +2845,6 @@ public class GraphEditor {
         markDirty();
     }
 
-    /** 检测 ▶/▼ 展开按钮点击 (Detect expand/collapse indicator button click) */
-    private GraphNode hitExpandIndicator(double mx, double my, NodeGraph graph) {
-        float indicatorSize = 12 * zoom;
-        float scx = s2cX(mx), scy = s2cY(my);
-        var candidates = spatialIndex.queryPoint(scx, scy);
-        boolean anyCapable = false;
-        for (var n : candidates)
-            if (n.type != NodeType.COMMENT && hasExpandIndicator(n)) { anyCapable = true; break; }
-        if (!anyCapable) return null;
-        // 触摸优先级:按绘制顺序(sortB 升序)扫描全部节点。上层节点的实体矩形(含展开编辑区)
-        // 覆盖此点时清掉下层指示器命中;上层节点自身指示器命中则覆盖下层——与视觉遮挡一致。
-        // Touch priority: scan all nodes in draw order (sortB ascending). A higher node's body rect
-        // (expanded edit area included) covering the point cancels any lower indicator hit; the higher
-        // node's own indicator hit overrides lower ones — matching visual occlusion.
-        var all = new java.util.ArrayList<>(graph.nodes);
-        all.sort(java.util.Comparator.comparingInt(n -> n.sortB));
-        GraphNode hit = null;
-        for (var n : all) {
-            if (!hasExpandIndicator(n)) continue;
-            float sx = c2sX(n.x), sy = c2sY(n.y);
-            float ix = sx + (io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer.nw(n) - 22) * zoom;
-            float iy = sy + 2 * zoom;
-            if (mx >= ix && mx <= ix + indicatorSize && my >= iy && my <= iy + indicatorSize) {
-                hit = n;
-                continue;
-            }
-            // 节点实体(含展开编辑区)覆盖此点 → 此节点之上不再有指示器可穿透 / body covers the point → no lower indicator may receive it
-            float nwpx = io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer.nw(n) * zoom;
-            float nhpx = (fullNodeHeight(n) + 4) * zoom;
-            if (mx >= sx && mx <= sx + nwpx && my >= sy && my <= sy + nhpx) hit = null;
-        }
-        return hit;
-    }
-
-    /** 该类型是否渲染 ▶/▼ 展开指示器——委托 NodeRenderer 的单一来源表（拓扑 P2 表驱动化；
-     *  原为与绘制条件手工同步的逐字 OR 链复制品）。
-     *  Whether this type renders the ▶/▼ expand indicator — delegates to NodeRenderer's
-     *  single-source table (topology P2; this used to be a hand-synced verbatim copy of
-     *  the drawing condition). */
-    private static boolean hasExpandIndicator(GraphNode n) {
-        return NodeRenderer.hasExpandIndicator(n.type);
-    }
-
-    /** 关闭注释颜色编辑弹窗，重置所有相关状态。
-     *  Close the comment color edit popup and reset all related state. */
-    private void closeCommentColorPopup() {
-        editingCommentColorNode = null;
-        commentButtons = null;
-        colorPicker.close();
-    }
-
-    /** Open/rebind the color picker to a comment color field (0=bg, 1=border, 2=text). */
-    private void openColorPickerForComment(int field) {
-        if (editingCommentColorNode == null) return;
-        int color = switch (field) {
-            case 0 -> editingCommentColorNode.commentBgColor;
-            case 1 -> editingCommentColorNode.commentBorderColor;
-            case 2 -> editingCommentColorNode.commentTextColor;
-            default -> 0xFF000000;
-        };
-        Consumer<Integer> setter = switch (field) {
-            case 0 -> c -> { int oldBg = editingCommentColorNode.commentBgColor, oldBr = editingCommentColorNode.commentBorderColor, oldTx = editingCommentColorNode.commentTextColor; editingCommentColorNode.commentBgColor = c; markDirty(); var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(host.getBlockPos(), ownerNodeId(), editingCommentColorNode.id, editingCommentColorNode.commentBgColor, editingCommentColorNode.commentBorderColor, editingCommentColorNode.commentTextColor, host.getPlayerUUID()); sendOp(op); recordOp(op, oldBg, oldBr, oldTx, null); };
-            case 1 -> c -> { int oldBg = editingCommentColorNode.commentBgColor, oldBr = editingCommentColorNode.commentBorderColor, oldTx = editingCommentColorNode.commentTextColor; editingCommentColorNode.commentBorderColor = c; markDirty(); var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(host.getBlockPos(), ownerNodeId(), editingCommentColorNode.id, editingCommentColorNode.commentBgColor, editingCommentColorNode.commentBorderColor, editingCommentColorNode.commentTextColor, host.getPlayerUUID()); sendOp(op); recordOp(op, oldBg, oldBr, oldTx, null); };
-            case 2 -> c -> { int oldBg = editingCommentColorNode.commentBgColor, oldBr = editingCommentColorNode.commentBorderColor, oldTx = editingCommentColorNode.commentTextColor; editingCommentColorNode.commentTextColor = c; markDirty(); var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(host.getBlockPos(), ownerNodeId(), editingCommentColorNode.id, editingCommentColorNode.commentBgColor, editingCommentColorNode.commentBorderColor, editingCommentColorNode.commentTextColor, host.getPlayerUUID()); sendOp(op); recordOp(op, oldBg, oldBr, oldTx, null); };
-            default -> c -> {};
-        };
-        colorPicker.setOnClose(() -> { if (editingCommentColorNode != null) closeCommentColorPopup(); });
-        if (colorPicker.isVisible()) {
-            colorPicker.rebind(color, setter);
-        } else {
-            int sw = Minecraft.getInstance().getWindow().getGuiScaledWidth();
-            colorPicker.open(sw - ColorPickerWidget.WIDTH / 2, Minecraft.getInstance().getWindow().getGuiScaledHeight() / 2,
-                color, setter);
-        }
-    }
-
     /** 去除 Markdown 格式标记（粗体、斜体、代码、标题），返回纯文本。
      *  Strip Markdown formatting markers (bold, italic, code, heading) and return plain text.
      *  @param line 原始文本行 / raw text line
@@ -5461,7 +2858,7 @@ public class GraphEditor {
      *  @param text 待计算的文本 / text to measure
      *  @param availW 可用像素宽度 / available pixel width
      *  @return 换行后的总行数 / total number of wrapped lines */
-    private static int countWrappedLines(String text, int availW) {
+    static int countWrappedLines(String text, int availW) {
         var font = Minecraft.getInstance().font;
         int total = 0;
         for (String line : text.split("\n", -1)) {
@@ -5478,300 +2875,24 @@ public class GraphEditor {
         return Math.max(1, total);
     }
 
-    /** Collect all nodes whose center is inside the comment, saving their sortB
-     *  and nesting depth. Recursive for nested comments.
-     *  收集中心在注释框内的所有节点，保存其 sortB 和嵌套深度。递归处理嵌套注释。
-     *  @param comment 父注释节点 / the parent comment node
-     *  @param out 输出 map（节点 → sortB）/ output map (node → sortB) */
-    private void collectContainedNodes(GraphNode comment, java.util.Map<GraphNode, Integer> out) {
-        collectContainedNodesDepth(comment, out, 0);
-    }
-    /** Recursive depth-aware collection of contained nodes. Depth 0 = directly contained,
-     *  higher depths = nested inside inner comments. 递归收集包含节点，带深度感知。*/
-    private void collectContainedNodesDepth(GraphNode comment, java.util.Map<GraphNode, Integer> out, int depth) {
-        float commentH = fullNodeHeight(comment);
-        var candidates = spatialIndex.queryRect(
-            comment.x, comment.y, comment.commentWidth, commentH);
-        for (var n : candidates) {
-            if (n == comment || out.containsKey(n)) continue;
-            float nw = NodeRenderer.nw(n);
-            float nh = fullNodeHeight(n);
-            // Only collect nodes fully inside the comment
-            if (n.x >= comment.x && n.x + nw <= comment.x + comment.commentWidth
-                && n.y >= comment.y && n.y + nh <= comment.y + commentH) {
-                out.put(n, n.sortB);          // save original
-                if (n.type == NodeType.COMMENT) {
-                    collectContainedNodesDepth(n, out, depth + 1);
-                }
-            }
-        }
-    }
-
-    /** Recursively move all nodes whose center is inside the given comment's rectangle.
-     *  递归移动中心在给定注释框内的所有节点。
-     *  @param comment 父注释节点 / the parent comment node
-     *  @param dx X 方向位移（图空间）/ X translation (graph space)
-     *  @param dy Y 方向位移（图空间）/ Y translation (graph space) */
-    private void moveContainedNodes(GraphNode comment, float dx, float dy) {
-        moveContainedNodes(comment, dx, dy, new java.util.HashSet<>());
-    }
-    /** 内部递归实现，使用 visited set 避免重复移动。 / Internal recursive impl, uses visited set to avoid double-move. */
-    private void moveContainedNodes(GraphNode comment, float dx, float dy, java.util.Set<Integer> moved) {
-        float commentH = fullNodeHeight(comment);
-        var candidates = spatialIndex.queryRect(
-            comment.x, comment.y, comment.commentWidth, commentH);
-        for (var n : candidates) {
-            if (n == comment || moved.contains(n.id)) continue;
-            float nw = NodeRenderer.nw(n);
-            float nh = fullNodeHeight(n);
-            // Only move nodes fully inside the comment (not parent comments that contain it)
-            if (n.x >= comment.x && n.x + nw <= comment.x + comment.commentWidth
-                && n.y >= comment.y && n.y + nh <= comment.y + commentH) {
-                n.x += dx; n.y += dy;
-                moved.add(n.id);
-                if (n.type == NodeType.COMMENT) {
-                    moveContainedNodes(n, dx, dy, moved);
-                }
-            }
-        }
-    }
-
-    /** Push aside nodes that the comment rectangle overlaps but does NOT fully contain.
-     *  Uses MTV (Minimum Translation Vector) to push nodes out along the shortest axis.
-     *  Skips nodes locked by other players. Records original positions for undo.
-     *  将被注释矩形覆盖但不完全包含的节点推开。使用 MTV（最小平移向量）沿最短轴推出。
-     *  跳过被其他玩家锁定的节点。记录原始位置用于撤销。 */
-    private void pushAsideNodes(GraphNode comment, java.util.Set<GraphNode> out) {
-        float commentH = fullNodeHeight(comment);
-        float x0 = comment.x, y0 = comment.y;
-        float x1 = comment.x + comment.commentWidth, y1 = comment.y + commentH;
-        // Iterate all nodes directly instead of using spatialIndex.queryRect.
-        // The spatial index was built at frame start with old positions and its own
-        // nwStatic/nhStatic sizing, which disagrees with NodeRenderer.nw/fullNodeHeight
-        // used by moveContainedNodes — causing inconsistent collision detection.
-        // 直接遍历所有节点而非使用 spatialIndex.queryRect。
-        // spatialIndex 在帧开始时用旧位置和自身的 nwStatic/nhStatic 构建，
-        // 与 moveContainedNodes 使用的 NodeRenderer.nw/fullNodeHeight 不一致，
-        // 导致碰撞检测不一致。
-        for (var n : getGraph().nodes) {
-            if (n == comment || out.contains(n)) continue;
-            // Comments can nest — don't push aside other comments (they move with their own parent)
-            // 注释可以嵌套 — 不推开其他注释（它们随自己的父级移动）
-            if (n.type == NodeType.COMMENT) continue;
-            if (presence.isNodeLockedByOther(n.id, ownerNodeId())) continue;
-            float nw = NodeRenderer.nw(n);
-            float nh = fullNodeHeight(n);
-            // Skip nodes that were already pushed aside by this drag session
-            // 跳过已在本次拖拽中被推开的节点
-            float nx0 = n.x, ny0 = n.y, nx1 = n.x + nw, ny1 = n.y + nh;
-            // Fully inside → handled by moveContainedNodes, skip
-            // 完全在内部 → 由 moveContainedNodes 处理，跳过
-            if (nx0 >= x0 && nx1 <= x1 && ny0 >= y0 && ny1 <= y1) continue;
-            // No overlap → skip
-            // 无重叠 → 跳过
-            if (nx0 >= x1 || nx1 <= x0 || ny0 >= y1 || ny1 <= y0) continue;
-            // Compute penetration on each axis
-            // 计算各轴穿透量
-            float penLeft = nx1 - x0, penRight = x1 - nx0;
-            float penUp = ny1 - y0, penDown = y1 - ny0;
-            float minX = Math.min(penLeft, penRight);
-            float minY = Math.min(penUp, penDown);
-            float dx, dy;
-            if (minX < minY) {
-                dx = (penLeft <= penRight ? -penLeft : penRight);
-                dy = 0;
-            } else {
-                dx = 0;
-                dy = (penUp <= penDown ? -penUp : penDown);
-            }
-            // Add margin to prevent re-collision next frame
-            // 加间距防止下一帧又相交抖动
-            if (dx < -0.01f) dx -= PUSH_MARGIN;
-            else if (dx > 0.01f) dx += PUSH_MARGIN;
-            if (dy < -0.01f) dy -= PUSH_MARGIN;
-            else if (dy > 0.01f) dy += PUSH_MARGIN;
-            n.x += dx; n.y += dy;
-            // Record original position for undo (only on first push)
-            // 记录原始位置用于撤销（仅首次撞开时）
-            if (!pushOrigins.containsKey(n.id))
-                pushOrigins.put(n.id, new float[]{nx0, ny0});
-            out.add(n);
-        }
-    }
-
-    /** Sort candidates by A-layer first (higher A = visually on top), then B descending within the same A.
-     *  先按 A 层排序（A 值越大越靠上），同 A 层内按 B 降序排列。
-     *  <p>
-     *  A=1 for COMMENT nodes (behind A=3 nodes), A=3 for regular nodes.
-     *  This ensures that when a click overlaps both a comment and a regular node,
-     *  the regular node (visually on top) is hit first.
-     *  注释节点 A=1（在 A=3 的常规节点之后），确保点击同时覆盖注释和常规节点时，
-     *  视觉上在上的常规节点优先被命中。
-     *  @param a 节点 A / node A
-     *  @param b 节点 B / node B
-     *  @return 比较结果（负值 a 在前，正值 b 在前）/ comparison result */
-    private static int compareHitOrder(GraphNode a, GraphNode b) {
-        int aA = a.type == NodeType.COMMENT ? 1 : 3;  // A=1 comments behind A=3 nodes
-        int bA = b.type == NodeType.COMMENT ? 1 : 3;
-        int cmp = Integer.compare(bA, aA); // higher A first
-        if (cmp != 0) return cmp;
-        return Integer.compare(b.sortB, a.sortB); // higher B first within same A
-    }
-
-    /** 遮挡 z 序门控：候选只有**严格高于** en（{@link #compareHitOrder} < 0）才算潜在遮挡者；
-     *  en 自身与它身后的节点永远不是。显式比较而非「排序候选里遇到 en 就 break」——候选表
-     *  由索引估算构建，估算短于渲染面板时 en 会缺席，break 式门控会把身后节点误判成遮挡者
-     *  （长公式编辑区尾部看得见摸不着的直接机制）。
-     *  Z-order gate for occlusion: a candidate is a potential occluder only when strictly
-     *  above {@code en} ({@link #compareHitOrder} < 0) — never en itself, never anything
-     *  behind it. Explicit comparison rather than "break on meeting en in the sorted
-     *  candidates": the list comes from the index estimate, and when that falls short of the
-     *  rendered panel en is absent, which made the break form misjudge behind-nodes as
-     *  occluders (the direct mechanism behind a long formula edit panel being visible yet
-     *  untouchable at the bottom). */
+    /** 测试锚与门面委托：实现已迁 {@link GraphHitTester}，签名冻结
+     *  （EditAreaOcclusionGateTest 直接引用本入口）。
+     *  Test anchor and facade delegate: the implementation moved to {@link GraphHitTester},
+     *  signature frozen (EditAreaOcclusionGateTest references this entry directly). */
     static boolean isOccluderInHitOrder(GraphNode n, GraphNode en) {
-        return n != en && compareHitOrder(n, en) < 0;
+        return GraphHitTester.isOccluderInHitOrder(n, en);
     }
 
-    /** 检测鼠标位置下最上层的节点（按 A 层排序，含展开面板高度）。
-     *  Hit-test the topmost node under the mouse cursor (sorted by A-layer, includes expanded panel height).
-     *  @param mx 鼠标 X（屏幕坐标）/ mouse X (screen coords)
-     *  @param my 鼠标 Y（屏幕坐标）/ mouse Y (screen coords)
-     *  @return 命中的节点，无命中返回 null / the hit node, or null */
-    private GraphNode hitNode(double mx, double my) {
-        float scx = s2cX(mx), scy = s2cY(my);
-        var candidates = spatialIndex.queryPoint(scx, scy);
-        if (candidates.isEmpty()) return null;
-        candidates.sort(GraphEditor::compareHitOrder);
-        for (var n : candidates) {
-            // 命中盒与渲染同源（JIT-1）：吸附原点 + 一次取整的尺寸——点击边界与画框逐像素
-            // 一致。 / Hit box from the same source as rendering (JIT-1): snapped origin plus
-            // one rounded size — the click boundary matches the drawn frame pixel for pixel.
-            float sx=ScreenTransform.nodeX(this::c2sX, n), sy=ScreenTransform.nodeY(this::c2sY, n), sw=NodeRenderer.nw(n)*zoom;
-            // 与渲染同源：nh() 含调试图表（DEBUG_SIGNAL_GEN/PROBE 的 XY 图区）
-            // Same source as rendering: nh() includes the debug chart area.
-            float nh = NodeRenderer.nh(n) * zoom + 4;
-            if (n.type == NodeType.COMMENT) nh = n.commentHeight * zoom;
-            if (expandedNodeIds.contains(n.id) && n.type != NodeType.COMMENT)
-                nh += EditPanel.expandedEditHeight(n, nodeEditStatesById.get(n.id)) * zoom;
-            if(mx>=sx&&mx<=sx+ScreenTransform.px(sw)&&my>=sy&&my<=sy+ScreenTransform.px(nh)) return n;
-        }
-        return null;
-    }
-    /** 删除连线命中阈值（屏幕像素）/ Delete-wire hit threshold (screen px) */
-    private static final float WIRE_HIT_PX = 12f;
-    /** 并列判定带（屏幕像素 = 线宽）：两条线到光标距离差在 1px 内视为「并列」（同一像素上
-     *  分不出是谁），取画序最上（connections 靠后 = 画得越晚越靠上）——交叉口删的是你看见的
-     *  那条；距离差超过线宽则按最近者胜。
-     *  Tie band (screen px = the wire width): wires within 1px of each other are "tied" (you
-     *  cannot tell them apart at that pixel) and the topmost-drawn (later in connections =
-     *  painted later) wins — at a crossing you delete the one you see; beyond the band the
-     *  nearest wins. */
-    private static final float WIRE_Z_TIE_PX = 1f;
-
-    /** 检测鼠标位置下的连线（对贝塞尔曲线做逐段距离检测，阈值 12px）。
-     *  命中曲线与画线共用 {@link WireGeometry} 的锚点与贝塞尔取点——画出来的线必可命中。
-     *  距离只在**看得见**的线段上量：最近点被节点体 / 展开编辑面板盖住（它们画在连线之上，
-     *  A=2 < A=3）的线段不参与，看不见的线（含隐藏邻线）不会抢走命中；
-     *  并列时取画序最上的一条。
-     *  Hit-test connections under the mouse cursor (segment-by-segment distance check on the
-     *  bezier curve, 12px threshold). The hit curve shares {@link WireGeometry}'s anchors and
-     *  sampling with the renderer — whatever is drawn is hittable. Distance is measured over
-     *  **visible** stretches only: segments whose nearest point is painted over by a node body /
-     *  expanded edit panel (which draw above the wires, A=2 &lt; A=3) never count, so invisible
-     *  wires — and hidden neighbours — cannot steal the hit; ties go to the topmost-drawn wire.
-     *  @param mx 鼠标 X（屏幕坐标）/ mouse X (screen coords)
-     *  @param my 鼠标 Y（屏幕坐标）/ mouse Y (screen coords)
-     *  @return 命中的连线，无命中返回 null / the hit connection, or null */
+    /** 反射接缝门面：实现已迁 {@link GraphHitTester}，签名冻结
+     *  （WireDeleteHitRegressionTest 经反射锚定本入口）。
+     *  Reflection-seam facade: the implementation moved to {@link GraphHitTester}; the
+     *  signature is frozen (WireDeleteHitRegressionTest anchors this entry via reflection). */
     private NodeConnection hitConn(double mx, double my) {
-        var graph = getGraph();
-        var conns = graph.connections;
-        float[] minVis = new float[conns.size()];
-        java.util.Arrays.fill(minVis, Float.MAX_VALUE);
-        float[] closest = new float[2];
-        for (int ci = 0; ci < conns.size(); ci++) {
-            NodeConnection c = conns.get(ci);
-            GraphNode fn = graph.findNode(c.fromId), tn = graph.findNode(c.toId);
-            if (fn == null || tn == null) continue;
-            var from = WireGeometry.fromAnchor(fn, c.fromPin, zoom);
-            var to = WireGeometry.toAnchor(tn, c.toPin, zoom);
-            float fx = c2sX(from.x()), fy = c2sY(from.y());
-            float tx = c2sX(to.x()), ty = c2sY(to.y());
-            float dist = (float)Math.sqrt((tx-fx)*(tx-fx)+(ty-fy)*(ty-fy));
-            int steps = Math.max(10, (int)(dist*0.3f));
-            float px = fx, py = fy;
-            for (int i = 1; i <= steps; i++) {
-                float t = i/(float)steps;
-                float nx = WireGeometry.bezierX(fx, tx, t);
-                float ny = WireGeometry.bezierY(fy, ty, t);
-                float segDist = closestOnSegment((float)mx, (float)my, px, py, nx, ny, closest);
-                // 只有看得见的最近点才参与：被节点体盖住的线段删不到（也删不走）
-                // Only a visible nearest point counts: stretches under a node body are
-                // un-deletable (and cannot steal the hit).
-                if (segDist < minVis[ci] && segDist < WIRE_HIT_PX
-                    && !coveredByNodeBody(closest[0], closest[1])) {
-                    minVis[ci] = segDist;
-                }
-                px = nx; py = ny;
-            }
-        }
-        float dMin = Float.MAX_VALUE;
-        for (float d : minVis) if (d < WIRE_HIT_PX && d < dMin) dMin = d;
-        if (dMin == Float.MAX_VALUE) return null;
-        NodeConnection best = null;
-        for (int ci = 0; ci < minVis.length; ci++)
-            if (minVis[ci] < WIRE_HIT_PX && minVis[ci] <= dMin + WIRE_Z_TIE_PX) best = conns.get(ci);
-        return best;
+        return hits.hitConn(mx, my);
     }
 
-    /** 该屏幕点是否被普通节点体 / 展开编辑面板盖住（画序在连线之上；注释节点在连线之下，不遮挡）。
-     *  盒口径与 {@code NodeRenderer.drawNode} 的涂盖范围一致（含 4px 缝与展开编辑面板实测高）。
-     *  Whether this screen point is painted over by a regular node body / expanded edit panel
-     *  (drawn above the wires; comment nodes sit below the wires and never occlude). The box
-     *  matches {@code NodeRenderer.drawNode}'s paint extent (incl. the 4px gap and the measured
-     *  expanded edit panel). */
-    private boolean coveredByNodeBody(double px, double py) {
-        for (var n : getGraph().nodes) {
-            if (n.type == NodeType.COMMENT) continue;
-            // 盒口径与 drawNode 的涂盖范围一致（JIT-1）：吸附原点 + 一次取整的宽高。
-            // The box matches drawNode's paint extent (JIT-1): snapped origin plus one rounded
-            // size.
-            float sx = ScreenTransform.nodeX(this::c2sX, n), sy = ScreenTransform.nodeY(this::c2sY, n);
-            float sw = NodeRenderer.nw(n) * zoom;
-            float sh = NodeRenderer.nh(n) * zoom + 4;
-            if (expandedNodeIds.contains(n.id))
-                sh += EditPanel.calcRenderHeight(n, zoom, nodeEditStatesById.get(n.id)) * zoom;
-            if (px >= sx && px < sx + ScreenTransform.px(sw) && py >= sy && py < sy + ScreenTransform.px(sh)) return true;
-        }
-        return false;
-    }
-
-    /** 线段上离 (px,py) 最近的点，写入 out[0..1]，返回该距离。
-     *  Closest point on segment (x1,y1)-(x2,y2) to (px,py), stored into out; returns the distance. */
-    private static float closestOnSegment(float px,float py,float x1,float y1,float x2,float y2,float[] out){
-        float abx=x2-x1, aby=y2-y1, apx=px-x1, apy=py-y1;
-        float dot=apx*abx+apy*aby, len2=abx*abx+aby*aby;
-        float t=len2==0?0:Math.max(0,Math.min(1,dot/len2));
-        float cx=x1+t*abx, cy=y1+t*aby;
-        out[0]=cx; out[1]=cy;
-        float dx=px-cx, dy=py-cy;
-        return (float)Math.sqrt(dx*dx+dy*dy);
-    }
-
-    /** 计算 BUS 编辑面板中第 pinIndex 个 band pin 的本地 Y 偏移（从节点顶部算起） (Calculate local Y offset from node top for band pin at index pinIndex in BUS edit panel) */
-    static float bandPinY(GraphNode node, int pinIndex, double zoom) {
-        int editLY = (int)(HH + PH * (node.functionalInputs() + node.outputs()) + 4 / zoom);
-        return editLY + 30 + pinIndex * 18;
-    }
 
     // ── 封装节点导入/导出 (Encapsulation node import/export) ──────────────────────────────────
-
-    /** 获取封装节点导出目录的默认路径。 / Get the default export directory path for encapsulation nodes.
-     *  @return 导出路径（create_schematic_compute/exports/ 目录） */
-    private static Path getExportPath() {
-        return Minecraft.getInstance().gameDirectory.toPath()
-            .resolve("create_schematic_compute").resolve("exports").resolve("encap_export.nbt");
-    }
 
     /** 文件名消毒：平台非法字符（Windows：{@code <>:"/\\|?*} 与控制符）替换为 _，尾随点/空格去掉。
      *  节点显示名/曲目名可含这类字符（如 DECO*27），直接当文件名会炸 {@code Path.resolve}
@@ -5781,79 +2902,6 @@ public class GraphEditor {
         String s = name.replaceAll("[<>:\"/\\\\|?*\\u0000-\\u001F]", "_").trim();
         while (s.endsWith(".") || s.endsWith(" ")) s = s.substring(0, s.length() - 1);
         return s;
-    }
-
-    /** 将封装节点导出为 NBT 文件。自动跳过重名文件（追加序号），导出时移除调试节点。
-     *  Export an encapsulation node as an NBT file. Auto-renames to avoid overwrites, strips debug nodes.
-     *  @param node 待导出的封装节点 / the encapsulation node to export
-     *  @param name 导出文件名（不含 .nbt 后缀）/ export filename (without .nbt extension) */
-    private void exportEncapNode(GraphNode node, String name) {
-        if (node.type != NodeType.ENCAPSULATION) return;
-        name = sanitizeFileName(name);
-        if (name.isEmpty()) {
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            saveFeedbackText = "§c" + I18n.get("gui.create_schematic_compute.encap_export_failed");
-            return;
-        }
-        try {
-            var level = Minecraft.getInstance().level;
-            if (level == null) return;
-            Path dir = getExportPath().getParent();
-            Files.createDirectories(dir);
-            // 同名文件自动追加序号，避免覆盖 (Auto-append sequence number to same-name files to avoid overwrites)
-            Path file = dir.resolve(name + ".nbt");
-            String finalName = name;
-            if (Files.exists(file)) {
-                for (int n = 2; n < 1000; n++) {
-                    Path alt = dir.resolve(name + "_" + n + ".nbt");
-                    if (!Files.exists(alt)) { file = alt; finalName = name + "_" + n; break; }
-                }
-            }
-            // 克隆节点并从子图移除调试节点（导出时跳过调试节点）
-            // Clone node and remove debug nodes from sub-graph (skip debug nodes on export)
-            GraphNode exportCopy = node.shallowCopyWithNewId(node.id);
-            if (exportCopy.subGraph != null) {
-                exportCopy.subGraph.nodes.removeIf(n -> n.type.isDebug());
-                exportCopy.subGraph.connections.removeIf(c ->
-                    exportCopy.subGraph.findNode(c.fromId) == null
-                    || exportCopy.subGraph.findNode(c.toId) == null);
-                exportCopy.subGraph.rebuildNodeMap();
-            }
-            CompoundTag tag = exportCopy.save(level.registryAccess());
-            NbtIo.writeCompressed(tag, file);
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            saveFeedbackText = "§a" + I18n.get("gui.create_schematic_compute.encap_exported") + ": " + finalName;
-        } catch (Exception e) {
-            // 含 InvalidPathException（文件名非法字符）——一律反馈，不崩游戏
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            saveFeedbackText = "§c" + e.getMessage();
-        }
-    }
-
-    /** 从 NBT 文件导入封装节点，分配新 ID 并加入当前图。
-     *  Import an encapsulation node from an NBT file, assign new ID and add to the current graph.
-     *  @param file 包含封装节点的 .nbt 文件路径 / path to the .nbt file containing the encapsulation node */
-    private void importEncapNode(Path file) {
-        try {
-            var level = Minecraft.getInstance().level;
-            if (level == null) return;
-            CompoundTag tag = NbtIo.readCompressed(file, NbtAccounter.create(2 * 1024 * 1024));
-            GraphNode imported = GraphNode.load(tag, level.registryAccess());
-            // 分配到当前图中，分配新 ID (Assign to current graph with a new ID)
-            var g = getGraph();
-            imported.id = g.nextNodeId++;
-            imported.x = 100; imported.y = 100; // 默认位置 (Default position)
-            imported.expanded = false;
-            g.nodes.add(imported);
-            selectedNode = imported;
-            selectedNodes.clear();
-            selectedNodes.add(imported);
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            saveFeedbackText = I18n.get("gui.create_schematic_compute.encap_imported");
-        } catch (Exception e) {
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            saveFeedbackText = "§c" + I18n.get("gui.create_schematic_compute.encap_import_failed");
-        }
     }
 
     /** 节点渲染常量缓存（避免每次通过 NodeRenderer 引用）/ cached node rendering constants (avoid NodeRenderer indirection each time) */

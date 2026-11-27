@@ -103,7 +103,7 @@ class ChannelLayoutRewireTest {
     @DisplayName("结构锁：GraphEditor 的 CHANNEL 预设点击分支在 sendOp 后镜像服务端重建")
     void editorChannelClickMirrorsServerRebuild() throws Exception {
         var p = java.nio.file.Path.of("src", "main", "java", "io", "github", "y15173334444",
-            "create_schematic_compute", "client", "editor", "GraphEditor.java");
+            "create_schematic_compute", "client", "editor", "GraphEditAreaClicks.java");
         var lines = java.nio.file.Files.readAllLines(p);
         int branch = -1;
         for (int i = 0; i < lines.size(); i++) {

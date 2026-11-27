@@ -153,8 +153,8 @@ class ChannelOwnerGraphDomainTest {
             "all client mirror writes (rename migration / release / band upload) carry the domain"
             + " (the op-construction site already rode ownerNodeId)");
         String editor = Files.readString(Path.of(
-            "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphEditor.java"));
-        assertTrue(editor.contains("host.getBlockPos(), ownerNodeId(), n.id"),
+            "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphEditAreaClicks.java"));
+        assertTrue(editor.contains("ed.ownerNodeId(), n.id, pin, t.code"),
             "the client delete-release keys the owner to the editor's graph domain");
         String registry = Files.readString(Path.of(
             "src/main/java/io/github/y15173334444/create_schematic_compute/network/EditSessionRegistry.java"));
