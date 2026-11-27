@@ -305,21 +305,6 @@ public class GraphEditor {
             op.blobRefId(), op.imageData(), op.customNodeId());
     }
 
-    /** Encode control point arrays to a string (x0,y0;x1,y1;...), same format as GraphOp.setCtrlPoints.
-     *  将控制点数组编码为字符串 (x0,y0;x1,y1;...)，与 GraphOp.setCtrlPoints 格式相同。
-     *  @param cx 控制点 X 坐标数组 / control point X coordinates
-     *  @param cy 控制点 Y 坐标数组 / control point Y coordinates
-     *  @return 编码后的控制点字符串 / encoded control point string */
-    static String encodeCtrlPoints(float[] cx, float[] cy) {
-        var sb = new StringBuilder();
-        for (int i = 0; i < cx.length; i++) {
-            if (i > 0) sb.append(';');
-            sb.append(cx[i]).append(',').append(cy[i]);
-        }
-        return sb.toString();
-    }
-
-
     /** Commit any pending EditBox edit (enterAction) before undo/redo so the
      *  current edit session is captured in the undo stack.
      *  在撤销/重做前提交任何未完成的 EditBox 编辑，确保当前编辑会话入栈。 */
@@ -474,6 +459,7 @@ public class GraphEditor {
     final GraphActionExecutor actions = new GraphActionExecutor(this);
     final GraphKeyRouter keys = new GraphKeyRouter(this);
     final GraphPopups popups = new GraphPopups(this);
+    final GraphChartEditor chart = new GraphChartEditor(this);
     /** 键入/释放/字符路由已迁 {@link GraphKeyRouter}；签名冻结（宿主屏经
      *  AbstractGraphScreen 委托本入口）。 / Key/char routing moved to
      *  {@link GraphKeyRouter}; signatures frozen (host screens delegate through
@@ -488,6 +474,14 @@ public class GraphEditor {
      *  (EditPanelUploadRoundTripTest calls this entry). */
     void commitKeyBinding(io.github.y15173334444.create_schematic_compute.graph.GraphNode en, int idx) {
         keys.commitKeyBinding(en, idx);
+    }
+
+    /** 控制点序列化门面：实现已迁 {@link GraphChartEditor}，签名冻结
+     *  （NodeEditStateFactory 调用本入口）。 / Control-point serialization facade:
+     *  implementation moved to {@link GraphChartEditor}; signature frozen
+     *  (NodeEditStateFactory calls this entry). */
+    static String encodeCtrlPoints(float[] cx, float[] cy) {
+        return GraphChartEditor.encodeCtrlPoints(cx, cy);
     }
 
     // ── 总线编辑器（commitBusBox / 冲突重评估 / 频段同步，步骤 6d 拆出 / bus editing split into GraphBusEditor, step 6d）──
@@ -540,16 +534,7 @@ public class GraphEditor {
     /** 连线当前末端坐标（图空间）/ current wire end position (graph space) */
     public float wireEndX, wireEndY;
     // ── DEBUG_SIGNAL_GEN 控制点拖拽 / control point drag ──
-    /** 正在拖拽的控制点所属节点 ID / node ID of control point being dragged */
-    private int draggingCtrlNode = -1;
-    /** 正在拖拽的控制点索引 / index of control point being dragged */
-    private int draggingCtrlIdx = -1;
-    private String preDragCtrlStr = ""; // control point string before drag, for undo
-    private boolean ctrlPointsChanged = false; // true if any control point was modified since last sync
-    private long lastClickMs = 0; // 双击检测 / double-click detection
     // ── DEBUG_SIGNAL_GEN x 标记拖拽 / x marker drag ──
-    /** 正在拖拽 x 标记线的节点 ID / node ID whose x marker is being dragged */
-    private int draggingXMarkerNode = -1;
     private int editBoxDragNodeId = -1; // node id whose EditBox is being drag-selected
     /** 添加节点菜单是否可见 / whether the add-node menu is visible */
     public boolean showMenu=false;
@@ -1739,7 +1724,7 @@ public class GraphEditor {
         if (viewBookmarks.handleNameDialogClick(mx, my)) return true;
         // 书签面板交互（仅在面板显示、无弹窗、无命名对话框时；门禁随方法内迁）
         if (viewBookmarks.handlePanelClick(mx, my, btn)) return true;
-        if (tryDebugChartClick(mx, my, btn, graph)) return true;
+        if (chart.tryDebugChartClick(mx, my, btn, graph)) return true;
         if (popups.tryCommentColorPopupClick(mx, my, btn)) return true;
         if (popups.tryExportDialogClick(mx, my, btn)) return true;
         if (popups.tryImportDialogClick(mx, my, btn)) return true;
@@ -3042,70 +3027,6 @@ public class GraphEditor {
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    private boolean tryDebugChartClick(double mx, double my, int btn, NodeGraph graph) {
-    // DEBUG_SIGNAL_GEN 控制点交互（仅在无弹窗时）
-    if (!popups.showExportDialog && !popups.showImportDialog && !colorPicker.isVisible() && popups.editingCommentColorNode == null) {
-        if (btn == 0) {
-            // 1. 控制点命中 → 开始拖拽
-            int[] cpHit = hitControlPoint(mx, my);
-            if (cpHit != null) {
-                draggingCtrlNode = cpHit[0];
-                draggingCtrlIdx = cpHit[1];
-                // Save pre-drag control points for undo / 保存拖拽前控制点用于撤销
-                GraphNode pcn = graph.findNode(cpHit[0]);
-                if (pcn != null && pcn.curveX != null)
-                    preDragCtrlStr = encodeCtrlPoints(pcn.curveX, pcn.curveY);
-                ctrlPointsChanged = true;
-                lastClickMs = 0;
-                return true;
-            }
-            // 1.5. x 标记线命中（OUT_INPUT 模式）→ 开始拖拽
-            int xmNode = hitXMarker(mx, my);
-            if (xmNode >= 0) {
-                draggingXMarkerNode = xmNode;
-                lastClickMs = 0;
-                return true;
-            }
-            // 2. 双击空白处添加控制点（仅在 XY 图区域内）
-            long now = System.currentTimeMillis();
-            boolean isDoubleClick = (now - lastClickMs < 300);
-            lastClickMs = now;
-            if (isDoubleClick) {
-                GraphNode hover = hits.hitNode(mx, my);
-                if (hover != null && hover.isCurveNode()) {
-                    // DEBUG 仅手动曲线模式加点；AMP/WSHAPE 恒可编辑。
-                    // DEBUG adds points in manual mode only; AMP/WSHAPE are always editable.
-                    boolean editable = hover.type != NodeType.DEBUG_SIGNAL_GEN
-                        || (hover.params.length > 0
-                            && (int) hover.params[0] == io.github.y15173334444.create_schematic_compute.graph.DebugSignals.SET_MANUAL);
-                    if (editable) {
-                        // 仅在 XY 图区域内添加控制点 / only add within chart area
-                        if (isInChartArea(hover, mx, my)) {
-                            addControlPoint(hover, mx, my);
-                            return true;
-                        }
-                    }
-                }
-                // DEBUG_PROBE 双击切换冻结
-                if (hover != null && hover.type == NodeType.DEBUG_PROBE) {
-                    hover.probeFrozen = !hover.probeFrozen;
-                    return true;
-                }
-            }
-        }
-        if (btn == 1) {
-            int[] cpHit = hitControlPoint(mx, my);
-            if (cpHit != null) {
-                removeControlPoint(graph.findNode(cpHit[0]), cpHit[1]);
-                return true;
-            }
-        }
-    }
-        return false;
-    }
-
-    /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
-     *  6f extraction: a verbatim inline block of the former mouseClicked. */
     /** 图名框交出焦点（离开「图」板块 / 点击画布时）。
      *  Drop the name-box focus (leaving the "Graph" section / clicking the canvas). */
     void unfocusNameEdit() {
@@ -3200,9 +3121,9 @@ public class GraphEditor {
         var graph = getGraph();
         editBoxDragNodeId = -1;
         // 清除 DEBUG_SIGNAL_GEN 控制点拖拽状态 — 若有变更则同步
-        finishCtrlPointDrag(graph);
+        chart.finishCtrlPointDrag(graph);
         // 清除 DEBUG_SIGNAL_GEN x 标记拖拽状态 — 同步 inputX 参数
-        finishXMarkerDrag(graph);
+        chart.finishXMarkerDrag(graph);
         // Comment resize complete
         if (finishCommentResize()) return;
         // Scrollbar drag release
@@ -3223,39 +3144,6 @@ public class GraphEditor {
         // A pan started by the hold-combo key is untouched by mouse releases (panByKey
         // tells the routes apart; only the key release ends it).
         if(btn == EditorKeys.panMouseButton()&&panning&&!panByKey)panning=false;
-    }
-
-    /** 6f 后半拆出：原 mouseReleased 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseReleased. */
-    private void finishCtrlPointDrag(NodeGraph graph) {
-        if (draggingCtrlNode >= 0 && ctrlPointsChanged) {
-            GraphNode cn = graph.findNode(draggingCtrlNode);
-            if (cn != null && cn.curveX != null && cn.curveY != null) {
-                var cpOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCtrlPoints(
-                    host.getBlockPos(), ownerNodeId(), cn.id, cn.curveX, cn.curveY, host.getPlayerUUID());
-                sendOp(cpOp);
-                if (!preDragCtrlStr.isEmpty()) {
-                    recordOp(cpOp, 0, 0, 0, preDragCtrlStr);
-                    preDragCtrlStr = "";
-                }
-            }
-        }
-        draggingCtrlNode = -1;
-        draggingCtrlIdx = -1;
-        ctrlPointsChanged = false;
-    }
-
-    /** 6f 后半拆出：原 mouseReleased 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former mouseReleased. */
-    private void finishXMarkerDrag(NodeGraph graph) {
-        if (draggingXMarkerNode >= 0) {
-            GraphNode xn = graph.findNode(draggingXMarkerNode);
-            if (xn != null && xn.params.length > 4) {
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
-                    host.getBlockPos(), ownerNodeId(), xn.id, 4, xn.params[4], host.getPlayerUUID()));
-            }
-        }
-        draggingXMarkerNode = -1;
     }
 
     /** 6f 后半拆出：原 mouseReleased 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
@@ -3535,180 +3423,6 @@ public class GraphEditor {
     // ── DEBUG_SIGNAL_GEN 控制点辅助方法 ──
     // Control point helper methods for DEBUG_SIGNAL_GEN
 
-    /** 获取节点的 Y 轴映射参数。返回 {minV, scale, chartY, chartH}。
-     *  Get Y-axis mapping params for a node. Returns {minV, scale, chartY, chartH}.
-     *  Screen-Y → value: v = minV + (chartY + chartH - screenY) / scale */
-    private float[] yScale(GraphNode n) {
-        float bodyH = NodeRenderer.HH + NodeRenderer.PH * (n.functionalInputs() + n.outputs());
-        int chartY = (int) bodyH, chartH = 80;
-        // AMP/WSHAPE：固定值域（AMP 0..1；WSHAPE 0..2 允许过驱），无自动缩放。
-        // AMP/WSHAPE: fixed ranges (AMP 0..1; WSHAPE 0..2 allows overdrive), no auto-scale.
-        if (n.type == NodeType.AMP || n.type == NodeType.WSHAPE) {
-            float yMax = n.type == NodeType.WSHAPE ? 2f : 1f;
-            return new float[]{0f, chartH / yMax, chartY, chartH};
-        }
-        int setMode = n.params.length > 0 ? (int) n.params[0] : 0;
-        float[] vr = io.github.y15173334444.create_schematic_compute.graph.DebugSignals.computeVisibleRange(
-            setMode, n.curveX, n.curveY, n.formula, n.debugFormulaRpn);
-        return new float[]{vr[0], chartH / vr[2], chartY, chartH};
-    }
-
-    /** 将屏幕 Y 坐标转为曲线值。 / Convert screen Y to curve value. */
-    private float screenYToValue(float[] ys, float screenY) {
-        return ys[0] + (ys[2] + ys[3] - screenY) / ys[1];
-    }
-
-    /** 将曲线值转为屏幕 Y 坐标。 / Convert curve value to screen Y. */
-    private float valueToScreenY(float[] ys, float v) {
-        return ys[2] + ys[3] - (v - ys[0]) * ys[1];
-    }
-
-    /** 检测鼠标是否命中控制点。返回 [nodeId, ctrlIdx] 或 null。 */
-    private int[] hitControlPoint(double mx, double my) {
-        for (GraphNode n : getGraph().nodes) {
-            if (!n.isCurveNode() || n.curveX == null) continue;
-            if (n.type == NodeType.DEBUG_SIGNAL_GEN) {
-                // DEBUG 仅手动曲线模式可拖点 / DEBUG points are draggable in manual mode only
-                int setMode = n.params.length > 0 ? (int) n.params[0] : 0;
-                if (setMode != io.github.y15173334444.create_schematic_compute.graph.DebugSignals.SET_MANUAL) continue;
-            }
-            float sx = c2sX(n.x), sy = c2sY(n.y);
-            int nodeW = NodeRenderer.WIDE_NW;
-            float[] ys = yScale(n);
-            int chartX = 2, chartW = nodeW - 4;
-            for (int i = 0; i < n.curveX.length; i++) {
-                float cpx = sx + (chartX + n.curveX[i] * chartW) * zoom;
-                float cpy = sy + valueToScreenY(ys, n.curveY[i]) * zoom;
-                if (Math.abs(mx - cpx) <= 5 * zoom && Math.abs(my - cpy) <= 5 * zoom) {
-                    return new int[]{n.id, i};
-                }
-            }
-        }
-        return null;
-    }
-
-    /** 检测鼠标是否命中 x 标记线（仅 OUT_INPUT 模式可拖拽）。返回 nodeId 或 -1。 */
-    private int hitXMarker(double mx, double my) {
-        for (GraphNode n : getGraph().nodes) {
-            if (n.type != NodeType.DEBUG_SIGNAL_GEN) continue;
-            int outMode = n.params.length > 1 ? (int) n.params[1] : 0;
-            if (outMode != io.github.y15173334444.create_schematic_compute.graph.DebugSignals.OUT_INPUT) continue;
-            float sx = c2sX(n.x), sy = c2sY(n.y);
-            int nodeW = NodeRenderer.WIDE_NW;
-            float bodyH = NodeRenderer.HH + NodeRenderer.PH * (n.functionalInputs() + n.outputs());
-            int chartX = 2, chartY = (int) bodyH, chartW = nodeW - 4, chartH = 80;
-            float xPos = n.params.length > 4 ? n.params[4] : 0.5f;
-            float mxLine = sx + (chartX + xPos * chartW) * zoom;
-            float myTop = sy + chartY * zoom;
-            float myBot = sy + (chartY + chartH) * zoom;
-            if (Math.abs(mx - mxLine) <= 5 * zoom && my >= myTop && my <= myBot) {
-                return n.id;
-            }
-        }
-        return -1;
-    }
-
-    /** 拖拽时更新 x 标记的 x 值。 */
-    private void updateXMarkerX(GraphNode n, double mx) {
-        float sx = c2sX(n.x);
-        int nodeW = NodeRenderer.WIDE_NW;
-        int chartX = 2, chartW = nodeW - 4;
-        float graphX = (float) ((mx - sx) / zoom);
-        float t = (graphX - chartX) / chartW;
-        t = Math.max(0f, Math.min(1f, t));
-        if (n.params.length > 4) n.params[4] = t;
-    }
-
-    /** 检测鼠标是否在节点 XY 图区域内。 */
-    private boolean isInChartArea(GraphNode n, double mx, double my) {
-        float sx = c2sX(n.x), sy = c2sY(n.y);
-        int nodeW = NodeRenderer.WIDE_NW;
-        float bodyH = NodeRenderer.HH + NodeRenderer.PH * (n.functionalInputs() + n.outputs());
-        int chartX = 2, chartY = (int) bodyH, chartW = nodeW - 4, chartH = 80;
-        float cx = sx + chartX * zoom;
-        float cy = sy + chartY * zoom;
-        float cw = chartW * zoom;
-        float ch = chartH * zoom;
-        return mx >= cx && mx <= cx + cw && my >= cy && my <= cy + ch;
-    }
-
-    /** 拖拽时更新控制点 X 和 Y 值（X 被夹在相邻点之间，保证不跨越）。
-     *  Update control point X and Y during drag (X clamped between neighbors to prevent crossing). */
-    private void updateControlPoint(GraphNode n, int idx, double mx, double my) {
-        float sx = c2sX(n.x), sy = c2sY(n.y);
-        int nodeW = NodeRenderer.WIDE_NW;
-        float[] ys = yScale(n);
-        int chartX = 2, chartW = nodeW - 4;
-        // Y: 自动缩放范围
-        float graphY = (float) ((my - sy) / zoom);
-        n.curveY[idx] = screenYToValue(ys, graphY);
-        // Y: 钳制在可见范围内 / Y: clamp to visible range
-        float minV = ys[0], maxV = ys[0] + ys[3] / ys[1];
-        if (n.curveY[idx] < minV) n.curveY[idx] = minV;
-        if (n.curveY[idx] > maxV) n.curveY[idx] = maxV;
-        // X: 夹在前后点之间（首点≥0，末点≤1）
-        float graphX = (float) ((mx - sx) / zoom);
-        float t = (graphX - chartX) / chartW;
-        float minX = (idx > 0) ? n.curveX[idx - 1] : 0f;
-        float maxX = (idx < n.curveX.length - 1) ? n.curveX[idx + 1] : 1f;
-        n.curveX[idx] = Math.max(minX, Math.min(maxX, t));
-    }
-
-    /** 在鼠标位置添加控制点（按 X 升序插入）。 */
-    private void addControlPoint(GraphNode n, double mx, double my) {
-        float sx = c2sX(n.x), sy = c2sY(n.y);
-        int nodeW = NodeRenderer.WIDE_NW;
-        float[] ys = yScale(n);
-        int chartX = 2, chartW = nodeW - 4;
-        float graphX = (float) ((mx - sx) / zoom);
-        float graphY = (float) ((my - sy) / zoom);
-        float t = (graphX - chartX) / chartW;
-        float v = screenYToValue(ys, graphY);
-        // Y: 钳制在可见范围内 / Y: clamp to visible range
-        float minV = ys[0], maxV = ys[0] + ys[3] / ys[1];
-        if (v < minV) v = minV;
-        if (v > maxV) v = maxV;
-        t = Math.max(0f, Math.min(1f, t));
-        int idx = 0;
-        while (idx < n.curveX.length && n.curveX[idx] < t) idx++;
-        var oldCtrlStr = encodeCtrlPoints(n.curveX, n.curveY);
-        n.curveX = insertFloat(n.curveX, idx, t);
-        n.curveY = insertFloat(n.curveY, idx, v);
-        ctrlPointsChanged = true;
-        var cpOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCtrlPoints(
-            host.getBlockPos(), ownerNodeId(), n.id, n.curveX, n.curveY, host.getPlayerUUID());
-        sendOp(cpOp); recordOp(cpOp, 0, 0, 0, oldCtrlStr);
-    }
-
-    /** 删除指定控制点（保留至少 2 个）。 */
-    private void removeControlPoint(GraphNode n, int idx) {
-        if (n == null || n.curveX == null || n.curveX.length <= 2) return;
-        var oldCtrlStr = encodeCtrlPoints(n.curveX, n.curveY);
-        n.curveX = removeFloat(n.curveX, idx);
-        n.curveY = removeFloat(n.curveY, idx);
-        ctrlPointsChanged = true;
-        var cpOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCtrlPoints(
-            host.getBlockPos(), ownerNodeId(), n.id, n.curveX, n.curveY, host.getPlayerUUID());
-        sendOp(cpOp); recordOp(cpOp, 0, 0, 0, oldCtrlStr);
-    }
-
-    /** 在浮点数组指定索引处插入值，返回新数组。 / Insert a float into an array at the given index, returns a new array. */
-    private static float[] insertFloat(float[] arr, int idx, float val) {
-        float[] r = new float[arr.length + 1];
-        System.arraycopy(arr, 0, r, 0, idx);
-        r[idx] = val;
-        System.arraycopy(arr, idx, r, idx + 1, arr.length - idx);
-        return r;
-    }
-
-    /** 从浮点数组中删除指定索引处的值，返回新数组。 / Remove a float at the given index from the array, returns a new array. */
-    private static float[] removeFloat(float[] arr, int idx) {
-        float[] r = new float[arr.length - 1];
-        System.arraycopy(arr, 0, r, 0, idx);
-        System.arraycopy(arr, idx + 1, r, idx, arr.length - idx - 1);
-        return r;
-    }
-
     /** 处理鼠标移动——更新拖拽中的节点/注释位置，处理滚动条拖拽，发送在线状态。
      *  Handle mouse move — update node/comment position during drag, handle scrollbar drags, send presence.
      *  @param mx 鼠标 X（屏幕坐标）/ mouse X (screen coords)
@@ -3959,18 +3673,18 @@ public class GraphEditor {
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (colorPicker.isVisible()) return colorPicker.mouseDragged(mx, my, btn, dx, dy);
         // DEBUG_SIGNAL_GEN 控制点拖拽（X 被夹在相邻点之间 / X clamped between neighbors）
-        if (draggingCtrlNode >= 0 && draggingCtrlIdx >= 0) {
-            GraphNode cn = getGraph().findNode(draggingCtrlNode);
-            if (cn != null && cn.curveY != null && draggingCtrlIdx < cn.curveY.length) {
-                updateControlPoint(cn, draggingCtrlIdx, mx, my);
-                ctrlPointsChanged = true;
+        if (chart.draggingCtrlNode >= 0 && chart.draggingCtrlIdx >= 0) {
+            GraphNode cn = getGraph().findNode(chart.draggingCtrlNode);
+            if (cn != null && cn.curveY != null && chart.draggingCtrlIdx < cn.curveY.length) {
+                chart.updateControlPoint(cn, chart.draggingCtrlIdx, mx, my);
+                chart.ctrlPointsChanged = true;
             }
             return true;
         }
         // DEBUG_SIGNAL_GEN x 标记拖拽
-        if (draggingXMarkerNode >= 0) {
-            GraphNode xn = getGraph().findNode(draggingXMarkerNode);
-            if (xn != null) updateXMarkerX(xn, mx);
+        if (chart.draggingXMarkerNode >= 0) {
+            GraphNode xn = getGraph().findNode(chart.draggingXMarkerNode);
+            if (xn != null) chart.updateXMarkerX(xn, mx);
             return true;
         }
         for (var en : getGraph().nodes) {
