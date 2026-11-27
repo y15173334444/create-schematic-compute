@@ -1,10 +1,19 @@
 # 图编辑器功能面拆分计划 / GraphEditor Feature-Face Split Plan — 施工中 / In progress
 
-> **状态**：🔶 **已批准，施工中**。起草于 2026-11-27，基线 `7feea28e`（main），
+> **状态**：✅ **已完成（2026-11-28）**。九刀全部落地：`GraphHitTester` / `EditAreaGeometry` /
+> `GraphSelectionOps` / `GraphActionExecutor` / `GraphKeyRouter` / `GraphPopups` /
+> `GraphChartEditor` / `GraphCommentOps` / `GraphEditAreaClicks`；`GraphEditor` 5,891 → **2,939 行**
+> 收敛为字段中枢 + 分发表 + 生命周期。G1–G5 五道实机门全过（G5 = F1–F8 全扫收官），1459 headless 绿；
+> 途中修复热栏弹窗缩放（随 v1.2.1 发布的旧缺陷，CHANGELOG 已记）。起草于 2026-11-27，基线 `7feea28e`（main），
 > 施工面 `csc-editor-split` 分支（隔离 worktree）。本文即 [`gui-decomposition-plan.md`](gui-decomposition-plan.md)
 > 收束时所指的「另立文档」，接续 [`file-topology-split-review-2026-10-11.md`](file-topology-split-review-2026-10-11.md) 的 P4。
 > **方法**：机制级描述；**方法名是锚点，行号不作锚点**。
-> **Status**: 🔶 **approved, work in progress.** Drafted 2026-11-27 against `7feea28e` (main),
+> **Status**: ✅ **completed (2026-11-28).** All nine cuts landed (GraphHitTester /
+> EditAreaGeometry / GraphSelectionOps / GraphActionExecutor / GraphKeyRouter / GraphPopups /
+> GraphChartEditor / GraphCommentOps / GraphEditAreaClicks); GraphEditor converges to the
+> field hub + dispatch + lifecycle (5,891 → **2,939 lines**). Gates G1–G5 all passed (G5 =
+> the F1–F8 full sweep), 1459 headless green; the hot-bar popup zoom fix rode along
+> (a v1.2.1-era defect, CHANGELOG updated). Drafted 2026-11-27 against `7feea28e` (main),
 > landing on the `csc-editor-split` branch (isolated worktree). This is the "open a new
 > document" successor named in [`gui-decomposition-plan.md`](gui-decomposition-plan.md)'s
 > closure, continuing P4 of [`file-topology-split-review-2026-10-11.md`](file-topology-split-review-2026-10-11.md).

@@ -57,6 +57,7 @@
 | 40 | 空公式 NBT 往返丢键（全量同步/存档重载把空公式重置回默认 A+B） | save 把空串/0 值当「默认值」跳键（formula、din）——任何 NBT 往返后空公式弹回 "A+B"、face 弹回 2 | FORMULA 节点恒写 formula 键与 din（含空串与 0） | ✅ 已实施（2026-11-21，`dd2b9deb`；FormulaEmptyRoundTripTest 3 锚，1392 绿） |
 | 41 | 全量同步图实例替换后 stale EditState 绑定（改名回车提交回弹 + 双端输入框不一致） | 同 id 签名恒等 → 旧 EditState 被保留，输入框/响应器/busNode 挂在旧图老节点对象上——编辑落死对象、提交撞 issue #10 守卫回弹；**批 7 补层：#10 dirty 门不追踪权威名挪动，过期草稿跨端提交乒乓** | busNode 提交判定按 id 重取活节点（`liveBusNode` 五路 + commitBusBox）；整图替换保持静默；**busBox 草稿基线门（`draftBaseMoved`）——权威名挪动即静默重载、绝不提交** | ✅ 已实施（2026-11-21，`dd2b9deb`→`85c71210`→`1fe9dd7c` 三层；GraphReplacementQuietTest + GraphBusNameDraftGuardTest，1395 绿；双人实机验证通过） |
 | 42 | 组合线宿主样板收编（宿主套件批 E 退场留档；合并时自 40 改号） | 三宿主（KineticGauge/CncGearbox/ProgrammableTransmission）各手写约 40 行合约转发样板；套件适配器（`HostGraphAdapter`）已把形态通用化，收编属纯去重但要动现役动力宿主的宿主形态 | 随债务清理线择机另批收编（回归面覆盖 K23 tick 编排、Create `sendData` 互作与读数推送链） | 🔶 暂缓（2026-11-21 波 2 批 E 拍板退场留档） |
+| 43 | GraphSidebar 深双向耦合治理（功能面拆分线收账登记） | GraphSidebar 对 GraphEditor 深双向读写（写 gridSnapEnabled、直呼 unfocusNameEdit/renderPinnedNodeMenu/tryAddMenuClick 等），是功能面拆分线之外最后一个深耦合卫星；九个功能面已各有独立落点，但侧栏新板块仍会经旧耦合面把双向状态长回 GraphEditor | 择机按落点守则同款治理：侧栏板块对宿主收窄为能力查询/门面方法的单向依赖，面板状态收进栏自身 | 🔶 暂缓（2026-11-28 功能面拆分线收账登记） |
 
 ---
 
