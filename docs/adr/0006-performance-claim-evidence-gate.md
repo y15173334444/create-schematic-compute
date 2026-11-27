@@ -43,3 +43,5 @@
 - `../rust-backend-optimization.md` §五.0（方法学）、§五.3（L2 全退的分布表 A/B 与判定）
 - `bench/java/FormulaFaceBench`（生产口径基准，JNI 四面）
 - `native/formula-core` 的 `alloc-bench`（引擎级口径）
+
+**本篇引用的读数**（±25% 布局噪声、序列 +20~34% 假胜、复测 −11.5%、30~35% 漂移）全部来自 2026-11-20/21 那轮测量，出处 `../rust-backend-optimization.md` §五.0/§五.3。它们是「方法学为什么必须这样」的证据，不是当前性能事实；要引用性能结论时按本条口径重新测。

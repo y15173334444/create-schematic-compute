@@ -1,7 +1,7 @@
 # ADR-0002 扳手 = 搬迁（NBT 随物品）/ 镐挖 = 拆除（纯物品），双路径保留
 
 - **状态**：Accepted（溯及追认）
-- **决策时点**：v1.0 系列方块定型期，逐块复制 `AmplifierComputerBlock` 模板形成；2026-11-27 补记为 ADR
+- **决策时点**：v1.0 系列方块定型期，逐块复制 `AmplifierComputerBlock` 模板形成；2026-11-27 补记为 ADR。方块数随时间增长，历史锚点：`v1.2.4` 7 个注册方块 → `v1.2.5` 9 个 → 现 12 个（2026-11-27：12 个注册方块 / 12 处 `onSneakWrenched` 覆写 / 12 张战利品表，一一对应）
 - **影响面**：`blocks/` 下全部持有节点图的方块、`src/main/resources/data/*/loot_table/blocks/`
 
 ## 背景
@@ -23,7 +23,7 @@
 
 ## 备选方案与被否原因
 
-- **Create 战利品表的 `minecraft:copy_components` 路线**：让掉落物通过数据组件携带 BE 数据。被否——要求 BE 数据组件化（`collectImplicitComponents` 等），改造范围覆盖全部持有图的方块（决策当时 9 块，2026-11-27 为 13 块覆写），且会与既有实现形成两套并行机制；收益不足以抵消改造面。
+- **Create 战利品表的 `minecraft:copy_components` 路线**：让掉落物通过数据组件携带 BE 数据。被否——要求 BE 数据组件化（`collectImplicitComponents` 等），改造范围覆盖全部持有图的方块（决策当时 9 块，现 12 块），且会与既有实现形成两套并行机制；收益不足以抵消改造面。
 - **统一成一条路径（挖掉也带 NBT）**：被否——「拆毁即弃」对玩家是合理预期，而且会让爆炸/铲平变成无损操作，等于取消「拆方块」这个动作的风险。
 - **只用扳手搬迁、镐挖也带 NBT**：同上，且会让「拆除」失去意义。
 
@@ -36,6 +36,7 @@
 
 ## 验证锚
 
-- `blocks/AmplifierComputerBlock.java:96` 起的 `onSneakWrenched`（模板）
+- `blocks/AmplifierComputerBlock.java:96` 起的 `onSneakWrenched`（模板；`:102` `getDrops`、`:106` `saveToItem`）
 - 每个注册方块的战利品表：`src/main/resources/data/create_schematic_compute/loot_table/blocks/*.json`
+- 一一对应关系：`SchematicCompute.java:43-132` 的 12 处 `BLOCKS.register("…")` ↔ 12 张 `loot_table/blocks/*.json` ↔ 12 处 `onSneakWrenched` 覆写（2026-11-27）
 - 自检清单见 `CLAUDE.md`「方块数据保留」

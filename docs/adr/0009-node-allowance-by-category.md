@@ -2,11 +2,11 @@
 
 - **状态**：Accepted（2026-09-25 实施；2026-10-24 按功能面复核）
 - **决策时点**：`docs/node-category-allowance-plan.md`（已实施）；2026-11-27 成文
-- **影响面**：`graph/NodeCategory`、`graph/NodeAllowance`、`graph/BlockNodeAllowances`、`graph/NodeAddMenu`、`blocks/*Screen`（`setNodeAllowance`）、`network` 的加点 op 门、`api/CustomNodes`
+- **影响面**：`graph/NodeCategory`、`graph/NodeAllowance`、`graph/BlockNodeAllowances`、`client/editor/NodeAddMenu`、`blocks/*Screen`（`setNodeAllowance`）、`graph/NodeAdmission`（服务端加点门）、`api/CustomNodes`
 
 ## 背景
 
-准入名单原本是**逐节点枚举**：9 个方块各写一份，数控齿轮箱 46 项、程序计算机 39 项……新增一个节点要同步改 10 处。
+准入名单原本是**逐节点枚举**：决策当时 9 个宿主各写一份（`v1.2.6` 起为 12 个），数控齿轮箱 46 项、程序计算机 39 项……新增一个节点要同步改 10 处。
 
 它不是「可能会漂移」，而是**已经漏了**：
 
@@ -39,7 +39,7 @@
 - **「刻意的缺失」必须写进名单注释**：`KineticGauge` 刻意不含 math/control/sequential、`Amplifier` 刻意不给数学/三角/脚本/控制，注释里都写了「想要时加类即可」。这些注释是防「顺手补齐」的唯一屏障——尤其对 agent：看到缺项时的默认动作是补上，而这里缺项是设计。
 - **允许集变更有固定口径**：`NodeAllowanceMigrationTest` 把迁移前允许集固化为基线，断言「差异恰好等于已声明的变更」。改名单时先写声明，再让测试通过。
 - **玩家可感知**：分类拆分与名单收紧改变菜单分组，需进 CHANGELOG。
-- **子图过滤器与本名单正交**：`ENCAP_INPUT` / `ENCAP_OUTPUT` 由 `GraphEditor` 的子图过滤器负责，不进 `BlockNodeAllowances`。
+- **ENCAP 过滤是两处、职责不同，都要看**：蓝图把 `ENCAP_INPUT` / `ENCAP_OUTPUT` 列为主图的类内黑名单（`BlockNodeAllowances.java:39`）；子图另有 `GraphEditor` 的子图过滤器只放行这两个类型。改其中一处时漏看另一处，就会出现「主图能放子图接口」或「子图放不进接口」。
 - **旧档普查是装载时快照**：「删光节点后仍放行」是该口径的结果，不是 bug；撤销/回滚逻辑依赖它。
 
 ## 验证锚
@@ -47,6 +47,6 @@
 - `graph/NodeAllowance.java:26-49`（hostKey 非空约束、`allows`）
 - `graph/BlockNodeAllowances.java`（12 个宿主常量，每处带功能面注释）
 - `graph/NodeCategory.java`（24 类）
-- `NodeAllowanceMigrationTest:145-148`（每个 NodeType 有且只有一个分类）、`:152-165`（例外钉子）、`:167+`（允许集差异 = 已声明变更）
+- `NodeAllowanceMigrationTest:132-141`（每个 NodeType 有且只有一个分类）、`:145-148`（覆盖总数断言）、`:152-165`（例外钉子：只钉 Blueprint 2 / ControlSeat 1 / Amplifier 2 与 8 个零例外；**Speaker 的 2 项例外不在名单里，是测试缺口**）、`:167+`（允许集差异 = 已声明变更）
 - `NodeAdmissionGateTest`（超名单加点拒绝、旧档普查放行、K10 上限 1024、D5「已注册 id 须名单登记」、`HOST_BLUEPRINT` 与 `BLUEPRINT.hostKey()` 同源）
 - 计划书与复核：[`../node-category-allowance-plan.md`](../node-category-allowance-plan.md) §3 表、§7 功能面指派

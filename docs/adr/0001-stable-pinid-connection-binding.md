@@ -2,7 +2,7 @@
 
 - **状态**：Accepted（v1.2.4 落地）
 - **决策时点**：v1.2.4 施工前，完整方案见 [`../v1.2.4-pin-id-stability-plan.md`](../v1.2.4-pin-id-stability-plan.md)（2026-11-27 补记为 ADR）
-- **影响面**：`graph/NodeConnection`、`graph/GraphNode`、`graph/NodeGraph`、`graph/OpExecutor`、`blocks/NodeRenderer`、`blocks/GraphEditor`、`network/BusChannelHelper`（计划书写作 `compat/`，该类后已迁至 `network/`）
+- **影响面**：`graph/NodeConnection`、`graph/GraphNode`、`graph/NodeGraph`、`graph/OpExecutor`、`graph/PinId`、`client/editor/NodeRenderer`、`client/editor/GraphEditor`、`network/BusChannelHelper`（计划书写作 `compat/`，该类后已迁至 `network/`）
 
 ## 背景
 
@@ -21,11 +21,12 @@
 **连线身份 = 不可变字符串 `pinId`；整数索引降级为缓存。**
 
 - `NodeConnection` 增 `fromPinId` / `toPinId`（可空，兼容旧图）；`fromPin` / `toPin` 保留但只作渲染缓存，由 `NodeGraph#rebuildInputCache()` 派生。
-- `pinId` 取各系统**本来就稳定的语义标识**，不新造一套编号：
+- `pinId` 取各系统**本来就稳定的语义标识**作为参段，不新造一套编号：
   - FORMULA 输入 = 变量名（`cachedScript.inputVars`）
   - ENCAP I/O = 子节点 `nodeId`
   - BUS 频段 = 频段名（`band_0` / `band_1`）
 - 统一存 `String`，避免 int/String 双轨。
+- **v1.3.0 起 pinId 带类型段**：形状为 `类型码:参段`（`PinId.format`，如 `f:A`、`bus:band_0`），参段仍是上面的稳定标识；类型段让「同名不同载荷」的引脚可区分，旧无段形态的兼容读取只留在 `GraphMigration`。
 - 旧图加载期一次性迁移（`整数索引 → pinId`）并立即回写，不留新旧混存。
 
 ## 备选方案与被否原因
@@ -38,10 +39,10 @@
 
 - **重排不再需要任何广播**：ENCAP 拖动 I/O、BUS 重排频段只改变 `pinId → index` 映射，连线身份不变，渲染自动跟随。
 - **只有增删引脚改变连线集合**，走既有 connect / disconnect op 即可；删频段只断该频段名上的连线，不再「只删最后一个」或「全清」。
-- **改名 = 断线**。频段名 / 变量名重命名视为该 pinId 消失，与既有语义一致；若将来要保留连线，需显式做 pinId 重映射（可选增强，未做）。
-- **引入 `pinId → index` 线性查找**，可接受：引脚数 ≤26（FORMULA）/ ≤16（BUS），必要时按 `bandsDirty` 缓存 map。
+- **改名不丢线**（本条在 v9 类型段落地时被强化）。频段改名由 `NodeGraph.reconcileBands` → `retargetPinId` 原地重绑到新 pinId（`NodeGraph.java:453`、`:508`、`:565`）；仅当对端类型不匹配时才剪线。测试锚 `graph/BusBandRenameRebindTest`。**注意**：这与决策当时「改名 = 断线」的初版语义相反，初版那条已被后续实现取代。
+- **引入 `pinId → index` 线性查找**，可接受：FORMULA 输入引脚 ≤26（`GraphNode.java:219`）、BUS 频段 ≤64（`OpExecutor.MAX_BANDS`），必要时按 `bandsDirty` 缓存 map。
 - **序列化新增 `fPinId` / `tPinId` 字段**；只读旧字段的第三方实现会看不到新连线语义（本仓无此约束）。
-- **迁移必须在加载期一次完成并回写**——迁移前若 `dynamicInputCount` 与公式不符，需先 `ensureScriptParsed()` 拿到正确 `inputVars` 顺序。
+- **迁移在加载期一次完成，随即置脏、随下一次存档写回**（`NodeGraph.java:727-730` 迁移，`GraphHost.java:1253` `markDirty()`）——不是同步落盘，但也不会让旧形态在下一次保存时复活。迁移前若 `dynamicInputCount` 与公式不符，需先 `ensureScriptParsed()` 拿到正确 `inputVars` 顺序。
 
 ## 验证锚
 

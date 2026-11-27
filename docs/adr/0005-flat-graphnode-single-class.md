@@ -2,7 +2,7 @@
 
 - **状态**：Accepted（溯及追认）
 - **决策时点**：项目早期节点系统定型时，无书面备选评估记录；2026-11-27 补记，把既成事实与它现在承担的约束写清
-- **影响面**：`graph/GraphNode`、`graph/NodeType`、`graph/OpExecutor`、`graph/GraphEvaluator`、`blocks/NodeRenderer`、`api/CustomNodeType`、`graph/CustomNodeRegistry`
+- **影响面**：`graph/GraphNode`、`graph/NodeType`、`graph/OpExecutor`、`graph/GraphEvaluator`、`client/editor/NodeRenderer`、`api/CustomNodeType`、`graph/CustomNodeRegistry`
 
 ## 背景
 
@@ -14,7 +14,7 @@
 
 **扁平数据 + 枚举分派。**
 
-- `GraphNode` 是**单一类**，没有任何子类；类型由 `NodeType` 枚举区分（内置约 114 个常量，2026-11-27 计数）。
+- `GraphNode` 是**单一类**，没有任何子类；类型由 `NodeType` 枚举区分（113 个类型常量，含 `CUSTOM` 哨兵；2026-11-27 计数）。
 - 行为按 `type` 分派（switch / 分派表），数据统一存放在同一组字段里。
 - 第三方扩展**不走继承**，走 `customId`（`"modid:node_id"`）+ `CustomNodeRegistry` 查 schema；`type` 此时是 `CUSTOM` 哨兵。
 - 共享缓存字段挂在节点上（如 `cachedScript`），FORMULA 引脚解析与求值共用它，避免双缓存漂移。
@@ -28,12 +28,12 @@
 ## 后果
 
 - **新增节点的动作是固定的**：加枚举 + 在求值/渲染/放置/校验各加分支。风险是**漏改某条路径**——「某节点在渲染层支持了但求值层没接」是本结构的典型缺陷形态。因此「同一规则一处写清、全路径一致」是必需的配套纪律，不是可选风格。
-- **`GraphNode` 会长大**：目前 1,231 行，字段里混有内置通用字段、FORMULA/ENCAP/BUS 专属字段、自定义节点专属字段（`customId`、`customRun`、`ctp` 文本参数等）。这是**已知债务**，可接受的理由是：拆字段的收益（可读性）小于拆开后的序列化分叉风险；若将来拆，前提是先有字段级迁移方案。
+- **`GraphNode` 会长大**：目前 1,231 行，字段里混有内置通用字段、FORMULA/ENCAP/BUS 专属字段、自定义节点专属字段（`customId`、`customRun`、`customTextParams`——NBT 键 `"ctp"` 等）。这是**已知债务**，可接受的理由是：拆字段的收益（可读性）小于拆开后的序列化分叉风险；若将来拆，前提是先有字段级迁移方案。
 - **序列化与迁移简单**：单类意味着 `save`/`load` 只有一份，`NbtVersions.DATA_VERSION` + `GraphMigration` 只需处理字段增删，不必处理类型层次演进。
 - **第三方节点的能力边界是 schema**，不是 Java 继承——这是刻意的：扩展点必须能在不重编译本模组的前提下工作。
 
 ## 验证锚
 
 - `graph/GraphNode.java:17`（单类声明）、`:22-30`（`customId` 与降级占位语义）
-- `graph/NodeType.java`（428 行，约 114 个内置类型常量）
+- `graph/NodeType.java`（428 行，113 个类型常量，含 `CUSTOM` 哨兵）
 - 全仓 `extends GraphNode` 零命中（2026-11-27）

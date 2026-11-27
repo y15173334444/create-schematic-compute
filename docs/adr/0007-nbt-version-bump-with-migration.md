@@ -15,7 +15,7 @@
 **任何持久化格式变更都成对出现：`DATA_VERSION` +1，并在 `GraphMigration.STEPS` 追加一步 `vN→vN+1`。**
 
 - 版本号单一真相源 = `NbtVersions.DATA_VERSION`；NBT 键 = `data_version`；缺失视为 `0`（版本化之前的遗产存档），同样走链。
-- `GraphMigration.migrate()` 在**加载期**链式执行，直到达到当前版本；迁移**直接改 NBT**，不经 Java 对象模型（对象模型是迁移的产物，不能是迁移的依赖）。
+- `GraphMigration.migrate()` 在**加载期**链式执行，直到达到当前版本；迁移的**目标形态是 NBT**，每一步以 tag 为输入输出。唯一的例外是 pinId 派生：V3→V4 与 V8→V9 会先 `GraphNode.load` 出运行期节点、调 `inputPinId`/`outputPinId` 拿 pinId，再写回 tag（`GraphMigration.java:292-307`）——这是刻意的「单一真相源」：pinId 只在一处推导，不在迁移里另写一份解析。除这类复用运行期方法的地方，迁移不依赖对象模型的其余部分。
 - 每一步只负责 `N→N+1`，可以很笨（改名、拆字段、折叠旧参数），但必须可独立测试。
 - 每条迁移配测试，用 **NBT tag 构造旧形态**（不是构造对象再序列化——那测不到真实的旧存档形态）。
 - 破坏性变更与新增字段**同规格**：新增字段也要升版本，因为「缺字段」与「字段为空」的语义必须可区分。
@@ -24,7 +24,7 @@
 
 - `DATA_VERSION = 9`（v9 = 1.3.0 的类型化 pinId / `bandTypes` 声明表）。
 - 迁移链 `v0→v1 … v8→v9` 共 9 步，首步即确立「NodeType 存稳定字符串 id 而非枚举序号」这条铁律（枚举序号一旦重排就是全图错乱）。
-- 迁移测试示例：`PinTypeMigrationTest`、`NodeAllowanceMigrationTest`、`EncoderResetPinMigrationTest`。
+- 迁移测试示例（真正调 `GraphMigration.migrate` 的）：`PinTypeMigrationTest`、`EncoderResetPinMigrationTest`、`MusicPlayModesTest`、`PidDeadbandTest`、`AngleUnwrapModeTest`。注意 `NodeAllowanceMigrationTest` **不是** NBT 迁移测试（它测准入名单），别按名字误归。
 
 ## 备选方案与被否原因
 
@@ -44,4 +44,4 @@
 
 - `graph/NbtVersions.java`（`DATA_VERSION = 9`、`VERSION_KEY = "data_version"`、缺键返回 0）
 - `graph/GraphMigration.java:45-88`（`STEPS` 数组与链式 `migrate`）
-- `graph/GraphMigration.java:90-97`（v0→v1 的变更说明，第一条即「NodeType 用稳定字符串 id」）
+- `graph/GraphMigration.java:90-98`（v0→v1 的变更说明，第一条即「NodeType 用稳定字符串 id」）
