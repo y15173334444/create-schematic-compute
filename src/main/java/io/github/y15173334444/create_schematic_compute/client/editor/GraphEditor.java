@@ -343,7 +343,7 @@ public class GraphEditor {
     /** Commit any pending EditBox edit (enterAction) before undo/redo so the
      *  current edit session is captured in the undo stack.
      *  在撤销/重做前提交任何未完成的 EditBox 编辑，确保当前编辑会话入栈。 */
-    private void commitFocusedEditBox() {
+    void commitFocusedEditBox() {
         for (var e : enterActions.entrySet()) {
             if (e.getKey().isFocused()) { e.getValue().run(); break; }
         }
@@ -491,6 +491,7 @@ public class GraphEditor {
     final GraphViewBookmarks viewBookmarks = new GraphViewBookmarks(this);
     final GraphHitTester hits = new GraphHitTester(this);
     final GraphSelectionOps sel = new GraphSelectionOps(this);
+    final GraphActionExecutor actions = new GraphActionExecutor(this);
     // ── 总线编辑器（commitBusBox / 冲突重评估 / 频段同步，步骤 6d 拆出 / bus editing split into GraphBusEditor, step 6d）──
     final GraphBusEditor bus = new GraphBusEditor(this);
     // ── 右缘侧边栏（节点库/工具/书签/设置；docs/graph-editor-sidebar-plan.md）──
@@ -533,7 +534,7 @@ public class GraphEditor {
     /** 菜单刚由键序触发打开——下一个字符输入吞掉（防搜索框吃到开菜单的键）。
      *  The menu was just opened by a key-sequence trigger — the next character input
      *  is swallowed (the search box never eats the opening key). */
-    private boolean menuOpenedByKey=false;
+    boolean menuOpenedByKey=false;
     /** 是否正在拖拽连线 / whether a wire is being dragged */
     public boolean draggingWire=false;
     /** 连线源节点和引脚索引 / wire source node and pin index */
@@ -671,7 +672,7 @@ public class GraphEditor {
     public final ColorPickerWidget colorPicker = new ColorPickerWidget();
     // ── 框选 + 多选拖拽状态 (Box-select + multi-drag state) ──
     /** TAB 键是否按下（进入框选/多选模式）/ whether TAB is held (box-select/multi-select mode) */
-    private boolean tabHeld = false;
+    boolean tabHeld = false;
     /** 是否正在进行框选 / whether box-select is active */
     private boolean boxSelecting = false;
     /** 框选起止坐标（屏幕空间）/ box-select start and end coords (screen space) */
@@ -1969,7 +1970,7 @@ public class GraphEditor {
             | (net.minecraft.client.gui.screens.Screen.hasShiftDown() ? EditorKeys.MOD_SHIFT : 0)
             | (net.minecraft.client.gui.screens.Screen.hasAltDown() ? EditorKeys.MOD_ALT : 0);
         var clickHit = EditorKeys.feedClick(btn, clickMods, System.currentTimeMillis(), EditorKeys.Scope.GRAPH);
-        if (clickHit != null && clickHit != EditorKeys.Action.PAN && dispatchActionByMouse(clickHit, mx, my)) return true;
+        if (clickHit != null && clickHit != EditorKeys.Action.PAN && actions.execute(clickHit, mx, my, false)) return true;
         if (tryHotbarPopupClick(mx, my, btn)) return true;
         cancelKeyboardBinding(mx, my, btn);
         // Color picker (after panels — absorbs clicks on picker, closes if outside)
@@ -2413,25 +2414,6 @@ public class GraphEditor {
         preDragX = n2.x; preDragY = n2.y; // for undo
     }
 
-    /** 鼠标事件完成序列后的动作派发（feedClick 完整命中）：与按键路径共用同一实现。
-     *  返回 true = 已消费。PAN 不在此表（拖拽管线）。
-     *  Dispatch for an action completed by a mouse event (feedClick full match):
-     *  shares the exact implementations with the key paths. Returns true = consumed.
-     *  PAN is not routed here (drag pipeline). */
-    private boolean dispatchActionByMouse(EditorKeys.Action a, double mx, double my) {
-        return switch (a) {
-            case CONTEXT_MENU -> { menuX=(float)mx; menuY=(float)my; showMenu=true; renderer.resetMenuSearch(); yield true; }
-            case DELETE_NODE -> sel.deleteHoveredNode(mx, my);
-            case DELETE_WIRE -> sel.deleteHoveredWire(mx, my);
-            case DELETE_SELECTED -> { if (selectedNodes.isEmpty()) yield false; sel.deleteSelectedNodes(); yield true; }
-            case DUPLICATE -> sel.duplicateSelection();
-            case UNDO -> { commitFocusedEditBox(); history.opUndo(); yield true; }
-            case REDO -> { commitFocusedEditBox(); history.opRedo(); yield true; }
-            case RESET_VIEW -> { viewBookmarks.startTransition(0, 0, 1f); yield true; }
-            case SAVE_BOOKMARK -> { viewBookmarks.beginKeybindDraft(); yield true; }
-            default -> false;
-        };
-    }
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
@@ -4700,50 +4682,8 @@ public class GraphEditor {
         return true;
     }
 
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  序列引擎分派（含「触发但前置不满足也消费」与「前缀等待」两条收尾判定）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed.
-     *  The sequence-engine dispatch, including the two closing rules (a triggered
-     *  action with a failed precondition still consumes; a waiting prefix consumes). */
     private boolean tryKeySequenceActions(EditorKeys.Action seqHit) {
-        if (seqHit == EditorKeys.Action.DELETE_NODE) {
-            // 删除悬停节点（替代右键删除防误触）/ delete the hovered node
-            sel.deleteHoveredNode(lastMouseX, lastMouseY);
-            return true; // 触发即消费（悬空 / 锁定不满足也归引擎）/ triggered keys are consumed
-        } else if (seqHit == EditorKeys.Action.DELETE_WIRE) {
-            // 删除悬停连线（出厂 = Tab → 左键；原组合路径保留） / delete the hovered wire
-            // (factory = the Tab→click chord; the legacy chord path stays)
-            if (sel.deleteHoveredWire(lastMouseX, lastMouseY)) return true;
-            return true; // 触发即消费（悬空不满足也归引擎）/ triggered keys are consumed
-        } else if (seqHit == EditorKeys.Action.CONTEXT_MENU) {
-            // 上下文菜单键序触发：开在光标当前位置；吞掉本次按键的字符输入，
-            // 防菜单搜索框吃到开菜单的键（如 D 开菜单 → 搜索框出现 "d"）。
-            // Context-menu via key sequence: opens at the cursor; swallow the opening
-            // key's character so the menu search box never sees it (D opens the menu
-            // without landing "d" in the search field).
-            menuX = (float) lastMouseX; menuY = (float) lastMouseY;
-            showMenu = true; renderer.resetMenuSearch();
-            menuOpenedByKey = true;
-            return true;
-        } else if (seqHit == EditorKeys.Action.UNDO) { commitFocusedEditBox(); history.opUndo(); return true; }
-        else if (seqHit == EditorKeys.Action.REDO) { commitFocusedEditBox(); history.opRedo(); return true; }
-        else if (seqHit == EditorKeys.Action.SAVE_BOOKMARK) { // 视角书签快捷键 / view bookmark shortcut
-            viewBookmarks.beginKeybindDraft();
-            return true;
-        } else if (seqHit == EditorKeys.Action.RESET_VIEW) { viewBookmarks.startTransition(0, 0, 1f); return true; }
-        else if (seqHit == EditorKeys.Action.BOX_SELECT) { tabHeld = true; return true; } // 按住框选 / hold to box-select
-        else if (seqHit == EditorKeys.Action.DUPLICATE && !selectedNodes.isEmpty()) {
-            // 复制选中（支持多选）— 走服务端权威 ID 分配流程 / duplicate (multi-select) via server-authoritative IDs
-            sel.duplicateSelection();
-            return true;
-        }
-        else if (seqHit == EditorKeys.Action.DELETE_SELECTED && !selectedNodes.isEmpty()) {
-            // 删除选中节点（原 Backspace/Delete 硬编码，现可绑定，默认 Delete）
-            // Delete the selected nodes (was hardcoded to Backspace/Delete; bindable now, Delete by default)
-            sel.deleteSelectedNodes();
-            return true;
-        }
-        if (seqHit != null) return true; // 触发但前置不满足也消费（动作拥有该键）/ triggered with a failed precondition still consumes
+        if (seqHit != null) return actions.execute(seqHit, lastMouseX, lastMouseY, true); // 触发即消费 / key steps consume on trigger
         if (EditorKeys.bufferActive() || EditorKeys.mixedBufferActive()) return true; // 前缀等待：按键已被引擎消费 / prefix waiting: key consumed
         return false;
     }
