@@ -19,16 +19,20 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * {@link PerfBenchmark} 的纯逻辑单测（假时钟逐帧驱动，无需要 MC）：协议章节形状与总时长、
  * 完整一轮的状态机 / 建场请求 / 每段采样帧数 / summary、统计精度（avg / p95 最近秩 / max /
- * fps / canvas）、零样本不 NaN、取消与重跑、阶段读数（phaseElapsed / remaining /
- * cameraProgress / fadeAlpha）、实时 FPS 30 帧环与帧时间历史环（HUD 小曲线）、TSV 形状与
- * Locale、以及零 MC / 零系统时钟的源码锚。
+ * fps / canvas / 1% low）、零样本不 NaN、取消与重跑、阶段读数（phaseElapsed / remaining /
+ * cameraProgress / fadeAlpha）、实时 FPS 30 帧环与帧时间历史环、HUD 帧率走势（46 × 250ms 桶 /
+ * 满格阶梯 / 滚动 / 无样本窗口跳过）、实时 1% low（480 帧环最差 1% 的平均帧耗时取倒数）、
+ * TSV 形状（12 列含低1%）与 Locale、以及零 MC / 零系统时钟的源码锚。
  *
  * <p>Headless unit tests for the pure logic of {@link PerfBenchmark} (driven by a fake clock, no
  * MC needed): protocol shape and total duration, the full-round state machine / build requests /
  * per-chapter sample counts / summary, statistics precision (avg / nearest-rank p95 / max / fps /
- * canvas), zero samples without NaN, cancel and rerun, phase readings (phaseElapsed / remaining /
- * cameraProgress / fadeAlpha), the 30-frame live-FPS ring, TSV shape plus locale, and the
- * zero-MC / zero-system-clock source anchors.</p>
+ * canvas / 1% low), zero samples without NaN, cancel and rerun, phase readings (phaseElapsed /
+ * remaining / cameraProgress / fadeAlpha), the 30-frame live-FPS ring and the frame-time history
+ * ring, the HUD FPS trend (46 × 250ms buckets / full-scale ladder / rolling / empty-window skip),
+ * the live 1% low (the reciprocal of the mean frame duration of the 480-ring's worst 1%), the TSV
+ * shape (12 columns including low1_fps) plus locale, and the zero-MC / zero-system-clock source
+ * anchors.</p>
  */
 class PerfBenchmarkTest {
 
@@ -49,6 +53,10 @@ class PerfBenchmarkTest {
     private static final long FRAME_NS = 16_666_667L;
     /** 假 canvas 耗时 3ms。 / Fake canvas cost, 3ms. */
     private static final long CANVAS_NS = 3_000_000L;
+    /** 走势一格 250ms（核心公开常量）。 / One trend slot, 250ms (core public constant). */
+    private static final long HIST_NS = PerfBenchmark.HIST_SAMPLE_NS;
+    /** 「不会在测试中结束」的测量窗。 / A measure window that never closes in a test. */
+    private static final long HUGE_MEASURE_NS = 1_000_000_000_000_000L;
 
     // ── 1. 协议 / 总时长 / 不可变 ─────────────────────────────────────────────────────
 
@@ -99,9 +107,14 @@ class PerfBenchmarkTest {
         assertEquals(0f, bench.cameraProgress(42), 0f);
         assertEquals(0f, bench.fadeAlpha(42), 0f);
         assertEquals(0, bench.liveFps(), 0);
+        assertEquals(0, bench.liveLow1Fps(), 0, "no live 1% low before start");
+        assertEquals(0, bench.fpsHistoryCount(), "no FPS-trend buckets before start");
+        assertThrows(IndexOutOfBoundsException.class, () -> bench.fpsHistoryFps(0),
+            "reading an empty FPS trend is out of range");
         assertNull(bench.takeChapterToBuild(42), "nothing to build before start");
         bench.frame(42, 10, 5); // 未运行：空操作 / no-op while not running
         assertTrue(bench.results().isEmpty());
+        assertEquals(0, bench.fpsHistoryCount(), "a frame while not running feeds no bucket");
 
         Summary s = bench.summary();
         assertAll("empty summary is all zeros",
@@ -109,6 +122,7 @@ class PerfBenchmarkTest {
             () -> assertEquals(0, s.avgMs(), 0),
             () -> assertEquals(0, s.p95Ms(), 0),
             () -> assertEquals(0, s.maxMs(), 0),
+            () -> assertEquals(0, s.low1Fps(), 0, "empty summary has no 1% low"),
             () -> assertEquals(0, s.worstChapterFps(), 0),
             () -> assertEquals(0, s.avgCanvasMs(), 0),
             () -> assertEquals(0, s.totalFrames()));
@@ -176,6 +190,10 @@ class PerfBenchmarkTest {
             assertEquals(799, r.frames(), "WARMUP/TRANSITION frames must not reach the Result");
             assertEquals(FRAME_NS / 1e6, r.avgMs(), 1e-9);
             assertEquals(expectedFps, r.fps(), 1e-9);
+            // 全部样本等长 → 最差 1% 的均值 = 单帧耗时 → 1% low == fps。
+            // All samples are identical → the worst 1% mean equals one sample → low1 == fps.
+            assertEquals(expectedFps, r.low1Fps(), 1e-9,
+                "with uniform frame times the 1% low equals the average FPS");
             assertEquals(FRAME_NS / 1e6, r.p95Ms(), 1e-9);
             assertEquals(FRAME_NS / 1e6, r.maxMs(), 1e-9);
             assertEquals(CANVAS_NS / 1e6, r.canvasAvgMs(), 1e-9);
@@ -189,9 +207,23 @@ class PerfBenchmarkTest {
         assertEquals(expectedFps, summary.avgFps(), 1e-9);
         assertEquals(FRAME_NS / 1e6, summary.p95Ms(), 1e-9);
         assertEquals(FRAME_NS / 1e6, summary.maxMs(), 1e-9);
+        assertEquals(expectedFps, summary.low1Fps(), 1e-9,
+            "the global 1% low uses the same worst-1%-mean definition");
+        assertTrue(Double.isFinite(summary.low1Fps()), "the 1% low is never NaN");
         assertEquals(expectedFps, summary.worstChapterFps(), 1e-9,
             "worstChapterFps = min over the chapter FPS values");
         assertEquals(CANVAS_NS / 1e6, summary.avgCanvasMs(), 1e-9);
+
+        // HUD 帧率走势：一整轮 38.6s 落满 46 格并滚动；所有窗的平均帧耗时一致 → 每格 ≈ 当前 FPS。
+        // The HUD FPS trend: a 38.6s round fills and rolls all 46 slots; every window's mean
+        // duration matches → each slot reads the current FPS.
+        assertEquals(PerfBenchmark.HIST_SLOTS, bench.fpsHistoryCount(),
+            "the trend rolls at 46 slots");
+        assertEquals(expectedFps, bench.fpsHistoryFps(0), 1e-9, "oldest trend slot reads the FPS");
+        assertEquals(expectedFps, bench.fpsHistoryFps(PerfBenchmark.HIST_SLOTS - 1), 1e-9,
+            "newest trend slot reads the FPS");
+        assertThrows(IndexOutOfBoundsException.class,
+            () -> bench.fpsHistoryFps(PerfBenchmark.HIST_SLOTS));
 
         // 完成后：剩余 / 阶段时钟归零，相机读数归零（相机只在运行中读）。
         // After finish: remaining/phase clock/readings are zero (the camera reads only while running).
@@ -200,13 +232,14 @@ class PerfBenchmarkTest {
         assertEquals(0f, bench.cameraProgress(now), 0f);
         assertEquals(0f, bench.fadeAlpha(now), 0f);
         assertEquals(0, bench.liveFps(), 0, "live FPS reports only while running");
+        assertEquals(0, bench.liveLow1Fps(), 0, "live 1% low reports only while running");
         assertThrows(UnsupportedOperationException.class, () -> bench.results().clear());
     }
 
-    // ── 4. 统计精度：avg / p95 最近秩 / max / fps / canvas ──────────────────────────────
+    // ── 4. 统计精度：avg / p95 最近秩 / max / fps / canvas / 1% low ───────────────────────
 
     @Test
-    @DisplayName("统计精度：n=10 的 avg / p95 最近秩 / max / fps / canvas 精确")
+    @DisplayName("统计精度：n=10 的 avg / p95 最近秩 / max / fps / canvas / 1% low 精确")
     void statisticsPrecisionTenSamples() {
         var bench = oneChapterBench(1_000); // 0 预热 + 1000ns 测量 / zero warmup, 1000ns measure
         bench.start(0);
@@ -235,10 +268,17 @@ class PerfBenchmarkTest {
         // n=10 → nearest rank index 9 → the largest sample (25ms).
         assertEquals(25.0, r.p95Ms(), 1e-9);
         assertEquals(25.0, r.maxMs(), 1e-9);
+        // n=10 → 最差 ceil(10×1%)=1 帧 = 25ms → 1e9/25ms = 40 FPS。
+        // n=10 → the worst ceil(10 × 1%) = 1 frame = 25ms → 40 FPS.
+        assertEquals(40.0, r.low1Fps(), 1e-9, "the 1% low is the worst-1%-mean reciprocal");
+        assertEquals(40.0, bench.summary().low1Fps(), 1e-9, "the global 1% low matches (one chapter)");
+        assertTrue(r.low1Fps() <= r.fps() + 1e-9,
+            "the worst-1%-mean duration is never below the average → low1 ≤ fps");
         assertEquals(5.5, r.canvasAvgMs(), 1e-9, "(1+..+10)/10 ms");
         assertEquals(10.0, r.canvasP95Ms(), 1e-9);
         assertTrue(Double.isFinite(r.fps()) && Double.isFinite(r.avgMs())
-            && Double.isFinite(r.p95Ms()) && Double.isFinite(r.canvasAvgMs()));
+            && Double.isFinite(r.p95Ms()) && Double.isFinite(r.low1Fps())
+            && Double.isFinite(r.canvasAvgMs()));
     }
 
     @Test
@@ -258,6 +298,9 @@ class PerfBenchmarkTest {
         // n=20 → index 18 → the 19th sample (19ms), no interpolation.
         assertEquals(19.0, r.p95Ms(), 1e-9);
         assertEquals(20.0, r.maxMs(), 1e-9);
+        // n=20 → 最差 ceil(0.2)=1 帧 = 20ms → 50 FPS。
+        // n=20 → the worst ceil(0.2) = 1 frame = 20ms → 50 FPS.
+        assertEquals(50.0, r.low1Fps(), 1e-9);
         assertEquals(0.0, r.canvasAvgMs(), 0, "no canvas sample → 0, not NaN");
         assertEquals(0.0, r.canvasP95Ms(), 0);
     }
@@ -275,6 +318,7 @@ class PerfBenchmarkTest {
         Result r = bench.results().get(0);
         assertEquals(1, r.frames(), "frameNs <= 0 must not count");
         assertEquals(4_000_000.0 / 1e6, r.avgMs(), 1e-12);
+        assertEquals(250.0, r.low1Fps(), 1e-12, "one 4ms sample → 1e9/4ms = 250 FPS");
         assertEquals(3_000_000.0 / 1e6, r.canvasAvgMs(), 1e-12,
             "canvasNs < 0 must not count");
 
@@ -296,6 +340,7 @@ class PerfBenchmarkTest {
             assertEquals(0, z.frames());
             assertAll("zero-sample result is all zeros",
                 () -> assertEquals(0, z.fps(), 0),
+                () -> assertEquals(0, z.low1Fps(), 0),
                 () -> assertEquals(0, z.avgMs(), 0),
                 () -> assertEquals(0, z.p95Ms(), 0),
                 () -> assertEquals(0, z.maxMs(), 0),
@@ -304,6 +349,7 @@ class PerfBenchmarkTest {
         }
         assertEquals(0, empty.summary().totalFrames());
         assertEquals(0, empty.summary().avgFps(), 0);
+        assertEquals(0, empty.summary().low1Fps(), 0, "no samples → 1% low 0, not NaN");
         assertEquals(0, empty.summary().worstChapterFps(), 0);
         assertFalse(PerfBenchmark.toTsv(empty.results()).contains("NaN"),
             "zero samples never leak NaN into the TSV");
@@ -332,8 +378,12 @@ class PerfBenchmarkTest {
         assertEquals(0, bench.remainingNs(W + STEP_NS));
         assertEquals(0, bench.phaseElapsedNs(W + STEP_NS));
         assertEquals(0, bench.liveFps(), 0, "cancel clears the live ring");
+        assertEquals(0, bench.liveLow1Fps(), 0, "cancel clears the live 1% low");
+        assertEquals(0, bench.fpsHistoryCount(), "cancel clears the FPS trend");
+        assertThrows(IndexOutOfBoundsException.class, () -> bench.fpsHistoryFps(0));
         bench.frame(W + 2 * STEP_NS, FRAME_NS, CANVAS_NS); // no-op
         assertTrue(bench.results().isEmpty());
+        assertEquals(0, bench.fpsHistoryCount(), "no trend sample accumulates while aborted");
 
         // 重跑：aborted 清掉、从第 0 章重新开始。 / Rerun: aborted clears, chapter 0 again.
         bench.start(10 * W);
@@ -343,6 +393,7 @@ class PerfBenchmarkTest {
         assertEquals(0, bench.chapterIndex());
         assertEquals(PROTOCOL_NS, bench.remainingNs(10 * W));
         assertEquals(0, bench.takeChapterToBuild(10 * W).index());
+        assertEquals(0, bench.fpsHistoryCount(), "a restart starts the trend over");
 
         // 未 start 也可 cancel（变为「已中止」，下次 start 照常）。
         // Cancelling before any start is allowed and cleared by the next start.
@@ -503,21 +554,26 @@ class PerfBenchmarkTest {
     // ── 8. TSV / Locale ────────────────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("toTsv：11 列表头 + 每章一行 + 末行无空行 + Locale.ROOT")
+    @DisplayName("toTsv：12 列表头（含 low1_fps）+ 每章一行 + 末行无空行 + Locale.ROOT")
     void tsvShapeAndRootLocale() {
         List<Result> results = List.of(
-            new Result(Shot.CRUISE_NEAR, 256, 1.0f, 0.5f, 0, 0, 0, 0, 0, 0, 0),
-            new Result(Shot.OVERVIEW, 1024, 1.0f, 0.25f, 120, 58.3, 17.171, 21.403, 30.0,
+            new Result(Shot.CRUISE_NEAR, 256, 1.0f, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0),
+            new Result(Shot.OVERVIEW, 1024, 1.0f, 0.25f, 120, 58.3, 42.7, 17.171, 21.403, 30.0,
                 12.35, 14.5));
         String tsv = PerfBenchmark.toTsv(results);
         String[] lines = tsv.split("\n", -1);
         assertEquals(3, lines.length, "header + one line per chapter, no trailing blank line");
-        assertEquals("shot\tnodes\tzoom_start\tzoom_end\tframes\tfps\tavg_ms\tp95_ms\tmax_ms\t"
-            + "canvas_avg_ms\tcanvas_p95_ms", lines[0]);
-        assertEquals("CRUISE_NEAR\t256\t1.00\t0.50\t0\t0.0\t0.00\t0.00\t0.00\t0.00\t0.00",
+        assertEquals("shot\tnodes\tzoom_start\tzoom_end\tframes\tfps\tlow1_fps\tavg_ms\tp95_ms\t"
+            + "max_ms\tcanvas_avg_ms\tcanvas_p95_ms", lines[0]);
+        assertEquals("CRUISE_NEAR\t256\t1.00\t0.50\t0\t0.0\t0.0\t0.00\t0.00\t0.00\t0.00\t0.00",
             lines[1]);
-        assertEquals("OVERVIEW\t1024\t1.00\t0.25\t120\t58.3\t17.17\t21.40\t30.00\t12.35\t14.50",
-            lines[2]);
+        assertEquals("OVERVIEW\t1024\t1.00\t0.25\t120\t58.3\t42.7\t17.17\t21.40\t30.00\t12.35\t"
+            + "14.50", lines[2]);
+        for (String line : lines) {
+            assertEquals(12, line.split("\t", -1).length,
+                "every TSV line has exactly 12 columns: " + line);
+        }
+        assertTrue(lines[0].contains("\tlow1_fps\t"), "the header has low1_fps right after fps");
         assertFalse(tsv.endsWith("\n"), "no trailing newline");
         assertEquals(lines[0], PerfBenchmark.toTsv(List.of()), "an empty list prints the header");
         assertEquals(lines[0], PerfBenchmark.toTsv(null), "null behaves like an empty list");
@@ -530,12 +586,13 @@ class PerfBenchmarkTest {
             String german = PerfBenchmark.toTsv(results);
             assertTrue(german.contains("\t1.00\t"), "zoom keeps a dot decimal separator");
             assertFalse(german.contains("\t1,00\t"), "no comma formatting leaks in");
+            assertTrue(german.contains("\t42.7\t"), "the 1% low keeps a dot decimal separator");
         } finally {
             Locale.setDefault(previous);
         }
     }
 
-    // ── 8b. 实时帧时间历史环（HUD 小曲线数据源） ──────────────────────────────────────────
+    // ── 8b. 实时帧时间历史环（HUD 小曲线 / 实时 1% low 数据源） ──────────────────────────
 
     @Test
     @DisplayName("帧时间历史环：480 滚动窗口、oldest→newest 顺序、越界抛错、cancel 清空")
@@ -563,7 +620,255 @@ class PerfBenchmarkTest {
         assertEquals(0, bench.frameHistoryCount(), "cancel clears the live history ring");
     }
 
-    // ── 9. 源码锚：纯逻辑 / 时钟注入 / 相机路径接线 ─────────────────────────────────────
+    // ── 8c. 实时 1% low ────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("liveLow1Fps：样本 <2 为 0；单帧最差；480 环只取最差 5 帧（滚动淘汰）")
+    void liveLow1FpsUsesWorstOnePercent() {
+        var bench = oneChapterBench(HUGE_MEASURE_NS);
+        bench.start(0);
+        assertNotNull(bench.takeChapterToBuild(0));
+        bench.frame(0, 0, -1); // W→M（本帧无样本）
+        assertEquals(0, bench.liveLow1Fps(), 0, "no samples → 0");
+
+        bench.frame(1, 5_000_000L, -1);
+        assertEquals(0, bench.liveLow1Fps(), 0, "a single sample (< 2) reports 0");
+        bench.frame(2, 50_000_000L, -1);
+        // n=2 → 最差 max(1, ceil(2×1%)) = 1 帧 = 50ms → 20 FPS。
+        // n=2 → the worst max(1, ceil(2 × 1%)) = 1 frame = 50ms → 20 FPS.
+        assertEquals(20.0, bench.liveLow1Fps(), 1e-9);
+
+        // 喂满 480 帧：475 帧 5ms + 5 帧 20/30/40/50/60ms（均为最差，n=480 → ceil(4.8)=5）。
+        // Fill the 480 ring: 475 × 5ms + 5 × 20/30/40/50/60ms (all worst; n=480 → ceil(4.8)=5).
+        var ring = oneChapterBench(HUGE_MEASURE_NS);
+        ring.start(0);
+        assertNotNull(ring.takeChapterToBuild(0));
+        ring.frame(0, 0, -1);
+        long now = 0;
+        long[] worst = {20_000_000L, 30_000_000L, 40_000_000L, 50_000_000L, 60_000_000L};
+        for (int i = 0; i < 475; i++) {
+            now += STEP_NS;
+            ring.frame(now, 5_000_000L, -1);
+        }
+        for (long w : worst) {
+            now += STEP_NS;
+            ring.frame(now, w, -1);
+        }
+        assertEquals(480, ring.frameHistoryCount(), "the live 1% low reads the 480-frame ring");
+        double worstMeanNs = (20 + 30 + 40 + 50 + 60) / 5.0 * 1e6; // 40ms
+        assertEquals(1e9 / worstMeanNs, ring.liveLow1Fps(), 1e-9,
+            "n=480 keeps only the 5 worst frames and inverts their MEAN duration");
+
+        // 再进一帧 100ms：环滚动淘汰最旧的 5ms 一帧 → 最差 5 帧变为 100/60/50/40/30。
+        // One more 100ms frame: the ring drops the oldest 5ms sample → worst five become
+        // 100/60/50/40/30.
+        now += STEP_NS;
+        ring.frame(now, 100_000_000L, -1);
+        double rolledMeanNs = (100 + 60 + 50 + 40 + 30) / 5.0 * 1e6; // 56ms
+        assertEquals(1e9 / rolledMeanNs, ring.liveLow1Fps(), 1e-9,
+            "the live 1% low rolls with the 480-frame ring");
+
+        bench.frame(HUGE_MEASURE_NS, 10, -1); // 收尾 / closes
+        assertTrue(bench.isFinished());
+        assertEquals(0, bench.liveLow1Fps(), 0, "the live 1% low is a running-only reading");
+
+        // n=100：99 × 5ms + 1 × 50ms → 最差 1 帧 → 20 FPS。
+        // n=100: 99 × 5ms + 1 × 50ms → the worst 1 frame → 20 FPS.
+        var hundred = oneChapterBench(HUGE_MEASURE_NS);
+        hundred.start(0);
+        assertNotNull(hundred.takeChapterToBuild(0));
+        hundred.frame(0, 0, -1);
+        long t = 0;
+        for (int i = 0; i < 99; i++) {
+            t += STEP_NS;
+            hundred.frame(t, 5_000_000L, -1);
+        }
+        t += STEP_NS;
+        hundred.frame(t, 50_000_000L, -1);
+        assertEquals(20.0, hundred.liveLow1Fps(), 1e-9,
+            "ceil(100 × 1%) = 1 worst frame, not a fuzzy 2");
+    }
+
+    // ── 8d. 逐章 / 整轮 1% low 精度 ─────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("Result / Summary 1% low：100 帧 99×5ms+1×50ms → 20 FPS；n=200 取最差 2 帧均值")
+    void resultAndSummaryLow1Precision() {
+        var bench = oneChapterBench(HUGE_MEASURE_NS);
+        bench.start(0);
+        assertNotNull(bench.takeChapterToBuild(0));
+        bench.frame(0, 0, -1); // → MEASURE
+        long t = 0;
+        for (int i = 0; i < 99; i++) {
+            t += STEP_NS;
+            bench.frame(t, 5_000_000L, -1);
+        }
+        t += STEP_NS;
+        bench.frame(t, 50_000_000L, -1);
+        bench.frame(HUGE_MEASURE_NS, 0, -1); // 收尾 / closes
+
+        Result r = bench.results().get(0);
+        assertEquals(100, r.frames());
+        assertEquals(20.0, r.low1Fps(), 1e-9,
+            "100 samples → the single worst frame (50ms) → 1e9/50ms = 20 FPS");
+        double expectedAvgNs = (99 * 5_000_000.0 + 50_000_000.0) / 100;
+        assertEquals(1e9 / expectedAvgNs, r.fps(), 1e-9);
+        assertTrue(r.low1Fps() < r.fps(), "one outlier frame drags the 1% low below the average");
+        assertEquals(20.0, bench.summary().low1Fps(), 1e-9,
+            "the global 1% low uses all measure samples the same way");
+
+        // n=200：198 × 5ms + 2 帧 {20ms, 60ms} → 最差 ceil(2%)=2 帧的均值 40ms → 25 FPS。
+        // n=200: 198 × 5ms + {20ms, 60ms} → the worst ceil(2%) = 2 frames, mean 40ms → 25 FPS.
+        var twoHundred = oneChapterBench(HUGE_MEASURE_NS);
+        twoHundred.start(0);
+        assertNotNull(twoHundred.takeChapterToBuild(0));
+        twoHundred.frame(0, 0, -1);
+        long t2 = 0;
+        for (int i = 0; i < 198; i++) {
+            t2 += STEP_NS;
+            twoHundred.frame(t2, 5_000_000L, -1);
+        }
+        t2 += STEP_NS;
+        twoHundred.frame(t2, 20_000_000L, -1);
+        t2 += STEP_NS;
+        twoHundred.frame(t2, 60_000_000L, -1);
+        twoHundred.frame(HUGE_MEASURE_NS, 0, -1);
+        Result r200 = twoHundred.results().get(0);
+        assertEquals(200, r200.frames());
+        assertEquals(25.0, r200.low1Fps(), 1e-9,
+            "n=200 → worst ceil(2%) = 2 frames, mean duration 40ms → 25 FPS");
+        assertTrue(Double.isFinite(r200.low1Fps()));
+    }
+
+    // ── 8e. HUD 帧率走势桶 ──────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("帧率走势桶：10ms 假帧跨 3 个 250ms 窗口 → 3 格、每格 100 FPS、oldest→newest")
+    void fpsHistoryBucketsLandInOrder() {
+        var bench = oneChapterBench(HUGE_MEASURE_NS);
+        bench.start(0);
+        assertNotNull(bench.takeChapterToBuild(0));
+        bench.frame(0, 0, -1); // → MEASURE
+        assertEquals(0, bench.fpsHistoryCount(), "no slot before a full 250ms window elapses");
+
+        for (int i = 1; i <= 76; i++) {
+            bench.frame(i * STEP_NS, STEP_NS, -1); // 10ms..760ms
+        }
+        // 落格时刻：250ms（10..240ms 的 24 帧）、500ms（250..490ms）、750ms（500..740ms）。
+        // Slots land at 250ms (the 24 frames from 10..240ms), 500ms and 750ms.
+        assertEquals(3, bench.fpsHistoryCount(), "three full windows → three landed slots");
+        assertEquals(100.0, bench.fpsHistoryFps(0), 1e-9, "oldest slot = 250ms window mean");
+        assertEquals(100.0, bench.fpsHistoryFps(1), 1e-9);
+        assertEquals(100.0, bench.fpsHistoryFps(2), 1e-9, "newest slot = 750ms window mean");
+        assertThrows(IndexOutOfBoundsException.class, () -> bench.fpsHistoryFps(3));
+        assertTrue(Double.isFinite(bench.fpsHistoryFps(0)));
+    }
+
+    @Test
+    @DisplayName("帧率走势桶：46 格滚动（每格 FPS 不同 → 顺序与淘汰可判定）")
+    void fpsHistoryRollsAtFortySixSlots() {
+        var bench = oneChapterBench(HUGE_MEASURE_NS);
+        bench.start(0);
+        assertNotNull(bench.takeChapterToBuild(0));
+        bench.frame(0, 0, -1);
+        // 让第 k 个窗口的样本帧耗时 = (k+1)ms（窗口 k 的 now ∈ [k*250ms, (k+1)*250ms)）：
+        // frameNs = (now / HIST_SAMPLE_NS + 1) ms → 每格 FPS = 1000 / (k+1)。
+        // Window k's samples get a (k+1)ms duration → slot k reads 1000/(k+1) FPS.
+        for (int i = 1; i <= 1200; i++) {
+            long at = i * STEP_NS;
+            long frameNs = (at / HIST_NS + 1) * 1_000_000L;
+            bench.frame(at, frameNs, -1);
+        }
+        // 1200 帧 = 12s → 落了 48 格（0..47），cap 46 淘汰最旧 2 格（0、1）。
+        // 1200 frames = 12s → 48 slots land (0..47); the 46-slot cap drops the two oldest.
+        assertEquals(PerfBenchmark.HIST_SLOTS, bench.fpsHistoryCount(),
+            "the trend caps and rolls at HIST_SLOTS");
+        assertEquals(1000.0 / 3.0, bench.fpsHistoryFps(0), 1e-9,
+            "oldest kept slot = window 2 → (k+1) = 3ms");
+        assertEquals(1000.0 / 4.0, bench.fpsHistoryFps(1), 1e-9);
+        assertEquals(1000.0 / 47.0, bench.fpsHistoryFps(44), 1e-9);
+        assertEquals(1000.0 / 48.0, bench.fpsHistoryFps(45), 1e-9, "newest slot = window 47");
+        assertThrows(IndexOutOfBoundsException.class,
+            () -> bench.fpsHistoryFps(PerfBenchmark.HIST_SLOTS));
+    }
+
+    @Test
+    @DisplayName("帧率走势桶：无样本窗口不落格（时间线压缩）；start / cancel 清空")
+    void fpsHistorySkipsEmptyWindowsAndResets() {
+        var bench = oneChapterBench(HUGE_MEASURE_NS);
+        bench.start(0);
+        assertNotNull(bench.takeChapterToBuild(0));
+        bench.frame(0, 0, -1); // → MEASURE
+        // 10ms 处一个样本 → 之后 260..500ms 的窗口全空 → 空窗不落格。
+        // One sample at 10ms → the 260..500ms windows are empty → empty windows do not land.
+        bench.frame(10 * STEP_NS, STEP_NS, -1);
+        bench.frame(52 * STEP_NS, 5_000_000L, -1);
+        assertEquals(1, bench.fpsHistoryCount(),
+            "only the [0, 250ms) window landed; the empty [250, 500ms) window was skipped");
+        assertEquals(100.0, bench.fpsHistoryFps(0), 1e-9, "the single 10ms sample → 100 FPS");
+        bench.frame(53 * STEP_NS, 5_000_000L, -1);
+        assertEquals(1, bench.fpsHistoryCount(), "the partial current window is not a slot yet");
+        bench.frame(80 * STEP_NS, 5_000_000L, -1); // 800ms：落 [500, 750ms) 窗
+        assertEquals(2, bench.fpsHistoryCount());
+        assertEquals(200.0, bench.fpsHistoryFps(1), 1e-9,
+            "the [500, 750ms) window has two 5ms samples → 200 FPS");
+
+        // start 重开：走势清空、窗口起点重设到新的 start 时刻。
+        // Start again: the trend clears and the window origin re-stamps at the new start.
+        bench.start(10_000_000_000L);
+        assertEquals(0, bench.fpsHistoryCount(), "start clears the FPS trend");
+        assertThrows(IndexOutOfBoundsException.class, () -> bench.fpsHistoryFps(0));
+        bench.frame(10_000_000_000L + 10 * STEP_NS, STEP_NS, -1);
+        assertEquals(0, bench.fpsHistoryCount(), "the new window has not elapsed yet");
+        bench.frame(10_000_000_000L + HIST_NS, STEP_NS, -1); // 新窗口满 250ms → 落格
+        assertEquals(1, bench.fpsHistoryCount(), "the new window lands at the new origin + 250ms");
+        assertEquals(100.0, bench.fpsHistoryFps(0), 1e-9);
+
+        // cancel 清空。
+        // Cancel clears it.
+        bench.cancel();
+        assertEquals(0, bench.fpsHistoryCount(), "cancel clears the FPS trend");
+        assertThrows(IndexOutOfBoundsException.class, () -> bench.fpsHistoryFps(0));
+    }
+
+    @Test
+    @DisplayName("fpsHistogramCap：监视器同款阶梯 30/60/75/90/120/144/165/240/320/480/640/960")
+    void fpsHistogramCapLadder() {
+        // 还没采样 / 非正 / NaN → 60（最常见的起步刷新率）。
+        // Before any sample / non-positive / NaN → 60 (the most common starting refresh rate).
+        assertEquals(60, PerfBenchmark.fpsHistogramCap(0));
+        assertEquals(60, PerfBenchmark.fpsHistogramCap(-1));
+        assertEquals(60, PerfBenchmark.fpsHistogramCap(Double.NaN));
+
+        // 取第一个 ≥ 峰值的档 / the first ladder step ≥ the peak.
+        assertEquals(30, PerfBenchmark.fpsHistogramCap(1));
+        assertEquals(30, PerfBenchmark.fpsHistogramCap(16.7));
+        assertEquals(30, PerfBenchmark.fpsHistogramCap(30));
+        assertEquals(60, PerfBenchmark.fpsHistogramCap(30.5));
+        assertEquals(60, PerfBenchmark.fpsHistogramCap(60));
+        assertEquals(75, PerfBenchmark.fpsHistogramCap(60.5));
+        assertEquals(90, PerfBenchmark.fpsHistogramCap(75.5));
+        assertEquals(120, PerfBenchmark.fpsHistogramCap(90.5));
+        assertEquals(144, PerfBenchmark.fpsHistogramCap(144));
+        assertEquals(165, PerfBenchmark.fpsHistogramCap(144.5));
+        assertEquals(240, PerfBenchmark.fpsHistogramCap(165.5));
+        assertEquals(240, PerfBenchmark.fpsHistogramCap(240));
+        assertEquals(320, PerfBenchmark.fpsHistogramCap(240.1), "above 240 → 320");
+        assertEquals(320, PerfBenchmark.fpsHistogramCap(320));
+        assertEquals(480, PerfBenchmark.fpsHistogramCap(320.1));
+        assertEquals(640, PerfBenchmark.fpsHistogramCap(500));
+        assertEquals(640, PerfBenchmark.fpsHistogramCap(640));
+        assertEquals(960, PerfBenchmark.fpsHistogramCap(960), "ladder ceiling");
+        // 超出阶梯按 30 向上取整 / beyond the ladder, round up by 30.
+        assertEquals(990, PerfBenchmark.fpsHistogramCap(961));
+        assertEquals(1020, PerfBenchmark.fpsHistogramCap(1000));
+        assertEquals(2010, PerfBenchmark.fpsHistogramCap(2000));
+        assertTrue(PerfBenchmark.fpsHistogramCap(1000) >= 1000,
+            "the cap always covers the peak");
+        assertTrue(PerfBenchmark.fpsHistogramCap(500) >= 500);
+    }
+
+    // ── 9. 源码锚：纯逻辑 / 时钟注入 / 新契约符号 ──────────────────────────────────────
 
     @Test
     @DisplayName("源码锚：零 MC / 零 graph 依赖、不读系统时钟、新契约符号在场")
@@ -594,11 +899,20 @@ class PerfBenchmarkTest {
         String bench = Files.readString(Path.of(benchPath));
         assertTrue(bench.contains("public final class PerfBenchmark"));
         for (String symbol : List.of("protocolChapters", "takeChapterToBuild", "fadeAlpha",
-            "cameraProgress", "liveFps", "summary", "toTsv", "transitionSwapped",
+            "cameraProgress", "liveFps", "liveLow1Fps", "fpsHistoryCount", "fpsHistoryFps",
+            "fpsHistogramCap", "summary", "toTsv", "transitionSwapped",
+            "public static final int HIST_SLOTS", "public static final long HIST_SAMPLE_NS",
             "public long warmupNs()", "public long measureNs()", "public long transitionNs()",
-            "DEFAULT_TRANSITION_NS", "DEFAULT_WARMUP_NS", "DEFAULT_MEASURE_NS")) {
+            "DEFAULT_TRANSITION_NS", "DEFAULT_WARMUP_NS", "DEFAULT_MEASURE_NS",
+            "public static int fpsHistogramCap(", "low1_fps")) {
             assertTrue(bench.contains(symbol), "missing contract symbol: " + symbol);
         }
+        // 1% low 定义必须在 Javadoc 里写清「平均帧耗时取倒数、不是第 99 百分位单帧」。
+        // The 1% low definition must be documented (mean duration inverted, not the p99 frame).
+        assertTrue(bench.contains("平均帧耗时"), "the 1% low definition is documented in Chinese");
+        assertTrue(bench.contains("第 99 百分位"), "the 1% low doc rejects the p99 single frame");
+        assertTrue(bench.contains("mean frame duration"),
+            "the 1% low definition is documented in English");
         String cam = Files.readString(Path.of(camPath));
         assertTrue(cam.contains("final class PerfCameraPath"));
         assertTrue(cam.contains("static float zoomAt("), "the zoom curve entry point is present");

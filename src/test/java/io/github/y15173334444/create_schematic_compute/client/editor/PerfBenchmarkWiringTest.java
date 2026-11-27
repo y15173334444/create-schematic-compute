@@ -79,7 +79,8 @@ class PerfBenchmarkWiringTest {
         // The cinematic contract members the UI wires against.
         for (String member : new String[] {
             "protocolChapters", "Phase", "fadeAlpha", "cameraProgress", "Summary",
-            "takeChapterToBuild", "remainingNs", "liveFps", "toTsv"
+            "takeChapterToBuild", "remainingNs", "liveFps", "toTsv",
+            "HIST_SLOTS", "fpsHistoryCount", "fpsHistoryFps", "fpsHistogramCap", "liveLow1Fps"
         }) {
             assertTrue(bench.contains(member), "PerfBenchmark must expose " + member);
         }
@@ -175,13 +176,24 @@ class PerfBenchmarkWiringTest {
         assertTrue(t.contains("bench.fadeAlpha("), "the HUD draws the inter-shot black fade");
         assertTrue(t.contains("hud_chapter") && t.contains("hud_scene") && t.contains("hud_esc"),
             "the HUD labels come from i18n keys");
-        // 实时帧时间小曲线：历史环读面 + 单次 drawString 的 block 字符曲线（避免 N 次 fill 进帧样本）。
-        // Live frame-time sparkline: the history-ring read face plus a one-drawString block-glyph
-        // curve (per-bucket fills would push the HUD cost into the frame samples).
+        // 实时帧率走势：HUD 条形图读核心的 46 格走势 + 监视器同款动态满格；读数含实时 1% low；
+        // 旧的 block 字符小曲线已删除（单一走势数据源 + 单一画法，不允许两套图并存）。
+        // Live FPS trend: the HUD bar chart reads the core's 46-slot trend + the monitor's
+        // dynamic full scale; the readout carries the live 1% low; the old block-glyph
+        // sparkline is gone (one trend source, one drawing path, never two charts side by side).
         assertTrue(t.contains("frameHistoryCount(") && t.contains("frameHistoryNs("),
-            "the HUD sparkline reads the bench's rolling frame-time history");
-        assertTrue(t.contains("SPARK_LEVELS") && t.contains(PFX + "perfbench.hud_frame"),
-            "the sparkline is a block-glyph string with its own readout label");
+            "the HUD readout reads the bench's rolling frame-time history");
+        assertTrue(t.contains("fpsHistoryCount(") && t.contains("fpsHistoryFps("),
+            "the HUD trend chart reads the bench's FPS history");
+        assertTrue(t.contains("PerfBenchmark.fpsHistogramCap("),
+            "the HUD trend scale uses the same cap ladder as the monitor");
+        assertTrue(t.contains("PerfBenchmark.HIST_SLOTS"),
+            "the HUD chart sizes its slots from the core's HIST_SLOTS");
+        assertTrue(t.contains("bench.liveLow1Fps()"), "the HUD readout shows the live 1% low");
+        assertTrue(t.contains(PFX + "perfbench.hud_low1"),
+            "the HUD 1% low label comes from the new i18n key");
+        assertFalse(t.contains("SPARK_LEVELS"),
+            "the old block-glyph sparkline is removed (no two charts side by side)");
         assertTrue(t.contains("bench.phaseElapsedNs("), "the shot caption is windowed by phase elapsed");
         // 评分卡读面：结果 / 汇总 / 失焦标记。
         // Scorecard read faces: results / summary / focus-loss flag.
@@ -192,6 +204,7 @@ class PerfBenchmarkWiringTest {
         // Log: environment row + summary row + every TSV line.
         assertTrue(t.contains("PerfBenchmark.toTsv("), "logs the TSV for GUI-less evidence");
         assertTrue(t.contains("summary avgFps="), "logs the round summary row");
+        assertTrue(t.contains("low1={}"), "the log summary row carries the round 1% low");
         // 测量前 UI 清理（画布样本不含菜单/弹窗/取色器/选中高亮；选中快照在 restore 还回）。
         // Pre-measure UI cleanup (canvas samples carry no menu/popup/picker/selection draw;
         // the selection snapshot is handed back by restore).
@@ -243,13 +256,19 @@ class PerfBenchmarkWiringTest {
         assertTrue(t.contains("PerfBenchDriver.vsyncOn()"), "the VSync precondition reads the shared predicate");
         assertTrue(t.contains("PerfBenchDriver.fpsCapped()"), "the FPS-cap precondition reads the shared predicate");
         assertTrue(t.contains(PFX + "perfbench.warn_pre"), "the merged precondition warning key is used");
-        // 评分卡：4 行章节结果（段/FPS/avg/p95/画布）+ 汇总卡 + TSV 复制（新 11 列）+ 失焦警告。
-        // Scorecard: four chapter rows (shot/FPS/avg/p95/canvas) + summary card + TSV copy
-        // (new 11 columns) + the focus-loss warning.
+        // 评分卡：4 行章节结果（段/FPS/1% low/avg/p95/画布）+ 汇总卡（含 1% low）+ TSV 复制
+        // （新 12 列含 low1_fps）+ 失焦警告。
+        // Scorecard: four chapter rows (shot/FPS/1% low/avg/p95/canvas) + summary card (with
+        // the 1% low) + TSV copy (the new 12 columns including low1_fps) + the focus-loss
+        // warning.
         assertTrue(t.contains("PERF_TABLE_ROWS = 4"), "the table is sized for the four protocol chapters");
         assertTrue(t.contains(PFX + "perfbench.col_shot"), "the shot column header key is used");
+        assertTrue(t.contains(PFX + "perfbench.col_low1"), "the table carries the 1% low column header");
+        assertTrue(t.contains("r.low1Fps()"), "the chapter rows print Result.low1Fps()");
         assertTrue(t.contains(PFX + "perfbench.shot_short."), "the chapter rows use the short shot names");
         assertTrue(t.contains(PFX + "perfbench.sum_avg_fps"), "the summary card carries avg FPS");
+        assertTrue(t.contains(PFX + "perfbench.sum_low1"), "the summary card carries the round 1% low");
+        assertTrue(t.contains("s.low1Fps()"), "the summary card reads Summary.low1Fps()");
         assertTrue(t.contains(PFX + "perfbench.sum_p95"), "the summary card carries p95");
         assertTrue(t.contains(PFX + "perfbench.sum_worst"), "the summary card carries the worst chapter");
         assertTrue(t.contains(PFX + "perfbench.sum_canvas"), "the summary card carries the canvas mean");
@@ -258,7 +277,7 @@ class PerfBenchmarkWiringTest {
         assertTrue(t.contains("renderPerfResultWarnings"),
             "the scorecard warning area is capped at its own two-row renderer");
         assertTrue(t.contains("PerfBenchmark.toTsv(ed.perfBench.results())"),
-            "the copy button exports the new 11-column TSV");
+            "the copy button exports the new 12-column TSV");
         // 性能页面让位：读数区在有结果/运行中不画，性能区块贴面板顶（240px 高 dev 窗口只有
         // 让位后评分卡才放得下）；「返回监视」把面板还给读数区。
         // Perf-page takeover: the readings are skipped while running / results are shown, and
@@ -399,14 +418,15 @@ class PerfBenchmarkWiringTest {
         assertEquals(zh, en, "zh_cn and en_us must carry the same perfbench key set");
         String[] required = {
             "run", "stop", "rerun", "desc", "desc2", "progress", "results",
-            "col_shot", "col_fps", "col_avg", "col_p95", "col_canvas",
+            "col_shot", "col_fps", "col_low1", "col_avg", "col_p95", "col_canvas",
             "copy", "copied", "aborted", "back", "warn_vsync", "warn_fps", "warn_pre", "warn_focus",
             "env", "lod_on", "lod_off",
             "shot.cruise_near", "shot.cruise_mid", "shot.overview", "shot.pull_back",
             "shot_short.cruise_near", "shot_short.cruise_mid",
             "shot_short.overview", "shot_short.pull_back",
-            "hud_title", "hud_chapter", "hud_scene", "hud_remaining", "hud_fps", "hud_esc", "hud_frame",
-            "sum_avg_fps", "sum_p95", "sum_worst", "sum_canvas", "sum_frames",
+            "hud_title", "hud_chapter", "hud_scene", "hud_remaining", "hud_fps", "hud_esc",
+            "hud_frame", "hud_low1",
+            "sum_avg_fps", "sum_low1", "sum_p95", "sum_worst", "sum_canvas", "sum_frames",
         };
         for (String k : required)
             assertTrue(zh.contains(PFX + "perfbench." + k), "missing key: perfbench." + k);
@@ -459,9 +479,23 @@ class PerfBenchmarkWiringTest {
         // copy button (the same single-source y values are reused by the renderer).
         assertTrue(pageTop + btnH < body, "the run button never overlaps the first content row");
         // 表头与 4 行结果在同一列宽下右对齐；内容宽 = 200 - 16。
+        // 6 列表格 = 段列 + 5 个数字列（FPS / 1% low / avg / p95 / 画布）：段列收窄到 34px，
+        // 剩余 150px 被 5 个数字列等分（每列 30px），240px 高布局的 y 推导不变。
         // Header + four rows are right-aligned in the same column widths; content width = 184.
+        // The six-column table = shot column + five numeric columns (FPS / 1% low / avg / p95 /
+        // canvas): the shot column narrows to 34px and the remaining 150px splits evenly across
+        // the five numeric columns (30px each); the 240-px-tall y derivation is unchanged.
         assertEquals(184, 200 - 16, "panel content width");
-        assertEquals(40, intConst(t, "PERF_COL_SHOT_W"), "shot column stays 40px wide");
+        int shotW = intConst(t, "PERF_COL_SHOT_W");
+        int numericCols = 5;
+        assertEquals(34, shotW, "the shot column narrows to 34px for the six-column table");
+        assertEquals(150, 184 - shotW, "the five numeric columns share 150px");
+        assertEquals(0, (184 - shotW) % numericCols, "the numeric columns split evenly");
+        assertEquals(30, (184 - shotW) / numericCols, "each numeric column is 30px");
+        assertTrue(t.contains("PERF_COL_SHOT_W) / 5"),
+            "perfColRight iterates the five numeric columns (right edges 64/94/124/154/184)");
+        assertEquals(184, shotW + numericCols * ((184 - shotW) / numericCols),
+            "the last numeric column's right edge lands on the content right edge (no overflow)");
     }
 
     /** 读取 {@code static final int NAME = <digits>;} 常量值（源码锚，无需实例化 GUI 类）。

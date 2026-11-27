@@ -39,6 +39,20 @@ import java.util.Objects;
  * {@code sorted[ceil(n*0.95)-1]}（夹到 n-1）；max = 最大；fps = 1e9 / 平均帧耗时；零样本时
  * 各值全 0（不产生 NaN / Infinity）。</p>
  *
+ * <p><b>帧率走势（HUD 条形图数据）</b>：{@code frameNs > 0} 的帧除进活率环 / 帧时间历史环外，
+ * 还按注入的 {@code nowNs} 累计成 {@value #HIST_SLOTS} 格 × {@value #HIST_SAMPLE_NS} ns
+ * （46 × 250ms ≈ 11.5s）的滚动走势——每满一个窗口落一格，该格的值 = 窗口内样本的平均帧耗时
+ * 取倒数（{@link #fpsHistoryFps(int)}，0 = 最旧）；窗口内没有样本的格不落（时间线压缩，不
+ * 产生空槽）。满格刻度见 {@link #fpsHistogramCap(double)}（与侧栏性能监视器同款阶梯）。
+ * start / cancel 清空走势。</p>
+ *
+ * <p><b>1% low</b>：所有「1% low」读面统一定义为——取最差 {@code max(1, ceil(n × 1%))} 个帧
+ * 的<b>平均帧耗时</b>，再取倒数（{@code 1e9 / 平均帧耗时}）。<b>不是</b>「第 99 百分位单帧」：
+ * 先把最差 1% 的帧耗时平均、再取倒数，反映持续掉帧时的体验下限（单帧尖峰不会被单独放大）。
+ * 逐章读 {@link Result#low1Fps()}（该章 MEASURE 样本）、整轮读 {@link Summary#low1Fps()}
+ * （全局 MEASURE 样本）、实时读 {@link #liveLow1Fps()}（480 帧实时历史环）；样本为空 < 2 时
+ * 对应读面为 0（不产生 NaN / Infinity）。</p>
+ *
  * <h2>Pure logic core of the cinematic performance test: chapter timeline (warmup / measure /
  * transition), per-chapter frame-time statistics (avg / p95 / max / FPS), canvas statistics,
  * round summary, abort and TSV export. Camera-path maths lives in {@link PerfCameraPath}.</h2>
@@ -78,6 +92,23 @@ import java.util.Objects;
  * {@code sorted[ceil(n*0.95)-1]} (clamped to n-1), max the largest sample, and
  * fps = 1e9 / avg frame duration; a zero-sample chapter reports all zeros (never NaN/Infinity).</p>
  *
+ * <p><b>FPS trend (HUD bar chart data)</b>: besides the live ring / frame-time history ring, a
+ * {@code frameNs > 0} sample also accumulates into a rolling {@value #HIST_SLOTS}-slot ×
+ * {@value #HIST_SAMPLE_NS} ns (46 × 250ms ≈ 11.5s) trend keyed off the injected {@code nowNs} —
+ * one slot lands per full window, valued as the reciprocal of the window's mean frame duration
+ * ({@link #fpsHistoryFps(int)}, 0 = oldest); windows without samples do not land (the timeline is
+ * compressed, no empty slots). The full-scale cap is {@link #fpsHistogramCap(double)} (the same
+ * ladder as the sidebar performance monitor). start / cancel reset the trend.</p>
+ *
+ * <p><b>1% low</b>: every "1% low" reading is defined the same way — take the worst
+ * {@code max(1, ceil(n × 1%))} frames' <b>mean frame duration</b> and invert it
+ * ({@code 1e9 / mean duration}). It is <b>not</b> the 99th-percentile single frame: averaging the
+ * worst 1% first and then inverting reflects the sustained-hitching floor (a lone spike is not
+ * over-weighted). Per chapter read {@link Result#low1Fps()} (that chapter's MEASURE samples),
+ * per round read {@link Summary#low1Fps()} (global MEASURE samples), live read
+ * {@link #liveLow1Fps()} (the 480-frame live ring); fewer than 2 samples reports 0 (never
+ * NaN/Infinity).</p>
+ *
  * <p><b>线程约定</b>：非线程安全——供渲染线程单线程调用（所有状态都是普通字段）。
  * <b>Threading</b>: not thread-safe — intended for single-threaded use from the render thread
  * (all state lives in plain fields).</p>
@@ -100,20 +131,38 @@ public final class PerfBenchmark {
     /** 实时 FPS 环长度：只保留最近 30 个帧样本。 / Live-FPS ring length: the last 30 samples. */
     private static final int LIVE_WINDOW_FRAMES = 30;
 
-    /** 实时帧时间曲线历史长度（滚动窗口）：最近 480 帧 ≈ 2–3 秒（160–240 FPS 下），供 HUD
-     *  小曲线画「最近几秒」的帧时间；与统计采样独立。 / Live frame-time history length (rolling
-     *  window): the last 480 frames ≈ 2–3s at 160–240 FPS, used by the HUD sparkline for a
-     *  "last few seconds" curve; independent of the statistics samples. */
+    /** 实时帧时间历史长度（滚动窗口）：最近 480 帧 ≈ 2–3 秒（160–240 FPS 下），供实时
+     *  1% low（HUD 读数）使用；与统计采样独立。
+     *  / Live frame-time history length (rolling window): the last 480 frames ≈ 2–3s at
+     *  160–240 FPS, used by the live 1% low (HUD readout); independent of the statistics
+     *  samples. */
     private static final int FRAME_HISTORY_FRAMES = 480;
+
+    /** HUD 帧率走势条形图的格数：46 格（与侧栏性能监视器同款）。
+     *  HUD FPS-trend bar-chart slot count: 46 (same as the sidebar performance monitor). */
+    public static final int HIST_SLOTS = 46;
+
+    /** 帧率走势每格代表的窗口时长：250ms（46 × 250ms ≈ 11.5s 滚动窗口，与侧栏监视器同款）。
+     *  Window length per trend slot: 250ms (46 × 250ms ≈ 11.5s rolling window, same as the
+     *  sidebar monitor). */
+    public static final long HIST_SAMPLE_NS = 250_000_000L;
+
+    /** 走势满格的刷新率阶梯（与侧栏监视器 {@code GraphSidebar.fpsScale()} 同款口径）：取第一个
+     *  ≥ 峰值的档，超出阶梯则按 30 向上取整；还没采样（峰值 ≤ 0）时按 60 起步。
+     *  The trend's full-scale refresh-rate ladder (the same rubric as the sidebar monitor's
+     *  {@code GraphSidebar.fpsScale()}): the first step ≥ the peak, beyond the ladder round up by
+     *  30; before any sample (peak ≤ 0) start at 60. */
+    private static final int[] FPS_LADDER = {30, 60, 75, 90, 120, 144, 165, 240, 320, 480, 640,
+        960};
 
     /** TSV 表头：列顺序即每行的字段顺序（剪贴板复制与日志落盘共用同一份）。
      *  The TSV header: column order = the per-row field order (shared by the clipboard copy and
      *  the log dump). */
     private static final String TSV_HEADER = "shot\tnodes\tzoom_start\tzoom_end\tframes\tfps\t"
-        + "avg_ms\tp95_ms\tmax_ms\tcanvas_avg_ms\tcanvas_p95_ms";
+        + "low1_fps\tavg_ms\tp95_ms\tmax_ms\tcanvas_avg_ms\tcanvas_p95_ms";
 
     /** 无样本汇总（不分配 / 不产生 NaN）。 / The empty summary (no allocation, no NaN). */
-    private static final Summary ZERO_SUMMARY = new Summary(0, 0, 0, 0, 0, 0, 0);
+    private static final Summary ZERO_SUMMARY = new Summary(0, 0, 0, 0, 0, 0, 0, 0);
 
     /**
      * 镜头类型（章节的身份标签；顺序即协议播放顺序）。
@@ -168,26 +217,33 @@ public final class PerfBenchmark {
 
     /**
      * 一段的测量结果（耗时单位 ms）。{@code frames} = 帧样本数；{@code fps} = 1e9 / 平均帧
-     * 耗时；canvas 只统计 avg 与 p95（渲染层的画布段耗时）。
+     * 耗时；{@code low1Fps} = 该章最差 {@code max(1, ceil(n×1%))} 帧的<b>平均帧耗时</b>取倒数
+     * （1% low，见类注释；不是第 99 百分位单帧）；canvas 只统计 avg 与 p95（渲染层的画布段
+     * 耗时）。
      *
      * <p>The measurement result of one chapter (times in milliseconds). {@code frames} = the
-     * frame-sample count; {@code fps} = 1e9 / average frame duration; canvas tracks avg and p95
-     * only (the render layer's canvas-segment cost).</p>
+     * frame-sample count; {@code fps} = 1e9 / average frame duration; {@code low1Fps} = the
+     * reciprocal of the <b>mean frame duration</b> of the worst
+     * {@code max(1, ceil(n×1%))} frames (the 1% low, see the class doc; not the 99th-percentile
+     * single frame); canvas tracks avg and p95 only (the render layer's canvas-segment cost).</p>
      */
     public record Result(Shot shot, int nodes, float zoomStart, float zoomEnd, int frames,
-                         double fps, double avgMs, double p95Ms, double maxMs,
+                         double fps, double low1Fps, double avgMs, double p95Ms, double maxMs,
                          double canvasAvgMs, double canvasP95Ms) {
     }
 
     /**
      * 整轮汇总（全局帧样本 + 各段最差）。全局样本 = 所有章节 MEASURE 阶段的帧样本之和；
-     * {@code worstChapterFps} = 各章 FPS 的最小值（无结果时为 0）。
+     * {@code low1Fps} = 全局样本的最差 {@code max(1, ceil(n×1%))} 帧平均帧耗时的倒数（1% low，
+     * 与逐章 / 实时读面同一定义）；{@code worstChapterFps} = 各章 FPS 的最小值（无结果时为 0）。
      *
      * <p>Round summary (global frame samples + the worst chapter). Global samples = the union of
-     * every chapter's MEASURE-phase frame samples; {@code worstChapterFps} = the minimum chapter
-     * FPS (0 with no results).</p>
+     * every chapter's MEASURE-phase frame samples; {@code low1Fps} = the reciprocal of the mean
+     * frame duration of the global samples' worst {@code max(1, ceil(n×1%))} frames (the 1% low,
+     * same definition as the per-chapter and live readings); {@code worstChapterFps} = the
+     * minimum chapter FPS (0 with no results).</p>
      */
-    public record Summary(double avgFps, double avgMs, double p95Ms, double maxMs,
+    public record Summary(double avgFps, double avgMs, double p95Ms, double maxMs, double low1Fps,
                           double worstChapterFps, double avgCanvasMs, int totalFrames) {
     }
 
@@ -237,12 +293,31 @@ public final class PerfBenchmark {
     private final ArrayDeque<Long> liveSamples = new ArrayDeque<>(LIVE_WINDOW_FRAMES);
     private long liveSumNs;
 
-    // ── 实时帧时间历史环（HUD 小曲线用；最近 FRAME_HISTORY_FRAMES 个 frameNs>0 的帧）──
+    // ── 实时帧时间历史环（实时 1% low 用；最近 FRAME_HISTORY_FRAMES 个
+    //    frameNs>0 的帧）──
     private final long[] frameHistoryNs = new long[FRAME_HISTORY_FRAMES];
     /** 历史环中的样本数（≤ FRAME_HISTORY_FRAMES）。 / Samples in the history ring (≤ capacity). */
     private int frameHistoryCount;
     /** 下一个写入位（= 满环时最旧样本的位置）。 / Next write slot (the oldest sample once full). */
     private int frameHistoryHead;
+
+    // ── HUD 帧率走势（46 × 250ms 滚动桶；每格 = 窗口内平均帧耗时的倒数）──
+    // ── HUD FPS trend (46 × 250ms rolling buckets; each = the reciprocal of the window's mean
+    //    frame duration) ──
+    /** 已落格的每格 FPS（环形缓冲；索引语义见 {@link #fpsHistoryFps(int)}）。
+     *  Landed per-slot FPS values (ring buffer; read order in {@link #fpsHistoryFps(int)}). */
+    private final double[] fpsHist = new double[HIST_SLOTS];
+    /** 已落格数（0..HIST_SLOTS；滚动）。 / Landed slot count (0..HIST_SLOTS; rolling). */
+    private int fpsHistLen;
+    /** 下一个写入位（= 满格时最旧格的位置）。 / Next write slot (the oldest slot once full). */
+    private int fpsHistHead;
+    /** 当前（未落格）窗口的起始墙钟（注入）。 / Start wall clock of the current (unlanded)
+     *  window (injected). */
+    private long fpsHistStartNs;
+    /** 当前窗口内样本的帧耗时和 / 样本数。 / Sum of frame durations / sample count in the
+     *  current window. */
+    private long fpsHistSumNs;
+    private int fpsHistCount;
 
     private final ArrayList<Result> results = new ArrayList<>();
 
@@ -301,20 +376,23 @@ public final class PerfBenchmark {
     }
 
     /**
-     * 开始（或重开）一轮：清空上一轮结果 / 采样 / 实时环，解除中止 / 完成标志，回到第 0 章
-     * 的 WARMUP 并请求搭建第 0 章——下一帧的 {@link #takeChapterToBuild(long)} 会交出它。
-     * {@code nowNs} 记为第 0 阶段（预热）的起始墙钟。
+     * 开始（或重开）一轮：清空上一轮结果 / 采样 / 实时环 / 帧率走势，解除中止 / 完成标志，
+     * 回到第 0 章的 WARMUP 并请求搭建第 0 章——下一帧的 {@link #takeChapterToBuild(long)} 会交出
+     * 它。{@code nowNs} 记为第 0 阶段（预热）的起始墙钟，同时作为帧率走势第一个 250ms 窗口的
+     * 起点。
      *
-     * <p>Starts (or restarts) a round: clears the previous results/samples/live ring, resets the
-     * aborted/finished flags, goes back to chapter 0's WARMUP and requests its build — the next
-     * {@link #takeChapterToBuild(long)} hands it out. {@code nowNs} stamps the phase-0 (warmup)
-     * clock.</p>
+     * <p>Starts (or restarts) a round: clears the previous results/samples/live ring/FPS trend,
+     * resets the aborted/finished flags, goes back to chapter 0's WARMUP and requests its build —
+     * the next {@link #takeChapterToBuild(long)} hands it out. {@code nowNs} stamps the phase-0
+     * (warmup) clock and the start of the trend's first 250ms window.</p>
      */
     public void start(long nowNs) {
         results.clear();
         clearChapterSamples();
         clearAllSamples();
         clearLiveRing();
+        clearFpsHistory();
+        fpsHistStartNs = nowNs;
         aborted = false;
         finished = false;
         running = true;
@@ -350,8 +428,9 @@ public final class PerfBenchmark {
     /**
      * 渲染后每帧调用：按 {@code nowNs - 阶段起点} 推动状态机并累计样本。
      * <ul>
-     *   <li><b>活率环</b>（所有阶段）：{@code frameNs > 0} 进最近 30 帧环，供
-     *       {@link #liveFps()}。</li>
+     *   <li><b>活率环 / 帧时间历史环 / 帧率走势</b>（所有阶段）：{@code frameNs > 0} 进最近 30
+     *       帧环（{@link #liveFps()}）、480 帧历史环（{@link #liveLow1Fps()}）与 46 × 250ms
+     *       走势桶（{@link #fpsHistoryCount()}）。</li>
      *   <li>WARMUP：{@code elapsed >= warmupNs} → 切到 MEASURE（本帧不计入结果）；否则空操作。</li>
      *   <li>MEASURE：{@code elapsed >= measureNs} → 收尾本章 {@link Result}（跨界帧不计入），
      *       还有下一章 → TRANSITION（{@code transitionSwapped=false}），否则 running=false、
@@ -367,8 +446,10 @@ public final class PerfBenchmark {
      * <p>Called after each render: advances the state machine by {@code nowNs - phaseStart} and
      * accumulates samples.</p>
      * <ul>
-     *   <li><b>live ring</b> (every phase): {@code frameNs > 0} enters the last-30 ring for
-     *       {@link #liveFps()}.</li>
+     *   <li><b>live ring / frame-time history / FPS trend</b> (every phase): {@code frameNs > 0}
+     *       feeds the last-30 ring ({@link #liveFps()}), the 480-frame history ring
+     *       ({@link #liveLow1Fps()}) and the 46 × 250ms trend buckets
+     *       ({@link #fpsHistoryCount()}).</li>
      *   <li>WARMUP: {@code elapsed >= warmupNs} switches to MEASURE (this frame is not counted);
      *       otherwise a no-op.</li>
      *   <li>MEASURE: {@code elapsed >= measureNs} closes the chapter {@link Result} (the crossing
@@ -394,7 +475,10 @@ public final class PerfBenchmark {
     public void frame(long nowNs, long frameNs, long canvasNs) {
         if (!running) return;
         long elapsed = elapsedNs(nowNs);
-        if (frameNs > 0) addLiveSample(frameNs);
+        if (frameNs > 0) {
+            addLiveSample(frameNs);
+            addFpsHistorySample(nowNs, frameNs);
+        }
         if (phase == Phase.WARMUP) {
             if (elapsed >= warmupNs) {
                 phase = Phase.MEASURE;
@@ -460,16 +544,16 @@ public final class PerfBenchmark {
 
     /**
      * 中止当前轮：running / finished 清为 false、aborted 置 true、待建标志清掉、已物化结果与
-     * 全部采样清空；下一次 {@link #start(long)} 重新开始。中止后 {@link #chapterIndex()} 保留
-     * 中止时的下标（便于 UI 报「已中止于第 N 章」），{@link #phase()} 保留中止时所处阶段
-     * （取证用）。重复调用无副作用。
+     * 全部采样（含实时环 / 帧率走势）清空；下一次 {@link #start(long)} 重新开始。中止后
+     * {@link #chapterIndex()} 保留中止时的下标（便于 UI 报「已中止于第 N 章」），
+     * {@link #phase()} 保留中止时所处阶段（取证用）。重复调用无副作用。
      *
      * <p>Aborts the current round: running/finished clear to false, aborted turns true, the
-     * pending-build flag is cleared, and the materialised results plus every sample are
-     * discarded; the next {@link #start(long)} starts fresh. After an abort
-     * {@link #chapterIndex()} keeps the index it had at abort time (so the UI can say "aborted at
-     * chapter N") and {@link #phase()} keeps the interrupted phase (for evidence). Repeated calls
-     * are no-ops.</p>
+     * pending-build flag is cleared, and the materialised results plus every sample (live ring /
+     * FPS trend included) are discarded; the next {@link #start(long)} starts fresh. After an
+     * abort {@link #chapterIndex()} keeps the index it had at abort time (so the UI can say
+     * "aborted at chapter N") and {@link #phase()} keeps the interrupted phase (for evidence).
+     * Repeated calls are no-ops.</p>
      */
     public void cancel() {
         running = false;
@@ -481,6 +565,7 @@ public final class PerfBenchmark {
         clearChapterSamples();
         clearAllSamples();
         clearLiveRing();
+        clearFpsHistory();
     }
 
     /** 当前章下标：-1 = 尚未 start；否则 0-based（过渡中点后已指向下一章；完成 / 中止后停在
@@ -655,11 +740,102 @@ public final class PerfBenchmark {
     }
 
     /**
-     * 实时帧时间历史环里当前的样本数（0..480；未运行 / 刚 start 为 0）。供 HUD 小曲线与
-     * 实时读数遍历——滚动窗口，满环后保持 480。
+     * 运行中的实时 1% low（FPS）：最近 ≤480 帧的实时帧时间历史环里，取最差
+     * {@code max(1, ceil(n × 1%))} 帧的<b>平均帧耗时</b>再取倒数（n = 环内样本数）。<b>不是</b>
+     * 第 99 百分位单帧——见类注释的 1% low 定义。样本少于 2 或未运行时返回 0（不产生 NaN /
+     * Infinity）。环跨阶段累计（预热 / 测量 / 过渡的帧都算），因此 HUD 在整轮里都有读数；
+     * 样本满 480 后滚动，最差样的旧帧会随即淘汰（这是「最近 480 帧的 1% low」，不是整轮）。
+     *
+     * <p>The live 1% low (FPS) while running: among the last ≤480 frame-time samples in the live
+     * history ring, take the worst {@code max(1, ceil(n × 1%))} frames' <b>mean frame duration</b>
+     * and invert it (n = ring sample count). It is <b>not</b> the 99th-percentile single frame —
+     * see the class doc for the 1% low definition. Fewer than 2 samples or not running returns 0
+     * (never NaN/Infinity). The ring accumulates across phases (warmup / measure / transition),
+     * so the HUD always has a reading during a round; once 480 samples are reached it rolls, so
+     * old worst samples drop out (this is the last-480-frames 1% low, not the whole round).</p>
+     *
+     * @return 实时 1% low（≥0；样本 &lt; 2 / 未运行 = 0） / live 1% low (>= 0; 0 with fewer than
+     *         2 samples / when not running)
+     */
+    public double liveLow1Fps() {
+        if (!running || frameHistoryCount < 2) return 0;
+        long[] samples = new long[frameHistoryCount];
+        int oldest = (frameHistoryHead - frameHistoryCount + FRAME_HISTORY_FRAMES)
+            % FRAME_HISTORY_FRAMES;
+        for (int i = 0; i < frameHistoryCount; i++) {
+            samples[i] = frameHistoryNs[(oldest + i) % FRAME_HISTORY_FRAMES];
+        }
+        return low1Fps(samples, samples.length);
+    }
+
+    /**
+     * 帧率走势的满格刻度（FPS）：与侧栏性能监视器 {@code GraphSidebar.fpsScale()} 同款口径——
+     * 从刷新率阶梯 {@code 30/60/75/90/120/144/165/240/320/480/640/960} 取第一个 ≥ 窗口峰值的
+     * 档；超出最大档按 30 向上取整；还没采样（{@code peakFps <= 0}）返回 60（最常见的起步
+     * 刷新率）。UI 用它给条形图定满格高度：{@code 条高 = min(fps, cap) / cap × 图高}。
+     *
+     * <p>The FPS-trend full-scale cap, with the same rubric as the sidebar monitor's
+     * {@code GraphSidebar.fpsScale()}: take the first step of the refresh-rate ladder
+     * {@code 30/60/75/90/120/144/165/240/320/480/640/960} that is ≥ the window peak; beyond the
+     * largest step round up by 30; before any sample ({@code peakFps <= 0}) return 60 (the most
+     * common starting refresh rate). The UI uses it as the bar chart's full scale:
+     * {@code bar height = min(fps, cap) / cap × chart height}.</p>
+     *
+     * @param peakFps 走势窗口内的峰值 FPS（可 ≤ 0） / the trend window's peak FPS (may be ≤ 0)
+     * @return 满格刻度（≥30） / the full-scale cap (≥ 30)
+     */
+    public static int fpsHistogramCap(double peakFps) {
+        if (!(peakFps > 0)) return 60; // 还没采样 / 非正 / NaN → 按 60 起步
+        if (!Double.isFinite(peakFps)) return FPS_LADDER[FPS_LADDER.length - 1]; // +Inf 防御
+        for (int r : FPS_LADDER) {
+            if (peakFps <= r) return r;
+        }
+        return ((int) ((peakFps + 29) / 30)) * 30; // 超出阶梯按 30 向上取整 / round up by 30s
+    }
+
+    /**
+     * 帧率走势的已落格数（0..46；滚动窗口）：每个格代表一个 250ms 窗口，窗口内没有
+     * {@code frameNs > 0} 样本的格不落（时间线压缩）。未运行 / 刚 start 为 0。HUD 遍历
+     * {@code 0..fpsHistoryCount()-1} 按「最旧 → 最新」画条形图。
+     *
+     * <p>The number of landed FPS-trend slots (0..46; rolling window): each slot covers one 250ms
+     * window, and a window without {@code frameNs > 0} samples does not land (the timeline is
+     * compressed). 0 when not running / right after start. The HUD iterates
+     * {@code 0..fpsHistoryCount()-1} oldest → newest to draw the bar chart.</p>
+     *
+     * @return 已落格数（0..46） / landed slot count (0..46)
+     */
+    public int fpsHistoryCount() {
+        return fpsHistLen;
+    }
+
+    /**
+     * 帧率走势第 {@code indexFromOldest} 格的 FPS（0 = 最旧，{@code count-1} = 最新）：该格的
+     * 值 = 这个 250ms 窗口内 {@code frameNs > 0} 样本的平均帧耗时取倒数
+     * （{@code 1e9 / 平均帧耗时}）。越界抛 {@link IndexOutOfBoundsException}。注意底部条形图的
+     * 满格由 {@link #fpsHistogramCap(double)} 决定，不由本方法夹取。
+     *
+     * <p>The FPS of the FPS-trend slot at {@code indexFromOldest} (0 = oldest,
+     * {@code count-1} = newest): the reciprocal of the mean frame duration of the
+     * {@code frameNs > 0} samples in that 250ms window ({@code 1e9 / mean duration}). Throws
+     * {@link IndexOutOfBoundsException} when out of range. The bar chart's full scale comes from
+     * {@link #fpsHistogramCap(double)} and is not clamped here.</p>
+     *
+     * @param indexFromOldest 0 = 最旧 / 0 = oldest
+     * @return 该格 FPS（&gt;0） / that slot's FPS (&gt; 0)
+     */
+    public double fpsHistoryFps(int indexFromOldest) {
+        Objects.checkIndex(indexFromOldest, fpsHistLen);
+        int oldest = (fpsHistHead - fpsHistLen + HIST_SLOTS) % HIST_SLOTS;
+        return fpsHist[(oldest + indexFromOldest) % HIST_SLOTS];
+    }
+
+    /**
+     * 实时帧时间历史环里当前的样本数（0..480；未运行 / 刚 start 为 0）。供实时 1% low 遍历
+     * ——滚动窗口，满环后保持 480。
      *
      * <p>The number of samples currently in the live frame-time history ring (0..480; 0 when not
-     * running or right after start). Used by the HUD sparkline / live readouts — rolling window,
+     * running or right after start). Used by the live 1% low readout — rolling window,
      * pinned at 480 once full.</p>
      *
      * @return 历史样本数 / history sample count
@@ -696,12 +872,14 @@ public final class PerfBenchmark {
     }
 
     /**
-     * 整轮汇总：全局帧样本的 avg / fps / p95 / max + canvas 平均 + 各章最差 FPS + 全局帧样本
-     * 总数。全局样本 = 所有已完成章节 MEASURE 阶段的样本；无结果时全 0（不产生 NaN）。
+     * 整轮汇总：全局帧样本的 avg / fps / p95 / max / 1% low + canvas 平均 + 各章最差 FPS + 全局
+     * 帧样本总数。全局样本 = 所有已完成章节 MEASURE 阶段的样本；1% low 用全局样本按类注释的
+     * 定义计算；无结果时全 0（不产生 NaN）。
      *
-     * <p>Round summary: the global frame samples' avg / fps / p95 / max plus the canvas mean,
-     * the worst chapter FPS and the global frame-sample count. Global samples = every completed
-     * chapter's MEASURE-phase samples; all zeros with no results (never NaN).</p>
+     * <p>Round summary: the global frame samples' avg / fps / p95 / max / 1% low plus the canvas
+     * mean, the worst chapter FPS and the global frame-sample count. Global samples = every
+     * completed chapter's MEASURE-phase samples; the 1% low is computed from the global samples
+     * with the definition in the class doc; all zeros with no results (never NaN).</p>
      *
      * @return 汇总（无结果时全 0） / the summary (all zeros with no results)
      */
@@ -713,27 +891,31 @@ public final class PerfBenchmark {
         double avgMs = avgFrameNs / 1e6;
         double p95Ms = frames == 0 ? 0 : percentile95(allFrameSamples) / 1e6;
         double maxMs = allFrameMaxNs / 1e6;
+        double low1Fps = low1Fps(allFrameSamples);
         double worstChapterFps = Double.POSITIVE_INFINITY;
         for (Result r : results) worstChapterFps = Math.min(worstChapterFps, r.fps());
         if (!Double.isFinite(worstChapterFps)) worstChapterFps = 0;
         double avgCanvasMs =
             allCanvasCount == 0 ? 0 : (double) allCanvasSumNs / allCanvasCount / 1e6;
-        return new Summary(avgFps, avgMs, p95Ms, maxMs, worstChapterFps, avgCanvasMs, frames);
+        return new Summary(avgFps, avgMs, p95Ms, maxMs, low1Fps, worstChapterFps, avgCanvasMs,
+            frames);
     }
 
     /**
      * 结果导出为 TSV（剪贴板 / 日志共用）：首行固定表头 {@code shot / nodes / zoom_start /
-     * zoom_end / frames / fps / avg_ms / p95_ms / max_ms / canvas_avg_ms / canvas_p95_ms}，随后
-     * 每章一行，字段用 {@code \t} 分隔、行用 {@code \n} 连接、末尾无空行。小数一律用
+     * zoom_end / frames / fps / low1_fps / avg_ms / p95_ms / max_ms / canvas_avg_ms /
+     * canvas_p95_ms}（12 列；{@code low1_fps} 紧跟 {@code fps}），随后每章一行，字段用
+     * {@code \t} 分隔、行用 {@code \n} 连接、末尾无空行。小数一律用
      * {@link Locale#ROOT}（小数点）格式化——德语等以逗号为小数点的区域设置不会把 TSV 弄坏
-     * （zoom {@code %.2f}、fps {@code %.1f}、ms {@code %.2f}）。
+     * （zoom {@code %.2f}、fps / 1% low {@code %.1f}、ms {@code %.2f}）。
      *
      * <p>Exports the results as TSV (shared by the clipboard copy and the log dump): a fixed
-     * header line {@code shot / nodes / zoom_start / zoom_end / frames / fps / avg_ms / p95_ms /
-     * max_ms / canvas_avg_ms / canvas_p95_ms}, then one line per chapter, {@code \t}-separated
-     * and {@code \n}-joined, with no trailing blank line. Decimals always use
-     * {@link Locale#ROOT} (a dot), so locales whose decimal separator is a comma cannot corrupt
-     * the TSV (zoom {@code %.2f}, fps {@code %.1f}, ms {@code %.2f}).</p>
+     * header line {@code shot / nodes / zoom_start / zoom_end / frames / fps / low1_fps / avg_ms /
+     * p95_ms / max_ms / canvas_avg_ms / canvas_p95_ms} (12 columns; {@code low1_fps} right after
+     * {@code fps}), then one line per chapter, {@code \t}-separated and {@code \n}-joined, with no
+     * trailing blank line. Decimals always use {@link Locale#ROOT} (a dot), so locales whose
+     * decimal separator is a comma cannot corrupt the TSV (zoom {@code %.2f}, fps / 1% low
+     * {@code %.1f}, ms {@code %.2f}).</p>
      *
      * @param results 结果列表（null 按空表处理，只出表头） / the result list (null behaves like
      *                an empty list: header only)
@@ -745,9 +927,10 @@ public final class PerfBenchmark {
         for (Result r : results) {
             sb.append('\n');
             sb.append(String.format(Locale.ROOT,
-                "%s\t%d\t%.2f\t%.2f\t%d\t%.1f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f",
+                "%s\t%d\t%.2f\t%.2f\t%d\t%.1f\t%.1f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f",
                 r.shot().name(), r.nodes(), r.zoomStart(), r.zoomEnd(), r.frames(), r.fps(),
-                r.avgMs(), r.p95Ms(), r.maxMs(), r.canvasAvgMs(), r.canvasP95Ms()));
+                r.low1Fps(), r.avgMs(), r.p95Ms(), r.maxMs(), r.canvasAvgMs(),
+                r.canvasP95Ms()));
         }
         return sb.toString();
     }
@@ -776,12 +959,14 @@ public final class PerfBenchmark {
         }
     }
 
-    /** 单章物化：零样本时对应数值全 0（不做除零，避免 NaN）。
-     *  Materialises one chapter result; zero samples report zeros (no division, so no NaN). */
+    /** 单章物化：零样本时对应数值全 0（不做除零，避免 NaN）；1% low 也按同一定义计算。
+     *  Materialises one chapter result; zero samples report zeros (no division, so no NaN); the
+     *  1% low follows the same definition. */
     private Result buildResult(Chapter chapter) {
         int frames = chapterFrameSamples.size();
         double avgFrameNs = frames == 0 ? 0 : (double) chapterFrameSumNs / frames;
         double fps = avgFrameNs > 0 ? 1e9 / avgFrameNs : 0;
+        double low1Fps = low1Fps(chapterFrameSamples);
         double avgMs = avgFrameNs / 1e6;
         double p95Ms = frames == 0 ? 0 : percentile95(chapterFrameSamples) / 1e6;
         double maxMs = chapterFrameMaxNs / 1e6;
@@ -791,7 +976,7 @@ public final class PerfBenchmark {
         double canvasP95Ms =
             chapterCanvasSamples.isEmpty() ? 0 : percentile95(chapterCanvasSamples) / 1e6;
         return new Result(chapter.shot(), chapter.nodes(), chapter.zoomStart(), chapter.zoomEnd(),
-            frames, fps, avgMs, p95Ms, maxMs, canvasAvgMs, canvasP95Ms);
+            frames, fps, low1Fps, avgMs, p95Ms, maxMs, canvasAvgMs, canvasP95Ms);
     }
 
     /** 最近秩法 p95：升序后取 {@code sorted[ceil(n*0.95)-1]}，夹到 [0, n-1]（调用方保证
@@ -806,6 +991,37 @@ public final class PerfBenchmark {
         if (idx < 0) idx = 0;
         if (idx > n - 1) idx = n - 1;
         return sorted[idx];
+    }
+
+    /**
+     * 1% low：最差 {@code max(1, ceil(n × 1%))} 帧的<b>平均帧耗时</b>取倒数；零样本返回 0。
+     * 用整数 {@code (n + 99) / 100} 计算样本数，避开 {@code n * 0.01} 的浮点误差（100 × 0.01
+     * 在 double 里是 1.0000000000000002，{@code ceil} 会误取 2）。
+     *
+     * <p>The 1% low: the reciprocal of the <b>mean frame duration</b> of the worst
+     * {@code max(1, ceil(n × 1%))} frames; 0 with no samples. The sample count uses the integer
+     * {@code (n + 99) / 100} to dodge the {@code n * 0.01} floating-point error (100 × 0.01 is
+     * 1.0000000000000002 in double, which {@code ceil} would round up to 2).</p>
+     */
+    private static double low1Fps(List<Long> samples) {
+        int n = samples.size();
+        if (n == 0) return 0;
+        long[] sorted = new long[n];
+        for (int i = 0; i < n; i++) sorted[i] = samples.get(i);
+        return low1Fps(sorted, n);
+    }
+
+    /** 同上，{@code samples[0..n)} 会被就地升序排序（调用方传副本）。
+     *  Same as above; {@code samples[0..n)} is sorted in place ascending (callers pass a copy). */
+    private static double low1Fps(long[] samples, int n) {
+        if (n <= 0) return 0;
+        Arrays.sort(samples, 0, n);
+        int k = (n + 99) / 100; // = ceil(n / 100)，整数精确 / exact integer ceil(n / 100)
+        if (k < 1) k = 1;
+        long sum = 0;
+        for (int i = n - k; i < n; i++) sum += samples[i];
+        double avgNs = (double) sum / k;
+        return avgNs > 0 ? 1e9 / avgNs : 0;
     }
 
     /** 整轮总时长：每章满时长 × 章数 − 末章不播的收尾过渡。
@@ -846,8 +1062,8 @@ public final class PerfBenchmark {
         }
         liveSamples.addLast(frameNs);
         liveSumNs += frameNs;
-        // 同帧样本同时进帧时间历史环（HUD 小曲线读它）。 / The same sample also feeds the
-        // frame-time history ring (read by the HUD sparkline).
+        // 同帧样本同时进帧时间历史环（实时 1% low 读它）。 / The same sample also feeds the
+        // frame-time history ring (read by the live 1% low).
         frameHistoryNs[frameHistoryHead] = frameNs;
         frameHistoryHead = (frameHistoryHead + 1) % FRAME_HISTORY_FRAMES;
         if (frameHistoryCount < FRAME_HISTORY_FRAMES) frameHistoryCount++;
@@ -858,6 +1074,50 @@ public final class PerfBenchmark {
         liveSumNs = 0;
         frameHistoryCount = 0;
         frameHistoryHead = 0;
+    }
+
+    /**
+     * 帧率走势累计：先按注入墙钟推进窗口（每满 {@link #HIST_SAMPLE_NS} 落一格），再把本帧计入
+     * 当前窗口——于是一个样本总是属于「它到达时所在」的 250ms 窗口（帧边界落桶允许 ±1 帧
+     * 误差）。窗口内无样本时只推进、不落格。
+     *
+     * <p>Accumulates one sample into the FPS trend: advance the window clock first (land one slot
+     * per full {@link #HIST_SAMPLE_NS}), then count this frame into the current window — so a
+     * sample always belongs to the 250ms window it arrives in (±1 frame at window boundaries).
+     * A window without samples only advances the clock and does not land.</p>
+     */
+    private void addFpsHistorySample(long nowNs, long frameNs) {
+        while (nowNs - fpsHistStartNs >= HIST_SAMPLE_NS) {
+            landFpsHistoryBucket();
+            fpsHistStartNs += HIST_SAMPLE_NS;
+        }
+        fpsHistSumNs += frameNs;
+        fpsHistCount++;
+    }
+
+    /** 落格：当前窗口有样本时按「平均帧耗时取倒数」写入环形缓冲（满格时覆盖最旧一格）；无
+     *  样本不落格。 / Lands the current window: with samples, write the reciprocal of the mean
+     *  frame duration into the ring (the oldest slot is overwritten once full); an empty window
+     *  does not land. */
+    private void landFpsHistoryBucket() {
+        if (fpsHistCount == 0) return;
+        double avgNs = (double) fpsHistSumNs / fpsHistCount;
+        fpsHist[fpsHistHead] = avgNs > 0 ? 1e9 / avgNs : 0;
+        fpsHistHead = (fpsHistHead + 1) % HIST_SLOTS;
+        if (fpsHistLen < HIST_SLOTS) fpsHistLen++;
+        fpsHistSumNs = 0;
+        fpsHistCount = 0;
+    }
+
+    /** 清空帧率走势（start / cancel 调用；窗口起点由 start 重设）。
+     *  Clears the FPS trend (called by start / cancel; start re-stamps the window origin). */
+    private void clearFpsHistory() {
+        Arrays.fill(fpsHist, 0);
+        fpsHistLen = 0;
+        fpsHistHead = 0;
+        fpsHistStartNs = 0;
+        fpsHistSumNs = 0;
+        fpsHistCount = 0;
     }
 
     private void clearChapterSamples() {

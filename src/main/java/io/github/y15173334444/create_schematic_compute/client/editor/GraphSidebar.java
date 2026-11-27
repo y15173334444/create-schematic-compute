@@ -854,8 +854,8 @@ final class GraphSidebar {
     /** 结果表行数：协议正好 4 段（多出的不画）。/ Table rows: the protocol has exactly 4
      *  chapters (extras are not drawn). */
     private static final int PERF_TABLE_ROWS = 4;
-    /** 汇总卡行数（平均 FPS/p95 / 最差段/画布平均 / 帧样本，压成 3 行两列）。
-     *  Summary-card rows (avg FPS/p95, worst/canvas, frames — three two-column rows). */
+    /** 汇总卡行数（平均 FPS/1% low / p95/最差段 / 画布平均/帧样本，压成 3 行两列）。
+     *  Summary-card rows (avg FPS/1% low, p95/worst, canvas/frames — three two-column rows). */
     private static final int PERF_SUM_ROWS = 3;
     /** 性能页面（让位态）区块起点：标题行在 8，按钮贴顶 24，240px 高面板也放得下整页。
      *  Block top while the perf page owns the panel: the title row sits at 8, the button
@@ -871,9 +871,14 @@ final class GraphSidebar {
      *  follows; body 226 puts the first warning row exactly on 226–236 (the last row of a
      *  240-px-tall panel). */
     private static final int PERF_BLOCK_Y = 202;
-    /** 段列宽（其余 4 个数字列均分剩余内容宽）。/ Shot-column width (the other 4 columns
-     *  split the remaining content width evenly). */
-    private static final int PERF_COL_SHOT_W = 40;
+    /** 段列宽：收窄到 34px（短镜头名 2 个 CJK ≈ 18px 放得下），把内容宽 184 的剩余 150px
+     *  等分给 5 个数字列（FPS / 1% low / avg / p95 / 画布，每列 30px）——结果表加 low1 列后
+     *  从 5 列变 6 列，240px 高布局的 y 推导不变。
+     *  Shot-column width: narrowed to 34px (a short 2-CJK shot name ≈ 18px fits), leaving the
+     *  remaining 150px of the 184px content width split evenly across the five numeric columns
+     *  (FPS / 1% low / avg / p95 / canvas, 30px each) — adding the low1 column takes the table
+     *  from five to six columns while the 240-px-tall y derivation stays unchanged. */
+    private static final int PERF_COL_SHOT_W = 34;
 
     /** 「已复制」提示的截止时刻（毫秒）。/ Deadline of the "Copied" hint (ms). */
     private long perfCopiedUntil;
@@ -1001,10 +1006,11 @@ final class GraphSidebar {
         return String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60);
     }
 
-    /** 结果表某数字列的右缘（col 0=FPS … 3=画布）。/ Right edge of a numeric column
-     *  (col 0 = FPS … 3 = canvas). */
+    /** 结果表某数字列的右缘（col 0=FPS / 1=1% low / 2=avg / 3=p95 / 4=画布）。
+     *  Right edge of a numeric column (col 0 = FPS / 1 = 1% low / 2 = avg / 3 = p95 /
+     *  4 = canvas). */
     private static int perfColRight(int x0, int col) {
-        int numericW = (PANEL_W - 16 - PERF_COL_SHOT_W) / 4;
+        int numericW = (PANEL_W - 16 - PERF_COL_SHOT_W) / 5;
         return x0 + PERF_COL_SHOT_W + (col + 1) * numericW;
     }
 
@@ -1096,8 +1102,8 @@ final class GraphSidebar {
                 drawPerfTableRow(g, f, x0, w, perfTableRowsY() + i * PERF_ROW_H, rows.get(i), i % 2 == 0);
         }
 
-        // 汇总卡（平均 FPS / p95 / 最差段 / 画布平均 / 帧样本）。
-        // Summary card (avg FPS / p95 / worst chapter / canvas mean / frame samples).
+        // 汇总卡（平均 FPS / 1% low / p95 / 最差段 / 画布平均 / 帧样本）。
+        // Summary card (avg FPS / 1% low / p95 / worst chapter / canvas mean / frame samples).
         drawPerfSummary(g, f, x0, w, b);
 
         // 复制按钮：整块放得下才画并接受命中（hit 用同一矩形）；警告区在其下方两行。
@@ -1123,13 +1129,15 @@ final class GraphSidebar {
         }
     }
 
-    /** 结果表表头：段（短镜头名）左对齐、四个数字列右对齐。
-     *  Table header: shot (short name) left-aligned, the four numeric columns right-aligned. */
+    /** 结果表表头：段（短镜头名）左对齐、五个数字列右对齐（FPS / 1% low / avg / p95 / 画布）。
+     *  Table header: shot (short name) left-aligned, the five numeric columns right-aligned
+     *  (FPS / 1% low / avg / p95 / canvas). */
     private void drawPerfTableHeader(GuiGraphics g, Font f, int x0, int y) {
         int c = 0xFF888888;
         g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.col_shot"), x0, y, c, false);
         String[] nums = {
             I18n.get("gui.create_schematic_compute.perfbench.col_fps"),
+            I18n.get("gui.create_schematic_compute.perfbench.col_low1"),
             I18n.get("gui.create_schematic_compute.perfbench.col_avg"),
             I18n.get("gui.create_schematic_compute.perfbench.col_p95"),
             I18n.get("gui.create_schematic_compute.perfbench.col_canvas"),
@@ -1140,9 +1148,9 @@ final class GraphSidebar {
         }
     }
 
-    /** 结果表一行：段（短镜头名）+ FPS / avg / p95 / 画布（1 位小数、Locale.ROOT、右对齐）。
-     *  One results row: shot (short name) + FPS / avg / p95 / canvas (1 decimal, Locale.ROOT,
-     *  right-aligned). */
+    /** 结果表一行：段（短镜头名）+ FPS / 1% low / avg / p95 / 画布（1 位小数、Locale.ROOT、
+     *  右对齐）。 / One results row: shot (short name) + FPS / 1% low / avg / p95 / canvas
+     *  (1 decimal, Locale.ROOT, right-aligned). */
     private void drawPerfTableRow(GuiGraphics g, Font f, int x0, int w, int y,
                                   PerfBenchmark.Result r, boolean band) {
         if (band) g.fill(x0 - 2, y - 1, x0 + w + 2, y + PERF_ROW_H - 1,
@@ -1150,6 +1158,7 @@ final class GraphSidebar {
         g.drawString(f, I18n.get(perfShotShortKey(r.shot())), x0, y, 0xFFDDCCAA, false);
         String[] nums = {
             perfNum1(r.fps()),
+            perfNum1(r.low1Fps()),
             perfNum1(r.avgMs()),
             perfNum1(r.p95Ms()),
             perfNum1(r.canvasAvgMs()),
@@ -1160,11 +1169,12 @@ final class GraphSidebar {
         }
     }
 
-    /** 汇总卡（3 行两列）：平均 FPS / p95、最差段 / 画布平均、帧样本数。左列标签灰、数值白，
-     *  右列同理；窄面板放不下右列时只画左列（不溢出、不重叠）。沿用 {@link #perfBottom()}。
-     *  Summary card (three two-column rows): avg FPS / p95, worst chapter / canvas mean, frame
-     *  samples. Left labels are grey and values white, same on the right; when a narrow panel
-     *  cannot fit the right column only the left one is drawn (no overflow, no overlap).
+    /** 汇总卡（3 行两列）：平均 FPS / 1% low、p95 / 最差段、画布平均 / 帧样本数。左列标签灰、
+     *  数值白，右列同理；窄面板放不下右列时只画左列（不溢出、不重叠）。沿用
+     *  {@link #perfBottom()}。
+     *  Summary card (three two-column rows): avg FPS / 1% low, p95 / worst chapter, canvas mean
+     *  / frame samples. Left labels are grey and values white, same on the right; when a narrow
+     *  panel cannot fit the right column only the left one is drawn (no overflow, no overlap).
      *  {@link #perfBottom()} applies. */
     private void drawPerfSummary(GuiGraphics g, Font f, int x0, int w, PerfBenchDriver b) {
         var s = b.summary();
@@ -1173,20 +1183,22 @@ final class GraphSidebar {
         if (y + PERF_ROW_H <= bottom) {
             perfSumPair(g, f, x0, w, y,
                 I18n.get("gui.create_schematic_compute.perfbench.sum_avg_fps"), perfNum1(s.avgFps()),
-                I18n.get("gui.create_schematic_compute.perfbench.sum_p95"), perfMs(s.p95Ms()));
+                I18n.get("gui.create_schematic_compute.perfbench.sum_low1"), perfNum1(s.low1Fps()));
         }
         if (y + 2 * PERF_ROW_H <= bottom) {
             perfSumPair(g, f, x0, w, y + PERF_ROW_H,
+                I18n.get("gui.create_schematic_compute.perfbench.sum_p95"), perfMs(s.p95Ms()),
                 I18n.get("gui.create_schematic_compute.perfbench.sum_worst"),
-                perfNum1(s.worstChapterFps()) + " FPS",
-                I18n.get("gui.create_schematic_compute.perfbench.sum_canvas"),
-                perfMs(s.avgCanvasMs()));
+                perfNum1(s.worstChapterFps()) + " FPS");
         }
         if (y + 3 * PERF_ROW_H <= bottom) {
-            String frames = I18n.get("gui.create_schematic_compute.perfbench.sum_frames",
-                s.totalFrames());
-            g.drawString(f, f.plainSubstrByWidth(frames, w), x0, y + 2 * PERF_ROW_H,
-                0xFF777777, false);
+            // 第 3 行：左「画布平均 + 值」，右「帧样本 N」整句（右对齐；放不下只画左列）。
+            // Row 3: canvas-mean label + value on the left, the whole "frames N" sentence on the
+            // right (right-aligned; only the left group when it does not fit).
+            perfSumPairText(g, f, x0, w, y + 2 * PERF_ROW_H,
+                I18n.get("gui.create_schematic_compute.perfbench.sum_canvas"),
+                perfMs(s.avgCanvasMs()),
+                I18n.get("gui.create_schematic_compute.perfbench.sum_frames", s.totalFrames()));
         }
     }
 
@@ -1205,6 +1217,21 @@ final class GraphSidebar {
             int rx = x0 + w - rightTotal;
             g.drawString(f, rLabel, rx, y, 0xFF888888, false);
             g.drawString(f, rValue, rx + rw + 3, y, 0xFFEEEEEE, false);
+        }
+    }
+
+    /** 汇总卡一行：左「标签 + 值」+ 右侧一条整句文本（帧样本这类自带 {@code %s} 的句子），
+     *  整句只在左右都放得下时右对齐画；否则只画左组（不溢出、不重叠）。
+     *  One summary-card row: left "label + value" plus a whole sentence on the right (the frame
+     *  count is such a {@code %s} sentence); the sentence is drawn right-aligned only when both
+     *  sides fit, otherwise just the left group (no overflow, no overlap). */
+    private static void perfSumPairText(GuiGraphics g, Font f, int x0, int w, int y,
+                                        String lLabel, String lValue, String rText) {
+        int lw = f.width(lLabel), lvw = f.width(lValue);
+        g.drawString(f, lLabel, x0, y, 0xFF888888, false);
+        g.drawString(f, lValue, x0 + lw + 3, y, 0xFFEEEEEE, false);
+        if (lw + 3 + lvw + 10 + f.width(rText) <= w) {
+            g.drawString(f, rText, x0 + w - f.width(rText), y, 0xFF777777, false);
         }
     }
 
