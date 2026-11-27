@@ -30,7 +30,7 @@ final class WireGeometry {
     static Pt fromAnchor(GraphNode fn, int fromPin, float zoom) {
         float x = fn.x + NodeRenderer.nw(fn);
         float y = fn.type == NodeType.BUS_IN
-            ? fn.y + GraphEditor.bandPinY(fn, fromPin, zoom)
+            ? fn.y + EditAreaGeometry.bandPinY(fn, fromPin, zoom)
             : fn.y + NodeRenderer.HH + NodeRenderer.PH * (fn.functionalInputs() + fromPin) + NodeRenderer.PH / 2f;
         return new Pt(x, y);
     }
@@ -43,13 +43,12 @@ final class WireGeometry {
         float x = tn.x;
         float y;
         if (tn.type == NodeType.BUS_OUT) {
-            y = tn.y + GraphEditor.bandPinY(tn, toPin, zoom);
+            y = tn.y + EditAreaGeometry.bandPinY(tn, toPin, zoom);
         } else if (toPin < tn.functionalInputs()) {
             y = tn.y + NodeRenderer.HH + NodeRenderer.PH * toPin + NodeRenderer.PH / 2f;
         } else {
             int pi = toPin - tn.functionalInputs();
-            y = tn.y + NodeRenderer.HH + NodeRenderer.PH * (tn.functionalInputs() + tn.outputs())
-                + 4 / zoom + pi * 18 + 12;
+            y = tn.y + EditAreaGeometry.editAreaTopF(tn, zoom) + pi * EditAreaGeometry.ROW_H + 12;
         }
         return new Pt(x, y);
     }

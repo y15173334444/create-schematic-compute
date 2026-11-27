@@ -142,7 +142,7 @@ public class EditPanel {
                 pinX = px + 6 + pinR;
                 pinConnected = st.graph != null && st.graph.hasInputConnection(node.id, pinIdx);
             }
-            int pinY = py + 4 + row * 18 + 8;
+            int pinY = EditAreaGeometry.rowY(py, row) + 8;
             if (st.bandPinY != null && bi - 1 < st.bandPinY.length) st.bandPinY[bi - 1] = pinY;
             // 频段引脚着色 = **生效类型**（定义同步值 ∨ 本地声明，AUDIO > VEC3 > 本地），
             // 与 NodeRenderer 引脚循环/拖线预览同源（PinType.effective 单一源）——三态
@@ -178,10 +178,10 @@ public class EditPanel {
             if (isBusIn) {
                 String bandName = st.fields.get(bi).getValue();
                 int tx = px + pw - 12 - Minecraft.getInstance().font.width(bandName) - 6;
-                g.drawString(Minecraft.getInstance().font, bandName, tx, py + 4 + row * 18 + 2, 0xFFCCCCCC, false);
+                g.drawString(Minecraft.getInstance().font, bandName, tx, EditAreaGeometry.rowY(py, row) + 2, 0xFFCCCCCC, false);
             } else {
                 var bandBox = st.fields.get(bi);
-                int bx = px + 22, by = py + 4 + row * 18, bw = 80;
+                int bx = px + 22, by = EditAreaGeometry.rowY(py, row), bw = 80;
                 bandBox.setX(bx); bandBox.setY(by); bandBox.setWidth(bw);
                 manualEditBox(g, bandBox, bx, by, bw, 16);
             }
@@ -211,7 +211,7 @@ public class EditPanel {
 
         // +/- 按钮（仅 BUS_OUT 可管理频段，BUS_IN 被动同步）
         if (!isBusIn) {
-            int btnY = py + 4 + row * 18;
+            int btnY = EditAreaGeometry.rowY(py, row);
             int addBW = 20, rmBW = 20;
             g.fill(px + 4, btnY, px + 4 + addBW, btnY + 14, 0xFF2A4A2A);
             g.renderOutline(px + 4, btnY, addBW, 14, NodeRenderer.CSB());
@@ -247,7 +247,7 @@ public class EditPanel {
         // -policy setting with no pin and no EditBox (keeps keyboard focus in the script editor).
         // Value lives in node.params[0]; clicks go through the SET_PARAM op.
         for (int pi = 0; pi < node.type.editableParamCount(); pi++) {
-            int rowY = py + 4 + row * 18;
+            int rowY = EditAreaGeometry.rowY(py, row);
             int gap = 4, btnW = (pw - 12 - gap) / 2;
             boolean on = node.params.length > pi && node.params[pi] > 0.5f;
             String[] labels = {
@@ -272,7 +272,7 @@ public class EditPanel {
         for (var f : st.fields)
             if (f instanceof io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox m) { mle = m; break; }
         if (mle != null) {
-            int editBoxY = py + 4 + row * 18;
+            int editBoxY = EditAreaGeometry.rowY(py, row);
             int contentH = mle.getContentHeight();
             mle.setX(px + 28);
             mle.setY(editBoxY);
@@ -332,7 +332,7 @@ public class EditPanel {
         int fieldIdx = 0;
         // 公式 EditBox（仅 SET_FORMULA）
         if (setMode == io.github.y15173334444.create_schematic_compute.graph.DebugSignals.SET_FORMULA) {
-            int ey = py + 4 + dsgRow * 18;
+            int ey = EditAreaGeometry.rowY(py, dsgRow);
             if (fieldIdx < st.fields.size()) {
                 var fe = st.fields.get(fieldIdx);
                 fe.setX(px + 4); fe.setY(ey); fe.setWidth(pw - 12);
@@ -351,7 +351,7 @@ public class EditPanel {
                 default -> false;
             };
             if (!visible) continue;
-            int ey = py + 4 + dsgRow * 18;
+            int ey = EditAreaGeometry.rowY(py, dsgRow);
             String label = I18n.get("param.create_schematic_compute." + condKeys[ci]) + ":";
             int labelW = font.width(label);
             g.drawString(font, label, px + 4, ey, 0xFF888888, false);
@@ -378,7 +378,7 @@ public class EditPanel {
                 int paramIdx = st.fieldParamIndices.get(i);
                 int pinIdx = node.type.inputs + paramIdx;
                 pinConnected = st.graph != null && st.graph.hasInputConnection(node.id, pinIdx);
-                int pinX = px + 6 + r, pinY = py + 4 + row * 18 + 8;
+                int pinX = px + 6 + r, pinY = EditAreaGeometry.rowY(py, row) + 8;
                 g.fill(pinX - r - 1, pinY - r - 1, pinX + r + 1, pinY + r + 1, NodeRenderer.CPIB());
                 g.fill(pinX - r, pinY - r, pinX + r, pinY + r, NodeRenderer.CPI());
             }
@@ -392,12 +392,12 @@ public class EditPanel {
                 (i < st.paramKeys.length ? I18n.get("param.create_schematic_compute." + st.paramKeys[i]) + ":" :
                 (node.type == NodeType.PRIVATE_IN || node.type == NodeType.PRIVATE_OUT ? I18n.get("gui.create_schematic_compute.edit.channel") : ""));
             int labelX = px + (hasParamPin ? 18 : 4);
-            g.drawString(Minecraft.getInstance().font, label, labelX, py + 4 + row * 18, 0xFF888888, false);
+            g.drawString(Minecraft.getInstance().font, label, labelX, EditAreaGeometry.rowY(py, row), 0xFF888888, false);
             // 已连线时隐藏输入框，但保留标签和引脚
             if (!pinConnected) {
                 int lw = Minecraft.getInstance().font.width(label) + 6;
                 int ex = px + (hasParamPin ? 16 : 4) + lw;
-                int ey = py + 4 + row * 18;
+                int ey = EditAreaGeometry.rowY(py, row);
                 int ew = pw - lw - (hasParamPin ? 22 : 8);
                 b.setX(ex); b.setY(ey); b.setWidth(ew);
                 manualEditBox(g, b, ex, ey, ew, 16);
@@ -426,9 +426,9 @@ public class EditPanel {
                 : local;
             int chipW = 30, chipH = 12;
             String tlabel = I18n.get("gui.create_schematic_compute.edit.channel_type") + ":";
-            g.drawString(Minecraft.getInstance().font, tlabel, px + 4, py + 4 + row * 18 + 1, 0xFF888888, false);
+            g.drawString(Minecraft.getInstance().font, tlabel, px + 4, EditAreaGeometry.rowY(py, row) + 1, 0xFF888888, false);
             int chipX = px + 8 + Minecraft.getInstance().font.width(tlabel);
-            int chipY = py + 4 + row * 18 + 1;
+            int chipY = EditAreaGeometry.rowY(py, row) + 1;
             st.bandTypeBtnX0 = chipX; st.bandTypeBtnY0 = chipY;
             st.bandTypeBtnW = chipW; st.bandTypeBtnH = chipH;
             drawTypeChip(g, chipX, chipY, chipW, chipH, pt, mx, my, true);
@@ -441,10 +441,10 @@ public class EditPanel {
                 ? I18n.get("param.create_schematic_compute.color") + ":"
                 : I18n.get("param.create_schematic_compute.color") + ":";
             int labelX = px + 4;
-            g.drawString(Minecraft.getInstance().font, label, labelX, py + 4 + row * 18, 0xFF888888, false);
+            g.drawString(Minecraft.getInstance().font, label, labelX, EditAreaGeometry.rowY(py, row), 0xFF888888, false);
             int lw = Minecraft.getInstance().font.width(label) + 6;
             int swatchX = px + 4 + lw;
-            int swatchY = py + 4 + row * 18;
+            int swatchY = EditAreaGeometry.rowY(py, row);
             int color = node.textColor != 0 ? node.textColor
                 : (node.type == NodeType.DATA ? 0xFF88FF88 : 0xFFCCCCCC);
             g.fill(swatchX, swatchY, swatchX + 16, swatchY + 16, color);
@@ -456,7 +456,7 @@ public class EditPanel {
         }
         if (node.type == NodeType.BOOL && node.params.length > 0) {
             boolean inverted = node.params[0] > 0.5f;
-            int bx = px + 4, by = py + 4 + row * 18;
+            int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
             g.fill(bx, by, bx + bw, by + bh, inverted ? 0xFF3A5A2A : 0xFF3A3428);
             g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
@@ -478,7 +478,7 @@ public class EditPanel {
                 for (int bi = 0; bi < params.size(); bi++) {
                     if (params.get(bi).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.BOOL) continue;
                     boolean on = bi < node.params.length && node.params[bi] > 0.5f;
-                    int bx = px + 4, by = py + 4 + row * 18;
+                    int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
                     int bw = pw - 8, bh = 16;
                     g.fill(bx, by, bx + bw, by + bh, on ? 0xFF3A5A2A : 0xFF3A3428);
                     g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
@@ -501,9 +501,9 @@ public class EditPanel {
                 for (int ii = 0; ii < params.size(); ii++) {
                     if (params.get(ii).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.ITEM) continue;
                     String ilabel = params.get(ii).key() + ":";
-                    g.drawString(font, ilabel, px + 4, py + 4 + row * 18, 0xFF888888, false);
+                    g.drawString(font, ilabel, px + 4, EditAreaGeometry.rowY(py, row), 0xFF888888, false);
                     int ibx = px + 4 + font.width(ilabel) + 6;
-                    int iby = py + 4 + row * 18;
+                    int iby = EditAreaGeometry.rowY(py, row);
                     boolean isel = st.freqSlotSelected >= 0 && st.freqSlotSelected == itemIdx;
                     g.fill(ibx, iby, ibx + 18, iby + 18, 0xFF1A1814);
                     g.renderOutline(ibx, iby, 18, 18, isel ? NodeRenderer.ACC() : NodeRenderer.CSB());
@@ -531,7 +531,7 @@ public class EditPanel {
             // rev slot: params[1] for MOVE/ROTATE, params[0] for TX_OUT/SPEED_CTRL
             int revIdx = (node.type == NodeType.MOVE || node.type == NodeType.ROTATE) ? 1 : 0;
             boolean reverse = node.params.length > revIdx && node.params[revIdx] > 0.5f;
-            int bx = px + 4, by = py + 4 + row * 18;
+            int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
             g.fill(bx, by, bx + bw, by + bh, reverse ? 0xFF3A5A2A : 0xFF3A3428);
             g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
@@ -548,7 +548,7 @@ public class EditPanel {
         // (-180,180], right = always-forward [0,360). Value lives in node.params[0];
         // clicks go through the SET_PARAM op.
         if (node.type == NodeType.ANGLE_UNWRAP && node.params.length > 0) {
-            int rowY = py + 4 + row * 18;
+            int rowY = EditAreaGeometry.rowY(py, row);
             int gap = 4, btnW = (pw - 12 - gap) / 2;
             boolean fwd = node.params[0] > 0.5f;
             String[] labels = {
@@ -570,7 +570,7 @@ public class EditPanel {
         if (node.type == NodeType.MOUSE_JOYSTICK && node.params.length > 0) {
             // 绝对值 / 增量 模式切换开关 (abs / incremental mode toggle)
             boolean abs = node.params[0] > 0.5f;
-            int bx = px + 4, by = py + 4 + row * 18;
+            int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
             g.fill(bx, by, bx + bw, by + bh, abs ? 0xFF3A5A2A : 0xFF3A3428);
             g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
@@ -589,7 +589,7 @@ public class EditPanel {
             // The hover outline advertises clickability — this row used to be read-only text.
             boolean curOpen = flipflopStates != null && flipflopStates.containsKey(node.id)
                 ? flipflopStates.get(node.id) : node.params[1] > 0.5f;
-            int bx = px + 4, by = py + 4 + row * 18;
+            int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
             boolean hover = mx >= bx && mx <= bx + bw && my >= by && my <= by + bh;
             g.fill(bx, by, bx + bw, by + bh, curOpen ? 0xFF3A5A2A : 0xFF3A3428);
@@ -603,7 +603,7 @@ public class EditPanel {
             // clickable button (same as GATE above).
             boolean curOn = flipflopStates != null && flipflopStates.containsKey(node.id)
                 ? flipflopStates.get(node.id) : node.params[1] > 0.5f;
-            int bx = px + 4, by = py + 4 + row * 18;
+            int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
             boolean hover = mx >= bx && mx <= bx + bw && my >= by && my <= by + bh;
             g.fill(bx, by, bx + bw, by + bh, curOn ? 0xFF3A5A2A : 0xFF3A3428);
@@ -618,7 +618,7 @@ public class EditPanel {
             // manually flips between set and reset.
             boolean curSet = flipflopStates != null && flipflopStates.containsKey(node.id)
                 ? flipflopStates.get(node.id) : node.params[1] > 0.5f;
-            int bx = px + 4, by = py + 4 + row * 18;
+            int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
             boolean hover = mx >= bx && mx <= bx + bw && my >= by && my <= by + bh;
             g.fill(bx, by, bx + bw, by + bh, curSet ? 0xFF3A5A2A : 0xFF3A3428);
@@ -631,7 +631,7 @@ public class EditPanel {
             for (int ti = 0; ti < 2; ti++) {
                 boolean on = node.params[3 + ti] > 0.5f;
                 String key = ti == 0 ? "gui.create_schematic_compute.edit.invert_x" : "gui.create_schematic_compute.edit.invert_y";
-                int bx = px + 4, by = py + 4 + row * 18;
+                int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
                 int bw = pw - 8, bh = 14;
                 g.fill(bx, by, bx + bw, by + bh, on ? 0xFF3A5A2A : 0xFF3A3428);
                 g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
@@ -662,7 +662,7 @@ public class EditPanel {
             };
             boolean[] segOn = {level, fromHead};
             for (int r = 0; r < 2; r++) {
-                int by = py + 4 + (row + r) * 18;
+                int by = EditAreaGeometry.rowY(py, (row + r));
                 for (int i = 0; i < 2; i++) {
                     int bx = px + 4 + i * (segW + segGap);
                     boolean active = segOn[r] == (i == 0); // 左按钮 = 该设置开 / left = on
@@ -675,7 +675,7 @@ public class EditPanel {
             }
             row += 2;
             boolean loop = node.params[0] > 0.5f;
-            int bx = px + 4, by = py + 4 + row * 18, bw = pw - 8, bh = 16;
+            int bx = px + 4, by = EditAreaGeometry.rowY(py, row), bw = pw - 8, bh = 16;
             g.fill(bx, by, bx + bw, by + bh, loop ? 0xFF3A5A2A : 0xFF3A3428);
             g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
             g.renderOutline(bx+1, by+1, bw-2, bh-2, 0xFF1A1814);
@@ -692,7 +692,7 @@ public class EditPanel {
             for (int idx = 0; idx < keys.length; idx++) {
                 int r = idx / 3, col = idx % 3;
                 int bx = px + 4 + col * (btnW + gap);
-                int by = py + 4 + (row + r) * 18;
+                int by = EditAreaGeometry.rowY(py, (row + r));
                 boolean active = layout == idx;
                 g.fill(bx, by, bx + btnW, by + 16, active ? 0xFF2A4A2A : 0xFF2A2A2A);
                 g.renderOutline(bx, by, btnW, 16, active ? 0xFF88FF88 : 0xFF666666);
@@ -708,7 +708,7 @@ public class EditPanel {
             for (int r = 0; r < 2; r++) {
                 int v = (int) node.params[r];
                 String lbl = labels[r] + (r == 0 ? " ±" + v + "°" : " " + v + "°");
-                int bx = px + 4, by = py + 4 + (row + r) * 18, bw = pw - 8, bh = 16;
+                int bx = px + 4, by = EditAreaGeometry.rowY(py, (row + r)), bw = pw - 8, bh = 16;
                 g.fill(bx, by, bx + bw, by + bh, 0xFF3A3428);
                 g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
                 g.fill(bx + 1, by + 1, bx + 17, by + bh - 1, 0xFF2A2620);
@@ -720,7 +720,7 @@ public class EditPanel {
             row += 2;
         }
         if (node.type == NodeType.REDSTONE_IN || node.type == NodeType.REDSTONE_OUT) {
-            st.freqSlotX = px + 4; st.freqSlotY = py + 8 + row * 18;
+            st.freqSlotX = px + 4; st.freqSlotY = EditAreaGeometry.freqRowY(py, row);
             for (int i = 0; i < 2; i++) {
                 int bx = (int)st.freqSlotX + i * 24;
                 g.fill(bx, (int)st.freqSlotY, bx + 20, (int)st.freqSlotY + 20, 0xFF1A1814);

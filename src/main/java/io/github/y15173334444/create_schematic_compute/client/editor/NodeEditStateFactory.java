@@ -285,7 +285,7 @@ final class NodeEditStateFactory {
             if (bandCnt > 0) {
                 s.bandPinY = new float[bandCnt];
                 for (int i = 0; i < bandCnt; i++) {
-                    s.bandPinY[i] = GraphEditor.bandPinY(node, i, ed.zoom);
+                    s.bandPinY[i] = EditAreaGeometry.bandPinY(node, i, ed.zoom);
                     // 检查频段引脚是否有连线，有则阻止折叠 (Check if band pin has a connection, block collapse if so)
                     if (node.type == NodeType.BUS_OUT && ed.getGraph().hasInputConnection(node.id, i))
                         s.blockCollapse = true;

@@ -1940,8 +1940,8 @@ public class GraphEditor {
             py = (int)(nsy + nch + EditPanel.expandedEditHeight(hotbarNode, st) * zoom + 4);
         } else {
             int numRows = st != null ? st.fields.size() : 0;
-            int editLocalY = (int)(HH + PH*(hotbarNode.functionalInputs() + hotbarNode.outputs()) + 4/zoom);
-            int freqLocalY = editLocalY + 4 + numRows * 18;
+            int editLocalY = EditAreaGeometry.editAreaTop(hotbarNode, zoom);
+            int freqLocalY = EditAreaGeometry.rowY(editLocalY, numRows);
             py = (int)(nsy + nch + (freqLocalY - editLocalY + 20 + 4) * zoom);
         }
         return new int[]{px, py, pw, ph};
@@ -2266,7 +2266,7 @@ public class GraphEditor {
                 if (n == null || n.type != NodeType.BUS_OUT || n.signalBands == null) continue;
                 float sx = c2sX(n.x), sy = c2sY(n.y);
                 for (int bi = 0; bi < n.signalBands.size(); bi++) {
-                    float py = sy + bandPinY(n, bi, zoom) * zoom;
+                    float py = sy + EditAreaGeometry.bandPinY(n, bi, zoom) * zoom;
                     float px = sx + 10*zoom;
                     float dx = (float)Math.abs(mx - px), dy = (float)Math.abs(my - py);
                     if (dx < 16*zoom && dy < 10*zoom && wireFromNode != nid) {
@@ -2294,7 +2294,7 @@ public class GraphEditor {
         float sx = c2sX(node.x), sy = c2sY(node.y);
         int nw = io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer.nw(node);
         for (int i = 0; i < node.signalBands.size(); i++) {
-            float py = sy + bandPinY(node, i, zoom) * zoom;
+            float py = sy + EditAreaGeometry.bandPinY(node, i, zoom) * zoom;
             float pinCenterX = sx + (nw - 12) * zoom; // EditPanel 引脚绘于 px+pw-12=128 (EditPanel pin drawn at px+pw-12)
             if (Math.abs(mx - pinCenterX) < 8 && Math.abs(my - py) < PH * zoom / 2f + 2) {
                 draggingWire = true; wireFromNode = node.id; wireFromPin = i;
@@ -2882,7 +2882,7 @@ public class GraphEditor {
         // to the same pixel.
         float nsx = ScreenTransform.nodeX(this::c2sX, en), nsy = ScreenTransform.nodeY(this::c2sY, en);
         int lmx = (int)((mx - nsx) / zoom), lmy = (int)((my - nsy) / zoom);
-        int editLocalY = (int)(NodeRenderer.nh(en) + 4/zoom); // 使用 nh() 含图表区域 / use nh() to include chart area
+        int editLocalY = EditAreaGeometry.editAreaTopWithChart(en, zoom); // 使用 nh() 含图表区域 / use nh() to include chart area
         int numRows = st.fields.size();
         if (tryEditAreaToggleButtons(en, st, lmx, lmy, editLocalY, numRows)) return true;
         if (tryAudioPanelClicks(en, lmx, lmy, editLocalY, numRows)) return true;
@@ -2902,7 +2902,7 @@ public class GraphEditor {
     private boolean tryEditAreaToggleButtons(GraphNode en, EditState st, int lmx, int lmy, int editLocalY, int numRows) {
         // Frequency slots only exist for REDSTONE_IN/OUT nodes
         if (en.type == NodeType.REDSTONE_IN || en.type == NodeType.REDSTONE_OUT) {
-            int freqLocalY = editLocalY + 8 + numRows * 18;
+            int freqLocalY = EditAreaGeometry.freqRowY(editLocalY, numRows);
             for (int fi = 0; fi < 2; fi++) {
                 int bx = 4 + fi * 24;
                 if (lmx >= bx && lmx <= bx + 20 && lmy >= freqLocalY && lmy <= freqLocalY + 20)
@@ -2919,7 +2919,7 @@ public class GraphEditor {
             }
         }
         if (en.type == NodeType.BOOL && en.params.length > 0) {
-            int boolLocalY = editLocalY + 4 + numRows * 18;
+            int boolLocalY = EditAreaGeometry.rowY(editLocalY, numRows);
             if (lmx >= 4 && lmx <= NW - 4 && lmy >= boolLocalY && lmy <= boolLocalY + 16)
             { en.params[0] = en.params[0] > 0.5f ? 0 : 1;
             var tOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
@@ -2943,7 +2943,7 @@ public class GraphEditor {
                 var params = spec.params();
                 for (int bi = 0; bi < params.size(); bi++) {
                     if (params.get(bi).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.BOOL) continue;
-                    int rowLocalY = editLocalY + 4 + (fieldRows + boolRow) * 18;
+                    int rowLocalY = EditAreaGeometry.rowY(editLocalY, (fieldRows + boolRow));
                     if (lmx >= 4 && lmx <= NW - 4 && lmy >= rowLocalY && lmy <= rowLocalY + 16) {
                         if (bi < en.params.length) en.params[bi] = en.params[bi] > 0.5f ? 0 : 1;
                         var tOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
@@ -2970,7 +2970,7 @@ public class GraphEditor {
                 var mcI = Minecraft.getInstance();
                 for (int ii = 0; ii < params.size(); ii++) {
                     if (params.get(ii).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.ITEM) continue;
-                    int slotLocalY = editLocalY + 4 + (fieldRows + boolRow + itemRow) * 18;
+                    int slotLocalY = EditAreaGeometry.rowY(editLocalY, (fieldRows + boolRow + itemRow));
                     int labelW = mcI.font.width(params.get(ii).key() + ":");
                     int ibx = 4 + labelW + 6;
                     if (lmx >= ibx && lmx <= ibx + 18 && lmy >= slotLocalY && lmy <= slotLocalY + 18) {
@@ -2991,7 +2991,7 @@ public class GraphEditor {
         }
         if (en.type == NodeType.MOUSE_JOYSTICK && en.params.length > 0) {
             // Toggle absolute/incremental mode via TOGGLE_BOOL op (same pipeline as BOOL)
-            int mjLocalY = editLocalY + 4 + numRows * 18;
+            int mjLocalY = EditAreaGeometry.rowY(editLocalY, numRows);
             if (lmx >= 4 && lmx <= NW - 4 && lmy >= mjLocalY && lmy <= mjLocalY + 16)
             { en.params[0] = en.params[0] > 0.5f ? 0 : 1;
             var tOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
@@ -3018,7 +3018,7 @@ public class GraphEditor {
         // recorded old value.
         if ((en.type == NodeType.GATE || en.type == NodeType.T_FLIPFLOP || en.type == NodeType.LATCH)
             && en.params.length > 1) {
-            int curLocalY = editLocalY + 4 + numRows * 18;
+            int curLocalY = EditAreaGeometry.rowY(editLocalY, numRows);
             if (lmx >= 4 && lmx <= NW - 4 && lmy >= curLocalY && lmy <= curLocalY + 16) {
                 en.params[1] = en.params[1] > 0.5f ? 0 : 1;
                 var ff = isInSubGraph() ? getSubFlipflopStates() : host.getFlipflopStates();
@@ -3038,7 +3038,7 @@ public class GraphEditor {
         // wireable travel amount).
         if (en.type == NodeType.MOVE || en.type == NodeType.ROTATE
             || en.type == NodeType.TX_OUT || en.type == NodeType.SPEED_CTRL) {
-            int revLocalY = editLocalY + 4 + numRows * 18;
+            int revLocalY = EditAreaGeometry.rowY(editLocalY, numRows);
             if (lmx >= 4 && lmx <= NW - 4 && lmy >= revLocalY && lmy <= revLocalY + 16) {
                 int revIdx = (en.type == NodeType.MOVE || en.type == NodeType.ROTATE) ? 1 : 0;
                 if (en.params.length > revIdx) {
@@ -3075,7 +3075,7 @@ public class GraphEditor {
             // [from head](p2=1)/[continue](p2=0), row 2 the loop toggle (flips p0).
             int segGap = 4, segW = (NW - 12 - segGap) / 2;
             for (int r = 0; r < 2; r++) {
-                int segY = editLocalY + 4 + (numRows + r) * 18;
+                int segY = EditAreaGeometry.rowY(editLocalY, (numRows + r));
                 if (lmy < segY || lmy > segY + 16) continue;
                 for (int i = 0; i < 2; i++) {
                     int bx = 4 + i * (segW + segGap);
@@ -3092,7 +3092,7 @@ public class GraphEditor {
                     return true;
                 }
             }
-            int rowY = editLocalY + 4 + (numRows + 2) * 18;
+            int rowY = EditAreaGeometry.rowY(editLocalY, (numRows + 2));
             if (lmx >= 4 && lmx <= NW - 4 && lmy >= rowY && lmy <= rowY + 16) {
                 float oldV = en.params[0];
                 float newV = oldV > 0.5f ? 0f : 1f;
@@ -3109,7 +3109,7 @@ public class GraphEditor {
             int btnW = (NW - 12 - 2 * gap) / 3;
             for (int idx = 0; idx < io.github.y15173334444.create_schematic_compute.graph.ChannelLayout.layoutCount(); idx++) {
                 int bx = 4 + (idx % 3) * (btnW + gap);
-                int rowY = editLocalY + 4 + (numRows + idx / 3) * 18;
+                int rowY = EditAreaGeometry.rowY(editLocalY, (numRows + idx / 3));
                 if (lmy >= rowY && lmy <= rowY + 16 && lmx >= bx && lmx <= bx + btnW) {
                     if ((int) en.params[0] != idx) {
                         float oldV = en.params[0];
@@ -3139,7 +3139,7 @@ public class GraphEditor {
         }
         if (en.type == NodeType.HUD_PITCH_LADDER && en.params.length > 1) {
             for (int r = 0; r < 2; r++) {
-                int rowY = editLocalY + 4 + (numRows + r) * 18;
+                int rowY = EditAreaGeometry.rowY(editLocalY, (numRows + r));
                 if (lmx >= 4 && lmx <= NW - 4 && lmy >= rowY && lmy <= rowY + 16) {
                     int dir = lmx <= 20 ? -1 : (lmx >= NW - 20 ? 1 : 0);
                     if (dir != 0) {
@@ -3163,7 +3163,7 @@ public class GraphEditor {
         // setting. Left = strict freeze (0), right = warm (1) — exact-value SET_PARAM (same op as the
         // signal generator's mode switch).
         if (en.type == NodeType.FORMULA && en.params.length > 0) {
-            int warmLocalY = editLocalY + 4 + 18; // 摘要行(row 0)之后 / after the summary row
+            int warmLocalY = EditAreaGeometry.rowY(editLocalY, 1); // 摘要行(row 0)之后 / after the summary row
             int warmW = NodeRenderer.nw(en); // FORMULA = WIDE_NW / wide node panel width
             int gap = 4, btnW = (warmW - 12 - gap) / 2;
             for (int i = 0; i < 2; i++) {
@@ -3188,7 +3188,7 @@ public class GraphEditor {
         // left = shortest-step (-180,180], right = always-forward [0,360).
         // Exact-value SET_PARAM (same op as the signal generator's mode switch).
         if (en.type == NodeType.ANGLE_UNWRAP && en.params.length > 0) {
-            int modeLocalY = editLocalY + 4;
+            int modeLocalY = EditAreaGeometry.rowY(editLocalY, 0);
             int modeW = NodeRenderer.nw(en);
             int gap = 4, btnW = (modeW - 12 - gap) / 2;
             for (int i = 0; i < 2; i++) {
@@ -3350,7 +3350,7 @@ public class GraphEditor {
                                            float nsx, float nsy, int editLocalY, int numRows) {
         if ((en.type == NodeType.IMAGE || en.type == NodeType.IMAGE_SEQUENCE) && en.params.length > 3) {
             for (int ti = 0; ti < 2; ti++) {
-                int tgY = editLocalY + 4 + (numRows + ti) * 18;
+                int tgY = EditAreaGeometry.rowY(editLocalY, (numRows + ti));
                 if (lmx >= 4 && lmx <= NW - 4 && lmy >= tgY && lmy <= tgY + 14) {
                     en.params[3 + ti] = en.params[3 + ti] > 0.5f ? 0 : 1;
                     var toggleOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
@@ -3363,7 +3363,7 @@ public class GraphEditor {
             }
         }
         if (en.type == NodeType.KEYBOARD || en.type == NodeType.GAMEPAD_BUTTON) {
-            int kbLocalY = editLocalY + 4;
+            int kbLocalY = EditAreaGeometry.rowY(editLocalY, 0);
             if (EditPanel.handleKeyboardClick(en, st, lmx, lmy - kbLocalY, io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer.nw(en))) return true;
         }
         // DEBUG_SIGNAL_GEN mode toggle buttons
@@ -3444,7 +3444,7 @@ public class GraphEditor {
             if (setMode == io.github.y15173334444.create_schematic_compute.graph.DebugSignals.SET_FORMULA) {
                 if (fieldIdx < st.fields.size()) {
                     var b = st.fields.get(fieldIdx);
-                    int fy = editLocalY + 4 + dsgFieldRow * 18;
+                    int fy = EditAreaGeometry.rowY(editLocalY, dsgFieldRow);
                     if (lmx >= 0 && lmx <= enW && lmy >= fy && lmy <= fy + 18) {
                         b.setFocused(true); b.mouseClicked(mx, my, 0);
                         if (!tabHeld && selectedNode != en) {
@@ -3466,7 +3466,7 @@ public class GraphEditor {
                 if (!visible) continue;
                 if (fieldIdx < st.fields.size()) {
                     var b = st.fields.get(fieldIdx);
-                    int fy = editLocalY + 4 + dsgFieldRow * 18;
+                    int fy = EditAreaGeometry.rowY(editLocalY, dsgFieldRow);
                     if (lmx >= 0 && lmx <= enW && lmy >= fy && lmy <= fy + 18) {
                         b.setFocused(true); b.mouseClicked(mx, my, 0);
                         if (!tabHeld && selectedNode != en) {
@@ -3490,7 +3490,7 @@ public class GraphEditor {
                 int swatchLabelW = Minecraft.getInstance().font.width(
                     net.minecraft.client.resources.language.I18n.get("param.create_schematic_compute.color") + ":") + 6;
                 int swatchX = 4 + swatchLabelW;
-                int swatchY = editLocalY + 4 + colorFieldRow * 18;
+                int swatchY = EditAreaGeometry.rowY(editLocalY, colorFieldRow);
                 int swatchSize = 16;
                 if (lmx >= swatchX && lmx <= swatchX + swatchSize
                     && lmy >= swatchY && lmy <= swatchY + swatchSize) {
@@ -3501,7 +3501,7 @@ public class GraphEditor {
             }
             for (int fi = 0; fi < st.fields.size(); fi++) {
                 var b = st.fields.get(fi);
-                int fy = editLocalY + 4 + fi * 18;
+                int fy = EditAreaGeometry.rowY(editLocalY, fi);
                 if (lmx >= 0 && lmx <= enW && lmy >= fy && lmy <= fy + 18) {
                     b.setFocused(true); b.mouseClicked(mx, my, 0);
                     // 点击编辑区时自动选中所属节点 (auto-select owning node on edit-area click)
@@ -3532,7 +3532,7 @@ public class GraphEditor {
                 float nsx = ScreenTransform.nodeX(this::c2sX, en), nsy = ScreenTransform.nodeY(this::c2sY, en);
                 int lmx = (int)((mx - nsx) / zoom), lmy = (int)((my - nsy) / zoom);
                 int editLocalY = (int)(HH + PH*(en.functionalInputs() + en.outputs()) + 4/zoom);
-                int kbLocalY = editLocalY + 4;
+                int kbLocalY = EditAreaGeometry.rowY(editLocalY, 0);
                 if (!(lmx >= 4 && lmx <= NW && lmy >= kbLocalY && lmy <= kbLocalY + 18)) {
                     st.listeningForKey = false;
                 }
@@ -4146,7 +4146,7 @@ public class GraphEditor {
             }
         }
         // BUS_OUT 编辑区输入引脚 (BUS_OUT edit-area input pins)
-        if(bestNodeId<0){for(int nid:expandedNodeIds){var n=graph.findNode(nid);if(n==null||n.type!=NodeType.BUS_OUT||n.signalBands==null)continue;float sx=c2sX(n.x),sy2=c2sY(n.y);for(int bi=0;bi<n.signalBands.size();bi++){float py2=sy2+bandPinY(n,bi,zoom)*zoom;float px2=sx+10*zoom;float dx2=(float)Math.abs(mx-px2),dy2=(float)Math.abs(my-py2);if(dx2<16*zoom&&dy2<10*zoom&&wireFromNode!=nid){float dist2=dx2+dy2;if(dist2<bestDist){bestDist=dist2;bestNodeId=nid;bestPin=bi;}}}}}
+        if(bestNodeId<0){for(int nid:expandedNodeIds){var n=graph.findNode(nid);if(n==null||n.type!=NodeType.BUS_OUT||n.signalBands==null)continue;float sx=c2sX(n.x),sy2=c2sY(n.y);for(int bi=0;bi<n.signalBands.size();bi++){float py2=sy2+EditAreaGeometry.bandPinY(n,bi,zoom)*zoom;float px2=sx+10*zoom;float dx2=(float)Math.abs(mx-px2),dy2=(float)Math.abs(my-py2);if(dx2<16*zoom&&dy2<10*zoom&&wireFromNode!=nid){float dist2=dx2+dy2;if(dist2<bestDist){bestDist=dist2;bestNodeId=nid;bestPin=bi;}}}}}
         if(bestNodeId>=0){
             // 全切换语义（连接即声明）：目标是 BUS_OUT 频段脚时——① 已占用先摘旧线（替换）；
             // ② 声明切成对端类型（SET_PIN_TYPE 先于 ADD_CONN——addConnection 的声明类型
@@ -5573,11 +5573,6 @@ public class GraphEditor {
         return hits.hitConn(mx, my);
     }
 
-    /** 计算 BUS 编辑面板中第 pinIndex 个 band pin 的本地 Y 偏移（从节点顶部算起） (Calculate local Y offset from node top for band pin at index pinIndex in BUS edit panel) */
-    static float bandPinY(GraphNode node, int pinIndex, double zoom) {
-        int editLY = (int)(HH + PH * (node.functionalInputs() + node.outputs()) + 4 / zoom);
-        return editLY + 30 + pinIndex * 18;
-    }
 
     // ── 封装节点导入/导出 (Encapsulation node import/export) ──────────────────────────────────
 
