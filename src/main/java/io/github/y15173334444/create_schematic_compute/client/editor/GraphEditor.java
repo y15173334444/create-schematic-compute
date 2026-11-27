@@ -305,26 +305,6 @@ public class GraphEditor {
             op.blobRefId(), op.imageData(), op.customNodeId());
     }
 
-    /** KEYBOARD / GAMEPAD_BUTTON 绑定提交（键盘捕获与手柄轮询共用）：写本地 params[0] 并发
-     *  SET_KEY_BINDING。手柄捕获路径此前只写本地值、从不发 op —— 绑定上传失败（问题：
-     *  节点编辑区输入数据时上传失败）。itemStack 传 null：SET_KEY_BINDING 不读它。
-     *  Key-binding commit shared by the keyboard capture and the gamepad poll: writes local
-     *  params[0] and emits SET_KEY_BINDING. The gamepad path used to write the local value
-     *  only, never emitting an op — the binding never uploaded (issue: edit-panel input
-     *  upload fails). itemStack is null: SET_KEY_BINDING never reads it. */
-    void commitKeyBinding(io.github.y15173334444.create_schematic_compute.graph.GraphNode en, int idx) {
-        if (en == null || en.params.length == 0) return;
-        var oldIdx = (int) en.params[0]; // save for undo
-        en.params[0] = idx;
-        var kbOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-            io.github.y15173334444.create_schematic_compute.graph.OpType.SET_KEY_BINDING,
-            host.getBlockPos(), ownerNodeId(), en.id, 0, null, 0f, 0f,
-            0, 0, 0, 0, 0, 0f, null, 0, 0, 0, 0, null, idx, 0, 0,
-            null, 0L, host.getPlayerUUID());
-        sendOp(kbOp); recordOp(kbOp, 0, 0, oldIdx, null);
-    }
-
-
     /** Encode control point arrays to a string (x0,y0;x1,y1;...), same format as GraphOp.setCtrlPoints.
      *  将控制点数组编码为字符串 (x0,y0;x1,y1;...)，与 GraphOp.setCtrlPoints 格式相同。
      *  @param cx 控制点 X 坐标数组 / control point X coordinates
@@ -492,6 +472,23 @@ public class GraphEditor {
     final GraphHitTester hits = new GraphHitTester(this);
     final GraphSelectionOps sel = new GraphSelectionOps(this);
     final GraphActionExecutor actions = new GraphActionExecutor(this);
+    final GraphKeyRouter keys = new GraphKeyRouter(this);
+    /** 键入/释放/字符路由已迁 {@link GraphKeyRouter}；签名冻结（宿主屏经
+     *  AbstractGraphScreen 委托本入口）。 / Key/char routing moved to
+     *  {@link GraphKeyRouter}; signatures frozen (host screens delegate through
+     *  AbstractGraphScreen). */
+    public boolean keyPressed(int key, int sc, int mod) { return keys.keyPressed(key, sc, mod); }
+    public boolean keyReleased(int key, int sc, int mod) { return keys.keyReleased(key, sc, mod); }
+    public boolean charTyped(char ch, int mod) { return keys.charTyped(ch, mod); }
+
+    /** 键位提交门面：实现已迁 {@link GraphKeyRouter}，签名冻结
+     *  （EditPanelUploadRoundTripTest 调用本入口）。 / Key-binding commit facade:
+     *  implementation moved to {@link GraphKeyRouter}; signature frozen
+     *  (EditPanelUploadRoundTripTest calls this entry). */
+    void commitKeyBinding(io.github.y15173334444.create_schematic_compute.graph.GraphNode en, int idx) {
+        keys.commitKeyBinding(en, idx);
+    }
+
     // ── 总线编辑器（commitBusBox / 冲突重评估 / 频段同步，步骤 6d 拆出 / bus editing split into GraphBusEditor, step 6d）──
     final GraphBusEditor bus = new GraphBusEditor(this);
     // ── 右缘侧边栏（节点库/工具/书签/设置；docs/graph-editor-sidebar-plan.md）──
@@ -530,7 +527,7 @@ public class GraphEditor {
      *  mouseReleased 不得误停；鼠标拖动平移时为 false。
      *  The current pan was started by PAN's hold-combo key (not a mouse drag):
      *  keyReleased ends it and mouseReleased must not; false for button-drag pans. */
-    private boolean panByKey=false;
+    boolean panByKey=false;
     /** 菜单刚由键序触发打开——下一个字符输入吞掉（防搜索框吃到开菜单的键）。
      *  The menu was just opened by a key-sequence trigger — the next character input
      *  is swallowed (the search box never eats the opening key). */
@@ -660,7 +657,7 @@ public class GraphEditor {
      *  (SET_BLOCK_NAME, synced per keystroke — same as the PRIVATE/TEXT name boxes; the
      *  name is pure visual data with none of commitBusBox's heavy side effects, so no
      *  debounce is needed). */
-    private EditBox topBarNameEdit;
+    EditBox topBarNameEdit;
     /** 顶栏方块名框是否正在编辑（图名软锁上报用，GraphPresenceTracker 读取）。
      *  Whether the top-bar block-name box is being edited (read by GraphPresenceTracker for the graph-name soft lock). */
     boolean isGraphNameEditing() { return topBarNameEdit != null && topBarNameEdit.isFocused(); }
@@ -683,7 +680,7 @@ public class GraphEditor {
     private GraphNode multiClickedNode = null;
     /** 多选节点组的几何中心 / geometric center of the multi-selected node group */
     private float multiCenterX, multiCenterY;
-    private long prevGpadButtons = 0; // for gamepad button edge detection in binding mode (手柄按键边缘检测)
+    long prevGpadButtons = 0; // for gamepad button edge detection in binding mode (手柄按键边缘检测)
     /** 多选拖拽时每个节点的起始位置 / per-node starting positions during multi-drag */
     private final java.util.Map<GraphNode, float[]> multiDragOrigins = new java.util.HashMap<>();
     // ── 鼠标坐标缓存（供 X 键删除用） (Cached mouse coords for X-key deletion) ──
@@ -789,7 +786,7 @@ public class GraphEditor {
     /** 正在编辑颜色弹窗的注释节点（包级：GraphViewBookmarks 书签面板点击门禁读取 /
      * package level: read by GraphViewBookmarks' bookmark-panel click gate) */
     GraphNode editingCommentColorNode = null;
-    private ColorPickerButton[] commentButtons = null; // created when popup opens
+    ColorPickerButton[] commentButtons = null; // created when popup opens
     private final java.util.Map<Integer, Integer> commentScrollOffsets = new java.util.HashMap<>();
     // Scrollbar drag state（注释/导入/书签滚动条共享；包级：GraphViewBookmarks 书签滚动条写入 /
     // shared by the comment/import/bookmark scrollbars; package level: written by GraphViewBookmarks' bookmark scrollbar）
@@ -1058,7 +1055,7 @@ public class GraphEditor {
         // console lives in the sidebar terminal panel; the "/" opener is retired.
         this.console = new io.github.y15173334444.create_schematic_compute.client.GraphConsole(
             new io.github.y15173334444.create_schematic_compute.client.GraphConsole.Wiring(
-                this::clearEditBoxFocusForConsole,
+                keys::clearEditBoxFocusForConsole,
                 line -> io.github.y15173334444.create_schematic_compute.network.ConsoleQueryPacket.send(
                     host.getBlockPos(), line)));
         // 临时视角恢复（按方块位置，session 内同方块跨编辑器实例恢复）
@@ -1189,7 +1186,7 @@ public class GraphEditor {
      *  Called when sortB values approach Integer.MAX_VALUE to prevent overflow.
      *  当 sortB 值接近 Integer.MAX_VALUE 时调用，防止溢出。
      *  @param graph 目标图 / the target graph */
-    private void renormalizeSortB(NodeGraph graph) {
+    void renormalizeSortB(NodeGraph graph) {
         var sorted = graph.nodes.stream()
             .sorted((a, b) -> Integer.compare(a.sortB, b.sortB))
             .toList();
@@ -1589,7 +1586,7 @@ public class GraphEditor {
         // 框选矩形 (Box-select rectangle)
         renderBoxSelectRect(g);
         // GAMEPAD_BUTTON binding capture: poll gamepad each frame since gamepad buttons don't fire key events
-        pollGamepadBindings();
+        keys.pollGamepadBindings();
         // ── P2 Presence ──
         sendPresenceIfNeeded(); // periodic keep-alive even without mouse movement
         // 渲染已在 A=3 节点之后完成（见上）；此处只做数据面心跳。
@@ -1859,43 +1856,6 @@ public class GraphEditor {
         float x2 = Math.max(boxSX, boxEX), y2 = Math.max(boxSY, boxEY);
         g.fill((int)x1, (int)y1, (int)x2, (int)y2, 0x22D4A017);
         g.renderOutline((int)x1, (int)y1, (int)(x2-x1), (int)(y2-y1), EditorTheme.get().accent());
-    }
-
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void pollGamepadBindings() {
-        if (nodeEditStatesById.isEmpty()) return;
-        var gamepadNodes = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.graph.GraphNode>();
-        for (var en : getGraph().nodes) {
-            var es = nodeEditStatesById.get(en.id);
-            if (es != null && es.listeningForKey && en.type == NodeType.GAMEPAD_BUTTON)
-                gamepadNodes.add(en);
-        }
-        if (!gamepadNodes.isEmpty()) {
-            long curBtns = 0;
-            var gState = org.lwjgl.glfw.GLFWGamepadState.malloc();
-            try {
-                if (org.lwjgl.glfw.GLFW.glfwGetGamepadState(org.lwjgl.glfw.GLFW.GLFW_JOYSTICK_1, gState)) {
-                    var btns = gState.buttons();
-                    for (int bi = 0; bi < 15 && bi < btns.capacity(); bi++)
-                        if (btns.get(bi) == 1) curBtns |= (1L << bi);
-                }
-            } finally { gState.free(); }
-            long rising = curBtns & ~prevGpadButtons; // edge detect: 0→1
-            if (rising != 0) {
-                int bi = Long.numberOfTrailingZeros(rising);
-                // 经 commitKeyBinding 走 SET_KEY_BINDING 上传（此前只写本地值，绑定不上服务器）
-                // Upload via commitKeyBinding / SET_KEY_BINDING (used to be local-only)
-                for (var en : gamepadNodes) { commitKeyBinding(en, bi); }
-                for (var en : gamepadNodes) {
-                    var es = nodeEditStatesById.get(en.id);
-                    if (es != null) es.listeningForKey = false;
-                }
-            }
-            prevGpadButtons = curBtns;
-        } else {
-            prevGpadButtons = 0; // reset when not listening
-        }
     }
 
     /** 处理鼠标点击事件——节点选择、拖拽、连线、菜单、按钮等所有点击交互。
@@ -3280,7 +3240,7 @@ public class GraphEditor {
         }
     }
 
-    private void commitFocusedEnterActions() {
+    void commitFocusedEnterActions() {
     // 失焦提交：enterActions（频段 EditBox 等通过 enterActions 注册的控件） (Focus-lost commit via enterActions for band EditBoxes etc. registered via enterActions)
     boolean committed = false;
     for (var e : enterActions.entrySet()) {
@@ -4426,124 +4386,6 @@ public class GraphEditor {
         camX = ScreenTransform.anchorPanX(camX, cx, host.asScreen().width, oz, zoom);
         camY = ScreenTransform.anchorPanY(camY, cy, host.asScreen().height, oz, zoom);
     }
-    /** 处理键盘按键——ESC 关闭面板、Enter 提交编辑、Ctrl+Z/Y 撤销重做、
-     *  Ctrl+D 复制、X 键删除、Delete 删除、C 键创建注释、TAB 框选模式等。
-     *  Handle keyboard input — ESC closes panels, Enter commits edits, Ctrl+Z/Y undo/redo,
-     *  Ctrl+D duplicate, X/Delete remove nodes, C create comment, TAB box-select mode, etc.
-     *  @param key GLFW 键码 / GLFW key code
-     *  @param sc 扫描码 / scan code
-     *  @param mod 修饰键位掩码 / modifier bitmask
-     *  @return true 如果事件被消费 / true if consumed */
-    public boolean keyPressed(int key, int sc, int mod) {
-        // 键序开菜单的吞字符标志只对紧随其后的 charTyped 有效：任何后续按键事件
-        // （含路由进搜索框 / 编辑框的）先作废旧标志——开菜单键不产生字符（如 Home）
-        // 时标志不会滞留、不会误吞下一个输入。开菜单分支随后重新置位。
-        // The menu-opened-by-key swallow flag is only valid for the charTyped that
-        // immediately follows: any later key event (including ones routed into the
-        // search box / edit boxes) voids a stale flag first — a char-less opener
-        // (e.g. Home) can't linger and eat the next input. The menu-open branch sets
-        // it again right after.
-        menuOpenedByKey = false;
-        // 侧栏终端输入行聚焦时：键全归控制台核心（Esc 失焦、Enter 提交、编辑/历史）；
-        // 聚焦输入框优先于其它守卫（含 Screen 的 ESC 关屏）。失焦时一律放行。
-        // While the sidebar terminal input row has focus, every key belongs to the console
-        // core (Esc blurs, Enter submits, editing/history); a focused input beats the rest of
-        // the guard chain (Screen's ESC close included). Blurred keys pass straight through.
-        if (console.core.isFocused()) return console.core.keyPressed(key, sc, mod);
-        var graph = getGraph();
-        // 键位绑定查表用的修饰键快照 / modifier snapshot for the binding lookups
-        boolean modC = net.minecraft.client.gui.screens.Screen.hasControlDown();
-        boolean modS = net.minecraft.client.gui.screens.Screen.hasShiftDown();
-        boolean modA = net.minecraft.client.gui.screens.Screen.hasAltDown();
-        // D: 搜索框菜单键盘 / search box menu keyboard
-        if (tryMenuKey(key)) return true;
-        // 书签命名对话框 / bookmark name dialog（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
-        if (viewBookmarks.handleKey(key)) return true;
-        // 导出对话框键盘 (Export dialog keyboard)
-        if (showExportDialog) return exportDialogKey(key, sc, mod);
-        // 导入对话框键盘 (Import dialog keyboard)
-        if (tryImportDialogKey(key)) return true;
-        // Color picker keyboard delegation (close callback handles panel cleanup)
-        if (colorPicker.isVisible()) return colorPickerKey(key, sc, mod);
-        // ESC closes open panels first, then falls through to close UI
-        if (tryEscClosePanels(key)) return true;
-        // Enter: 提交当前聚焦的编辑框 (Enter: commit current focused edit box)
-        if (tryCommitFocusedOnEnter(key)) return true;
-        // 框选键（BOX_SELECT 绑定，默认 Tab）按下时补全弹层优先 —— 弹层可见则由弹层消费，
-        // 不进入框选（原 258 硬编码行为；改绑后跟随绑定键）。
-        // While the box-select key (BOX_SELECT binding, Tab by default) is pressed, the
-        // suggestion popup takes priority — a visible popup consumes the key and no
-        // box-select starts (the old hardcoded-258 behavior; follows rebinds).
-        if (trySuggestPopupKey(key)) return true;
-        // KEYBOARD 按键绑定捕获（GAMEPAD_BUTTON 由 renderBg 每帧轮询处理） (KEYBOARD key binding capture; GAMEPAD_BUTTON polled by renderBg each frame)
-        if (tryKeyBindingCapture(key)) return true;
-        // 顶栏名称框键盘（Esc/Enter 提交并失焦，其余交给 EditBox）
-        // Top-bar name box keyboard (Esc/Enter commit + unfocus, the rest to the EditBox).
-        if (topBarNameEdit != null && topBarNameEdit.isFocused()) return topBarNameKey(key, sc, mod);
-        for (var st : nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.keyPressed(key, sc, mod);
-        // 键盘动作序列引擎（画布交互态 —— 输入框聚焦已在前转发 return）：
-        // 完整命中 → 分发执行；前缀推进 → 消费等待；无关键 → 落到后续硬编码键处理。
-        // Keyboard-action sequence engine (canvas state — focused inputs returned
-        // above): full match → dispatch, prefix advance → consumed while waiting,
-        // irrelevant keys fall through to the hardcoded handlers below.
-        int seqMods = (modC ? EditorKeys.MOD_CTRL : 0) | (modS ? EditorKeys.MOD_SHIFT : 0) | (modA ? EditorKeys.MOD_ALT : 0);
-        // PAN 按住组合键（键盘绑定路）：按住绑定键移动鼠标即拖动图（出厂未绑，默认仍
-        // 是左键拖动）。按下时锚定当前光标、由 mouseMoved 持续平移，keyReleased 松键
-        // 结束（panByKey 区分两条启动路，防鼠标释放误停）。菜单打开时不启动；键重复
-        // 事件重锚定增量为 0 无害；缓冲顺手清空（该键被手势消费，半截连招作废）。
-        // PAN hold-combo (keyboard route): hold the bound key (unbound by factory — the
-        // default pan stays left-drag) and move the mouse to drag the canvas. Press
-        // anchors at the cursor, mouseMoved pans while held, keyReleased ends it
-        // (panByKey tells the two start routes apart so a mouse release can't stop a
-        // key pan). Not started while the menu is open; key repeats re-anchor with a
-        // zero delta; the sequence buffer is cleared (the key is consumed by the
-        // gesture, voiding any partial combo).
-        if (tryStartKeyPan(key, seqMods)) return true;
-        // 菜单打开时引擎不喂键（模态菜单持有键盘）：搜索框打字不得误触动作（打
-        // "x" 删悬停节点、打 "c" 建注释节点）或重开菜单。
-        // While the menu is open the engine is not fed (the modal menu owns the
-        // keyboard): typing in the search box must not mis-fire actions ("x"
-        // deleting the hovered node, "c" creating a comment node) or reopen the menu.
-        var seqHit = showMenu ? null : EditorKeys.feedKey(key, seqMods, System.currentTimeMillis(), EditorKeys.Scope.GRAPH);
-        if (tryKeySequenceActions(seqHit)) return true;
-        // C key: Create comment node around selection（菜单打开时不建——模态 / not while the menu is open — the menu is modal）
-        if (tryCreateCommentWrapper(key, graph)) return true;
-        return false;
-    }
-
-    /** 聚焦清焦：终端输入行接管键盘前把全部 EditBox 失焦——顶栏名称框、节点编辑框（含总线
-     *  名框）与 enterActions 登记框（防双焦点）。焦点释放后，未聚焦跟随权威值的既有逻辑
-     *  照常把文本拉回服务端真值。
-     *  Focus clear: before the terminal input row takes the keyboard, unfocus every EditBox —
-     *  the top-bar name box, the node edit boxes (incl. bus-name boxes) and every
-     *  enterActions box (no double focus). After release, the existing
-     *  unfocused-follow-authoritative-value logic keeps pulling the text back to the server's
-     *  truth as usual. */
-    private void clearEditBoxFocusForConsole() {
-        if (topBarNameEdit != null) topBarNameEdit.setFocused(false);
-        for (var st : nodeEditStatesById.values()) {
-            if (st.busBox != null) st.busBox.setFocused(false);
-            for (var f : st.fields) f.setFocused(false);
-        }
-        for (var box : enterActions.keySet()) box.setFocused(false);
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryMenuKey(int key) {
-        boolean pinned = sidebar.isNodesOpen();
-        if (!showMenu && !pinned) return false;
-        if (renderer.isMenuSearchFocused()) {
-            if (key == 256) { renderer.setMenuSearchFocused(false); return true; } // Esc unfocus
-            if (key == 259) { renderer.menuSearchBackspace(); return true; }       // Backspace
-        } else {
-            if (key == 256) { // Esc close menu
-                if (showMenu) showMenu = false; else sidebar.close();
-                return true;
-            }
-        }
-        return false;
-    }
 
     /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
      *  调用点保留 showExportDialog 守卫并**直返本方法结果**——EditBox 委托的 false 不得
@@ -4552,7 +4394,7 @@ public class GraphEditor {
      *  The caller keeps the showExportDialog guard and returns this method's result
      *  directly — a false from the EditBox delegation must NOT fall through to the
      *  later handlers (original semantics). */
-    private boolean exportDialogKey(int key, int sc, int mod) {
+    boolean exportDialogKey(int key, int sc, int mod) {
         if (key == 256) { showExportDialog = false; exportNameEdit = null; return true; } // Esc (退出)
         if (key == 257 && exportNameEdit != null && selectedNode != null) { // Enter (确认)
             String name = exportNameEdit.getValue().trim();
@@ -4565,7 +4407,7 @@ public class GraphEditor {
 
     /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
      *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryImportDialogKey(int key) {
+    boolean tryImportDialogKey(int key) {
         if (!showImportDialog) return false;
         if (key == 256) { showImportDialog = false; importFiles = null; return true; } // Esc (退出)
         return true;
@@ -4576,7 +4418,7 @@ public class GraphEditor {
      *  6f second-half extraction: a verbatim inline block of the former keyPressed.
      *  The caller keeps the isVisible guard and returns this method's result
      *  directly — a false from the delegation must NOT fall through (original semantics). */
-    private boolean colorPickerKey(int key, int sc, int mod) {
+    boolean colorPickerKey(int key, int sc, int mod) {
         // ESC: close color picker AND comment color panel together
         // ESC：同时关闭调色板与注释颜色面板
         if (key == 256) {
@@ -4585,231 +4427,6 @@ public class GraphEditor {
             return true;
         }
         return colorPicker.keyPressed(key, sc, mod);
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryEscClosePanels(int key) {
-        if (key != 256) return false;
-        if (viewBookmarks.handleEscClose()) return true;
-        if (editingCommentColorNode != null && commentButtons != null) { closeCommentColorPopup(); return true; }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryCommitFocusedOnEnter(int key) {
-        if (key != 257) return false;
-        for (var e : enterActions.entrySet()) {
-            if (e.getKey().isFocused()) { e.getValue().run(); return true; }
-        }
-        for (var st : nodeEditStatesById.values()) {
-            if (st.busBox != null && st.busBox.isFocused()) { bus.commitBusBox(st); return true; }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean trySuggestPopupKey(int key) {
-        if (key != boxSelectKey()) return false;
-        for (var st : nodeEditStatesById.values()) {
-            for (var f : st.fields) {
-                if (f.isFocused() && f instanceof io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox mleBox) {
-                    var popup = mleBox.getSuggestPopup();
-                    if (popup.isVisible()) {
-                        String insert = popup.acceptSelected();
-                        if (insert != null) mleBox.replaceCurrentWordForPopup(insert);
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryKeyBindingCapture(int key) {
-        if (nodeEditStatesById.isEmpty()) return false;
-        for (var st : nodeEditStatesById.values()) {
-            if (st.listeningForKey) {
-                // GAMEPAD_BUTTON handled by renderBg() — only ESC cancels, other keys ignored (GAMEPAD_BUTTON由renderBg处理，仅ESC取消)
-                boolean isGpad = false;
-                for (var en : getGraph().nodes) {
-                    var es = nodeEditStatesById.get(en.id);
-                    if (es == st && en.type == NodeType.GAMEPAD_BUTTON) { isGpad = true; break; }
-                }
-                if (isGpad) {
-                    if (key == 256) { st.listeningForKey = false; return true; }
-                    return true; // consume event, let renderBg() handle capture
-                }
-                // 键盘绑定 (Keyboard binding)
-                if (key == 256) { st.listeningForKey = false; return true; }
-                int idx = io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.glfwKeyToIndex(key);
-                if (idx >= 0) {
-                    for (var en : getGraph().nodes) {
-                        var es = nodeEditStatesById.get(en.id);
-                        if (es == st && en.params.length > 0) {
-                            commitKeyBinding(en, idx);
-                            break; }
-                    }
-                    st.listeningForKey = false;
-                }
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  调用点保留聚焦守卫并**直返本方法结果**——EditBox 委托的 false 不下探（原语义）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed.
-     *  The caller keeps the focus guard and returns this method's result directly —
-     *  a false from the EditBox delegation must NOT fall through (original semantics). */
-    private boolean topBarNameKey(int key, int sc, int mod) {
-        if (key == 256 || key == 257) { topBarNameEdit.setFocused(false); return true; }
-        return topBarNameEdit.keyPressed(key, sc, mod);
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryStartKeyPan(int key, int seqMods) {
-        if (showMenu || !EditorKeys.matchesPanHold(key, seqMods)) return false;
-        panning = true; panByKey = true;
-        panLastX = (float) lastMouseX; panLastY = (float) lastMouseY;
-        EditorKeys.clearBuffer();
-        return true;
-    }
-
-    private boolean tryKeySequenceActions(EditorKeys.Action seqHit) {
-        if (seqHit != null) return actions.execute(seqHit, lastMouseX, lastMouseY, true); // 触发即消费 / key steps consume on trigger
-        if (EditorKeys.bufferActive() || EditorKeys.mixedBufferActive()) return true; // 前缀等待：按键已被引擎消费 / prefix waiting: key consumed
-        return false;
-    }
-
-    /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former keyPressed. */
-    private boolean tryCreateCommentWrapper(int key, NodeGraph graph) {
-        if (showMenu || key != 67 || net.minecraft.client.gui.screens.Screen.hasControlDown()
-            || selectedNodes.isEmpty()) return false;
-        boolean anyFocused = false;
-        for (var st : nodeEditStatesById.values())
-            for (var f : st.fields) if (f.isFocused()) { anyFocused = true; break; }
-        if (anyFocused) return false;
-        if (showExportDialog || showImportDialog) return false;
-        beginUndoBatch();
-        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
-        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
-        for (var n : selectedNodes) {
-            float nw = NodeRenderer.nw(n);
-            float nh = NodeRenderer.nh(n);
-            if (expandedNodeIds.contains(n.id)) {
-                var es = nodeEditStatesById.get(n.id);
-                nh += EditPanel.expandedEditHeight(n, es) + 4;
-            }
-            if (n.x < minX) minX = n.x;
-            if (n.y < minY) minY = n.y;
-            if (n.x + nw > maxX) maxX = n.x + nw;
-            if (n.y + nh > maxY) maxY = n.y + nh;
-        }
-        float padding = 30;
-        float cw = maxX - minX + padding * 2;
-        float ch = maxY - minY + padding * 2;
-        cw = Math.max(80, Math.min(8000, cw));
-        ch = Math.max(40, Math.min(6000, ch));
-        var comment = graph.addNode(NodeType.COMMENT, minX - padding, minY - padding);
-        comment.commentWidth = cw;
-        comment.commentHeight = ch;
-        // Ensure wrapper comment renders behind all contained nodes
-        int minSelSortB = Integer.MAX_VALUE;
-        for (var n : selectedNodes) {
-            if (n.sortB < minSelSortB) minSelSortB = n.sortB;
-        }
-        if (minSelSortB != Integer.MAX_VALUE) {
-            comment.sortB = minSelSortB - 1;
-            if (comment.sortB < 0) renormalizeSortB(graph);
-        }
-        var addOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-            io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE,
-            host.getBlockPos(), ownerNodeId(), comment.id,
-            comment.id, NodeType.COMMENT, minX - padding, minY - padding, 0, 0, 0, 0, 0, 0f,
-            null, 0, 0, 0, 0, null, 0, 0, 0,
-            net.minecraft.world.item.ItemStack.EMPTY, 0L, host.getPlayerUUID());
-        sendOp(addOp); recordOp(addOp, 0, 0, 0, null);
-        var szOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(
-            host.getBlockPos(), ownerNodeId(), comment.id, cw, ch, host.getPlayerUUID());
-        sendOp(szOp); recordOp(szOp, 0, 0, 0, null);
-        endUndoBatch();
-        return true;
-    }
-
-    /** 处理按键释放——框选键释放时退出框选模式（跟随 BOX_SELECT 绑定键）；PAN 按住
-     *  组合键释放时结束按键平移（仅结束由按键启动的平移，panByKey 区分）。
-     *  Handle key release — exits box-select mode when the bound BOX_SELECT key
-     *  (follows rebinds) is released, and ends a key-pan when PAN's hold-combo key is
-     *  released (only ends a key-started pan, per panByKey).
-     *  @return true 如果事件被消费 / true if consumed */
-    public boolean keyReleased(int key, int sc, int mod) {
-        if (EditorKeys.isPanHoldKey(key)) {
-            // 只结束按键平移：鼠标拖动平移期间松开该键不应打断（键可被随意敲击）。
-            // Only ends a key-pan: tapping the key during a button-drag pan must not
-            // interrupt it.
-            if (panByKey) { panning = false; panByKey = false; }
-            return true;
-        }
-        if (key == boxSelectKey()) { tabHeld = false; return true; }
-        return false;
-    }
-
-    /** 框选键（BOX_SELECT 绑定序列末步的键，默认 Tab）——单一来源在
-     *  {@link EditorKeys#boxSelectHoldKey}（设置界面展示「框选键+左键」组合同用）。
-     *  The box-select key (last step of the BOX_SELECT binding, Tab by default) — the
-     *  single source is {@link EditorKeys#boxSelectHoldKey} (the settings tab's
-     *  "box-select key + left-click" chord display shares it). */
-    private static int boxSelectKey() {
-        return EditorKeys.boxSelectHoldKey();
-    }
-    /** 处理字符输入——菜单搜索、书签命名、EditBox 文本输入。
-     *  Handle character input — menu search, bookmark naming, EditBox text input.
-     *  @param ch 输入的字符 / the typed character
-     *  @param mod 修饰键位掩码 / modifier bitmask
-     *  @return true 如果事件被消费 / true if consumed */
-    public boolean charTyped(char ch, int mod) {
-        // 侧栏终端输入行聚焦时字符全归控制台核心；失焦放行。
-        // While the sidebar terminal input row has focus every character belongs to the
-        // console core; blurred characters pass through.
-        if (console.core.isFocused()) return console.core.charTyped(ch, mod);
-        // 键序刚打开的菜单吞掉开菜单键的字符（防搜索框吃到一部分输入）。标志只在
-        // 紧随其后的本次 charTyped 有效——keyPressed 入口已先行作废旧标志，开菜单
-        // 键不产生字符（如 Home）也不会滞留误吞下一个输入。
-        // A menu just opened by a key sequence swallows the opening key's character
-        // (the search box never eats part of the input). The flag is valid only for
-        // the charTyped immediately following - the keyPressed entry already voided
-        // any stale flag, so a char-less opener (e.g. Home) can't linger and eat the
-        // next input.
-        if (showMenu && menuOpenedByKey) { menuOpenedByKey = false; return true; }
-        // D: 菜单搜索输入 / menu search input
-        if (showMenu) {
-            if (renderer.isMenuSearchFocused() || java.lang.Character.isLetterOrDigit(ch)
-                    || ch == ' ' || ch == '_' || ch == '-' || ch == '/') {
-                renderer.appendMenuSearch(ch);
-                renderer.setMenuSearchFocused(true);
-                return true;
-            }
-        }
-        // 钉住菜单非模态：仅搜索框已聚焦时收字（点击搜索框聚焦）。
-        // The pinned menu is non-modal: it only takes text while its search box is focused.
-        if (sidebar.isNodesOpen() && renderer.isMenuSearchFocused()) {
-            renderer.appendMenuSearch(ch);
-            return true;
-        }
-        if (viewBookmarks.handleChar(ch)) return true;
-        if (colorPicker.isVisible()) return colorPicker.charTyped(ch, mod);
-        if (showExportDialog && exportNameEdit != null) return exportNameEdit.charTyped(ch, mod);
-        if (topBarNameEdit != null && topBarNameEdit.isFocused()) return topBarNameEdit.charTyped(ch, mod);
-        for (var st : nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.charTyped(ch, mod);
-        return false;
     }
 
     /** 侧边栏「图」板块体（原顶栏整条搬入）：主图 = 图名编辑；子图 = 模式标识 + 返回。
@@ -4932,7 +4549,7 @@ public class GraphEditor {
 
     /** 关闭注释颜色编辑弹窗，重置所有相关状态。
      *  Close the comment color edit popup and reset all related state. */
-    private void closeCommentColorPopup() {
+    void closeCommentColorPopup() {
         editingCommentColorNode = null;
         commentButtons = null;
         colorPicker.close();
