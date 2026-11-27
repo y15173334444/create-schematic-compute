@@ -165,7 +165,7 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     WARMUP 首帧共用同一相机，唯一跳变在 alpha≈1 的换场帧）。
     **面向观看 / 录屏**：运行中**隐藏右侧侧栏、[X]/编译/运行 三键与各宿主屏自带工具栏/面板**，
     只留屏幕顶部 HUD（标题 / 第几段 / 镜头名 /
-    节点与缩放 / 进度条 / 剩余时间 / 实时 FPS /「Esc 取消」）；每段开始时屏幕中央出约 1.2s 的
+    节点与缩放 / 进度条 / 剩余时间 / 实时 FPS / 实时帧时间 + 约 2–3 秒帧时间小曲线 /「Esc 取消」）；每段开始时屏幕中央出约 1.2s 的
     大字镜头字幕，段间黑场过渡；HUD 与黑场都在 canvas 计时之后绘制、不计入 canvas。结束后
     侧栏监视器面板显示**评分卡**：4 行章节结果（段 / FPS / avg / p95 / 画布）+ 汇总（平均 FPS、
     p95、最差段、canvas 平均）+ 环境行 +「复制结果（TSV）」（列 shot / nodes / zoom_start /
@@ -196,7 +196,8 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     the alpha≈1 swap frame. **Built for watching / recording**: the right sidebar, the
     [X]/compile/run trio and every host screen's own toolbar/settings panel are hidden while
     running and only a top HUD remains (title / shot i of n / shot name /
-    nodes and zoom / progress bar / time left / live FPS / "Esc to cancel"); a large shot title
+    nodes and zoom / progress bar / time left / live FPS / live frame time with a ~2–3s
+    frame-time sparkline / "Esc to cancel"); a large shot title
     appears at the centre of each shot for ~1.2s and black fades cover the inter-shot swaps;
     neither the HUD nor the fade is counted towards canvas (both are drawn after the canvas
     timer). Afterwards the monitor panel shows a **scorecard**: four chapter rows (shot / FPS /

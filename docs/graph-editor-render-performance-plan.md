@@ -197,7 +197,10 @@ public void render(GuiGraphics g, int mx, int my, float pt) {
     `perfBench.isRunning()` 时跳过 `sidebar.render`，画面整块让给运镜），同时隐藏
     [X]/编译/运行 三键与各宿主屏自带的工具栏/设置面板，只留屏幕顶部 HUD：
     测试标题 / 第几段 / 镜头名 / 节点数与缩放 / 整轮进度条 / 剩余时间 / 实时 FPS /
-    「Esc 取消」。每段开始时屏幕中央出现约 **1.2s 的大字镜头字幕**（大标题 + 「节点 ·
+    **实时帧时间读数 + 最近约 2–3 秒的帧时间小曲线**（最近 480 帧滚动窗口，8 级 block 字符
+    整串一次 `drawString` 绘制——逐桶 fill 的 flush 成本会进帧样本；峰值 &lt;16.7ms 绿 /
+    ≤33.3ms 黄 / 更高红）/「Esc 取消」。每段开始时屏幕中央出现约 **1.2s 的大字镜头字幕**
+    （大标题 + 「节点 ·
     缩放 a→b」小字，自带渐入渐出），段间黑场淡出淡入（`fadeAlpha`）。HUD 与黑场都在
     canvas 计时之后绘制，**不计入 canvas**。
   - **指标**：每段记录帧时间 avg / p95 / max、canvas 耗时 avg / p95、FPS 与采样帧数；
@@ -251,7 +254,10 @@ the **right sidebar is hidden while running** (`GraphEditor.renderBg` skips `sid
 under `perfBench.isRunning()`, giving the whole frame to the camera), and the [X]/compile/run
 trio plus every host screen's own toolbar/settings panel are hidden as well, leaving only a
 top HUD — title / shot i of n / shot name / nodes and zoom / overall progress bar /
-time left / live FPS / "Esc to cancel" — with a ~1.2s large shot title fading in at the
+time left / live FPS / a live frame-time readout with a ~2–3s frame-time sparkline
+(480-frame rolling window, 8-level block glyphs in one `drawString` — per-bucket fills would
+flush into the frame samples; green under 16.7ms, yellow up to 33.3ms, red above) /
+"Esc to cancel" — with a ~1.2s large shot title fading in at the
 centre of each shot's start and a black fade covering the inter-shot swap; the HUD and the
 fade are drawn after the canvas timer and never counted. Each shot records frame-time
 avg/p95/max, canvas avg/p95, FPS and the sampled frame count; the round adds a summary
