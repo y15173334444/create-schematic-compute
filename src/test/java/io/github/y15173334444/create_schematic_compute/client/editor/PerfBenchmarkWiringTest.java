@@ -201,6 +201,10 @@ class PerfBenchmarkWiringTest {
             "the FPS trend is drawn by its own window renderer");
         assertTrue(t.contains("HUD_TREND_WIN_W") && t.contains("HUD_TREND_WIN_H"),
             "the trend window has its own fixed size (visually a separate window)");
+        assertTrue(t.contains("LOW1_BLUE"),
+            "the trend window overlays the 1% low as a blue bar/line across the chart");
+        assertFalse(t.contains("barPx"),
+            "the trend bars are contiguous (no inter-bar seams reading as holes)");
         assertTrue(t.contains("HUD_BAR_H = 46"),
             "the top HUD bar shrinks to three rows (trend moved out to its own window)");
         assertFalse(t.contains("drawTrendRows("),

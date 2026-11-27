@@ -97,6 +97,10 @@ final class PerfBenchDriver {
      *  {@code min(fps, cap) / cap × this} (the monitor's 56px tall/narrow look). */
     private static final int HUD_TREND_AREA_H = 56;
 
+    /** 走势小窗里 1% low 叠加条的颜色（蓝）：与绿色帧率柱区分。 / The 1% low overlay colour
+     *  (blue) in the trend window, contrasted against the green FPS bars. */
+    private static final int LOW1_BLUE = 0xFF4FA3FF;
+
     private final GraphEditor ed;
     private final PerfBenchmark bench = new PerfBenchmark();
 
@@ -749,28 +753,61 @@ final class PerfBenchDriver {
                 titleY, 0xFF666666, false);
         }
 
-        // 监视器同款像素条形图：56px 高的细条、格宽浮点均分、位置四舍五入铺满内容宽；
-        // 历史格暗、最新一格全亮；空窗口只落基线。
-        // Monitor-style pixel bar chart: 56px-tall thin bars, float slot pitch with rounded
-        // positions filling the content width; dim history, lit newest slot; with no landed
-        // window only the baseline is drawn.
+        // 监视器同款像素条形图：56px 高的细条、格宽浮点均分、**连续无缝**（每格画到下一格起点，
+        // 避免格间暗缝被看成「中间空出来」）；历史格暗、最新一格全亮；空窗口只落基线。
+        // 叠加：**1% low 蓝条**——当前 1% low FPS 位置横贯走势区的蓝色细条 + 蓝色数值标签，
+        // 让走势与 1% low 同屏对比。
+        // Monitor-style pixel bar chart: 56px-tall thin bars, float slot pitch, **contiguous**
+        // (each bar reaches the next slot's start so inter-bar seams never read as holes); dim
+        // history, lit newest slot; baseline only while no window has landed. Overlay: the
+        // **1% low blue bar** — a blue strip across the chart at the current 1% low FPS plus a
+        // blue value label, so the trend and the 1% low read together.
         int chartX = winX + 6;
         int baseY = winY + HUD_TREND_WIN_H - 6;
         g.fill(chartX, baseY, chartX + innerW, baseY + 1, NodeRenderer.PBR()); // 基线 / baseline
         if (slots <= 0 || innerW < PerfBenchmark.HIST_SLOTS) return;
         float slotW = innerW / (float) PerfBenchmark.HIST_SLOTS;
-        int barPx = Math.max(1, Math.round(slotW) - 1);
+        int cursor = chartX;
         for (int i = 0; i < slots; i++) {
             double f = bench.fpsHistoryFps(i);
             int bh = f <= 0 ? 0
                 : (int) Math.round(Math.min(f, cap) / (double) cap * HUD_TREND_AREA_H);
-            if (bh <= 0) continue; // 该窗口无样本 / no sample in that window
             if (bh > HUD_TREND_AREA_H) bh = HUD_TREND_AREA_H;
-            int bx = chartX + Math.round(i * slotW);
-            g.fill(bx, baseY - bh, bx + barPx, baseY,
-                i == slots - 1
-                    ? NodeRenderer.ACC()
-                    : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x77));
+            int nextX = i == slots - 1
+                ? chartX + innerW
+                : chartX + Math.round((i + 1) * slotW);
+            if (nextX <= cursor) nextX = cursor + 1;
+            if (bh > 0) {
+                g.fill(cursor, baseY - bh, nextX, baseY,
+                    i == slots - 1
+                        ? NodeRenderer.ACC()
+                        : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x77));
+            }
+            cursor = nextX;
+        }
+
+        // 1% low 蓝条：横贯走势区的蓝色细条 + 右上蓝色数值（压在柱子上，先铺半透明黑底保证
+        // 可读）。1% low 与顶部读数行同源（最近 480 帧环）。
+        // 1% low blue bar: a blue strip across the chart plus a blue value at the right (drawn
+        // over the bars with a translucent dark backing for legibility). Same source as the top
+        // readout (the last 480-frame ring).
+        double low1Fps = bench.liveLow1Fps();
+        if (low1Fps > 0) {
+            int lineY = baseY - (int) Math.round(
+                Math.min(low1Fps, cap) / (double) cap * HUD_TREND_AREA_H);
+            if (lineY < baseY && lineY >= winY + 16) {
+                g.fill(chartX, lineY, chartX + innerW, lineY + 2, LOW1_BLUE);
+                String low1Label = I18n.get("gui.create_schematic_compute.perfbench.hud_low1",
+                    String.format(Locale.ROOT, "%.1f", low1Fps));
+                int lw = font.width(low1Label);
+                int lx = chartX + innerW - lw;
+                int ly = lineY - 10;
+                if (ly < winY + 16) ly = lineY + 3;
+                if (lx >= chartX && ly + 8 <= baseY) {
+                    g.fill(lx - 2, ly - 1, lx + lw + 2, ly + 9, 0xC0000000);
+                    g.drawString(font, low1Label, lx, ly, LOW1_BLUE, false);
+                }
+            }
         }
     }
 
