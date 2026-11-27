@@ -192,6 +192,19 @@ class PerfBenchmarkWiringTest {
         assertTrue(t.contains("bench.liveLow1Fps()"), "the HUD readout shows the live 1% low");
         assertTrue(t.contains(PFX + "perfbench.hud_low1"),
             "the HUD 1% low label comes from the new i18n key");
+        // 走势图是**独立窗口**（自带背板/描边/标题/满格刻度、左下角、56px 细高条），不是顶部
+        // HUD 条里的一行；顶部条只留三行文字/进度。
+        // The trend chart is a **standalone window** (own backdrop/outline/title/cap, bottom-left,
+        // 56px tall/narrow bars) rather than a row inside the top HUD bar; the top bar keeps only
+        // the three text/progress rows.
+        assertTrue(t.contains("drawTrendWindow(GuiGraphics g, net.minecraft.client.gui.Font font"),
+            "the FPS trend is drawn by its own window renderer");
+        assertTrue(t.contains("HUD_TREND_WIN_W") && t.contains("HUD_TREND_WIN_H"),
+            "the trend window has its own fixed size (visually a separate window)");
+        assertTrue(t.contains("HUD_BAR_H = 46"),
+            "the top HUD bar shrinks to three rows (trend moved out to its own window)");
+        assertFalse(t.contains("drawTrendRows("),
+            "the old in-bar trend rows are gone (the chart is a separate window)");
         assertFalse(t.contains("SPARK_LEVELS"),
             "the old block-glyph sparkline is removed (no two charts side by side)");
         assertTrue(t.contains("bench.phaseElapsedNs("), "the shot caption is windowed by phase elapsed");

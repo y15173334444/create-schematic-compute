@@ -79,15 +79,23 @@ final class PerfBenchDriver {
     private static final long CAPTION_FADE_IN_NS = 200_000_000L;
     private static final long CAPTION_FADE_OUT_NS = 300_000_000L;
 
-    /** 顶部 HUD 条高（像素）：五行——标题 / 整轮进度 + 实时 FPS / 走势标签 / 像素条形图 /
-     *  实时读数。 / Top HUD bar height (px): five rows — title / round progress + live FPS /
-     *  trend labels / pixel bar chart / live readout. */
-    private static final int HUD_BAR_H = 68;
+    /** 顶部 HUD 条高（像素）：三行——标题 / 整轮进度 + 实时 FPS / 实时读数（FPS · 1% low ·
+     *  帧时间）。帧率走势图独立成左下小窗（{@link #HUD_TREND_WIN_W} × {@link #HUD_TREND_WIN_H}）。
+     *  Top HUD bar height (px): three rows — title / round progress + live FPS / live readout
+     *  (FPS · 1% low · frame time). The FPS trend lives in its own bottom-left window
+     *  ({@link #HUD_TREND_WIN_W} × {@link #HUD_TREND_WIN_H}). */
+    private static final int HUD_BAR_H = 46;
 
-    /** 帧率走势条形图区域高（像素）：条高 = {@code min(fps, cap) / cap × 本值}。
-     *  FPS-trend chart area height (px): bar height =
-     *  {@code min(fps, cap) / cap × this}. */
-    private static final int HUD_TREND_AREA_H = 16;
+    /** 帧率走势小窗尺寸（像素）：独立窗口（左下），内部走势区高 56px、46 格细条——与侧栏
+     *  监视器的「细高」走势图同款。 / FPS-trend window size (px): a standalone window at the
+     *  bottom-left; its chart area is 56px tall with 46 thin bars — the same tall/narrow look as
+     *  the sidebar monitor's trend. */
+    private static final int HUD_TREND_WIN_W = 172;
+    private static final int HUD_TREND_WIN_H = 80;
+    /** 走势小窗内条形图区域高（像素）：条高 = {@code min(fps, cap) / cap × 本值}（监视器同款
+     *  56px，细高）。 / Bar-chart area height inside the trend window: bar height =
+     *  {@code min(fps, cap) / cap × this} (the monitor's 56px tall/narrow look). */
+    private static final int HUD_TREND_AREA_H = 56;
 
     private final GraphEditor ed;
     private final PerfBenchmark bench = new PerfBenchmark();
@@ -490,12 +498,13 @@ final class PerfBenchDriver {
      *
      * <ol>
      *   <li>黑场过渡：整屏按 {@link PerfBenchmark#fadeAlpha(long)} 铺黑（换场在最黑时发生）。</li>
-     *   <li>顶部 HUD 条第一行：标题 · 第 i/n 段 · 镜头名 · 节点/缩放；第二行整轮进度条 + 剩余 +
-     *       实时 FPS。</li>
-     *   <li>顶部 HUD 条第三～五行（{@link #drawTrendRows}）：左「帧率走势」+ 右「满格 %s FPS」
-     *       动态刻度、监视器同款 46 格像素条形图（历史格暗 / 最新格全亮）、实时读数（FPS +
-     *       <b>1% low</b> + 帧时间均值/峰值）。条形图每帧约 46 次 fill，计入帧时间但不进 canvas
-     *       样本（HUD 画在 canvas 计时结束之后）。</li>
+     *   <li>顶部 HUD 条（三行）：第一行标题 · 第 i/n 段 · 镜头名 · 节点/缩放；第二行整轮进度条
+     *       + 剩余 + 实时 FPS；第三行实时读数（{@link #drawReadoutRow}：FPS + <b>1% low</b> +
+     *       帧时间均值/峰值）。</li>
+     *   <li><b>左下角独立帧率走势小窗</b>（{@link #drawTrendWindow}）：监视器同款 46 格 × 250ms
+     *       <b>细高</b>像素条形图（56px 高细条、历史格暗 / 最新格全亮、满格动态阶梯），自带背板 +
+     *       描边 + 标题/满格刻度，视觉上与顶部 HUD 条是两个窗口。每帧约 46 次 fill，计入帧时间
+     *       但不进 canvas 样本（HUD 画在 canvas 计时结束之后）。</li>
      *   <li>每章 WARMUP 前一段（实例预热时长 {@link PerfBenchmark#warmupNs()}）的中央大字镜头
      *       字幕（前 200ms 渐入、末 300ms 渐出）。</li>
      *   <li>右下角「Esc 取消」小字。</li>
@@ -503,13 +512,15 @@ final class PerfBenchDriver {
      * <ol>
      *   <li>Black fade: the whole screen goes black by {@link PerfBenchmark#fadeAlpha(long)}
      *       (the scene swap happens at the darkest point).</li>
-     *   <li>Top HUD bar row 1: title · shot i/n · shot name · nodes/zoom; row 2 carries the
-     *       overall progress bar + time left + live FPS.</li>
-     *   <li>Top HUD bar rows 3–5 ({@link #drawTrendRows}): "FPS trend" on the left plus the
-     *       dynamic "full scale %s FPS" cap on the right, a monitor-style 46-slot pixel bar
-     *       chart (dim history / lit newest), and the live readout (FPS + <b>1% low</b> +
-     *       frame-time mean/peak). About 46 fills per frame count toward frame time but never
-     *       enter the canvas samples (the HUD draws after the canvas timer closed).</li>
+     *   <li>Top HUD bar (three rows): row 1 title · shot i/n · shot name · nodes/zoom; row 2 the
+     *       overall progress bar + time left + live FPS; row 3 the live readout
+     *       ({@link #drawReadoutRow}: FPS + <b>1% low</b> + frame-time mean/peak).</li>
+     *   <li><b>A standalone bottom-left FPS-trend window</b> ({@link #drawTrendWindow}): the
+     *       monitor's 46-slot × 250ms <b>tall/narrow</b> pixel bar chart (56px-tall thin bars,
+     *       dim history / lit newest, dynamic full scale) with its own backdrop + outline +
+     *       title/cap, visually a second window next to the top HUD bar. About 46 fills per frame
+     *       count toward frame time but never enter the canvas samples (the HUD draws after the
+     *       canvas timer closed).</li>
      *   <li>A large centre shot caption for the first warmup window of every chapter's WARMUP
      *       (the instance value {@link PerfBenchmark#warmupNs()}; 200ms fade in, the last 300ms
      *       fade out).</li>
@@ -534,11 +545,11 @@ final class PerfBenchDriver {
             g.fill(0, 0, screenW, screenH, alpha << 24);
         }
 
-        // 2) 顶部 HUD 条：居中、宽 min(560, 屏宽-40)、高 68、y=6（五行：标题 / 整轮进度 +
-        //    实时 FPS / 走势标签 / 监视器同款像素条形图 / 实时读数含 1% low）。
-        //    Top HUD bar: centred, width min(560, screenW-40), height 68, y=6 (five rows:
-        //    title / round progress + live FPS / trend labels / monitor-style pixel bar chart
-        //    / live readout including the 1% low).
+        // 2) 顶部 HUD 条：居中、宽 min(560, 屏宽-40)、高 46、y=6（三行：标题 / 整轮进度 +
+        //    实时 FPS / 实时读数含 1% low）。帧率走势图是左下角的独立小窗。
+        //    Top HUD bar: centred, width min(560, screenW-40), height 46, y=6 (three rows:
+        //    title / round progress + live FPS / live readout including the 1% low). The FPS
+        //    trend is a standalone bottom-left window.
         int barW = Math.min(560, Math.max(0, screenW - 40));
         int barH = HUD_BAR_H;
         int barX = (screenW - barW) / 2;
@@ -587,10 +598,11 @@ final class PerfBenchDriver {
             g.drawString(font, fps, fpsX, progY - 2, NodeRenderer.CCT(), false);
         }
 
-        // 第三～五行：走势标签 / 监视器同款像素条形图 / 实时读数（含 1% low）。
-        // Rows 3–5: trend labels / monitor-style pixel bar chart / live readout (1% low
-        // included).
-        drawTrendRows(g, font, barX, barW, barY);
+        // 第三行：实时读数（FPS · 1% low · 帧时间均值/峰值）；帧率走势图独立成左下小窗。
+        // Row 3: live readout (FPS · 1% low · frame-time mean/peak); the FPS trend is its own
+        // bottom-left window.
+        drawReadoutRow(g, font, barX, barW, barY);
+        drawTrendWindow(g, font, screenW, screenH);
 
         // 3) 镜头字幕：每章 WARMUP 的前一段（实例预热时长 {@link PerfBenchmark#warmupNs()}）
         //    在屏幕中央画大字 + 小字副标题（渐入 / 渐出时长见 CAPTION_FADE_*）。
@@ -628,52 +640,30 @@ final class PerfBenchDriver {
         g.drawString(font, esc, screenW - 8 - font.width(esc), screenH - 12, 0xCCCCCCCC, false);
     }
 
-    /** 顶部 HUD 的第三～五行：帧率走势标签 + 监视器同款像素条形图 + 实时读数（含 1% low）。
-     *  Rows 3–5 of the top HUD: the FPS-trend labels + a monitor-style pixel bar chart + the
-     *  live readout including the 1% low.
+    /** 顶部 HUD 第三行：实时读数（FPS · 1% low · 帧时间均值/峰值）。
+     *  Third row of the top HUD: the live readout (FPS · 1% low · frame-time mean/peak).
      *
-     * <p><b>数据源与口径单源</b>：走势值 / 格数 / 满格刻度全部来自
-     * {@link PerfBenchmark#fpsHistoryCount()}、{@link PerfBenchmark#fpsHistoryFps(int)} 与
-     * {@link PerfBenchmark#fpsHistogramCap(double)}——后者与监视器
-     * {@code GraphSidebar.fpsScale()} 同一刷新率阶梯，所以 HUD 与监视器面板的走势图读法一致。
-     * 条形图与监视器同款：{@link PerfBenchmark#HIST_SLOTS} 格 ×
-     * {@link PerfBenchmark#HIST_SAMPLE_NS}（250ms）窗口、历史格
-     * {@code withAlpha(ACC(), 0x77)}、最新一格 {@link NodeRenderer#ACC()} 全亮、空窗口不落格。
-     * 实时读数里的 1% low 读 {@link PerfBenchmark#liveLow1Fps()}（最近 480 帧环），帧时间
-     * 均值 / 峰值仍读 480 帧历史环（{@link PerfBenchmark#frameHistoryNs(int)}）。</p>
+     *  <p>1% low 读 {@link PerfBenchmark#liveLow1Fps()}（最近 480 帧环），帧时间均值/峰值读
+     *  480 帧历史环（{@link PerfBenchmark#frameHistoryNs(int)}）。先拼「FPS · 1% low」核心、
+     *  帧时间注记放最后：超宽时先丢注记、核心保持完整（FPS 与 1% low 优先）。</p>
      *
-     * <p><b>成本约定</b>：条形图每帧约 46 次 {@code fill}——这是监视器面板同款代价，<b>接受</b>：
-     * 它计入帧时间（与监视器一致），但 HUD 画在 canvas 计时结束之后，<b>不影响 canvas 样本</b>。
-     * 这也是删除旧 block 字符小曲线、避免两套图并存的原因（单一走势数据源 + 单一画法）。</p>
-     *
-     * <p><b>Single-source data</b>: trend values / slot count / full scale all come from
-     * {@link PerfBenchmark#fpsHistoryCount()}, {@link PerfBenchmark#fpsHistoryFps(int)} and
-     * {@link PerfBenchmark#fpsHistogramCap(double)} — the latter uses the same refresh-rate
-     * ladder as the monitor's {@code GraphSidebar.fpsScale()}, so the HUD and the monitor panel
-     * read the trend chart the same way. The bar chart matches the monitor:
-     * {@link PerfBenchmark#HIST_SLOTS} slots × {@link PerfBenchmark#HIST_SAMPLE_NS} (250ms)
-     * windows, history bars {@code withAlpha(ACC(), 0x77)}, the newest slot lit with
-     * {@link NodeRenderer#ACC()}, empty windows do not land. The readout's 1% low reads
-     * {@link PerfBenchmark#liveLow1Fps()} (last 480-frame ring); the frame-time mean / peak still
-     * read the 480-frame history ring ({@link PerfBenchmark#frameHistoryNs(int)}).</p>
-     *
-     * <p><b>Cost contract</b>: about 46 {@code fill} calls per frame for the bar chart — the
-     * monitor panel's own cost, <b>accepted</b>: it counts toward frame time (same as the
-     * monitor) but the HUD draws after the canvas timer closed, so it <b>never enters the canvas
-     * samples</b>. That is also why the old block-glyph sparkline is deleted — one trend data
-     * source and one drawing path, never two charts side by side.</p> */
-    private void drawTrendRows(GuiGraphics g, net.minecraft.client.gui.Font font,
-                               int barX, int barW, int barY) {
-        // 无帧历史（刚 start / 首帧之前）不画读数与图：进度行之外没有可显示的数据。
-        // No frame history yet (just started / before the first frame): draw no readout and no
-        // chart — there is nothing beyond the progress row to show.
+     *  <p>The 1% low reads {@link PerfBenchmark#liveLow1Fps()} (the last 480-frame ring); the
+     *  frame-time mean/peak reads the 480-frame history ring
+     *  ({@link PerfBenchmark#frameHistoryNs(int)}). The "FPS · 1% low" core is built first and
+     *  the frame-time note last: when too wide the note is dropped first and the core stays
+     *  fully visible (FPS and 1% low rank first).</p> */
+    private void drawReadoutRow(GuiGraphics g, net.minecraft.client.gui.Font font,
+                                int barX, int barW, int barY) {
+        // 无帧历史（刚 start / 首帧之前）不画读数：进度行之外没有可显示的数据。
+        // No frame history yet (just started / before the first frame): draw no readout —
+        // there is nothing beyond the progress row to show.
         int n = bench.frameHistoryCount();
         if (n <= 0 || barW < 40) return;
         int innerW = Math.max(0, barW - 12);
 
-        // 实时读数用的帧时间统计：最近 ≤10 帧均值 + 历史窗口峰值（原逻辑保留）。
+        // 实时读数用的帧时间统计：最近 ≤10 帧均值 + 历史窗口峰值。
         // Frame-time statistics for the readout: mean of the last ≤10 frames + the history
-        // window's peak (the previous logic, kept).
+        // window's peak.
         long sum = 0;
         long peak = 0;
         int avgN = Math.min(10, n);
@@ -685,61 +675,6 @@ final class PerfBenchDriver {
         double avgMs = sum / (double) avgN / 1e6;
         double peakMs = peak / 1e6;
 
-        // 行3：左「帧率走势」（与监视器同款文案）+ 右「满格 %s FPS」动态刻度。
-        // Row 3: "FPS trend" (same label as the monitor) on the left, the dynamic
-        // "full scale %s FPS" cap on the right.
-        int row3Y = barY + 30;
-        String trendLabel = I18n.get("gui.create_schematic_compute.perfmon.trend");
-        g.drawString(font, trendLabel, barX + 6, row3Y, 0xFF888888, false);
-        int slots = bench.fpsHistoryCount();
-        double fpsPeak = 0;
-        for (int i = 0; i < slots; i++) fpsPeak = Math.max(fpsPeak, bench.fpsHistoryFps(i));
-        int cap = PerfBenchmark.fpsHistogramCap(fpsPeak);
-        String capText = I18n.get("gui.create_schematic_compute.perfmon.trend_cap", cap);
-        // 窄窗下左右标签会撞车：满格刻度是可省略的注记，放不下就不画（走势本身仍可读）。
-        // On narrow windows the two labels collide: the cap is a dispensable annotation, so it
-        // is skipped when it does not fit (the trend itself stays readable).
-        if (font.width(trendLabel) + 10 + font.width(capText) <= innerW) {
-            g.drawString(font, capText, barX + barW - 6 - font.width(capText), row3Y,
-                0xFF666666, false);
-        }
-
-        // 行4：像素条形图（监视器同款）：46 格、条高按 min(fps,cap)/cap × areaH，历史格暗、
-        // 最新一格全亮；已落格数 0 时只有基线（空窗口不画条）。
-        // Row 4: monitor-style pixel bar chart: 46 slots, bar height =
-        // min(fps,cap)/cap × areaH, dim history and a lit newest slot; with zero landed slots
-        // only the baseline is drawn (an empty window draws no bars).
-        int chartX = barX + 6;
-        int baseY = barY + 40 + HUD_TREND_AREA_H;
-        g.fill(chartX, baseY, chartX + innerW, baseY + 1, NodeRenderer.PBR()); // 基线 / baseline
-        // 每格至少 1px 才能放下 46 格：更窄的窗口只画标签与读数，不溢出条外。
-        // Each slot needs at least 1px for 46 slots: narrower windows keep labels + readout
-        // only and never spill out of the bar.
-        if (slots > 0 && innerW >= PerfBenchmark.HIST_SLOTS) {
-            // 与监视器同款：格宽按浮点均分、位置四舍五入，整幅图刚好铺满内容宽。
-            // Same as the monitor: float slot pitch with rounded positions, so the chart fills
-            // the whole content width exactly.
-            float slotW = innerW / (float) PerfBenchmark.HIST_SLOTS;
-            int barPx = Math.max(1, Math.round(slotW) - 1);
-            for (int i = 0; i < slots; i++) {
-                double f = bench.fpsHistoryFps(i);
-                int bh = f <= 0 ? 0
-                    : (int) Math.round(Math.min(f, cap) / (double) cap * HUD_TREND_AREA_H);
-                if (bh <= 0) continue; // 该窗口无样本 / no sample in that window
-                if (bh > HUD_TREND_AREA_H) bh = HUD_TREND_AREA_H;
-                int bx = chartX + Math.round(i * slotW);
-                g.fill(bx, baseY - bh, bx + barPx, baseY,
-                    i == slots - 1
-                        ? NodeRenderer.ACC()
-                        : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x77));
-            }
-        }
-
-        // 行5：实时读数——FPS + 1% low + 帧时间均值/峰值。先拼「FPS · 1% low」核心，
-        // 帧时间注记放最后：超宽时先丢注记、核心仍完整可见（需求：FPS 与 1% low 优先）。
-        // Row 5: live readout — FPS + 1% low + frame-time mean/peak. The "FPS · 1% low" core
-        // comes first and the frame-time note last: when too wide the note is dropped first and
-        // the core stays fully visible (requirement: FPS and 1% low rank first).
         String fpsText = String.format(Locale.ROOT, "%.1f", bench.liveFps());
         String low1Text = String.format(Locale.ROOT, "%.1f", bench.liveLow1Fps());
         String core = I18n.get("gui.create_schematic_compute.perfbench.hud_fps", fpsText)
@@ -751,8 +686,92 @@ final class PerfBenchDriver {
         String readout = font.width(full) <= innerW
             ? full
             : font.plainSubstrByWidth(core, innerW);
-        g.drawString(font, font.plainSubstrByWidth(readout, innerW), barX + 6, barY + 58,
+        g.drawString(font, font.plainSubstrByWidth(readout, innerW), barX + 6, barY + 30,
             0xFFBBBBBB, false);
+    }
+
+    /** 左下角独立的帧率走势小窗：监视器同款**细高**条形图
+     *  （{@link PerfBenchmark#HIST_SLOTS} 格 × {@link PerfBenchmark#HIST_SAMPLE_NS}，
+     *  {@link #HUD_TREND_AREA_H}=56px 高的细条、历史格暗、最新一格全亮、满格动态阶梯）；
+     *  自带背板 + 描边 + 标题/满格刻度，与顶部 HUD 条**视觉上分成两个窗口**。
+     *  The standalone bottom-left FPS-trend window: the monitor's **tall/narrow** bar chart
+     *  ({@link PerfBenchmark#HIST_SLOTS} slots × {@link PerfBenchmark#HIST_SAMPLE_NS},
+     *  {@link #HUD_TREND_AREA_H}=56px-tall thin bars, dim history, lit newest slot, dynamic full
+     *  scale); its own backdrop + outline + title/cap make it **a separate window** from the top
+     *  HUD bar.
+     *
+     *  <p><b>数据源与口径单源</b>：走势值 / 格数 / 满格刻度全部来自
+     *  {@link PerfBenchmark#fpsHistoryCount()}、{@link PerfBenchmark#fpsHistoryFps(int)} 与
+     *  {@link PerfBenchmark#fpsHistogramCap(double)}——后者与监视器
+     *  {@code GraphSidebar.fpsScale()} 同一刷新率阶梯，所以 HUD 与监视器面板的走势图读法一致。
+     *  空窗口不落格；格数 0 时只画基线。</p>
+     *
+     *  <p><b>成本约定</b>：约 46 次 {@code fill}/帧 = 监视器同款代价，<b>接受</b>：计入帧时间、
+     *  <b>不计入 canvas</b>（HUD 在 canvas 计时结束之后绘制）。</p>
+     *
+     *  <p><b>Single-source data</b>: trend values / slot count / full scale all come from
+     *  {@link PerfBenchmark#fpsHistoryCount()}, {@link PerfBenchmark#fpsHistoryFps(int)} and
+     *  {@link PerfBenchmark#fpsHistogramCap(double)} — the latter uses the same refresh-rate
+     *  ladder as the monitor's {@code GraphSidebar.fpsScale()}, so both charts read the trend the
+     *  same way. Empty windows do not land; with zero slots only the baseline is drawn.</p>
+     *
+     *  <p><b>Cost contract</b>: ~46 {@code fill} calls per frame — the monitor's own cost,
+     *  <b>accepted</b>: it counts toward frame time and <b>never toward the canvas samples</b>
+     *  (the HUD draws after the canvas timer closes).</p> */
+    private void drawTrendWindow(GuiGraphics g, net.minecraft.client.gui.Font font,
+                                 int screenW, int screenH) {
+        // 太小/太矮的窗口放不下独立小窗：宁可不画，也不压中央字幕 / 右下取消提示。
+        // Too small / too short for the standalone window: skip it rather than covering the
+        // centre caption / bottom-right cancel hint.
+        if (screenW < HUD_TREND_WIN_W + 24 || screenH < HUD_TREND_WIN_H + 70) return;
+        int winX = 8;
+        int winY = screenH - HUD_TREND_WIN_H - 8;
+        g.fill(winX, winY, winX + HUD_TREND_WIN_W, winY + HUD_TREND_WIN_H, 0xA0101010);
+        g.renderOutline(winX, winY, HUD_TREND_WIN_W, HUD_TREND_WIN_H, NodeRenderer.CSB());
+        int innerW = HUD_TREND_WIN_W - 12;
+
+        // 标题行：左「帧率走势」（与监视器同款文案）+ 右「满格 %s FPS」动态刻度。
+        // Title row: "FPS trend" (same label as the monitor) on the left, the dynamic
+        // "full scale %s FPS" cap on the right.
+        int titleY = winY + 5;
+        String trendLabel = I18n.get("gui.create_schematic_compute.perfmon.trend");
+        g.drawString(font, trendLabel, winX + 6, titleY, 0xFF888888, false);
+        int slots = bench.fpsHistoryCount();
+        double fpsPeak = 0;
+        for (int i = 0; i < slots; i++) fpsPeak = Math.max(fpsPeak, bench.fpsHistoryFps(i));
+        int cap = PerfBenchmark.fpsHistogramCap(fpsPeak);
+        String capText = I18n.get("gui.create_schematic_compute.perfmon.trend_cap", cap);
+        // 窄窗下标签会撞车：满格刻度是可省略注记，放不下就不画（走势本身仍可读）。
+        // The two labels could collide: the cap is a dispensable annotation, so it is skipped
+        // when it does not fit (the trend itself stays readable).
+        if (font.width(trendLabel) + 8 + font.width(capText) <= innerW) {
+            g.drawString(font, capText, winX + HUD_TREND_WIN_W - 6 - font.width(capText),
+                titleY, 0xFF666666, false);
+        }
+
+        // 监视器同款像素条形图：56px 高的细条、格宽浮点均分、位置四舍五入铺满内容宽；
+        // 历史格暗、最新一格全亮；空窗口只落基线。
+        // Monitor-style pixel bar chart: 56px-tall thin bars, float slot pitch with rounded
+        // positions filling the content width; dim history, lit newest slot; with no landed
+        // window only the baseline is drawn.
+        int chartX = winX + 6;
+        int baseY = winY + HUD_TREND_WIN_H - 6;
+        g.fill(chartX, baseY, chartX + innerW, baseY + 1, NodeRenderer.PBR()); // 基线 / baseline
+        if (slots <= 0 || innerW < PerfBenchmark.HIST_SLOTS) return;
+        float slotW = innerW / (float) PerfBenchmark.HIST_SLOTS;
+        int barPx = Math.max(1, Math.round(slotW) - 1);
+        for (int i = 0; i < slots; i++) {
+            double f = bench.fpsHistoryFps(i);
+            int bh = f <= 0 ? 0
+                : (int) Math.round(Math.min(f, cap) / (double) cap * HUD_TREND_AREA_H);
+            if (bh <= 0) continue; // 该窗口无样本 / no sample in that window
+            if (bh > HUD_TREND_AREA_H) bh = HUD_TREND_AREA_H;
+            int bx = chartX + Math.round(i * slotW);
+            g.fill(bx, baseY - bh, bx + barPx, baseY,
+                i == slots - 1
+                    ? NodeRenderer.ACC()
+                    : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x77));
+        }
     }
 
     /** 镜头名 i18n 键：{@code perfbench.shot.<snake_case>}。
