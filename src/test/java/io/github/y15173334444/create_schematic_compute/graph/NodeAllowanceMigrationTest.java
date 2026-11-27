@@ -155,6 +155,16 @@ class NodeAllowanceMigrationTest {
         assertEquals(1, BlockNodeAllowances.CONTROL_SEAT.exclusions().size());
         assertEquals(2, BlockNodeAllowances.AMPLIFIER.exclusions().size(),
             "SPEAKER_PLAY (speaker-host playback sink) + AUDIO_OUT (only a speaker truly emits)");
+        // 音响宿主的两项例外此前完全没被钉住：删掉它们测试不会红，玩家即可在音响图里
+        // 放曲目编排 / 发布节点。除计数外钉住具体集合，防止两枚例外被换成别的节点仍通过。
+        // The speaker host's two exclusions were previously unpinned: removing them left the
+        // suite green while players could place MUSIC / AUDIO_OUT on a speaker graph. Pin the
+        // exact set, not just the count, so swapping one exclusion for another also fails.
+        assertEquals(2, BlockNodeAllowances.SPEAKER.exclusions().size(),
+            "MUSIC (orchestrated on the amplifier) + AUDIO_OUT (the speaker emits via SPEAKER_PLAY)");
+        assertEquals(EnumSet.of(NodeType.MUSIC, NodeType.AUDIO_OUT),
+            BlockNodeAllowances.SPEAKER.exclusions(),
+            "speaker exclusions must stay exactly MUSIC + AUDIO_OUT");
         for (NodeAllowance a : new NodeAllowance[]{
             BlockNodeAllowances.PROGRAM_COMPUTER, BlockNodeAllowances.CNC_GEARBOX,
             BlockNodeAllowances.KINETIC_GAUGE, BlockNodeAllowances.SENSOR,
@@ -162,6 +172,23 @@ class NodeAllowanceMigrationTest {
             BlockNodeAllowances.SPEED_PROXY, BlockNodeAllowances.TRANSMISSION}) {
             assertTrue(a.exclusions().isEmpty(), "unexpected exclusions: " + a.exclusions());
         }
+    }
+
+    /** 宿主必须显式登记：`exclusionsAreMinimal()` 的两份名单都是手写枚举，新增第 13 个宿主
+     *  时它不会落进任何一侧，测试也不会红（SPEAKER 就是这样漏掉的）。本钉子把「新增宿主」
+     *  变成必须当场做决定的事。
+     *  Hosts are opted into the nail by hand, so a new allowance would land in neither list and
+     *  stay silently unchecked (that is how SPEAKER escaped). Pin the host count so adding one
+     *  fails here before it can go unnoticed. */
+    @Test
+    void everyHostAllowanceIsAccountedFor() {
+        long hosts = java.util.Arrays.stream(BlockNodeAllowances.class.getDeclaredFields())
+            .filter(f -> java.lang.reflect.Modifier.isStatic(f.getModifiers()))
+            .filter(f -> f.getType() == NodeAllowance.class)
+            .count();
+        assertEquals(12, hosts,
+            "a new host allowance must be listed in exclusionsAreMinimal() - "
+                + "either with its exclusions or in the zero-exclusions loop - before bumping this");
     }
 
     // ── 允许集回归：差异必须等于已声明变更 / diffs == declared changes ──
