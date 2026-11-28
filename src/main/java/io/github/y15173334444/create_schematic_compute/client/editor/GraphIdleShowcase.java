@@ -171,7 +171,10 @@ final class GraphIdleShowcase {
             scale = Math.min(scale, height * 0.30f / textHeight);
             double drift = (scene.time - start) / (end - start) - 0.5;
             double x = width * 0.5 + Math.min(26, width * 0.08) * drift;
-            double y = height * (top ? 0.19 : 0.81) - Math.min(6, height * 0.04) * drift;
+            // 顶部字幕锚在 0.07h：0.19h 会撞上调色板面板顶边（fit 取高度上限时其顶边
+            // 恰落 ~0.19h）与演示图最高节点。 / Top captions anchor at 0.07h: 0.19h
+            // collides with the palette panel's top edge and the demo graph's tallest node.
+            double y = height * (top ? 0.07 : 0.81) - Math.min(6, height * 0.04) * drift;
             int color = ((int) Math.round(255 * opacity) << 24) | 0xBECBD8;
             g.pose().pushPose();
             try {

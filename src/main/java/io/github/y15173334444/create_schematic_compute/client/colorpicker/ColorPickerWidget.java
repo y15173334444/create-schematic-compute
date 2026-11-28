@@ -331,10 +331,16 @@ public class ColorPickerWidget {
     }
 
     private void renderSVPlane(GuiGraphics g, int sx, int sy, float hue, float saturation, float brightness) {
-        // Per-column vertical gradients (fillGradient is vertical: top→bottom)
+        // Per-column vertical gradients (fillGradient is vertical: top→bottom).
+        // 每列宽 2px：待机演示会把本面板倾斜透视，1px 密排四边形的接缝在非整数
+        // 像素上会裂出细缝露出暗底；后画的列盖住前一列的重叠半边，轴对齐渲染下
+        // 最终像素颜色不变。 / Columns are 2px wide: the idle showcase draws this
+        // panel under a tilted perspective, where seams between abutting 1px quads
+        // crack open on non-integer pixels. The later column repaints the overlap,
+        // and the axis-aligned path keeps identical final pixels.
         for (int x = 0; x < SV_SIZE; x++) {
             float sat = (float) x / SV_SIZE;
-            g.fillGradient(sx + x, sy, sx + x + 1, sy + SV_SIZE,
+            g.fillGradient(sx + x, sy, Math.min(sx + x + 2, sx + SV_SIZE), sy + SV_SIZE,
                 ColorUtils.hsbToRgb(hue, sat, 1f),   // top = full brightness
                 ColorUtils.hsbToRgb(hue, sat, 0f));  // bottom = black
         }
@@ -346,8 +352,10 @@ public class ColorPickerWidget {
     }
 
     private void renderHueBar(GuiGraphics g, int hx, int hy, float hue) {
+        // 行高 2px 防透视裂缝，理由同 renderSVPlane。 / 2px rows against perspective
+        // seam cracks; see renderSVPlane.
         for (int y = 0; y < HUE_H; y++)
-            g.fill(hx, hy + y, hx + HUE_W, hy + y + 1, ColorUtils.hsbToRgb((float)y / HUE_H, 1f, 1f));
+            g.fill(hx, hy + y, hx + HUE_W, Math.min(hy + y + 2, hy + HUE_H), ColorUtils.hsbToRgb((float)y / HUE_H, 1f, 1f));
         int cy = hy + Mth.clamp((int)(hue * HUE_H), 0, HUE_H - 1);
         g.fill(hx - 1, cy - 2, hx + 2, cy + 2, 0xFFFFFFFF);
         g.fill(hx + HUE_W - 2, cy - 2, hx + HUE_W + 1, cy + 2, 0xFFFFFFFF);
@@ -355,18 +363,20 @@ public class ColorPickerWidget {
 
     /** Vertical alpha bar — checkerboard + gradient, cursor arrows. */
     private void renderAlphaBar(GuiGraphics g, int ax, int ay, int argb) {
-        // Checkerboard
+        // Checkerboard（格子 6px 互叠，防透视裂缝，理由同 renderSVPlane /
+        // cells overlap by 1px against perspective seam cracks; see renderSVPlane）
         for (int y = 0; y < ALPHA_H; y += 5)
             for (int x = 0; x < ALPHA_W; x += 5)
-                g.fill(ax + x, ay + y, ax + Math.min(x + 5, ALPHA_W), ay + Math.min(y + 5, ALPHA_H),
+                g.fill(ax + x, ay + y, ax + Math.min(x + 6, ALPHA_W), ay + Math.min(y + 6, ALPHA_H),
                     ((x / 5 + y / 5) & 1) == 0 ? 0xFFCCCCCC : 0xFF888888);
-        // Gradient (top=opaque, bottom=transparent)
+        // Gradient (top=opaque, bottom=transparent)——单条渐变四边形替代逐行栅格：
+        // 行是半透明的，互叠会双重混合；单四边形顶点色插值自带 alpha 渐变，
+        // 透视下无接缝可裂。 / One gradient quad instead of a row lattice: rows are
+        // translucent, so overlapping would double-blend; vertex-color interpolation
+        // gives the same linear ramp with no seams to crack under the perspective.
         int rgb = ColorUtils.setAlpha(argb, 0xFF);
         int alpha = ColorUtils.alpha(argb);
-        for (int y = 0; y < ALPHA_H; y++) {
-            int a = 255 - (int)((float)y / (ALPHA_H - 1) * 255f);
-            g.fill(ax, ay + y, ax + ALPHA_W, ay + y + 1, ColorUtils.setAlpha(rgb, a));
-        }
+        g.fillGradient(ax, ay, ax + ALPHA_W, ay + ALPHA_H, rgb, ColorUtils.setAlpha(rgb, 0));
         g.renderOutline(ax, ay, ALPHA_W, ALPHA_H, 0xFF888888);
         int cy = ay + Mth.clamp(ALPHA_H - (int)(alpha / 255f * ALPHA_H), 0, ALPHA_H - 1);
         g.fill(ax - 1, cy - 2, ax + 2, cy + 2, 0xFFFFFFFF);
