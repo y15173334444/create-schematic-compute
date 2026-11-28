@@ -86,17 +86,17 @@ class NodeRendererPaletteFacadeTest {
     }
 
     @Test
-    @DisplayName("暂存工作台初始化 = 当前色板快照 / staging initialises to a snapshot of the live palette")
-    void stagingInitialisesFromLivePalette() {
+    @DisplayName("当前色板快照与主题隔离 / current palette snapshot is independent of the theme")
+    void currentColorsReturnsIndependentSnapshot() {
         int[] custom = EditorTheme.DEFAULT_COLORS.clone();
         custom[23] = 0xFF00BEEF; // accent
         EditorTheme.get().setColors(custom);
-        NodeRenderer.initStaging();
-        assertEquals(0xFF00BEEF, NodeRenderer.stagingColors[23]);
-        assertEquals(31, NodeRenderer.stagingColors.length);
+        int[] snapshot = NodeRenderer.currentColors();
+        assertEquals(0xFF00BEEF, snapshot[23]);
+        assertEquals(31, snapshot.length);
         assertEquals(31, NodeRenderer._NUM_COLORS);
         // 改快照不影响主题（隔离不变式）/ mutating the staging copy must not touch the theme
-        NodeRenderer.stagingColors[23] = 0xFF010101;
+        snapshot[23] = 0xFF010101;
         assertEquals(0xFF00BEEF, EditorTheme.get().accent());
     }
 }

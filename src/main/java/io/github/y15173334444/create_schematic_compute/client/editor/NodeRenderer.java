@@ -110,14 +110,6 @@ public class NodeRenderer {
     /** 槽位语义名别名（颜色设置页 i18n 键用）/ slot-key alias (used by the colours settings tab). */
     static final String[] COLOR_KEYS = EditorTheme.COLOR_KEYS;
 
-    // 暂存色（编辑器设置「颜色」页的工作台副本）留在门面：EditorSettingsScreen 直接对它赋值，
-    // 它是设置对话框的会话态而非主题权威态——权威活色板在 EditorTheme。
-    // Staging palette (the colours-tab workbench copy) stays on the facade: EditorSettingsScreen
-    // assigns this field directly; it is dialog-session state, not the authoritative theme —
-    // the authoritative live palette lives in EditorTheme.
-    static int[] stagingColors = DEFAULT_COLORS.clone();
-    static void initStaging() { stagingColors = currentColors(); }
-
     static void setColors(int[] c) {
         EditorTheme.get().setColors(c);
     }
@@ -132,7 +124,7 @@ public class NodeRenderer {
     static void loadColorConfig() { EditorTheme.loadColorConfig(); }
 
     /** 保存颜色到配置文件（委托）/ save colours to the config file (delegates). */
-    static void saveColorConfig() { EditorTheme.saveColorConfig(); }
+    static boolean saveColorConfig() { return EditorTheme.trySaveColorConfig(); }
 
     /** 保存网格吸附状态（保留已有颜色属性） */
     static void saveGridSnap(boolean on) {
@@ -206,6 +198,29 @@ public class NodeRenderer {
     public static float nh(GraphNode n) {
         if (n == null) return HH + PH * 2;
         return SpatialIndex.nhStatic(n);
+    }
+
+    // 收起节点绘制与设置预览命中共用的局部几何。 / Local geometry shared by collapsed drawing and settings hit-testing.
+    static final int FRAME_INSET = 2, TITLE_X = 4, TITLE_Y = 4, PIN_BORDER = 1;
+
+    static int collapsedLocalHeight(GraphNode node, float zoom) {
+        return Math.round(nh(node) + 4f / zoom);
+    }
+
+    static int pinRowY(int row) {
+        return HH + PH * row + PH / 2;
+    }
+
+    static boolean drawsOutputPins(GraphNode node) {
+        return node.type != NodeType.SPEED_CTRL && node.type != NodeType.DEBUG_PROBE;
+    }
+
+    static String nodeTitle(GraphNode node) {
+        if (node.type == NodeType.CUSTOM) {
+            var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(node.customId);
+            if (spec != null) return spec.title();
+        }
+        return I18n.get(node.type.getTitle());
     }
 
     // 坐标转换接口
@@ -343,6 +358,18 @@ public class NodeRenderer {
         }
     }
 
+    /** 设置页复用收起态节点绘制，不接入图、编辑态或鼠标。 / Reuse the collapsed-node pass in settings, with no graph, edit state or mouse. */
+    static void renderPreviewNodes(GuiGraphics g, CoordMapper c2sX, CoordMapper c2sY, float zoom,
+                                   List<GraphNode> nodes, GraphNode selected) {
+        // 只调用 drawNode；屏幕尺寸及交互组件仅属于常规编辑器入口。
+        // Call only drawNode; screen dimensions and interactive components belong to the editor entry points.
+        var renderer = new NodeRenderer(c2sX, c2sY, null);
+        for (var node : nodes) {
+            renderer.drawNode(g, node, null, node == selected, node == selected, false,
+                0, 0, zoom, Integer.MIN_VALUE, Integer.MIN_VALUE, Map.of(), Map.of());
+        }
+    }
+
     /** 渲染 ▶/▼ 展开指示器的「无参数面板」类型表（拓扑 P2 表驱动化）：这些类型没有
      *  paramNames 却仍有展开面板；与 {@link #hasExpandIndicator(NodeType)} 的 paramNames>0
      *  兜底共同构成**单一来源**——GraphEditor 的同名命中判定委托此处（此前是两份手工同步
@@ -414,7 +441,7 @@ public class NodeRenderer {
         var editSt = editing ? nodeEditStatesById.get(n.id) : null;
         int editLocalY = (int)(nh(n) + 4/zoom); // nh(n) 含图表区域高度，编辑区在图表之后
         int editLocalH = editing ? io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.calcRenderHeight(n, zoom, editSt) : 0;
-        int localH = editing ? editLocalY + editLocalH : Math.round(nh(n) + 4f / zoom);
+        int localH = editing ? editLocalY + editLocalH : collapsedLocalHeight(n, zoom);
         // 编辑模式：各节点独立计算高度
         float extraH = editing ? editLocalH * zoom : 0;
         float nh = contentH + extraH;
@@ -476,15 +503,8 @@ public class NodeRenderer {
         // C=0: 节点体背景（暖钢色）
         g.fill(0, 0, nodeW, localH, CN());
         // C=1: 节点头部（内缩 2 局部像素 = 边框总厚）
-        g.fill(2, 2, nodeW - 2, HH, CH());
-        // C=1: 标题文字（CUSTOM：schema 标题直读，注册表未解析回落哨兵 i18n 键）
-        // C=1: the title text (CUSTOM: the schema title verbatim, falling back to the
-        // sentinel i18n key while the registry lookup fails)
-        if (n.type == NodeType.CUSTOM) {
-            var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(n.customId);
-            drawStr(g, spec != null ? spec.title() : I18n.get(n.type.getTitle()), 4, 4, CNT());
-        } else
-        drawStr(g, I18n.get(n.type.getTitle()), 4, 4, CNT());
+        g.fill(FRAME_INSET, FRAME_INSET, nodeW - FRAME_INSET, HH, CH());
+        drawStr(g, nodeTitle(n), TITLE_X, TITLE_Y, CNT());
         // 刀5:FORMULA spread 进度条(无数值,只有进度)/ knife 5: spread progress bar (no value shown)
         if (n.type == NodeType.FORMULA && evalSnapshot != null) {
             float prog = evalSnapshot.getFormulaSpread(n.id);
@@ -623,7 +643,7 @@ public class NodeRenderer {
         boolean bandIn = n.type == NodeType.BUS_OUT || n.type == NodeType.PRIVATE_OUT;
         boolean bandOut = n.type == NodeType.BUS_IN || n.type == NodeType.PRIVATE_IN;
         for(int i=0; i<funcInputs; i++) {
-            float py = HH+PH*i+PH/2f;
+            int py = pinRowY(i);
             int r = PR;
             // 引脚色只按声明载荷类型（音频/向量/浮点三态）——不随连接状态变：传输灰已退役
             // （作者口径 2026-10-03：连接变色蔓延到普通引脚，读作 bug；类型识别由连线着色承担）。
@@ -631,10 +651,10 @@ public class NodeRenderer {
             // never the connection state: the transfer tint is retired (it read as a bug
             // spreading onto ordinary pins; payload types are told apart by the wire colour).
             PinType inType = n.inputType(i);
-            g.fill(-r - 1, (int)(py - r - 1), r + 1, (int)(py + r + 1),
+            g.fill(-r - PIN_BORDER, py - r - PIN_BORDER, r + PIN_BORDER, py + r + PIN_BORDER,
                 inType == PinType.AUDIO ? CAPB() : inType == PinType.VEC3 ? CVPB()
                     : inType == PinType.EMPTY ? CPEB() : CPIB());
-            g.fill(-r, (int)(py - r), r, (int)(py + r),
+            g.fill(-r, py - r, r, py + r,
                 inType == PinType.AUDIO ? CAP() : inType == PinType.VEC3 ? CVP()
                     : inType == PinType.EMPTY ? CPE() : CPI());
             // 引脚标签属「次要文字」（PERF-1）：低缩放跳过标签计算 + 绘制（I18n 查表 /
@@ -654,8 +674,8 @@ public class NodeRenderer {
                 drawStr(g, (n.type == NodeType.BUS_OUT || n.type == NodeType.FORMULA || n.type == NodeType.ENCAPSULATION) ? inlbl : I18n.get(inlbl), 10, py-3, CD);
             }
         }
-        for(int i=0; i<n.outputs() && n.type != NodeType.SPEED_CTRL && n.type != NodeType.DEBUG_PROBE; i++) {
-            float py = HH+PH*(funcInputs + i)+PH/2f;
+        for(int i=0; i<n.outputs() && drawsOutputPins(n); i++) {
+            int py = pinRowY(funcInputs + i);
             int r = PR;
             // 读取侧频段引脚（BUS_IN/PRIVATE_IN）= 声明类型（定义同步来的跟频道/频段走，
             // 优先 AUDIO > VEC3 > 本地声明）。发布侧（BUS_OUT/PRIVATE_OUT）在输入循环
@@ -674,10 +694,10 @@ public class NodeRenderer {
                         : PinType.FLOAT);
                 outType = PinType.effective(outType, synced);
             }
-            g.fill(nodeW - r - 1, (int)(py - r - 1), nodeW + r + 1, (int)(py + r + 1),
+            g.fill(nodeW - r - PIN_BORDER, py - r - PIN_BORDER, nodeW + r + PIN_BORDER, py + r + PIN_BORDER,
                 outType == PinType.AUDIO ? CAPB() : outType == PinType.VEC3 ? CVPB()
                     : outType == PinType.EMPTY ? CPEB() : CPOB());
-            g.fill(nodeW - r, (int)(py - r), nodeW + r, (int)(py + r),
+            g.fill(nodeW - r, py - r, nodeW + r, py + r,
                 outType == PinType.AUDIO ? CAP() : outType == PinType.VEC3 ? CVP()
                     : outType == PinType.EMPTY ? CPE() : CPO());
             // 引脚标签属「次要文字」（PERF-1）：低缩放跳过——输出侧连 font.width 右对齐

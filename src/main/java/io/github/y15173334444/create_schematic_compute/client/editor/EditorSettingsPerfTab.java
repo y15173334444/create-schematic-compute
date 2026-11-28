@@ -15,15 +15,13 @@ import static net.minecraft.client.resources.language.I18n.get;
  */
 final class EditorSettingsPerfTab {
 
-    private static final int ROW_H = 22;
-    private static final int ROW_PITCH = 30;
-
     private final EditorSettingsHost h;
 
-    /** 行几何（渲染时记录 → 命中同源）。 / Row geometry (recorded at render → hit-testing shares it). */
-    private int row0Y = 0;
-    private int rowX = 0;
-    private int rowW = 0;
+    /** 卡片含换行描述，绘制与命中共用边界。 / Wrapped cards share render and hit bounds. */
+    private final int[] rowY = new int[3];
+    private final int[] rowHeight = new int[3];
+    private int rowX, rowW, viewportTop, viewportBottom;
+    private int scroll, maxScroll;
 
     EditorSettingsPerfTab(EditorSettingsHost h) { this.h = h; }
 
@@ -46,49 +44,79 @@ final class EditorSettingsPerfTab {
     // ── 渲染 / rendering ──
 
     void renderPerfTab(GuiGraphics g, int mx, int my, int cx, int cy, int contentRight, int contentBottom) {
-        int contentW = contentRight - cx;
         var font = h.font();
-        g.drawString(font, "§6§l" + get("gui.create_schematic_compute.perf.title"), cx, cy + 4, 0xFFFFFFFF, false);
-
-        int ly = cy + 24;
-        ly = drawWrapped(g, font, get("gui.create_schematic_compute.perf.desc"), cx, ly, contentW);
-        ly += 8;
-
-        row0Y = ly;
         rowX = cx;
-        rowW = Math.min(contentW, 320);
+        rowW = Math.min(contentRight - cx, 392);
+        viewportTop = cy;
+        viewportBottom = contentBottom;
+        if (rowW < 70 || viewportBottom <= viewportTop) return;
+        var intro = lines(get("gui.create_schematic_compute.perf.desc"), rowW - 12);
+        var descriptions = new java.util.ArrayList<java.util.List<net.minecraft.util.FormattedCharSequence>>(ROWS.length);
+        int total = intro.size() * 11 + 10;
         for (int i = 0; i < ROWS.length; i++) {
-            int ry = row0Y + i * ROW_PITCH;
-            boolean hover = mx >= cx && mx < cx + rowW && my >= ry && my < ry + ROW_H;
+            var desc = lines(get("gui.create_schematic_compute." + ROWS[i].descKey()), rowW - 18);
+            descriptions.add(desc);
+            rowY[i] = total;
+            rowHeight[i] = 27 + desc.size() * 11;
+            total += rowHeight[i] + 6;
+        }
+        maxScroll = Math.max(0, total - (viewportBottom - viewportTop));
+        scroll = Math.min(scroll, maxScroll);
+        g.enableScissor(cx, viewportTop, contentRight, viewportBottom);
+        int y = viewportTop + 3 - scroll;
+        for (var line : intro) {
+            g.drawString(font, line, cx + 3, y, EditorSettingsChrome.MUTED, false);
+            y += 11;
+        }
+        for (int i = 0; i < ROWS.length; i++) {
+            int ry = viewportTop + rowY[i] - scroll;
+            boolean hover = contains(i, mx, my);
             boolean on = ROWS[i].get().getAsBoolean();
-            g.fill(cx, ry, cx + rowW, ry + ROW_H, hover ? NodeRenderer.HOV() : NodeRenderer.PINS());
-            g.renderOutline(cx, ry, rowW, ROW_H, NodeRenderer.CSB());
-            g.drawString(font, get("gui.create_schematic_compute." + ROWS[i].labelKey()), cx + 8, ry + 7, 0xFFFFFFFF, false);
-            // 状态字右对齐（同引脚标签的右贴齐口径）。 / state text right-aligned (the pin-label right-align rule).
+            EditorSettingsChrome.panel(g, cx, ry, rowW, rowHeight[i], on, hover);
             String state = get("gui.create_schematic_compute.perf." + (on ? "on" : "off"));
-            g.drawString(font, on ? "§a" + state : "§7" + state,
-                cx + rowW - font.width(state) - 10, ry + 7, 0xFFFFFFFF, false);
-            // 描述折行在行下。 / the row's copy wraps beneath it.
-            ly = drawWrapped(g, font, get("gui.create_schematic_compute." + ROWS[i].descKey()), cx, ry + ROW_H + 3, contentW);
+            int switchX = cx + rowW - 32, stateX = switchX - font.width(state) - 5;
+            EditorSettingsChrome.label(g, font, get("gui.create_schematic_compute." + ROWS[i].labelKey()),
+                cx + 9, ry + 8, stateX - cx - 13, EditorSettingsChrome.TEXT);
+            g.drawString(font, state, stateX, ry + 8, on ? EditorSettingsChrome.GOLD : EditorSettingsChrome.MUTED, false);
+            g.fill(switchX, ry + 6, switchX + 23, ry + 17, EditorSettingsChrome.BASE);
+            g.renderOutline(switchX, ry + 6, 23, 11, on ? EditorSettingsChrome.GOLD : EditorSettingsChrome.LINE);
+            int knob = switchX + (on ? 14 : 2);
+            g.fill(knob, ry + 8, knob + 7, ry + 15, on ? EditorSettingsChrome.GOLD : EditorSettingsChrome.MUTED);
+            int descY = ry + 23;
+            for (var line : descriptions.get(i)) {
+                g.drawString(font, line, cx + 9, descY, EditorSettingsChrome.MUTED, false);
+                descY += 11;
+            }
+        }
+        g.disableScissor();
+        if (maxScroll > 0 && contentRight > cx + 4) {
+            int x = contentRight - 2, span = viewportBottom - viewportTop;
+            int thumb = Math.min(span, Math.max(8, span * span / total));
+            int top = viewportTop + (span - thumb) * scroll / maxScroll;
+            g.fill(x, viewportTop, x + 2, viewportBottom, EditorSettingsChrome.LINE);
+            g.fill(x, top, x + 2, top + thumb, EditorSettingsChrome.GOLD);
         }
     }
 
-    /** 描述折行（预算 tab 同款实现）。 / wrapped copy (the budget tab's implementation). */
-    private int drawWrapped(GuiGraphics g, net.minecraft.client.gui.Font font, String text, int x, int y, int w) {
-        for (var line : font.split(net.minecraft.network.chat.FormattedText.of(text), Math.max(60, w))) {
-            g.drawString(font, line, x, y, 0xFFAAAAAA, false);
-            y += 12;
-        }
-        return y;
+    private java.util.List<net.minecraft.util.FormattedCharSequence> lines(String text, int width) {
+        return h.font().split(net.minecraft.network.chat.FormattedText.of(text), width);
     }
 
-    // ── 命中 / hit-testing ──
+    private boolean contains(int i, double mx, double my) {
+        int ry = viewportTop + rowY[i] - scroll;
+        return rowW >= 70 && mx >= rowX && mx < rowX + rowW && my >= viewportTop && my < viewportBottom
+            && my >= ry && my < ry + rowHeight[i];
+    }
+
+    void scroll(double my, double sy) {
+        if (my >= viewportTop && my < viewportBottom) {
+            scroll = Math.clamp(scroll - (int) Math.signum(sy) * 24, 0, maxScroll);
+        }
+    }
 
     void handleClick(double mx, double my) {
-        if (rowW <= 0) return;
         for (int i = 0; i < ROWS.length; i++) {
-            int ry = row0Y + i * ROW_PITCH;
-            if (mx >= rowX && mx < rowX + rowW && my >= ry && my < ry + ROW_H) {
+            if (contains(i, mx, my)) {
                 var row = ROWS[i];
                 row.set().accept(!row.get().getAsBoolean());
                 return;

@@ -49,6 +49,7 @@ final class EditorSettingsBudgetTab {
     private int stepY = 0, row2Y = 0;
     private int minusX = 0, plusX = 0, resetX = 0, applyX = 0;
     private int minusW = 0, plusW = 0, resetW = 0, applyW = 0;
+    private int scroll, maxScroll, viewportLeft, viewportRight, viewportTop, viewportBottom;
 
     EditorSettingsBudgetTab(EditorSettingsHost h) { this.h = h; }
 
@@ -107,7 +108,7 @@ final class EditorSettingsBudgetTab {
      *  call: typing 50 + Enter shows 20.0 in the box — WYSIWYG). */
     private void apply() {
         double v = valueBox != null ? parse(valueBox.getValue()) : Double.NaN;
-        if (Double.isNaN(v)) return;
+        if (!canAdjust() || Double.isNaN(v)) return;
         setPending(v);
         PacketDistributor.sendToServer(new BudgetSetPacket(v));
     }
@@ -129,13 +130,27 @@ final class EditorSettingsBudgetTab {
     // ── 渲染 / rendering ──
 
     void renderBudgetTab(GuiGraphics g, int mx, int my, int cx, int cy, int contentRight, float pt) {
-        int contentW = contentRight - cx;
+        int contentW = Math.max(1, contentRight - cx);
         var font = h.font();
-        g.drawString(font, "§6§l" + I18n.get("gui.create_schematic_compute.budget.title"), cx, cy + 4, 0xFFFFFFFF, false);
-        // 描述按宽度折行（GUI 缩放下内容区可能只有 ~230px）。 / wrap the copy to the width (the content area can be ~230px at GUI scale 2).
-        int ly = cy + 22;
-        ly = drawWrapped(g, I18n.get("gui.create_schematic_compute.budget.desc1"), cx, ly, contentW);
-        ly = drawWrapped(g, I18n.get("gui.create_schematic_compute.budget.desc2"), cx, ly, contentW);
+        viewportLeft = cx;
+        viewportRight = contentRight;
+        viewportTop = cy;
+        viewportBottom = h.h() - 8;
+        if (viewportRight <= viewportLeft || viewportBottom <= viewportTop) return;
+        var description = font.split(FormattedText.of(I18n.get("gui.create_schematic_compute.budget.desc1")
+            + "\n" + I18n.get("gui.create_schematic_compute.budget.desc2")), contentW);
+        boolean adjustable = canAdjust();
+        int total = 15 + description.size() * 12 + 6 + 16 + (adjustable ? BTN_H * 2 + 8 : 12);
+        maxScroll = Math.max(0, total - (viewportBottom - viewportTop));
+        scroll = Math.min(scroll, maxScroll);
+        g.enableScissor(viewportLeft, viewportTop, viewportRight, viewportBottom);
+        int top = cy - scroll;
+        EditorSettingsChrome.label(g, font, I18n.get("gui.create_schematic_compute.budget.title"), cx, top + 2, contentW, EditorSettingsChrome.BRASS);
+        int ly = top + 15;
+        for (var line : description) {
+            g.drawString(font, line, cx, ly, EditorSettingsChrome.MUTED, false);
+            ly += 12;
+        }
         ly += 6;
 
         // 同步落点闪烁: stamp 变化即起一次 800ms 高亮——apply 往返有可见终点。
@@ -152,8 +167,11 @@ final class EditorSettingsBudgetTab {
         g.drawString(font, valueLine, cx, ly, flash ? 0xFF8FE89F : 0xFFEEEEEE, false);
         ly += 16;
 
-        if (!canAdjust()) {
-            g.drawString(font, "§7" + I18n.get("gui.create_schematic_compute.budget.no_perm"), cx, ly, 0xFFFFFFFF, false);
+        if (!adjustable) {
+            unfocusBox();
+            EditorSettingsChrome.label(g, font, I18n.get("gui.create_schematic_compute.budget.no_perm"),
+                cx, ly, contentW, EditorSettingsChrome.MUTED);
+            g.disableScissor();
             return;
         }
 
@@ -175,8 +193,8 @@ final class EditorSettingsBudgetTab {
         valueBox.setY(boxY + (BTN_H - 8) / 2);
         valueBox.setTextColor(Double.isNaN(pending) ? 0xFFFF6666 : 0xFFEEEEEE);
         g.fill(boxX, boxY, boxX + boxW, boxY + BTN_H,
-            valueBox.isFocused() ? NodeRenderer.HOV() : NodeRenderer.PINS());
-        g.renderOutline(boxX, boxY, boxW, BTN_H, NodeRenderer.CSB());
+            valueBox.isFocused() ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE);
+        g.renderOutline(boxX, boxY, boxW, BTN_H, EditorSettingsChrome.LINE);
         valueBox.render(g, mx, my, pt);
         this.stepY = ly;
         int bx = cx + BOX_W + 6 + GAP;
@@ -187,23 +205,20 @@ final class EditorSettingsBudgetTab {
         resetX = cx; resetW = drawButton(g, cx, row2Y, "§7" + I18n.get("gui.create_schematic_compute.budget.reset"), mx, my);
         applyX = resetX + resetW + GAP;
         applyW = drawButton(g, applyX, row2Y, "§a" + I18n.get("gui.create_schematic_compute.budget.apply"), mx, my);
+        g.disableScissor();
     }
 
-    /** 按宽度折行绘制,返回下一行 y。 / draw text wrapped to the width; returns the next line's y. */
-    private int drawWrapped(GuiGraphics g, String text, int cx, int y, int contentW) {
-        for (var line : h.font().split(FormattedText.of(text), contentW)) {
-            g.drawString(h.font(), line, cx, y, 0xFFAAAAAA, false);
-            y += 12;
+    void scroll(double my, double sy) {
+        if (my >= viewportTop && my < viewportBottom) {
+            scroll = Math.clamp(scroll - (int) Math.signum(sy) * 24, 0, maxScroll);
         }
-        return y;
     }
 
     /** 画一枚按钮(悬停高亮),返回宽度。 / draw one button (hover highlight); returns its width. */
     private int drawButton(GuiGraphics g, int x, int y, String label, double mx, double my) {
         int w = h.font().width(label) + 16;
-        boolean hov = mx >= x && mx <= x + w && my >= y && my <= y + BTN_H;
-        g.fill(x, y, x + w, y + BTN_H, hov ? NodeRenderer.HOV() : NodeRenderer.PINS());
-        g.renderOutline(x, y, w, BTN_H, NodeRenderer.CSB());
+        boolean hov = mx >= x && mx < x + w && my >= y && my < y + BTN_H;
+        EditorSettingsChrome.panel(g, x, y, w, BTN_H, false, hov);
         g.drawString(h.font(), label, x + 8, y + 5, 0xFFFFFFFF, false);
         return w;
     }
@@ -212,6 +227,10 @@ final class EditorSettingsBudgetTab {
 
     /** 点击:框内聚焦、框外失焦;按钮按下即生效(步进本地即时,应用发包)。 / click: focus in-box, unfocus out; buttons act on press (steppers local, apply sends). */
     void handleClick(double mx, double my) {
+        if (!canAdjust() || mx < viewportLeft || mx >= viewportRight || my < viewportTop || my >= viewportBottom) {
+            unfocusBox();
+            return;
+        }
         if (valueBox != null) {
             boolean inBox = mx >= boxX && mx <= boxX + boxW && my >= boxY && my <= boxY + BTN_H;
             if (inBox) { valueBox.setFocused(true); return; }
