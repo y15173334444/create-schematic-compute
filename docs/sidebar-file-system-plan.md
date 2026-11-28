@@ -1,7 +1,10 @@
 # 侧栏「文件」面板：图文件系统 + 旧封装保存退役
 
-> 🔶 **实施中 / In progress**（2026-11-28 立项，拍板记录见 §2）
-> 线：worktree `.worktrees/csc-file-system`，分支 `csc-file-system`（基点 0cf6fe5b）。
+> ✅ **已实施 / Implemented**（2026-11-28 立项并收官；拍板记录见 §2）
+> 线：worktree `.worktrees/csc-file-system`，分支 `csc-file-system`（基点 0cf6fe5b）。实施提交：
+> `23d4d669` 文档 → `9144e5bb` 格式核心 → `a114924c` 面板接线（新建图/撤销/重做）→ `1eae147c` 导出 → `c4175548` 导入 → `29da8522` 旧封装退役 → `04980719` 导入落地测试锚；1484 测试绿。
+> 实机回归（F6 文件面板全扫 + 导入导出往返 + 双人协同导入收敛）待跑。
+> ✅ Implemented (opened and closed 2026-11-28; rulings in §2). Manual in-game regression pending.
 
 ## 1. 背景与目标
 
