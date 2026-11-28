@@ -295,12 +295,15 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
 
 - **图标条（常驻）**：右缘竖条，宽约 22px，**自制像素图标**（16×16 手绘位图 +
   悬停提示，不用字形/符号）。自上而下：展开/收起文字签、节点库、图、书签、
-  网格吸附、工具栏置底、文件面板（蓝图机专属）、性能监视器、终端，设置沉底。
+  网格吸附、工具栏置底、文件面板、性能监视器、终端，设置沉底。
   *Icon rail (permanent)*: a vertical strip on the right edge, ~22px wide, with
   **self-drawn pixel icons** (hand-authored 16×16 bitmaps + hover tips; no glyphs or
   symbols). Top to bottom: expand/collapse text tab, node library, graph, bookmarks,
-  grid snap, bottom toolbar, files panel (blueprint only), performance monitor,
-  terminal; settings docked at the bottom.
+  grid snap, bottom toolbar, files panel, performance monitor, terminal; settings docked at the bottom.
+- **图标条翻页**：高度不足时，功能图标按可用高度分页，左右箭头位于设置上方，首尾页禁用对应方向；
+  高度足够时隐藏箭头。展开/收起与设置不参与翻页，已打开的面板不受影响。
+  *Rail pagination*: when the icons do not fit vertically, arrows above Settings page through
+  them. The arrows disappear when all icons fit; the width toggle, Settings, and open panel stay put.
 - **展开侧栏**：最上方那一行是**图标条本身的宽度开关**，不是板块开关——收起态 22px 纯图标、
   那一行显示竖排「展开侧栏」；展开态图标条向左延伸（图标 16 + 间距 + 当前语言最长标签 +
   留白，实测宽度），每个图标右侧露出文字，那一行变成「chevron + 收起侧栏」。点击只换宽度。
