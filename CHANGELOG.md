@@ -43,6 +43,8 @@
 
 - 切换待机演示的按键在图编辑器设置的「键位」页录入（动作「切换待机演示」，默认未绑定，键步/鼠标步皆可），绑定存于模组自有键位表，不占用原版键位绑定；绑好后无需等待即可在节点图中手动播放或退出。 / Bind “Toggle Idle Showcase” on the Keys tab of the editor settings (unbound by default; a key step or a mouse step both work); the binding lives in the mod's own key table instead of vanilla's, and once bound the showcase can be started or stopped in a node graph without waiting.
 
+- 待机演示细化：演示图幕按字幕逐节点俯身特写，并新增一段跟拍镜头——镜头贴住沿连线穿行的信号脉冲（发射、穿过公式体、落地各有节奏），字幕同步介绍；调色板幕改为五窗巡览（总起 + 色相/饱和/明度/透明），窗内镜头向当前控件俯身并以呼吸金框高亮对应控件，字幕逐一命名；幕间淡切升级为同向横移，唤醒改为 0.55 秒压黑-揭黑淡出（输入语义不变）；开启性能统计（F9）时待机画面右下角显示帧率角标，便于验证屏保不烧帧。顺带修正演示图中探针节点误按窄体排布、左缘压进公式体 22px 的布局缺陷。 / The idle showcase gains detail: the demo-graph scene dives into each captioned node, then a follow window hugs the signal pulse across both wires (launching, passing through the formula body, landing) with a matching caption; the palette scene becomes a five-window tour (intro + hue/saturation/brightness/alpha) where the camera leans toward the highlighted control and a breathing gold outline marks it; scene handoffs slide sideways instead of fading in place, and waking dips to black and back over 0.55s without touching input semantics; with perf stats on (F9) an FPS badge in the idle view's bottom-right verifies the screensaver burns no frames. Also fixes a stale demo layout where the 240-wide probe was placed as if 140 wide, eating 22px into the formula.
+
 ### 🧹 1.3.0 WIP：全量技术债清理 / Full Tech-Debt Cleanup
 
 | Change / 变更 | Description / 说明 |
