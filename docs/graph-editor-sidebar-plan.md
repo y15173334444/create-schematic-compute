@@ -243,8 +243,10 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     A/B comparisons are valid.
 
 15. **（第十四轮）评分卡升级为全面报告页**：跑完后的结果页从「评分卡」升级为「全面报告页」
-    ——面板垂直空间足够（约 ≥390px 内容高）时显示全版，矮窗原样回退旧紧凑布局（含整行截断
-    纪律；两模式几何都是渲染与命中同源）。全版自上而下：**评级行**（全局 1% low 分档：≥144
+    ——**单页可滚动**：内容超出视口（动作区上方）时滚轮 ±30px 翻阅 + 右缘 2px 细滚动条，
+    动作区（复制 TSV + 警告）钉在面板底缘不随滚动；旧「矮窗回退紧凑布局」路径删除，任何
+    窗口高度都能读全版（报告内容无命中面、滚动只平移渲染；几何仍是渲染与命中同源）。
+    自上而下：**评级行**（全局 1% low 分档：≥144
     极佳 / ≥120 优秀 / ≥60 流畅 / ≥30 吃力 / <30 卡顿——1% low 决定手感，评级锚它；彩色 ★ 词，
     放得下时右侧带「最差段 X」）→ **帧时间分布直方图**（全局样本 16 桶线性 0→maxMs、34px 高
     纵向条形，中位 / p99 两条竖刻度 + 底行数值；空样本只画轴）→ **章节表两行化**（数字行 =
@@ -259,9 +261,12 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     标记缓存（按样本数失效），完成态每帧读汇总不再重排全样本；日志汇总行同步追加
     `p50=/p99=/jitter=/hitches=/canvasP95=/rating=`。
     *(Round 14) The scorecard becomes a full report page*: the finished page upgrades from the
-    plain scorecard to a **full report** when the panel has the vertical room (~≥390px of
-    content height), falling back to the legacy compact layout untouched on short windows
-    (row-truncation discipline intact; both modes share render+hit geometry). Top-down: a
+    plain scorecard to a **single scrollable full report** — when the content overflows the
+    viewport (above the action block) the wheel reviews it in ±30px steps plus a thin 2px
+    right-edge scrollbar, and the action block (TSV copy + warnings) stays pinned to the panel
+    bottom; the legacy compact-fallback path is gone and every window height reads the whole
+    report (the report content has no hit faces, scrolling only translates the render; the
+    geometry is still render+hit single-source). Top-down: a
     **rating row** (global 1% low banded ≥144 excellent / ≥120 great / ≥60 good / ≥30 strained /
     <30 stuttering — the rating anchors the 1% low because it is the feel metric; a coloured ★
     word with "worst shot X" on the right when it fits) → a **frame-time histogram** (global

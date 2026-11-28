@@ -214,8 +214,11 @@ public void render(GuiGraphics g, int mx, int my, float pt) {
     平均 / 总帧数）。**1% low 的口径**：样本里最差 1% 帧（`max(1, ceil(n × 1%))` 帧）的
     **平均帧耗时取倒数**——不是第 99 百分位单帧；每段取本段 MEASURE 样本、汇总取全局样本、
     HUD 实时读数取最近 480 帧环（含预热/过渡帧，跑满后滚动；样本 <2 时为 0）。
-  - **结果评分卡 → 全面报告页**：结束后侧栏监视器面板显示结果报告；垂直空间足够时是
-    **全版**，矮窗回退**紧凑版**（= 旧 240px 布局原样，含整行截断纪律）。全版自上而下：
+  - **结果评分卡 → 全面报告页**：结束后侧栏监视器面板显示结果报告——**单页可滚动**：
+    内容超出视口（动作区上方的可滚区）时滚轮 ±30px 翻阅 + 右缘 2px 细滚动条（轨道/滑块），
+    动作区（复制 TSV + 两行警告）**钉在面板底缘不随滚动**（任何窗口高度都能读全版；
+    旧「矮窗回退紧凑版」路径删除——240 逻辑高的小窗靠滚动看全页，报告内容无命中面、
+    滚动只平移渲染）。自上而下：
     **评级行**——全局 1% low 分档（≥144 极佳 / ≥120 优秀 / ≥60 流畅 / ≥30 吃力 / <30 卡顿），
     彩色 ★ 词 + 放得下时右侧「最差段 X」（1% low 决定手感档位，评级锚它而不是平均 FPS）；
     **帧时间分布直方图**——全局 MEASURE 样本 16 桶线性 0→maxMs 纵向条形图（34px 高），中位 /
@@ -303,9 +306,13 @@ frame time of the worst 1% of frames (`max(1, ceil(n × 1%))` frames) — not th
 single frame; per shot it uses that shot's MEASURE samples, the summary uses the global
 samples and the HUD readout uses the last 480-frame ring (warm-up/transition frames included,
 rolling once full; 0 with fewer than 2 samples). At the
-end the monitor panel shows a **full report page** (the tall layout when the panel has room,
-falling back to the **compact** legacy 240-px layout on short windows, truncation discipline
-intact): top-down — a **rating row** (the global 1% low banded: ≥144 excellent / ≥120 great /
+end the monitor panel shows a **full report page** — **a single scrollable page**: when the
+content overflows the viewport (the scrollable area above the action block) the wheel reviews
+it in ±30px steps plus a thin 2px right-edge scrollbar (track/thumb), and the action block
+(TSV copy + two warning rows) **stays pinned to the panel bottom, never scrolling** (every
+window height reads the whole report; the legacy "compact fallback" path is gone — a 240
+logical-px window scrolls through the full page, the report content has no hit faces and
+scrolling only translates the render): top-down — a **rating row** (the global 1% low banded: ≥144 excellent / ≥120 great /
 ≥60 good / ≥30 strained / <30 stuttering, a coloured ★ word plus the "worst shot X" on the
 right when it fits — the rating anchors the 1% low, not the mean FPS, because the 1% low is
 the feel); a **frame-time histogram** (all global MEASURE samples in 16 linear buckets
