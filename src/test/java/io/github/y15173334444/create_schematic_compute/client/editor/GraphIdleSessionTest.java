@@ -111,4 +111,63 @@ class GraphIdleSessionTest {
         assertEquals(-1, idle.frame(400 * SECOND, true));
         assertEquals(0, idle.frame(401 * SECOND, true));
     }
+
+    @Test
+    void wakingStartsADipToBlackFadeThatRevealsTheEditor() {
+        var idle = new GraphIdleSession(0);
+        assertNull(idle.wakeFade(120 * SECOND));
+        assertEquals(0, idle.frame(120 * SECOND, true));
+        assertTrue(idle.mousePressed(0, 121 * SECOND));               // 唤醒
+        var midDip = idle.wakeFade(121 * SECOND + 125_000_000L);      // phase A 中段
+        assertNotNull(midDip);
+        assertTrue(midDip.overShowcase());
+        assertEquals(0.5, midDip.alpha(), 0.02);
+        assertEquals(1.125, midDip.showcaseSeconds(), 0.01);          // 演示秒数继续走
+        var reveal = idle.wakeFade(121 * SECOND + 250_000_000L);      // phase B 起点，全黑
+        assertNotNull(reveal);
+        assertFalse(reveal.overShowcase());
+        assertEquals(1, reveal.alpha(), 0.02);
+        assertEquals(-1, reveal.showcaseSeconds());
+        assertEquals(1 - 25_000_000L / 300_000_000.0, idle.wakeFade(121 * SECOND + 275_000_000L).alpha(), 0.02);
+        assertNull(idle.wakeFade(121 * SECOND + 551_000_000L));       // 0.55s 淡出结束
+        assertNull(idle.wakeFade(400 * SECOND));
+    }
+
+    @Test
+    void inputsDuringTheFadeFollowTheOriginalSchedule() {
+        var idle = new GraphIdleSession(0);
+        assertEquals(0, idle.frame(120 * SECOND, true));
+        assertTrue(idle.mouseMoved(121 * SECOND));                    // 唤醒（鼠标移动）
+        idle.mousePressed(0, 121 * SECOND + 100_000_000L);            // 淡出期输入照常直通
+        idle.mouseReleased(0, 121 * SECOND + 150_000_000L);
+        var fade = idle.wakeFade(121 * SECOND + 350_000_000L);
+        assertNotNull(fade);
+        assertFalse(fade.overShowcase());
+        assertEquals(1 - 100_000_000L / 300_000_000.0, fade.alpha(), 0.02);  // 淡出未被重启
+    }
+
+    @Test
+    void togglingDuringTheFadeDoesNotReEnterTheShowcase() {
+        var idle = new GraphIdleSession(0);
+        assertEquals(0, idle.frame(120 * SECOND, true));
+        assertTrue(idle.keyPressed(65, 121 * SECOND, true));          // toggle 唤醒
+        assertTrue(idle.keyPressed(66, 121 * SECOND + 150_000_000L, true));  // 淡出内再 toggle
+        assertEquals(-1, idle.frame(121 * SECOND + 200_000_000L, true));     // 不重进演示
+        var fade = idle.wakeFade(121 * SECOND + 200_000_000L);
+        assertNotNull(fade);
+        // +0.2s 仍在压黑段（dip=0.25s）且按原时刻表走 alpha=0.8——若 +0.15s 的 toggle
+        // 重启了淡出，此处会是 0.2。 / At +0.2s we are still dipping (dip=0.25s) on the
+        // ORIGINAL schedule, alpha=0.8 — a fade restarted by the +0.15s toggle would read 0.2.
+        assertTrue(fade.overShowcase());
+        assertEquals(0.8, fade.alpha(), 0.02);
+        assertEquals(1 - 50_000_000L / 300_000_000.0, idle.wakeFade(121 * SECOND + 300_000_000L).alpha(), 0.02);
+        // 淡出结束后松键再 toggle 仍可再次进入（未释放的消费键会抑制进入，既有语义）。
+        // After the fade, releasing and re-toggling re-enters (unreleased consumed keys
+        // suppress entry, pre-existing semantics).
+        assertTrue(idle.keyReleased(65, 121 * SECOND + 600_000_000L));
+        assertTrue(idle.keyReleased(66, 121 * SECOND + 600_000_000L));
+        assertTrue(idle.keyPressed(66, 121 * SECOND + 600_000_000L, true));
+        assertTrue(idle.keyReleased(66, 121 * SECOND + 600_000_000L));
+        assertEquals(0, idle.frame(121 * SECOND + 600_000_000L, true));
+    }
 }
