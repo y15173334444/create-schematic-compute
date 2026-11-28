@@ -6,7 +6,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.FormattedText;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -39,8 +38,6 @@ final class GraphSidebar {
     private static final int PANEL_W = 200;
     /** 终端面板宽（输出行要宽度 / the console wants width） */
     private static final int TERM_W = 300;
-    /** 图标条项目高 / rail item height */
-    private static final int ITEM_H = 24;
 
     /** 板块：NONE=面板收起（图标条仍在）。书签/设置/直控不入板块枚举。
      *  Sections: NONE = panel collapsed (the rail stays). Bookmarks/settings/toggles
@@ -50,6 +47,10 @@ final class GraphSidebar {
     /** 图标条项目（自上而下；设置沉底）。
      *  Rail items (top to bottom; settings docked at the bottom). */
     private enum RailItem { EXPAND, NODES, GRAPH, BOOKMARKS, SNAP, TBAR, FILES, MONITOR, TERMINAL, SETTINGS }
+
+    private static final List<RailItem> PAGE_ITEMS = List.of(RailItem.NODES, RailItem.GRAPH,
+        RailItem.BOOKMARKS, RailItem.SNAP, RailItem.TBAR, RailItem.FILES, RailItem.MONITOR, RailItem.TERMINAL);
+    private int railPage;
 
     private final GraphEditor ed;
     private Section open = Section.NONE;
@@ -106,9 +107,8 @@ final class GraphSidebar {
      *  Expanded width: icon 16 + gap 4 + the widest label + padding (measured live). */
     private int expandedRailWidth() {
         var mc = Minecraft.getInstance();
-        int widest = 0;
-        for (RailItem k : railItems()) widest = Math.max(widest, mc.font.width(railLabel(k)));
-        widest = Math.max(widest, mc.font.width(expandLabel()));
+        int widest = Math.max(mc.font.width(expandLabel()), mc.font.width(railLabel(RailItem.SETTINGS)));
+        for (RailItem k : PAGE_ITEMS) widest = Math.max(widest, mc.font.width(railLabel(k)));
         return 3 + 16 + 4 + widest + 6;
     }
 
@@ -138,24 +138,6 @@ final class GraphSidebar {
                                      : "gui.create_schematic_compute.sidebar.expand");
     }
 
-    /** 图标条排布（沉底的设置除外）：展开、节点库、图、书签、网格、置底、文件（常驻，
-     *  与其他组件同权）。
-     *  Rail order (settings docked separately): expand, nodes, graph, bookmarks,
-     *  snap, bottom-toolbar, files (permanent, equal to the rest). */
-    private List<RailItem> railItems() {
-        List<RailItem> l = new ArrayList<>(List.of(
-            RailItem.EXPAND, RailItem.NODES, RailItem.GRAPH, RailItem.BOOKMARKS, RailItem.SNAP, RailItem.TBAR));
-        // 「文件」与其他侧栏组件同权常驻（2026-11-28 拍板：拆掉旧封装 IO 时代的宿主门；
-        // 导入/导出按各宿主名单与类型戳自治，蓝图机不再特殊）。
-        // The Files panel is a permanent rail resident like every other sidebar component
-        // (the legacy encap-IO host gate is gone; import/export self-govern per host via
-        // the allowance + the type stamp — the blueprint machine is no longer special).
-        l.add(RailItem.FILES);
-        l.add(RailItem.MONITOR);
-        l.add(RailItem.TERMINAL);
-        return l;
-    }
-
     /** 展开/收起文字签的高度：取两个标签里更长的那个（切换时不跳动）。
      *  Height of the expand/collapse text tab: the longer of the two labels
      *  (no jump when toggling). */
@@ -176,27 +158,11 @@ final class GraphSidebar {
         return false;
     }
 
-    /** 各图标条项目高度（文字签比图标高）。/ Per-item height (the text tab is taller). */
-    /** 各行高：收起态的展开签是竖排文字（比图标高），展开态统一行高。
-     *  Row heights: the collapsed expand tab is stacked text (taller); expanded rows are uniform. */
-    private int itemHeight(RailItem k) {
-        return k == RailItem.EXPAND && !railExpanded ? expandTabHeight() : ITEM_H;
-    }
-
-    /** 图标条项目矩形（渲染与命中同用）。/ Rail item rect (shared by render + hit). */
-    private int[] itemRect(RailItem k) {
-        int w = ed.host.asScreen().width, h = ed.host.asScreen().height;
-        int y;
-        if (k == RailItem.SETTINGS) {
-            y = h - ITEM_H - 2;
-        } else {
-            y = 2;
-            for (RailItem it : railItems()) {
-                if (it == k) break;
-                y += itemHeight(it);
-            }
-        }
-        return new int[]{railX(), y, width(), itemHeight(k)};
+    private SidebarRailLayout railLayout() {
+        var screen = ed.host.asScreen();
+        int w = width();
+        int expandHeight = railExpanded ? SidebarRailLayout.ITEM_HEIGHT : expandTabHeight();
+        return new SidebarRailLayout(screen.width - w, w, screen.height, expandHeight, PAGE_ITEMS.size(), railPage);
     }
 
     private int[] panelRect() {
@@ -316,43 +282,82 @@ final class GraphSidebar {
         // 图标条 / rail
         g.fill(rx, 0, w, h, NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
         g.fill(rx, 0, rx + 1, h, NodeRenderer.CSB());
-        drawRailTextTab(g, mx, my);
-        drawRailButton(g, mx, my, RailItem.NODES, open == Section.NODES);
-        drawRailButton(g, mx, my, RailItem.GRAPH, open == Section.GRAPH);
-        drawRailButton(g, mx, my, RailItem.BOOKMARKS, ed.viewBookmarks.panelVisible());
-        drawRailButton(g, mx, my, RailItem.SNAP, ed.gridSnapEnabled);
-        drawRailButton(g, mx, my, RailItem.TBAR, false); // 位置由图标表达，不留常亮 / icon reports position, no steady lit
-        drawRailButton(g, mx, my, RailItem.FILES, open == Section.FILES);
-        drawRailButton(g, mx, my, RailItem.MONITOR, open == Section.MONITOR);
-        drawRailButton(g, mx, my, RailItem.TERMINAL, open == Section.TERMINAL);
-        drawRailButton(g, mx, my, RailItem.SETTINGS, false);
+        var layout = railLayout();
+        railPage = layout.page();
+        drawRailTextTab(g, mx, my, layout.expand());
+        for (int i = layout.firstItem(); i < layout.endItem(); i++) {
+            RailItem item = PAGE_ITEMS.get(i);
+            drawRailButton(g, mx, my, item, layout.item(i), railItemLit(item));
+        }
+        if (layout.pageCount() > 1) {
+            drawPageButton(g, mx, my, layout, false);
+            drawPageButton(g, mx, my, layout, true);
+        }
+        drawRailButton(g, mx, my, RailItem.SETTINGS, layout.settings(), false);
+    }
+
+    private boolean railItemLit(RailItem item) {
+        return switch (item) {
+            case NODES -> open == Section.NODES;
+            case GRAPH -> open == Section.GRAPH;
+            case BOOKMARKS -> ed.viewBookmarks.panelVisible();
+            case SNAP -> ed.gridSnapEnabled;
+            case FILES -> open == Section.FILES;
+            case MONITOR -> open == Section.MONITOR;
+            case TERMINAL -> open == Section.TERMINAL;
+            default -> false;
+        };
+    }
+
+    private void drawPageButton(GuiGraphics g, int mx, int my, SidebarRailLayout layout, boolean next) {
+        var r = layout.pageButton(next);
+        boolean enabled = layout.canTurn(next);
+        boolean hover = r.contains(mx, my);
+        g.fill(r.x(), r.y(), r.x() + r.width(), r.y() + r.height(),
+            enabled && hover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C));
+        g.renderOutline(r.x(), r.y(), r.width(), r.height(), NodeRenderer.CSB());
+        int color = enabled ? (hover ? 0xFFFFFFFF : 0xFFCCCCCC) : 0xFF777777;
+        int cx = r.x() + r.width() / 2, cy = r.y() + r.height() / 2;
+        for (int dy = -3; dy <= 3; dy++) {
+            int x = cx + (next ? 1 : -1) * (1 - Math.abs(dy));
+            g.fill(x, cy + dy, x + 2, cy + dy + 1, color);
+        }
+        if (hover) {
+            String key = next ? "next_page" : "previous_page";
+            drawRailTooltip(g, I18n.get("gui.create_schematic_compute.sidebar." + key,
+                layout.page() + 1, layout.pageCount()), layout.x() - 2, r.y());
+        }
+    }
+
+    private void drawRailTooltip(GuiGraphics g, String label, int right, int y) {
+        Font font = Minecraft.getInstance().font;
+        int w = font.width(label) + 8;
+        int x = right - w;
+        g.fill(x, y, right, y + 12, 0xF01A1814);
+        g.renderOutline(x, y, w, 12, NodeRenderer.CSB());
+        g.drawString(font, label, x + 4, y + 2, 0xFFFFFFFF, false);
     }
 
     /** 图标条按钮：背景 + 点亮态 + 自绘像素图标（展开态再加图标右侧的文字）+ 悬停提示；
      *  按下时朝画布弹出一下再回位。
      *  Rail button: background + lit state + self-drawn pixel icon (plus the label right of
      *  it when expanded) + hover tip; a press pops it out toward the canvas and settles back. */
-    private void drawRailButton(GuiGraphics g, int mx, int my, RailItem k, boolean lit) {
+    private void drawRailButton(GuiGraphics g, int mx, int my, RailItem k, SidebarRailLayout.Rect r, boolean lit) {
         var mc = Minecraft.getInstance();
-        int[] r = itemRect(k);
-        boolean hover = mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3];
+        boolean hover = r.contains(mx, my);
         float pop = pressAmount(k);
         int dx = Math.round(POP_PX * pop);
         if (hover || lit)
-            g.fill(r[0] - dx, r[1], r[0] + r[2], r[1] + r[3], lit ? NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x55) : NodeRenderer.HOV());
-        if (lit) g.fill(r[0] - dx, r[1], r[0] + 2, r[1] + r[3], NodeRenderer.ACC());
-        int iconX = r[0] + 3 - dx, iconY = r[1] + (r[3] - 16) / 2;
+            g.fill(r.x() - dx, r.y(), r.x() + r.width(), r.y() + r.height(), lit ? NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x55) : NodeRenderer.HOV());
+        if (lit) g.fill(r.x() - dx, r.y(), r.x() + 2, r.y() + r.height(), NodeRenderer.ACC());
+        int iconX = r.x() + 3 - dx, iconY = r.y() + (r.height() - 16) / 2;
         drawIcon(g, iconX, iconY, k, lit, hover, pop);
         String label = railLabel(k);
         if (railExpanded) {
-            g.drawString(mc.font, label, iconX + 16 + 4, r[1] + (r[3] - 8) / 2,
+            g.drawString(mc.font, label, iconX + 16 + 4, r.y() + (r.height() - 8) / 2,
                 brighten(lit ? 0xFFFFCC66 : (hover ? 0xFFFFFFFF : 0xFFCCCCCC), 0.55f * pop), false);
         } else if (hover) {
-            int tw = mc.font.width(label) + 8;
-            int tx = r[0] - tw - 2 - dx, ty = r[1];
-            g.fill(tx, ty, tx + tw, ty + 12, 0xF01A1814);
-            g.renderOutline(tx, ty, tw, 12, NodeRenderer.CSB());
-            g.drawString(mc.font, label, tx + 4, ty + 2, 0xFFFFFFFF, false);
+            drawRailTooltip(g, label, r.x() - 2 - dx, r.y());
         }
     }
 
@@ -361,24 +366,29 @@ final class GraphSidebar {
      *  Expand/collapse row: stacked text when collapsed (CJK per character; other locales
      *  rotated 90° — the rail is only 22px wide) and a normal "chevron + collapse" row when
      *  expanded. Clicking only toggles the rail width; sections still open from their icons. */
-    private void drawRailTextTab(GuiGraphics g, int mx, int my) {
+    private void drawRailTextTab(GuiGraphics g, int mx, int my, SidebarRailLayout.Rect r) {
         var mc = Minecraft.getInstance();
-        int[] r = itemRect(RailItem.EXPAND);
-        boolean hover = mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3];
+        boolean hover = r.contains(mx, my);
         float pop = pressAmount(RailItem.EXPAND);
         int dx = Math.round(POP_PX * pop);
-        if (hover) g.fill(r[0] - dx, r[1], r[0] + r[2], r[1] + r[3], NodeRenderer.HOV());
+        if (hover) g.fill(r.x() - dx, r.y(), r.x() + r.width(), r.y() + r.height(), NodeRenderer.HOV());
         int c = brighten(hover ? 0xFFFFFFFF : 0xFFCCCCCC, 0.55f * pop);
         String label = expandLabel();
         if (railExpanded) {
-            int iconX = r[0] + 3 - dx, iconY = r[1] + (r[3] - 16) / 2;
+            int iconX = r.x() + 3 - dx, iconY = r.y() + (r.height() - 16) / 2;
             drawIcon(g, iconX, iconY, RailItem.EXPAND, false, hover, pop);
-            g.drawString(mc.font, label, iconX + 16 + 4, r[1] + (r[3] - 8) / 2, c, false);
+            g.drawString(mc.font, label, iconX + 16 + 4, r.y() + (r.height() - 8) / 2, c, false);
             return;
         }
-        int cx = r[0] - dx + r[2] / 2;
+        if (r.height() < expandTabHeight()) {
+            int x = r.x() + 3 - dx, y = r.y() + (r.height() - 16) / 2;
+            blit(g, x, y, ICON_CHEVRON_RIGHT, c, true);
+            if (hover) drawRailTooltip(g, label, r.x() - 2 - dx, r.y());
+            return;
+        }
+        int cx = r.x() - dx + r.width() / 2;
         if (isCjk(label)) {
-            int ty = r[1] + (r[3] - label.length() * 10) / 2;
+            int ty = r.y() + (r.height() - label.length() * 10) / 2;
             for (int i = 0; i < label.length(); i++) {
                 String ch = String.valueOf(label.charAt(i));
                 g.drawString(mc.font, ch, cx - mc.font.width(ch) / 2, ty + i * 10 + 1, c, false);
@@ -386,7 +396,7 @@ final class GraphSidebar {
         } else {
             int tw = mc.font.width(label);
             g.pose().pushPose();
-            g.pose().translate(cx - 4.5f, r[1] + r[3] / 2.0f + tw / 2.0f, 0f);
+            g.pose().translate(cx - 4.5f, r.y() + r.height() / 2.0f + tw / 2.0f, 0f);
             g.pose().mulPose(com.mojang.math.Axis.ZP.rotationDegrees(-90f));
             g.drawString(mc.font, label, 0, 0, c, false);
             g.pose().popPose();
@@ -624,10 +634,14 @@ final class GraphSidebar {
     /** 16×16 字符位图 → 像素（'#' 点亮，其余透明）。
      *  16×16 character bitmap → pixels ('#' lit, everything else transparent). */
     private static void blit(GuiGraphics g, int x, int y, String[] bmp, int c) {
+        blit(g, x, y, bmp, c, false);
+    }
+
+    private static void blit(GuiGraphics g, int x, int y, String[] bmp, int c, boolean mirror) {
         for (int r = 0; r < bmp.length; r++) {
             String row = bmp[r];
             for (int i = 0; i < row.length(); i++)
-                if (row.charAt(i) == '#') px(g, x + i, y + r, c);
+                if (row.charAt(i) == '#') px(g, x + (mirror ? row.length() - 1 - i : i), y + r, c);
         }
     }
 
@@ -1830,57 +1844,72 @@ final class GraphSidebar {
 
     // ── 输入 / input ──
 
+    private boolean turnRailPage(SidebarRailLayout layout, boolean next, int btn) {
+        if (btn == 0 && layout.canTurn(next)) {
+            railPage = layout.page() + (next ? 1 : -1);
+            pressedItem = null;
+        }
+        return true;
+    }
+
+    private boolean clickRailItem(RailItem k) {
+        pressedItem = k; pressedAt = System.currentTimeMillis(); // 弹出回弹 / pop feedback
+        switch (k) {
+            case EXPAND -> railExpanded = !railExpanded; // 只调图标条宽度 / width toggle only
+            case NODES -> {
+                closeBookmarksFlyout();
+                setSection(open == Section.NODES ? Section.NONE : Section.NODES);
+            }
+            case GRAPH -> {
+                closeBookmarksFlyout();
+                setSection(open == Section.GRAPH ? Section.NONE : Section.GRAPH);
+            }
+            case BOOKMARKS -> {
+                boolean opening = !ed.viewBookmarks.panelVisible();
+                if (opening) setSection(Section.NONE); // 单浮窗：开书签先收板块
+                if (opening) flyoutOpenedAt = System.currentTimeMillis(); // 弹出动画 / pop animation
+                ed.viewBookmarks.togglePanel();
+            }
+            case SNAP -> {
+                ed.gridSnapEnabled = !ed.gridSnapEnabled;
+                NodeRenderer.saveGridSnap(ed.gridSnapEnabled);
+            }
+            case TBAR -> NodeRenderer.toggleToolbarBottom();
+            case FILES -> {
+                closeBookmarksFlyout();
+                setSection(open == Section.FILES ? Section.NONE : Section.FILES);
+            }
+            case MONITOR -> {
+                closeBookmarksFlyout();
+                setSection(open == Section.MONITOR ? Section.NONE : Section.MONITOR);
+            }
+            case TERMINAL -> {
+                closeBookmarksFlyout();
+                boolean opening = open != Section.TERMINAL;
+                setSection(opening ? Section.TERMINAL : Section.NONE);
+                // 开面板即聚焦输入行（终端式）；收起时释放焦点。
+                // Opening focuses the input row (terminal-style); closing blurs it.
+                if (opening) focusTerminal();
+            }
+            case SETTINGS -> ed.openSettingsFromChrome();
+        }
+        return true;
+    }
+
     /** 命中侧边栏则消费（图标条 / 图面板 / 钉住菜单）。
      *  Consume when the click lands on the sidebar (rail / graph panel / pinned menu). */
     boolean mouseClicked(double mx, double my, int btn) {
-        List<RailItem> hits = railItems();
-        hits.add(RailItem.SETTINGS);
-        for (RailItem k : hits) {
-            int[] r = itemRect(k);
-            if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) {
-                pressedItem = k; pressedAt = System.currentTimeMillis(); // 弹出回弹 / pop feedback
-                switch (k) {
-                    case EXPAND -> railExpanded = !railExpanded; // 只调图标条宽度 / width toggle only
-                    case NODES -> {
-                        closeBookmarksFlyout();
-                        setSection(open == Section.NODES ? Section.NONE : Section.NODES);
-                    }
-                    case GRAPH -> {
-                        closeBookmarksFlyout();
-                        setSection(open == Section.GRAPH ? Section.NONE : Section.GRAPH);
-                    }
-                    case BOOKMARKS -> {
-                        boolean opening = !ed.viewBookmarks.panelVisible();
-                        if (opening) setSection(Section.NONE); // 单浮窗：开书签先收板块
-                        if (opening) flyoutOpenedAt = System.currentTimeMillis(); // 弹出动画 / pop animation
-                        ed.viewBookmarks.togglePanel();
-                    }
-                    case SNAP -> {
-                        ed.gridSnapEnabled = !ed.gridSnapEnabled;
-                        NodeRenderer.saveGridSnap(ed.gridSnapEnabled);
-                    }
-                    case TBAR -> NodeRenderer.toggleToolbarBottom();
-                    case FILES -> {
-                        closeBookmarksFlyout();
-                        setSection(open == Section.FILES ? Section.NONE : Section.FILES);
-                    }
-                    case MONITOR -> {
-                        closeBookmarksFlyout();
-                        setSection(open == Section.MONITOR ? Section.NONE : Section.MONITOR);
-                    }
-                    case TERMINAL -> {
-                        closeBookmarksFlyout();
-                        boolean opening = open != Section.TERMINAL;
-                        setSection(opening ? Section.TERMINAL : Section.NONE);
-                        // 开面板即聚焦输入行（终端式）；收起时释放焦点。
-                        // Opening focuses the input row (terminal-style); closing blurs it.
-                        if (opening) focusTerminal();
-                    }
-                    case SETTINGS -> ed.openSettingsFromChrome();
-                }
-                return true;
-            }
+        var rail = railLayout();
+        if (rail.expand().contains(mx, my)) return clickRailItem(RailItem.EXPAND);
+        if (rail.settings().contains(mx, my)) return clickRailItem(RailItem.SETTINGS);
+        if (rail.pageCount() > 1) {
+            if (rail.pageButton(false).contains(mx, my)) return turnRailPage(rail, false, btn);
+            if (rail.pageButton(true).contains(mx, my)) return turnRailPage(rail, true, btn);
         }
+        for (int i = rail.firstItem(); i < rail.endItem(); i++) {
+            if (rail.item(i).contains(mx, my)) return clickRailItem(PAGE_ITEMS.get(i));
+        }
+        if (mx >= rail.x() && mx < rail.x() + rail.width() && my >= 0 && my < rail.height()) return true;
         if (open == Section.NODES && ed.renderer.isMenuHit(mx, my)) {
             ed.tryAddMenuClick(mx, my, btn, ed.getGraph());
             return true;

@@ -75,6 +75,8 @@
   "gui.create_schematic_compute.sidebar.graph": "Graph",
   "gui.create_schematic_compute.sidebar.expand": "Expand sidebar",
   "gui.create_schematic_compute.sidebar.collapse": "Collapse sidebar",
+  "gui.create_schematic_compute.sidebar.previous_page": "Previous page (%1$s/%2$s)",
+  "gui.create_schematic_compute.sidebar.next_page": "Next page (%1$s/%2$s)",
   "gui.create_schematic_compute.sidebar.bookmark": "Bookmarks",
   "gui.create_schematic_compute.sidebar.toolbar_bottom": "Bottom toolbar",
   "gui.create_schematic_compute.sidebar.toolbar_top": "Top toolbar",
