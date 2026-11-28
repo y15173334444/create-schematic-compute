@@ -77,22 +77,31 @@ final class GraphIdleShowcase {
         var projection = new Matrix4f(original).mul(modelView)
                 .mul(cameraTransform(width, height, fit, camera, scene.visibility))
                 .mul(new Matrix4f(modelView).invert());
+        // 场景深度钉在裁剪体正中央（z 行清零 ⇒ clip_z=0，NDC z=0/w=0，窗口深度恒 0.5）：
+        // 光栅器对深度做屏幕空间仿射插值，同一平面点上不同剖分的重叠四边形算出的深度
+        // 有微小差异——节点体与内部面板字段互相蚀斑、随运镜闪烁。钉到中央后所有比较恒
+        // 平局（纯提交顺序）；0.5 仍小于背景层写下的 0.52+，场景恒通过。**不能钉到
+        // NDC ±1**：那把整块几何压在近/远裁剪面上，边界精度让三角形被随机裁切（闪+
+        // 显示不完整的教训）。
+        // Pin the scene to the CENTER of the clip volume (zero the z row ⇒ clip_z=0,
+        // NDC z=0/w=0, window depth always 0.5): the rasterizer interpolates depth
+        // affinely in screen space, so differently-subdivided overlapping quads on the
+        // same plane point get slightly different depths - node bodies and interior
+        // panel fields eat into each other, flickering with the camera. Pinned to the
+        // center, every comparison ties (pure submission order) and 0.5 still beats the
+        // backdrop's 0.52+. **Never pin to NDC ±1**: that lays the geometry exactly on
+        // the near/far clip planes, where boundary precision clips triangles randomly
+        // (the flicker + cut-off lesson).
+        projection.m02(0f).m12(0f).m22(0f).m32(0f);
         g.flush();
-        // 深度隔离：透视的 w 分量（m23 = w 行 z 系数）让倾斜面板的深度随运镜扫过背景
-        // 层写下的深度（面板 ≈0.46..0.56 横跨背景 0.52），越过交界线的碎片在 LEQUAL
-        // 中输给背景/网格点而整片沉底——表现为棋盘/渐变被蚀出交替斑块。场景前后各清
-        // 一次深度：场景对已清空的缓冲恒通过（内部同像素同平面点深度恒等、按提交顺序
-        // 绘制），后续压暗罩（无深度测试）与字幕也不受场景深度残留影响。与
-        // GameRenderer 进入 GUI 前的清屏同款手法。
-        // Depth isolation: the perspective's w component (m23 = the w-row's z term)
-        // sweeps the tilted panel's depth across the depths the backdrop wrote (panel
-        // ≈0.46..0.56 straddles the backdrop's 0.52); fragments past the crossing lose
-        // LEQUAL against the backdrop/grid dots and sink behind them in patches - the
-        // "alternating texture". Clearing depth around the scene makes it always pass
-        // against the cleared buffer (internally every pixel of the scene maps to one
-        // plane point with one depth, so submission order governs), and the following
-        // dim overlay (no depth test) and captions are unaffected by scene leftovers.
-        // Same playbook as GameRenderer's clear before the GUI.
+        // 深度隔离：背景层写下的深度（0.52+）与场景的深度域本会互相蚀斑（场景前后
+        // 各清一次，GameRenderer 进 GUI 同款）；配合上方把场景钉在最近深度，场景对
+        // 背景恒通过、后续压暗罩（无深度测试）与字幕不受场景残留影响。
+        // Depth isolation: the backdrop's written depths (0.52+) would otherwise fight
+        // the scene's domain - clear around the pass (GameRenderer's playbook before
+        // the GUI); together with pinning the scene to the nearest depth below, the
+        // scene always wins over the backdrop and the following dim overlay (no depth
+        // test) and captions are unaffected by scene leftovers.
         RenderSystem.clear(256, Minecraft.ON_OSX);
         RenderSystem.setProjectionMatrix(projection, sorting);
         try {
