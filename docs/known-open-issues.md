@@ -1197,6 +1197,8 @@ FORMULA 节点静默失效（无 ERROR 锚点）；每 tick 一次受控异常�
 - 机制：同一次会话内多次窗口 resize（MoveWindow/全屏切换路径）后，1024@0.25 场景 canvas 从 ~19.8ms 劣化到 ~54.8ms（3×，稳态、非尖峰；jstack 显示 fill 调用内每次 gui/font 切换都 endBatch）。干净重启即恢复——会话态劣化，非本批代码回归；zoom 还会随 resize 被插值回书签值（测量环境怪癖）。
 - 修复方向：独立缺陷，按 init 重跑（resize → `Screen.init` → `GraphJoinPacket` 重发 → 全量同步/焦点重建）的会话状态累积取证；与渲染性能线解耦。
 / Session-level render degradation after repeated in-session resizes (3× canvas, steady); clean restart recovers. Independent of the perf line; audit the resize→init→re-join state accumulation.
+- **2026-11-28 关联修复（csc-resize-kick 线）**：机制链里「resize → init → GraphJoinPacket 重发」这一半已修——JOIN 从 `init()` 上移 `added()`（上屏恰好一次，resize 不再重 join、不再重发全量快照），连带堵掉「开编辑器拖窗口边缘调分辨率 → JOIN 灌穿限流桶被踢」；本条的渲染劣化是否随重 join 消失待实机复测后再销案。
+/ Related fix (2026-11-28, csc-resize-kick): the resize→init→re-join half of the mechanism chain is fixed — the JOIN moved up to `added()` (once per display; resize no longer re-joins or re-sends the full snapshot), which also seals the "open editor, drag the window edge → JOIN floods the rate bucket → kicked" path; whether this entry's render degradation itself disappears rides a live re-test before closing.
 
 ## 38. CustomNodeEvalTest 梯子测试的墙钟耦合波动（满载翻车一次）
 
