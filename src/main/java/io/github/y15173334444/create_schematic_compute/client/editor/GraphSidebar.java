@@ -879,6 +879,32 @@ final class GraphSidebar {
      *  (FPS / 1% low / avg / p95 / canvas, 30px each) — adding the low1 column takes the table
      *  from five to six columns while the 240-px-tall y derivation stays unchanged. */
     private static final int PERF_COL_SHOT_W = 34;
+    /** 全版章节行高（两行：数字行 + FPS 走势条行）。 / Full-layout chapter row height (two
+     *  lines: the numeric line + the FPS bar line). */
+    private static final int PERF_CHAPTER_ROW_H_FULL = 20;
+    /** 直方图绘图区高（34px，走势条行之上的纵向条形）。 / Histogram plot-area height. */
+    private static final int PERF_HIST_PLOT_H = 34;
+    /** 直方图桶数（16 桶线性 0→maxMs）。 / Histogram bucket count (16 linear buckets 0→maxMs). */
+    private static final int PERF_HIST_BUCKETS = 16;
+    /** 每段走势行高。 / Per-shot trend strip row height. */
+    private static final int PERF_SPARK_ROW_H = 12;
+    /** 全版正文需要的总高（环境行 + 评级 + 直方图 + 章节表 + 每段走势 + 汇总卡 + 间隙；
+     *  动作区另加）。 / Total content height the full layout needs (env + rating + histogram +
+     *  chapter table + trend strips + summary card + gaps; the action block comes on top). */
+    private static final int PERF_FULL_CONTENT_H = 284;
+    /** FPS 走势条分档色：≥120 绿 / ≥60 浅绿 / ≥30 黄 / <30 红。 / FPS bar band colours:
+     *  ≥120 green / ≥60 light green / ≥30 yellow / <30 red. */
+    private static final int PERF_BAR_GREEN = 0xFF55CC55;
+    private static final int PERF_BAR_LIME = 0xFF99DD55;
+    private static final int PERF_BAR_YELLOW = 0xFFDDCC44;
+    private static final int PERF_BAR_RED = 0xFFDD4444;
+    /** 评级词颜色（极佳 / 优秀 / 流畅 / 吃力 / 卡顿）。 / Rating-word colours (excellent /
+     *  great / good / strained / stuttering). */
+    private static final int PERF_RATE_EXCELLENT = 0xFF66FF66;
+    private static final int PERF_RATE_GREAT = 0xFF99EE66;
+    private static final int PERF_RATE_GOOD = 0xFFCCEE66;
+    private static final int PERF_RATE_STRAINED = 0xFFFFAA44;
+    private static final int PERF_RATE_POOR = 0xFFFF5555;
 
     /** 「已复制」提示的截止时刻（毫秒）。/ Deadline of the "Copied" hint (ms). */
     private long perfCopiedUntil;
@@ -947,13 +973,29 @@ final class GraphSidebar {
         return Math.max(0, Math.min(PERF_TABLE_ROWS, fit));
     }
 
-    /** 复制结果（TSV）按钮矩形（渲染与命中同用；高度不足时渲染层会跳过）：汇总卡下方 4px
-     *  （240 高：128 + 30 + 4 = 162–182）。
-     *  Copy-results (TSV) button rect (render + hit share it; render skips it when there is
-     *  no vertical room): 4px under the summary card (240 px: 128 + 30 + 4 = 162–182). */
+    /** 全版报告页是否可用：有完成结果、未在跑、且面板垂直空间足够放下全版正文 + 动作区
+     *  （不够 = 矮窗回退紧凑版旧布局，整行截断纪律不变）。渲染分支与 perfCopyBtnRect 的 y
+     *  共用本判定（单一事实源）。 / Whether the full report page is available: finished results
+     *  exist, no run is active, and the panel has the vertical room for the full content plus
+     *  the action block (otherwise short windows fall back to the compact legacy layout,
+     *  row-truncation discipline unchanged). The render branch and perfCopyBtnRect's y share
+     *  this predicate (a single source of truth). */
+    private boolean perfReportFull() {
+        if (!ed.perfBench.hasLastResults() || ed.perfBench.isRunning()) return false;
+        return perfBottom() - perfBodyY() >= PERF_FULL_CONTENT_H + PERF_BTN_H
+            + 2 * PERF_ROW_H + 8;
+    }
+
+    /** 复制结果（TSV）按钮矩形（渲染与命中同用；高度不足时渲染层会跳过）：紧凑版在汇总卡
+     *  下方 4px（240 高：128 + 30 + 4 = 162–182）；全版钉在面板底缘（上方留两行警告）。
+     *  Copy-results (TSV) button rect (render + hit share it; render skips it when there is no
+     *  vertical room): compact pins it 4px under the summary card (240 px: 128 + 30 + 4 =
+     *  162–182); the full layout pins it to the panel bottom (two warning rows above). */
     int[] perfCopyBtnRect() {
         int[] p = panelRect();
-        int y = perfSummaryY() + PERF_SUM_ROWS * PERF_ROW_H + 4;
+        int y = perfReportFull()
+            ? perfBottom() - PERF_BTN_H - 4 - 2 * PERF_ROW_H
+            : perfSummaryY() + PERF_SUM_ROWS * PERF_ROW_H + 4;
         return new int[]{p[0] + 8, y, PANEL_W - 16, PERF_BTN_H};
     }
 
@@ -1074,6 +1116,10 @@ final class GraphSidebar {
      *  summary 128–158, copy 162–182, warnings 186–206 (&le;236). {@link #perfBottom()}
      *  truncates anything that would not fit.</p> */
     private void renderPerfFinished(GuiGraphics g, Font f, int mx, int my, PerfBenchDriver b) {
+        if (perfReportFull()) {
+            renderPerfFinishedFull(g, f, mx, my, b);
+            return;
+        }
         int[] p = panelRect();
         int x0 = p[0] + 8, w = PANEL_W - 16, bottom = perfBottom();
         var screen = ed.host.asScreen();
@@ -1111,22 +1157,298 @@ final class GraphSidebar {
         // the two warning rows sit under it.
         int[] copy = perfCopyBtnRect();
         if (perfCopyVisible()) {
-            boolean hover = inRect(copy, mx, my);
-            boolean copied = System.currentTimeMillis() < perfCopiedUntil;
-            g.fill(copy[0], copy[1], copy[0] + copy[2], copy[1] + copy[3],
-                hover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C));
-            g.renderOutline(copy[0], copy[1], copy[2], copy[3], NodeRenderer.CSB());
-            String label = I18n.get(copied
-                ? "gui.create_schematic_compute.perfbench.copied"
-                : "gui.create_schematic_compute.perfbench.copy");
-            g.drawString(f, label, copy[0] + (copy[2] - f.width(label)) / 2,
-                copy[1] + (PERF_BTN_H - 8) / 2,
-                copied ? 0xFF66DD66 : (hover ? 0xFFFFFFFF : 0xFFDDDDDD), false);
+            drawPerfCopyButton(g, f, mx, my, copy);
             renderPerfResultWarnings(g, f, x0, w, copy[1] + copy[3] + 4, b);
         } else {
             int fallback = perfSummaryY() + PERF_SUM_ROWS * PERF_ROW_H + 4;
             renderPerfResultWarnings(g, f, x0, w, fallback, b);
         }
+    }
+
+    /** 复制按钮绘制（紧凑版 / 全版共用；hover 与「已复制」反馈同款）。 / The copy button's
+     *  drawing (shared by the compact and full layouts; the hover and "copied" feedback are
+     *  the same). */
+    private void drawPerfCopyButton(GuiGraphics g, Font f, int mx, int my, int[] copy) {
+        boolean hover = inRect(copy, mx, my);
+        boolean copied = System.currentTimeMillis() < perfCopiedUntil;
+        g.fill(copy[0], copy[1], copy[0] + copy[2], copy[1] + copy[3],
+            hover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C));
+        g.renderOutline(copy[0], copy[1], copy[2], copy[3], NodeRenderer.CSB());
+        String label = I18n.get(copied
+            ? "gui.create_schematic_compute.perfbench.copied"
+            : "gui.create_schematic_compute.perfbench.copy");
+        g.drawString(f, label, copy[0] + (copy[2] - f.width(label)) / 2,
+            copy[1] + (PERF_BTN_H - 8) / 2,
+            copied ? 0xFF66DD66 : (hover ? 0xFFFFFFFF : 0xFFDDDDDD), false);
+    }
+
+    /** 全版报告页：环境行 + 评级行 + 帧时间分布直方图 + 章节表（两行化）+ 每段走势 + 汇总卡
+     *  5 行，动作区（复制 TSV + 两行警告）钉在面板底缘。整版放不下时 {@link #perfReportFull()}
+     *  已回退紧凑版，这里不做逐行截断（仍留 perfBottom 兜底）。
+     *  The full report page: environment line + rating row + frame-time histogram + the
+     *  two-line chapter table + per-shot trend strips + a five-row summary card, with the action
+     *  block (TSV copy + two warning rows) pinned to the panel bottom. perfReportFull() has
+     *  already fallen back to the compact layout when the page would not fit, so no per-row
+     *  truncation here (the perfBottom guard stays). */
+    private void renderPerfFinishedFull(GuiGraphics g, Font f, int mx, int my, PerfBenchDriver b) {
+        int[] p = panelRect();
+        int x0 = p[0] + 8, w = PANEL_W - 16;
+        int bottom = perfBottom();
+        var screen = ed.host.asScreen();
+        var s = b.summary();
+        int actionTop = perfCopyBtnRect()[1];
+        int y = perfBodyY();
+        // 环境行 / environment line
+        if (y + PERF_ROW_H <= bottom)
+            g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.env",
+                screen.width + "×" + screen.height,
+                I18n.get(EditorPerfSettings.textLod()
+                    ? "gui.create_schematic_compute.perfbench.lod_on"
+                    : "gui.create_schematic_compute.perfbench.lod_off")),
+                x0, y, 0xFF999999, false);
+        y += PERF_ROW_H + 2;
+        // 评级行 / rating row
+        if (y + PERF_ROW_H <= bottom) drawPerfRatingRow(g, f, x0, w, y, b, s);
+        y += PERF_ROW_H + 4;
+        // 帧时间分布直方图（整段放不下就不画，后续段同序顺延） / the frame-time histogram (the
+        // whole section is skipped when it does not fit; later sections follow in order)
+        int histH = PERF_ROW_H + PERF_HIST_PLOT_H + PERF_ROW_H;
+        if (y + histH <= actionTop) {
+            drawPerfHistogram(g, f, x0, w, y, s, b);
+            y += histH + 4;
+        }
+        // 章节表（两行化）/ the chapter table (two-line rows)
+        int tableH = PERF_ROW_H + 4 * PERF_CHAPTER_ROW_H_FULL;
+        if (y + tableH <= actionTop) {
+            drawPerfTableHeader(g, f, x0, y);
+            y += PERF_ROW_H;
+            var rows = b.results();
+            for (int i = 0; i < rows.size(); i++) {
+                drawPerfChapterRowFull(g, f, x0, w, y, rows.get(i), i % 2 == 0, b);
+                y += PERF_CHAPTER_ROW_H_FULL;
+            }
+            y += 4;
+        }
+        // 每段走势 / per-shot trend strips
+        int sparkH = PERF_ROW_H + 2 + 4 * PERF_SPARK_ROW_H;
+        if (y + sparkH <= actionTop) {
+            g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.spark_title"),
+                x0, y, NodeRenderer.CCT(), false);
+            y += PERF_ROW_H + 2;
+            var rows = b.results();
+            for (int i = 0; i < rows.size(); i++) {
+                drawPerfSparkRow(g, f, x0, w, y, rows.get(i));
+                y += PERF_SPARK_ROW_H;
+            }
+            y += 2;
+        }
+        // 汇总卡 5 行（放不下整段不画）/ the five-row summary card (skipped as a whole)
+        if (y + 5 * PERF_ROW_H <= actionTop) drawPerfSummaryFull(g, f, x0, w, y, b);
+        // 动作区（复制按钮 + 警告）/ the action block (copy button + warnings)
+        int[] copy = perfCopyBtnRect();
+        if (perfCopyVisible()) {
+            drawPerfCopyButton(g, f, mx, my, copy);
+            renderPerfResultWarnings(g, f, x0, w, copy[1] + copy[3] + 4, b);
+        }
+    }
+
+    /** 评级行：全局 1% low 分档的彩色 ★ 词 + 放得下时右侧「最差段 X」（含段名与 FPS）。
+     *  / The rating row: the global 1% low banded into a coloured ★ word, plus the "worst shot
+     *  X" (short name + FPS) right-aligned when it fits. */
+    private void drawPerfRatingRow(GuiGraphics g, Font f, int x0, int w, int y,
+                                   PerfBenchDriver b, PerfBenchmark.Summary s) {
+        PerfBenchmark.Rating rating = PerfBenchmark.rating(s.low1Fps());
+        String line = I18n.get("gui.create_schematic_compute.perfbench.rating_line",
+            I18n.get(ratingKey(rating)));
+        g.drawString(f, line, x0, y, ratingColor(rating), false);
+        PerfBenchmark.Result worst = null;
+        for (PerfBenchmark.Result r : b.results()) {
+            if (worst == null || r.fps() < worst.fps()) worst = r;
+        }
+        if (worst == null) return;
+        String right = I18n.get("gui.create_schematic_compute.perfbench.rating_worst",
+            I18n.get(perfShotKey(worst.shot())) + " " + perfNum1(worst.fps()));
+        if (f.width(line) + 10 + f.width(right) <= w)
+            g.drawString(f, right, x0 + w - f.width(right), y, 0xFF888888, false);
+    }
+
+    /** 帧时间分布直方图：全局 MEASURE 样本 16 桶线性 0→maxMs 纵向条形（连续无缝、走势窗同款
+     *  画法），中位 / p99 两条竖刻度线 + 底行数值；空样本只画轴。 / The frame-time histogram:
+     *  all global MEASURE samples in 16 linear buckets 0→maxMs as contiguous vertical bars (the
+     *  trend window's own drawing), median / p99 vertical tick lines plus a value row beneath;
+     *  the axis only with no samples. */
+    private void drawPerfHistogram(GuiGraphics g, Font f, int x0, int w, int y,
+                                   PerfBenchmark.Summary s, PerfBenchDriver b) {
+        g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.hist_title"),
+            x0, y, NodeRenderer.CCT(), false);
+        String peak = I18n.get("gui.create_schematic_compute.perfbench.hist_max",
+            perfNum1(s.maxMs()));
+        g.drawString(f, peak, x0 + w - f.width(peak), y, 0xFF888888, false);
+        int plotTop = y + PERF_ROW_H + 2;
+        int plotBottom = plotTop + PERF_HIST_PLOT_H;
+        g.fill(x0, plotBottom, x0 + w, plotBottom + 1, NodeRenderer.PBR()); // 基线 / baseline
+        int[] hist = b.frameTimeHistogram(PERF_HIST_BUCKETS);
+        int maxCount = 0;
+        for (int c : hist) maxCount = Math.max(maxCount, c);
+        if (maxCount > 0 && s.maxMs() > 0) {
+            float slotW = w / (float) PERF_HIST_BUCKETS;
+            int cursor = x0;
+            for (int i = 0; i < PERF_HIST_BUCKETS; i++) {
+                int bh = (int) Math.round(hist[i] / (double) maxCount * PERF_HIST_PLOT_H);
+                int nextX = i == PERF_HIST_BUCKETS - 1
+                    ? x0 + w
+                    : x0 + Math.round((i + 1) * slotW);
+                if (nextX <= cursor) nextX = cursor + 1;
+                if (bh > 0) g.fill(cursor, plotBottom - bh, nextX, plotBottom,
+                    NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x99));
+                cursor = nextX;
+            }
+            // 中位 / p99 竖刻度线（按 maxMs 线性定位） / median / p99 ticks (linear on maxMs)
+            drawPerfHistTick(g, x0, w, plotTop, plotBottom, s.p50Ms(), s.maxMs(), 0xFFEEEEEE);
+            drawPerfHistTick(g, x0, w, plotTop, plotBottom, s.p99Ms(), s.maxMs(), 0xFFFFAA44);
+        }
+        // 底行数值 / the value row
+        int labelY = plotBottom + 3;
+        String p50 = I18n.get("gui.create_schematic_compute.perfbench.hist_p50",
+            perfNum1(s.p50Ms()));
+        String p99 = I18n.get("gui.create_schematic_compute.perfbench.hist_p99",
+            perfNum1(s.p99Ms()));
+        g.drawString(f, p50, x0, labelY, 0xFF999999, false);
+        if (f.width(p50) + 10 + f.width(p99) <= w)
+            g.drawString(f, p99, x0 + w - f.width(p99), labelY, 0xFF999999, false);
+    }
+
+    /** 直方图刻度线：值落在 (0, maxMs) 内才画（1px 竖线）。 / A histogram tick line: drawn only
+     *  when the value lands inside (0, maxMs) (a 1px vertical line). */
+    private static void drawPerfHistTick(GuiGraphics g, int x0, int w, int plotTop,
+                                         int plotBottom, double valueMs, double maxMs, int color) {
+        if (!(valueMs > 0) || !(maxMs > 0) || valueMs >= maxMs) return;
+        int tx = x0 + (int) Math.round(valueMs / maxMs * w);
+        g.fill(tx, plotTop, tx + 1, plotBottom, color);
+    }
+
+    /** 全版章节行（两行）：数字行（6 列不变，段带底色）+ FPS 比例彩条（满格 = 各段峰值 FPS
+     *  的阶梯档）与 **1% low 蓝刻度**（与走势小窗同色）。 / A full-layout chapter row (two
+     *  lines): the numeric line (the same six columns, banded) over an FPS proportional colour
+     *  bar (full scale = the ladder cap of the peak chapter FPS) with the **1% low blue tick**
+     *  (same colour as the trend window). */
+    private void drawPerfChapterRowFull(GuiGraphics g, Font f, int x0, int w, int y,
+                                        PerfBenchmark.Result r, boolean band, PerfBenchDriver b) {
+        if (band) g.fill(x0 - 2, y - 1, x0 + w + 2, y + PERF_CHAPTER_ROW_H_FULL - 1,
+            NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x10));
+        drawPerfTableRow(g, f, x0, w, y, r, false);
+        double cap = PerfBenchmark.fpsHistogramCap(perfPeakChapterFps(b));
+        int barY = y + PERF_ROW_H + 3, barH = 4;
+        if (r.fps() > 0) {
+            int bw = (int) Math.round(Math.min(r.fps(), cap) / cap * w);
+            if (bw > 0) g.fill(x0, barY, x0 + bw, barY + barH, perfFpsBarColor(r.fps()));
+        }
+        if (r.low1Fps() > 0) {
+            int tx = x0 + (int) Math.round(Math.min(r.low1Fps(), cap) / cap * w);
+            g.fill(tx, barY - 1, tx + 1, barY + barH + 1, PerfBenchDriver.LOW1_BLUE);
+        }
+    }
+
+    /** 各段峰值 FPS（走势条满格用的阶梯档输入）。 / The peak chapter FPS (the ladder-cap input
+     *  for the bar full scale). */
+    private static double perfPeakChapterFps(PerfBenchDriver b) {
+        double peak = 0;
+        for (PerfBenchmark.Result r : b.results()) peak = Math.max(peak, r.fps());
+        return peak;
+    }
+
+    /** FPS 走势条分档色：≥120 绿 / ≥60 浅绿 / ≥30 黄 / <30 红。 / FPS bar band colour:
+     *  ≥120 green / ≥60 light green / ≥30 yellow / <30 red. */
+    private static int perfFpsBarColor(double fps) {
+        if (fps >= 120) return PERF_BAR_GREEN;
+        if (fps >= 60) return PERF_BAR_LIME;
+        if (fps >= 30) return PERF_BAR_YELLOW;
+        return PERF_BAR_RED;
+    }
+
+    /** 每段走势行：sparkFps 桶的迷你条形（行内峰值归一、连续无缝、历史桶暗最新桶亮；数字
+     *  在章节表里，这里只读形状）。 / A per-shot trend row: mini bars over the sparkFps buckets
+     *  (peak-normalised per row, contiguous, older buckets dim and the newest bright — shape
+     *  only, the numbers live in the chapter table). */
+    private void drawPerfSparkRow(GuiGraphics g, Font f, int x0, int w, int y,
+                                  PerfBenchmark.Result r) {
+        g.drawString(f, I18n.get(perfShotShortKey(r.shot())), x0, y, 0xFFDDCCAA, false);
+        float[] spark = r.sparkFps();
+        if (spark.length == 0) return;
+        int sx = x0 + PERF_COL_SHOT_W;
+        int sw = w - PERF_COL_SHOT_W;
+        int baseY = y + PERF_SPARK_ROW_H - 2;
+        int areaH = PERF_SPARK_ROW_H - 4;
+        float peak = 0;
+        for (float v : spark) peak = Math.max(peak, v);
+        if (!(peak > 0)) return;
+        float pitch = sw / (float) spark.length;
+        int cursor = sx;
+        for (int i = 0; i < spark.length; i++) {
+            int bh = (int) Math.round(spark[i] / peak * areaH);
+            int nextX = i == spark.length - 1 ? sx + sw : sx + Math.round((i + 1) * pitch);
+            if (nextX <= cursor) nextX = cursor + 1;
+            if (bh > 0) {
+                g.fill(cursor, baseY - bh, nextX, baseY,
+                    i == spark.length - 1
+                        ? NodeRenderer.ACC()
+                        : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x66));
+            }
+            cursor = nextX;
+        }
+    }
+
+    /** 全版汇总卡（5 行两列）：平均 FPS / 1% low；p50 / p99；抖动 σ / 卡顿帧；canvas 平均 /
+     *  canvas p95；最差段 FPS / 帧样本。右组放不下自动省略（perfSumPair 自带适配）。
+     *  / The full summary card (five two-column rows): avg FPS / 1% low; p50 / p99; jitter σ /
+     *  hitches; canvas mean / canvas p95; worst-shot FPS / frame samples. The right group is
+     *  skipped when it does not fit (perfSumPair adapts). */
+    private void drawPerfSummaryFull(GuiGraphics g, Font f, int x0, int w, int y,
+                                     PerfBenchDriver b) {
+        var s = b.summary();
+        perfSumPair(g, f, x0, w, y,
+            I18n.get("gui.create_schematic_compute.perfbench.sum_avg_fps"), perfNum1(s.avgFps()),
+            I18n.get("gui.create_schematic_compute.perfbench.sum_low1"), perfNum1(s.low1Fps()));
+        perfSumPair(g, f, x0, w, y + PERF_ROW_H,
+            I18n.get("gui.create_schematic_compute.perfbench.sum_p50"), perfMs(s.p50Ms()),
+            I18n.get("gui.create_schematic_compute.perfbench.sum_p99"), perfMs(s.p99Ms()));
+        perfSumPair(g, f, x0, w, y + 2 * PERF_ROW_H,
+            I18n.get("gui.create_schematic_compute.perfbench.sum_jitter"), perfMs(s.jitterMs()),
+            I18n.get("gui.create_schematic_compute.perfbench.sum_hitch"),
+                String.valueOf(s.hitches()));
+        perfSumPair(g, f, x0, w, y + 3 * PERF_ROW_H,
+            I18n.get("gui.create_schematic_compute.perfbench.sum_canvas"), perfMs(s.avgCanvasMs()),
+            I18n.get("gui.create_schematic_compute.perfbench.sum_canvas_p95"),
+                perfMs(s.canvasP95Ms()));
+        perfSumPairText(g, f, x0, w, y + 4 * PERF_ROW_H,
+            I18n.get("gui.create_schematic_compute.perfbench.sum_worst"),
+                perfNum1(s.worstChapterFps()) + " FPS",
+            I18n.get("gui.create_schematic_compute.perfbench.sum_frames", s.totalFrames()));
+    }
+
+    /** 评级 i18n 键：{@code perfbench.rating_<snake_case>}。 / The rating i18n key:
+     *  {@code perfbench.rating_<snake_case>}. */
+    private static String ratingKey(PerfBenchmark.Rating rating) {
+        return "gui.create_schematic_compute.perfbench.rating_"
+            + rating.name().toLowerCase(Locale.ROOT);
+    }
+
+    /** 评级词颜色。 / The rating-word colour. */
+    private static int ratingColor(PerfBenchmark.Rating rating) {
+        return switch (rating) {
+            case EXCELLENT -> PERF_RATE_EXCELLENT;
+            case GREAT -> PERF_RATE_GREAT;
+            case GOOD -> PERF_RATE_GOOD;
+            case STRAINED -> PERF_RATE_STRAINED;
+            case POOR -> PERF_RATE_POOR;
+        };
+    }
+
+    /** 镜头全名 i18n 键：{@code perfbench.shot.<snake_case>}。 / The shot full-name i18n key:
+     *  {@code perfbench.shot.<snake_case>}. */
+    private static String perfShotKey(PerfBenchmark.Shot shot) {
+        return "gui.create_schematic_compute.perfbench.shot."
+            + shot.name().toLowerCase(Locale.ROOT);
     }
 
     /** 结果表表头：段（短镜头名）左对齐、五个数字列右对齐（FPS / 1% low / avg / p95 / 画布）。

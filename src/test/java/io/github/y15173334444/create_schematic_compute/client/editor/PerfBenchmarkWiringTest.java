@@ -294,7 +294,23 @@ class PerfBenchmarkWiringTest {
         assertTrue(t.contains("renderPerfResultWarnings"),
             "the scorecard warning area is capped at its own two-row renderer");
         assertTrue(t.contains("PerfBenchmark.toTsv(ed.perfBench.results())"),
-            "the copy button exports the new 12-column TSV");
+            "the copy button exports the 16-column TSV");
+        // 全面报告版（第十四轮）：全/紧凑双模单源判定 + 评级行 + 帧时间分布直方图 + 每段走势 +
+        // 蓝刻度与阶梯满格复用单源。
+        // The full-report page (round 14): the single-source full-vs-compact predicate + the
+        // rating row + the frame-time histogram + per-shot trend strips + the blue tick and the
+        // ladder cap reusing their single sources.
+        assertTrue(t.contains("perfReportFull"),
+            "the full-vs-compact mode predicate is single-source");
+        assertTrue(t.contains("PerfBenchmark.rating("), "the report page bands the global 1% low");
+        assertTrue(t.contains(PFX + "perfbench.rating_line"), "the rating row key is present");
+        assertTrue(t.contains("frameTimeHistogram"),
+            "the report page draws the frame-time histogram");
+        assertTrue(t.contains(PFX + "perfbench.spark_title"), "the per-shot trend strip key is present");
+        assertTrue(t.contains("PerfBenchDriver.LOW1_BLUE"),
+            "the 1% low tick shares the trend window's blue");
+        assertTrue(t.contains("PerfBenchmark.fpsHistogramCap("),
+            "the FPS bar full scale reuses the ladder cap");
         // 性能页面让位：读数区在有结果/运行中不画，性能区块贴面板顶（240px 高 dev 窗口只有
         // 让位后评分卡才放得下）；「返回监视」把面板还给读数区。
         // Perf-page takeover: the readings are skipped while running / results are shown, and

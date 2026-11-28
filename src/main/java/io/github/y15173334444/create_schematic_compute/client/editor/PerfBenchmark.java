@@ -155,14 +155,20 @@ public final class PerfBenchmark {
     private static final int[] FPS_LADDER = {30, 60, 75, 90, 120, 144, 165, 240, 320, 480, 640,
         960};
 
+    /** 每段走势桶上限：样本数不足时按实际帧数减桶（桶内始终等计数）。 / The per-chapter trend
+     *  bucket cap: with fewer frames the bucket count shrinks to it (buckets always hold an
+     *  equal sample count). */
+    public static final int SPARK_BUCKETS = 24;
+
     /** TSV 表头：列顺序即每行的字段顺序（剪贴板复制与日志落盘共用同一份）。
      *  The TSV header: column order = the per-row field order (shared by the clipboard copy and
      *  the log dump). */
     private static final String TSV_HEADER = "shot\tnodes\tzoom_start\tzoom_end\tframes\tfps\t"
-        + "low1_fps\tavg_ms\tp95_ms\tmax_ms\tcanvas_avg_ms\tcanvas_p95_ms";
+        + "low1_fps\tavg_ms\tp50_ms\tp95_ms\tp99_ms\tmax_ms\tjitter_ms\thitches\t"
+        + "canvas_avg_ms\tcanvas_p95_ms";
 
     /** 无样本汇总（不分配 / 不产生 NaN）。 / The empty summary (no allocation, no NaN). */
-    private static final Summary ZERO_SUMMARY = new Summary(0, 0, 0, 0, 0, 0, 0, 0);
+    private static final Summary ZERO_SUMMARY = new Summary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
     /**
      * 镜头类型（章节的身份标签；顺序即协议播放顺序）。
@@ -187,6 +193,29 @@ public final class PerfBenchmark {
         MEASURE,
         /** 过渡：淡出→中点换场→淡入，不采样。 / Transition: fade out, swap, fade in — no samples. */
         TRANSITION
+    }
+
+    /**
+     * 整轮评级（按<b>全局 1% low</b> 分档）：≥144 极佳 / ≥120 优秀 / ≥60 流畅 / ≥30 吃力 /
+     * &lt;30 卡顿。1% low 决定手感（卡顿感来自最差帧），所以评级锚它而不是平均 FPS——平均
+     * 240 FPS 但 1% low 40 的轮次手感是「吃力」，不是「极佳」。
+     *
+     * <p>The round rating (banded on the <b>global 1% low</b>): ≥144 excellent / ≥120 great /
+     * ≥60 good / ≥30 strained / &lt;30 stuttering. The 1% low decides the feel (stutter comes
+     * from the worst frames), so the rating anchors it rather than the mean FPS — a round
+     * averaging 240 FPS with a 40 FPS 1% low feels "strained", not "excellent".</p>
+     */
+    public enum Rating {
+        /** ≥144：可跑满 144Hz。 / ≥144: can saturate a 144 Hz display. */
+        EXCELLENT,
+        /** ≥120：可跑满 120Hz。 / ≥120: can saturate a 120 Hz display. */
+        GREAT,
+        /** ≥60：60Hz 基准之上。 / ≥60: above the 60 Hz baseline. */
+        GOOD,
+        /** ≥30：能玩但吃力。 / ≥30: playable but strained. */
+        STRAINED,
+        /** &lt;30：卡顿。 / &lt;30: stuttering. */
+        POOR
     }
 
     /**
@@ -218,33 +247,51 @@ public final class PerfBenchmark {
     /**
      * 一段的测量结果（耗时单位 ms）。{@code frames} = 帧样本数；{@code fps} = 1e9 / 平均帧
      * 耗时；{@code low1Fps} = 该章最差 {@code max(1, ceil(n×1%))} 帧的<b>平均帧耗时</b>取倒数
-     * （1% low，见类注释；不是第 99 百分位单帧）；canvas 只统计 avg 与 p95（渲染层的画布段
-     * 耗时）。
+     * （1% low，见类注释；不是第 99 百分位单帧）；p50 / p95 / p99 = 最近秩百分位（升序
+     * {@code sorted[ceil(n·q)−1]}）；{@code jitterMs} = 帧耗时总体标准差（σ）；{@code hitches}
+     * = 帧耗时 &gt; 2×本段中位帧耗时的帧数（机器自适应卡顿阈值）；canvas 统计 avg 与 p95
+     * （渲染层的画布段耗时）；{@code sparkFps} = 本段走势桶（{@link #SPARK_BUCKETS} 上限的
+     * 等计数字桶、桶内平均帧耗时取倒数；零样本 = 空数组）。
      *
      * <p>The measurement result of one chapter (times in milliseconds). {@code frames} = the
      * frame-sample count; {@code fps} = 1e9 / average frame duration; {@code low1Fps} = the
      * reciprocal of the <b>mean frame duration</b> of the worst
      * {@code max(1, ceil(n×1%))} frames (the 1% low, see the class doc; not the 99th-percentile
-     * single frame); canvas tracks avg and p95 only (the render layer's canvas-segment cost).</p>
+     * single frame); p50 / p95 / p99 = nearest-rank percentiles (ascending
+     * {@code sorted[ceil(n·q)−1]}); {@code jitterMs} = the population standard deviation (σ) of
+     * frame durations; {@code hitches} = frames whose duration exceeds 2× the chapter's median
+     * frame duration (a machine-adaptive hitch threshold); canvas tracks avg and p95 (the render
+     * layer's canvas-segment cost); {@code sparkFps} = the chapter's trend buckets (equal-count
+     * slices capped at {@link #SPARK_BUCKETS}, each the reciprocal of the bucket's mean frame
+     * duration; an empty array with no samples).</p>
      */
     public record Result(Shot shot, int nodes, float zoomStart, float zoomEnd, int frames,
-                         double fps, double low1Fps, double avgMs, double p95Ms, double maxMs,
-                         double canvasAvgMs, double canvasP95Ms) {
+                         double fps, double low1Fps, double avgMs, double p50Ms, double p95Ms,
+                         double p99Ms, double maxMs, double jitterMs, int hitches,
+                         double canvasAvgMs, double canvasP95Ms, float[] sparkFps) {
     }
 
     /**
      * 整轮汇总（全局帧样本 + 各段最差）。全局样本 = 所有章节 MEASURE 阶段的帧样本之和；
      * {@code low1Fps} = 全局样本的最差 {@code max(1, ceil(n×1%))} 帧平均帧耗时的倒数（1% low，
-     * 与逐章 / 实时读面同一定义）；{@code worstChapterFps} = 各章 FPS 的最小值（无结果时为 0）。
+     * 与逐章 / 实时读面同一定义）；{@code worstChapterFps} = 各章 FPS 的最小值（无结果时为 0）；
+     * p50 / p95 / p99 = 全局样本的最近秩百分位；{@code jitterMs} = 全局帧耗时总体标准差；
+     * {@code hitches} = 全局帧耗时 &gt; 2×全局中位的帧数；{@code canvasP95Ms} = 全局 canvas
+     * 样本的最近秩 p95。
      *
      * <p>Round summary (global frame samples + the worst chapter). Global samples = the union of
      * every chapter's MEASURE-phase frame samples; {@code low1Fps} = the reciprocal of the mean
-     * frame duration of the global samples' worst {@code max(1, ceil(n×1%))} frames (the 1% low,
+     * frame duration of the global samples' worst {@code max(1, ceil(n × 1%))} frames (the 1% low,
      * same definition as the per-chapter and live readings); {@code worstChapterFps} = the
-     * minimum chapter FPS (0 with no results).</p>
+     * minimum chapter FPS (0 with no results); p50 / p95 / p99 = nearest-rank percentiles of the
+     * global samples; {@code jitterMs} = the population standard deviation of the global frame
+     * durations; {@code hitches} = global frames over 2× the global median; {@code canvasP95Ms} =
+     * the nearest-rank p95 of the global canvas samples.</p>
      */
     public record Summary(double avgFps, double avgMs, double p95Ms, double maxMs, double low1Fps,
-                          double worstChapterFps, double avgCanvasMs, int totalFrames) {
+                          double worstChapterFps, double avgCanvasMs, int totalFrames,
+                          double p50Ms, double p99Ms, double jitterMs, int hitches,
+                          double canvasP95Ms) {
     }
 
     private final List<Chapter> chapters;
@@ -286,8 +333,17 @@ public final class PerfBenchmark {
     private final ArrayList<Long> allFrameSamples = new ArrayList<>();
     private long allFrameSumNs;
     private long allFrameMaxNs;
+    private final ArrayList<Long> allCanvasSamples = new ArrayList<>();
     private long allCanvasSumNs;
-    private int allCanvasCount;
+
+    // ── summary 缓存（脏标记）：全局帧 / canvas 样本的排序副本按样本数失效，Summary 对象按
+    //    缓存标志失效——完成态评分卡每帧读 summary() 不再重排全样本。 / summary caches (dirty
+    //    flags): the sorted global frame/canvas copies invalidate with the sample lists and the
+    //    Summary object with its own flag — per-frame finished-state summary() reads stop
+    //    re-sorting every sample. ──
+    private long[] sortedAllFrameNs;
+    private long[] sortedAllCanvasNs;
+    private Summary summaryCache;
 
     // ── 实时 FPS 环（最近 LIVE_WINDOW_FRAMES 个 frameNs>0 的帧，与统计采样独立）──
     private final ArrayDeque<Long> liveSamples = new ArrayDeque<>(LIVE_WINDOW_FRAMES);
@@ -500,12 +556,14 @@ public final class PerfBenchmark {
                 allFrameSamples.add(frameNs);
                 allFrameSumNs += frameNs;
                 if (frameNs > allFrameMaxNs) allFrameMaxNs = frameNs;
+                invalidateSummaryCaches();
             }
             if (canvasNs >= 0) {
                 chapterCanvasSamples.add(canvasNs);
                 chapterCanvasSumNs += canvasNs;
+                allCanvasSamples.add(canvasNs);
                 allCanvasSumNs += canvasNs;
-                allCanvasCount++;
+                invalidateSummaryCaches();
             }
             return;
         }
@@ -794,6 +852,85 @@ public final class PerfBenchmark {
     }
 
     /**
+     * 整轮评级（见 {@link Rating} 的分档定义）。/ The round rating (bands in {@link Rating}).
+     *
+     * @param globalLow1Fps 全局 1% low（FPS；非正按卡顿档处理） / the global 1% low (FPS;
+     *                      non-positive falls through to the worst band)
+     * @return 评级 / the rating
+     */
+    public static Rating rating(double globalLow1Fps) {
+        if (globalLow1Fps >= 144) return Rating.EXCELLENT;
+        if (globalLow1Fps >= 120) return Rating.GREAT;
+        if (globalLow1Fps >= 60) return Rating.GOOD;
+        if (globalLow1Fps >= 30) return Rating.STRAINED;
+        return Rating.POOR;
+    }
+
+    /**
+     * 段内走势桶（纯函数）：把帧样本按<b>帧序</b>切成 {@code min(maxBuckets, n)} 个等计数桶
+     * （桶 b = 样本 {@code [b·n/buckets, (b+1)·n/buckets)}），每桶取平均帧耗时的倒数 = FPS。
+     * 等计数按样本数切而不是按时间切——与帧率无关，慢机快机的桶数语义一致；桶数 = 帧数时每
+     * 桶恰一帧。零样本 / {@code maxBuckets <= 0} 返回空数组（长度即桶数，调用方按长度铺条）。
+     *
+     * <p>Per-chapter trend buckets (pure): split the frame samples in <b>frame order</b> into
+     * {@code min(maxBuckets, n)} equal-count buckets (bucket b = samples
+     * {@code [b·n/buckets, (b+1)·n/buckets)}), each the reciprocal of the bucket's mean frame
+     * duration = FPS. Equal-count by sample count, not by time — framerate-independent, so slow
+     * and fast machines share the bucket semantics; with buckets = frames each bucket holds
+     * exactly one frame. Zero samples / {@code maxBuckets <= 0} returns an empty array (the
+     * length is the bucket count; callers lay out bars by it).</p>
+     *
+     * @param frameSamplesNs 帧样本（纳秒；顺序 = 帧序） / frame samples (ns; order = frame order)
+     * @param maxBuckets     桶数上限 / the bucket-count cap
+     * @return 每桶 FPS（长度 = min(maxBuckets, n)） / per-bucket FPS (length = min(maxBuckets, n))
+     */
+    public static float[] trendBuckets(List<Long> frameSamplesNs, int maxBuckets) {
+        int n = frameSamplesNs.size();
+        if (n == 0 || maxBuckets <= 0) return new float[0];
+        int buckets = Math.min(maxBuckets, n);
+        float[] out = new float[buckets];
+        for (int b = 0; b < buckets; b++) {
+            int from = (int) ((long) b * n / buckets);
+            int to = (int) ((long) (b + 1) * n / buckets);
+            long sum = 0;
+            for (int i = from; i < to; i++) sum += frameSamplesNs.get(i);
+            out[b] = (float) (1e9 / ((double) sum / (to - from)));
+        }
+        return out;
+    }
+
+    /**
+     * 帧时间分布直方图（纯函数）：{@code buckets} 个线性桶铺满 {@code 0 → maxNs}，第 i 桶收
+     * {@code [i·maxNs/buckets, (i+1)·maxNs/buckets)} 的样本（最大样本落在末桶）；计数总和 =
+     * 样本数。零样本返回全 0 计数（UI 只画轴）。负值样本（不应出现）不计。
+     *
+     * <p>The frame-time histogram (pure): {@code buckets} linear buckets spanning
+     * {@code 0 → maxNs}, bucket i collecting samples in
+     * {@code [i·maxNs/buckets, (i+1)·maxNs/buckets)} (the largest sample lands in the last
+     * bucket); the counts sum to the sample count. Zero samples returns all-zero counts (the UI
+     * draws only the axis). Negative samples (impossible) are skipped.</p>
+     *
+     * @param frameSamplesNs 帧样本（纳秒） / frame samples (ns)
+     * @param buckets        桶数（&gt;0） / the bucket count (&gt;0)
+     * @return 每桶计数（长度 = buckets） / per-bucket counts (length = buckets)
+     */
+    public static int[] frameTimeHistogram(List<Long> frameSamplesNs, int buckets) {
+        if (buckets <= 0) return new int[0];
+        int[] out = new int[buckets];
+        long maxNs = 0;
+        for (long s : frameSamplesNs) {
+            if (s > maxNs) maxNs = s;
+        }
+        if (maxNs <= 0) return out;
+        for (long s : frameSamplesNs) {
+            if (s <= 0) continue;
+            int idx = (int) Math.min((long) buckets - 1, s * buckets / maxNs);
+            out[idx]++;
+        }
+        return out;
+    }
+
+    /**
      * 帧率走势的已落格数（0..46；滚动窗口）：每个格代表一个 250ms 窗口，窗口内没有
      * {@code frameNs > 0} 样本的格不落（时间线压缩）。未运行 / 刚 start 为 0。HUD 遍历
      * {@code 0..fpsHistoryCount()-1} 按「最旧 → 最新」画条形图。
@@ -872,50 +1009,80 @@ public final class PerfBenchmark {
     }
 
     /**
-     * 整轮汇总：全局帧样本的 avg / fps / p95 / max / 1% low + canvas 平均 + 各章最差 FPS + 全局
-     * 帧样本总数。全局样本 = 所有已完成章节 MEASURE 阶段的样本；1% low 用全局样本按类注释的
-     * 定义计算；无结果时全 0（不产生 NaN）。
+     * 整轮汇总：全局帧样本的 avg / fps / p50 / p95 / p99 / max / 1% low / 抖动 σ / 卡顿帧 +
+     * canvas 平均与 p95 + 各章最差 FPS + 全局帧样本总数。全局样本 = 所有已完成章节 MEASURE
+     * 阶段的样本；1% low 用全局样本按类注释的定义计算；无结果时全 0（不产生 NaN）。带缓存：
+     * 样本 / 结果不变时返回同一 {@link Summary} 实例（完成态评分卡每帧读它，不再重排全样本）。
      *
-     * <p>Round summary: the global frame samples' avg / fps / p95 / max / 1% low plus the canvas
-     * mean, the worst chapter FPS and the global frame-sample count. Global samples = every
-     * completed chapter's MEASURE-phase samples; the 1% low is computed from the global samples
-     * with the definition in the class doc; all zeros with no results (never NaN).</p>
+     * <p>Round summary: the global frame samples' avg / fps / p50 / p95 / p99 / max / 1% low /
+     * jitter σ / hitch count plus the canvas mean and p95, the worst chapter FPS and the global
+     * frame-sample count. Global samples = every completed chapter's MEASURE-phase samples; the
+     * 1% low is computed from the global samples with the definition in the class doc; all zeros
+     * with no results (never NaN). Cached: with samples and results unchanged the same
+     * {@link Summary} instance is returned (the finished report page reads it every frame
+     * without re-sorting the samples).</p>
      *
      * @return 汇总（无结果时全 0） / the summary (all zeros with no results)
      */
     public Summary summary() {
         if (results.isEmpty()) return ZERO_SUMMARY;
-        int frames = allFrameSamples.size();
+        if (summaryCache != null) return summaryCache;
+        if (sortedAllFrameNs == null) sortedAllFrameNs = sortedCopy(allFrameSamples);
+        if (sortedAllCanvasNs == null) sortedAllCanvasNs = sortedCopy(allCanvasSamples);
+        long[] sorted = sortedAllFrameNs;
+        int frames = sorted.length;
         double avgFrameNs = frames == 0 ? 0 : (double) allFrameSumNs / frames;
         double avgFps = avgFrameNs > 0 ? 1e9 / avgFrameNs : 0;
         double avgMs = avgFrameNs / 1e6;
-        double p95Ms = frames == 0 ? 0 : percentile95(allFrameSamples) / 1e6;
+        double p50Ms = frames == 0 ? 0 : percentile(sorted, 0.5) / 1e6;
+        double p95Ms = frames == 0 ? 0 : percentile(sorted, 0.95) / 1e6;
+        double p99Ms = frames == 0 ? 0 : percentile(sorted, 0.99) / 1e6;
         double maxMs = allFrameMaxNs / 1e6;
-        double low1Fps = low1Fps(allFrameSamples);
+        double low1Fps = frames == 0 ? 0 : low1Fps(sorted, frames);
+        double jitterSigmaMs = jitterSigmaMs(sorted);
+        int hitches = frames == 0 ? 0 : hitchCount(sorted, percentile(sorted, 0.5));
         double worstChapterFps = Double.POSITIVE_INFINITY;
         for (Result r : results) worstChapterFps = Math.min(worstChapterFps, r.fps());
         if (!Double.isFinite(worstChapterFps)) worstChapterFps = 0;
-        double avgCanvasMs =
-            allCanvasCount == 0 ? 0 : (double) allCanvasSumNs / allCanvasCount / 1e6;
-        return new Summary(avgFps, avgMs, p95Ms, maxMs, low1Fps, worstChapterFps, avgCanvasMs,
-            frames);
+        int canvasCount = sortedAllCanvasNs.length;
+        double avgCanvasMs = canvasCount == 0 ? 0 : (double) allCanvasSumNs / canvasCount / 1e6;
+        double canvasP95Ms =
+            canvasCount == 0 ? 0 : percentile(sortedAllCanvasNs, 0.95) / 1e6;
+        summaryCache = new Summary(avgFps, avgMs, p95Ms, maxMs, low1Fps, worstChapterFps,
+            avgCanvasMs, frames, p50Ms, p99Ms, jitterSigmaMs, hitches, canvasP95Ms);
+        return summaryCache;
+    }
+
+    /**
+     * 全局帧样本直方图（评分卡「帧时间分布」读它）：{@link #frameTimeHistogram(List, int)} 套
+     * 在全局 MEASURE 帧样本上（16 桶等由调用方定）。 / The global frame-sample histogram (the
+     * report page's frame-time distribution reads it): {@link #frameTimeHistogram(List, int)}
+     * over the global MEASURE frame samples (the caller picks the bucket count).
+     *
+     * @param buckets 桶数（&gt;0） / the bucket count (&gt;0)
+     * @return 每桶计数 / per-bucket counts
+     */
+    public int[] frameTimeHistogram(int buckets) {
+        return frameTimeHistogram(allFrameSamples, buckets);
     }
 
     /**
      * 结果导出为 TSV（剪贴板 / 日志共用）：首行固定表头 {@code shot / nodes / zoom_start /
-     * zoom_end / frames / fps / low1_fps / avg_ms / p95_ms / max_ms / canvas_avg_ms /
-     * canvas_p95_ms}（12 列；{@code low1_fps} 紧跟 {@code fps}），随后每章一行，字段用
-     * {@code \t} 分隔、行用 {@code \n} 连接、末尾无空行。小数一律用
+     * zoom_end / frames / fps / low1_fps / avg_ms / p50_ms / p95_ms / p99_ms / max_ms /
+     * jitter_ms / hitches / canvas_avg_ms / canvas_p95_ms}（16 列；{@code low1_fps} 紧跟
+     * {@code fps}），随后每章一行，字段用 {@code \t} 分隔、行用 {@code \n} 连接、末尾无空行。
+     * {@code sparkFps} 不进 TSV（走势形状只在 GUI 读，16 列保持表宽可控）。小数一律用
      * {@link Locale#ROOT}（小数点）格式化——德语等以逗号为小数点的区域设置不会把 TSV 弄坏
      * （zoom {@code %.2f}、fps / 1% low {@code %.1f}、ms {@code %.2f}）。
      *
      * <p>Exports the results as TSV (shared by the clipboard copy and the log dump): a fixed
      * header line {@code shot / nodes / zoom_start / zoom_end / frames / fps / low1_fps / avg_ms /
-     * p95_ms / max_ms / canvas_avg_ms / canvas_p95_ms} (12 columns; {@code low1_fps} right after
-     * {@code fps}), then one line per chapter, {@code \t}-separated and {@code \n}-joined, with no
-     * trailing blank line. Decimals always use {@link Locale#ROOT} (a dot), so locales whose
-     * decimal separator is a comma cannot corrupt the TSV (zoom {@code %.2f}, fps / 1% low
-     * {@code %.1f}, ms {@code %.2f}).</p>
+     * p50_ms / p95_ms / p99_ms / max_ms / jitter_ms / hitches / canvas_avg_ms / canvas_p95_ms}
+     * (16 columns; {@code low1_fps} right after {@code fps}), then one line per chapter,
+     * {@code \t}-separated and {@code \n}-joined, with no trailing blank line. {@code sparkFps}
+     * is not exported (the trend shape is GUI-only; 16 columns keep the sheet readable). Decimals
+     * always use {@link Locale#ROOT} (a dot), so locales whose decimal separator is a comma
+     * cannot corrupt the TSV (zoom {@code %.2f}, fps / 1% low {@code %.1f}, ms {@code %.2f}).</p>
      *
      * @param results 结果列表（null 按空表处理，只出表头） / the result list (null behaves like
      *                an empty list: header only)
@@ -927,10 +1094,10 @@ public final class PerfBenchmark {
         for (Result r : results) {
             sb.append('\n');
             sb.append(String.format(Locale.ROOT,
-                "%s\t%d\t%.2f\t%.2f\t%d\t%.1f\t%.1f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f",
+                "%s\t%d\t%.2f\t%.2f\t%d\t%.1f\t%.1f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%d\t%.2f\t%.2f",
                 r.shot().name(), r.nodes(), r.zoomStart(), r.zoomEnd(), r.frames(), r.fps(),
-                r.low1Fps(), r.avgMs(), r.p95Ms(), r.maxMs(), r.canvasAvgMs(),
-                r.canvasP95Ms()));
+                r.low1Fps(), r.avgMs(), r.p50Ms(), r.p95Ms(), r.p99Ms(), r.maxMs(),
+                r.jitterMs(), r.hitches(), r.canvasAvgMs(), r.canvasP95Ms()));
         }
         return sb.toString();
     }
@@ -949,6 +1116,8 @@ public final class PerfBenchmark {
         Chapter chapter = chapters.get(chapterIndex);
         results.add(buildResult(chapter));
         clearChapterSamples();
+        invalidateSummaryCaches(); // 汇总的 worstChapterFps 依赖 results / the summary's
+        // worstChapterFps depends on results
         if (chapterIndex + 1 < chapters.size()) {
             phase = Phase.TRANSITION;
             phaseStartNs = nowNs;
@@ -959,60 +1128,99 @@ public final class PerfBenchmark {
         }
     }
 
-    /** 单章物化：零样本时对应数值全 0（不做除零，避免 NaN）；1% low 也按同一定义计算。
+    /** 单章物化：零样本时对应数值全 0（不做除零，避免 NaN）；1% low / p50 / p95 / p99 / σ /
+     *  卡顿帧共用同一份升序副本（一次排序多指标）；走势桶直接吃原始帧序样本。
      *  Materialises one chapter result; zero samples report zeros (no division, so no NaN); the
-     *  1% low follows the same definition. */
+     *  1% low / p50 / p95 / p99 / σ / hitch count share one ascending copy (one sort, many
+     *  metrics); the trend buckets consume the raw frame-order samples. */
     private Result buildResult(Chapter chapter) {
         int frames = chapterFrameSamples.size();
         double avgFrameNs = frames == 0 ? 0 : (double) chapterFrameSumNs / frames;
         double fps = avgFrameNs > 0 ? 1e9 / avgFrameNs : 0;
-        double low1Fps = low1Fps(chapterFrameSamples);
+        long[] sortedFrames = sortedCopy(chapterFrameSamples);
+        double low1Fps = frames == 0 ? 0 : low1Fps(sortedFrames, frames);
         double avgMs = avgFrameNs / 1e6;
-        double p95Ms = frames == 0 ? 0 : percentile95(chapterFrameSamples) / 1e6;
+        double p50Ms = frames == 0 ? 0 : percentile(sortedFrames, 0.5) / 1e6;
+        double p95Ms = frames == 0 ? 0 : percentile(sortedFrames, 0.95) / 1e6;
+        double p99Ms = frames == 0 ? 0 : percentile(sortedFrames, 0.99) / 1e6;
         double maxMs = chapterFrameMaxNs / 1e6;
+        double jitterSigmaMs = jitterSigmaMs(sortedFrames);
+        int hitches = frames == 0 ? 0 : hitchCount(sortedFrames, percentile(sortedFrames, 0.5));
         double canvasAvgMs =
             chapterCanvasSamples.isEmpty() ? 0 : (double) chapterCanvasSumNs
                 / chapterCanvasSamples.size() / 1e6;
-        double canvasP95Ms =
-            chapterCanvasSamples.isEmpty() ? 0 : percentile95(chapterCanvasSamples) / 1e6;
+        double canvasP95Ms = chapterCanvasSamples.isEmpty() ? 0
+            : percentile(sortedCopy(chapterCanvasSamples), 0.95) / 1e6;
+        float[] spark = trendBuckets(chapterFrameSamples, SPARK_BUCKETS);
         return new Result(chapter.shot(), chapter.nodes(), chapter.zoomStart(), chapter.zoomEnd(),
-            frames, fps, low1Fps, avgMs, p95Ms, maxMs, canvasAvgMs, canvasP95Ms);
+            frames, fps, low1Fps, avgMs, p50Ms, p95Ms, p99Ms, maxMs, jitterSigmaMs, hitches,
+            canvasAvgMs, canvasP95Ms, spark);
     }
 
-    /** 最近秩法 p95：升序后取 {@code sorted[ceil(n*0.95)-1]}，夹到 [0, n-1]（调用方保证
-     *  n &gt; 0）。 / Nearest-rank p95: the ascending {@code sorted[ceil(n*0.95)-1]}, clamped to
-     *  [0, n-1] (n &gt; 0 guaranteed by the caller). */
-    private static long percentile95(List<Long> samples) {
-        int n = samples.size();
-        long[] sorted = new long[n];
-        for (int i = 0; i < n; i++) sorted[i] = samples.get(i);
-        Arrays.sort(sorted);
-        int idx = (int) Math.ceil(n * 0.95) - 1; // 最近秩 / nearest rank
+    /** 样本升序副本（一次排序多指标共用；不改动原列表）。 / An ascending copy of the samples
+     *  (one sort shared by many metrics; the source list is untouched). */
+    private static long[] sortedCopy(List<Long> samples) {
+        long[] out = new long[samples.size()];
+        for (int i = 0; i < out.length; i++) out[i] = samples.get(i);
+        Arrays.sort(out);
+        return out;
+    }
+
+    /** 最近秩百分位：升序后取 {@code sorted[ceil(n·q)-1]}，夹到 [0, n-1]（调用方保证
+     *  n &gt; 0；q ∈ (0,1]）。 / Nearest-rank percentile: the ascending
+     *  {@code sorted[ceil(n·q)-1]}, clamped to [0, n-1] (n &gt; 0 and q ∈ (0,1] guaranteed by
+     *  the caller). */
+    private static long percentile(long[] sorted, double q) {
+        int n = sorted.length;
+        int idx = (int) Math.ceil(n * q) - 1; // 最近秩 / nearest rank
         if (idx < 0) idx = 0;
         if (idx > n - 1) idx = n - 1;
         return sorted[idx];
     }
 
+    /** 帧耗时总体标准差 σ（ms）：升序副本两次线性扫（均值 → 平方差和）；零样本 = 0。
+     *  Population stddev σ of the frame durations (ms): two linear passes over the ascending
+     *  copy (mean, then the squared-deviation sum); 0 with no samples. */
+    private static double jitterSigmaMs(long[] sortedNs) {
+        int n = sortedNs.length;
+        if (n == 0) return 0;
+        double sum = 0;
+        for (long s : sortedNs) sum += s / 1e6;
+        double mean = sum / n;
+        double sq = 0;
+        for (long s : sortedNs) {
+            double d = s / 1e6 - mean;
+            sq += d * d;
+        }
+        return Math.sqrt(sq / n);
+    }
+
+    /** 卡顿帧数：帧耗时 &gt; 2×中位（纳秒）的样本数——机器自适应阈值（慢机不被绝对 25ms 全段
+     *  误判、快机 2×4.2ms 照样抓尖刺），见 {@link Result} 文档。 / The hitch count: samples
+     *  whose duration exceeds 2× the median (ns) — the machine-adaptive threshold (a slow
+     *  machine is not wholesale condemned by an absolute 25 ms rule, a fast one still catches
+     *  spikes at 2×4.2 ms), documented on {@link Result}. */
+    private static int hitchCount(long[] sortedNs, double medianNs) {
+        double thresholdNs = 2 * medianNs;
+        int count = 0;
+        for (long s : sortedNs) {
+            if (s > thresholdNs) count++;
+        }
+        return count;
+    }
+
     /**
      * 1% low：最差 {@code max(1, ceil(n × 1%))} 帧的<b>平均帧耗时</b>取倒数；零样本返回 0。
      * 用整数 {@code (n + 99) / 100} 计算样本数，避开 {@code n * 0.01} 的浮点误差（100 × 0.01
-     * 在 double 里是 1.0000000000000002，{@code ceil} 会误取 2）。
+     * 在 double 里是 1.0000000000000002，{@code ceil} 会误取 2）。{@code samples[0..n)} 会被
+     * 就地升序排序（调用方传副本）。
      *
      * <p>The 1% low: the reciprocal of the <b>mean frame duration</b> of the worst
      * {@code max(1, ceil(n × 1%))} frames; 0 with no samples. The sample count uses the integer
      * {@code (n + 99) / 100} to dodge the {@code n * 0.01} floating-point error (100 × 0.01 is
-     * 1.0000000000000002 in double, which {@code ceil} would round up to 2).</p>
+     * 1.0000000000000002 in double, which {@code ceil} would round up to 2).
+     * {@code samples[0..n)} is sorted in place ascending (callers pass a copy).</p>
      */
-    private static double low1Fps(List<Long> samples) {
-        int n = samples.size();
-        if (n == 0) return 0;
-        long[] sorted = new long[n];
-        for (int i = 0; i < n; i++) sorted[i] = samples.get(i);
-        return low1Fps(sorted, n);
-    }
-
-    /** 同上，{@code samples[0..n)} 会被就地升序排序（调用方传副本）。
-     *  Same as above; {@code samples[0..n)} is sorted in place ascending (callers pass a copy). */
     private static double low1Fps(long[] samples, int n) {
         if (n <= 0) return 0;
         Arrays.sort(samples, 0, n);
@@ -1132,8 +1340,17 @@ public final class PerfBenchmark {
         allFrameSamples.clear();
         allFrameSumNs = 0;
         allFrameMaxNs = 0;
+        allCanvasSamples.clear();
         allCanvasSumNs = 0;
-        allCanvasCount = 0;
+        invalidateSummaryCaches();
+    }
+
+    /** 让 summary 缓存失效（样本列表 / 结果表任一变动即调）。 / Invalidates the summary caches
+     *  (called whenever the sample lists or the results list change). */
+    private void invalidateSummaryCaches() {
+        sortedAllFrameNs = null;
+        sortedAllCanvasNs = null;
+        summaryCache = null;
     }
 
     private static float clamp01(float v) {

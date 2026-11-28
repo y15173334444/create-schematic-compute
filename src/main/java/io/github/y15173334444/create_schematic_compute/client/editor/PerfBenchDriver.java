@@ -72,7 +72,7 @@ final class PerfBenchDriver {
     /** 无结果时的汇总（避免 null 分支；数值全 0）。 / Empty summary (no null branches; all
      *  zeros). */
     private static final PerfBenchmark.Summary ZERO_SUMMARY =
-        new PerfBenchmark.Summary(0, 0, 0, 0, 0, 0, 0, 0);
+        new PerfBenchmark.Summary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
     /** 镜头字幕的渐入 / 渐出时长（纳秒）：前 200ms 渐入、最后 300ms 渐出。
      *  Shot-caption fade-in / fade-out (ns): 200ms in, the last 300ms out. */
@@ -97,9 +97,11 @@ final class PerfBenchDriver {
      *  {@code min(fps, cap) / cap × this} (the monitor's 56px tall/narrow look). */
     private static final int HUD_TREND_AREA_H = 56;
 
-    /** 走势小窗里 1% low 叠加条的颜色（蓝）：与绿色帧率柱区分。 / The 1% low overlay colour
-     *  (blue) in the trend window, contrasted against the green FPS bars. */
-    private static final int LOW1_BLUE = 0xFF4FA3FF;
+    /** 1% low 叠加条的颜色（蓝）：与绿色帧率柱区分；走势小窗与侧栏报告页的章节走势条共用
+     *  同一色（包内可见）。 / The 1% low overlay colour (blue), contrasted against the green FPS
+     *  bars; shared by the trend window and the report page's chapter bar ticks (package-visible
+     *  on purpose). */
+    static final int LOW1_BLUE = 0xFF4FA3FF;
 
     private final GraphEditor ed;
     private final PerfBenchmark bench = new PerfBenchmark();
@@ -431,6 +433,13 @@ final class PerfBenchDriver {
      *  zeros before a run / after a cancel). */
     PerfBenchmark.Summary summary() {
         return lastSummary;
+    }
+
+    /** 全局帧样本直方图（报告页「帧时间分布」读它；桶数由调用方定）。
+     *  The global frame-sample histogram (the report page's frame-time distribution reads it;
+     *  the caller picks the bucket count). */
+    int[] frameTimeHistogram(int buckets) {
+        return bench.frameTimeHistogram(buckets);
     }
 
     /** 当前章序号（1-based；未 start 为 0）。 / Current chapter number (1-based; 0 before start). */
@@ -865,14 +874,18 @@ final class PerfBenchDriver {
         if (sawFocusLoss)
             LOGGER.warn("[PerfBench] the window lost focus during the run — focus/visibility can "
                 + "affect swap pacing and OS scheduling; treat the chapters measured after it with caution");
-        // 整轮汇总（评分卡同源）：平均 FPS / 1% low / 全局 p95 / 最差段 FPS / canvas 平均 /
-        // 总帧样本。 / Round summary (same source as the scorecard): avg FPS / 1% low / global
-        // p95 / worst chapter FPS / canvas mean / total frame samples.
-        LOGGER.info("[PerfBench] summary avgFps={} low1={} p95={} worstChapterFps={} avgCanvas={} "
-                + "frames={}",
+        // 整轮汇总（评分卡同源）：平均 FPS / 1% low / 全局 p50·p95·p99 / 抖动 σ / 卡顿帧 /
+        // 最差段 FPS / canvas 平均·p95 / 总帧样本 / 评级。 / Round summary (same source as the
+        // report page): avg FPS / 1% low / global p50·p95·p99 / jitter σ / hitches / worst
+        // chapter FPS / canvas mean·p95 / total frame samples / the rating.
+        LOGGER.info("[PerfBench] summary avgFps={} low1={} p50={} p95={} p99={} jitter={} "
+                + "hitches={} worstChapterFps={} avgCanvas={} canvasP95={} frames={} rating={}",
             fmt1(lastSummary.avgFps()), fmt1(lastSummary.low1Fps()),
-            fmt2(lastSummary.p95Ms()), fmt1(lastSummary.worstChapterFps()),
-            fmt2(lastSummary.avgCanvasMs()), lastSummary.totalFrames());
+            fmt2(lastSummary.p50Ms()), fmt2(lastSummary.p95Ms()), fmt2(lastSummary.p99Ms()),
+            fmt2(lastSummary.jitterMs()), lastSummary.hitches(),
+            fmt1(lastSummary.worstChapterFps()), fmt2(lastSummary.avgCanvasMs()),
+            fmt2(lastSummary.canvasP95Ms()), lastSummary.totalFrames(),
+            PerfBenchmark.rating(lastSummary.low1Fps()));
         for (String line : PerfBenchmark.toTsv(lastResults).split("\n", -1))
             LOGGER.info("[PerfBench] {}", line);
     }

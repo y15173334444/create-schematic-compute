@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.editor.PerfBenchmark.Chapter;
 import io.github.y15173334444.create_schematic_compute.client.editor.PerfBenchmark.Phase;
+import io.github.y15173334444.create_schematic_compute.client.editor.PerfBenchmark.Rating;
 import io.github.y15173334444.create_schematic_compute.client.editor.PerfBenchmark.Result;
 import io.github.y15173334444.create_schematic_compute.client.editor.PerfBenchmark.Shot;
 import io.github.y15173334444.create_schematic_compute.client.editor.PerfBenchmark.Summary;
@@ -19,10 +20,11 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * {@link PerfBenchmark} 的纯逻辑单测（假时钟逐帧驱动，无需要 MC）：协议章节形状与总时长、
  * 完整一轮的状态机 / 建场请求 / 每段采样帧数 / summary、统计精度（avg / p95 最近秩 / max /
- * fps / canvas / 1% low）、零样本不 NaN、取消与重跑、阶段读数（phaseElapsed / remaining /
- * cameraProgress / fadeAlpha）、实时 FPS 30 帧环与帧时间历史环、HUD 帧率走势（46 × 250ms 桶 /
- * 满格阶梯 / 滚动 / 无样本窗口跳过）、实时 1% low（480 帧环最差 1% 的平均帧耗时取倒数）、
- * TSV 形状（12 列含低1%）与 Locale、以及零 MC / 零系统时钟的源码锚。
+ * fps / p50 / p99 / 抖动 σ / 卡顿帧 / canvas / 1% low）、零样本不 NaN、取消与重跑、阶段读数
+ * （phaseElapsed / remaining / cameraProgress / fadeAlpha）、实时 FPS 30 帧环与帧时间历史环、
+ * HUD 帧率走势（46 × 250ms 桶 / 满格阶梯 / 滚动 / 无样本窗口跳过）、实时 1% low（480 帧环最差
+ * 1% 的平均帧耗时取倒数）、评级分档边界、走势桶（等计数）、帧时间直方图、TSV 形状（16 列含
+ * low1_fps / p50/p99/jitter/hitches）与 Locale、以及零 MC / 零系统时钟的源码锚。
  *
  * <p>Headless unit tests for the pure logic of {@link PerfBenchmark} (driven by a fake clock, no
  * MC needed): protocol shape and total duration, the full-round state machine / build requests /
@@ -30,9 +32,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * canvas / 1% low), zero samples without NaN, cancel and rerun, phase readings (phaseElapsed /
  * remaining / cameraProgress / fadeAlpha), the 30-frame live-FPS ring and the frame-time history
  * ring, the HUD FPS trend (46 × 250ms buckets / full-scale ladder / rolling / empty-window skip),
- * the live 1% low (the reciprocal of the mean frame duration of the 480-ring's worst 1%), the TSV
- * shape (12 columns including low1_fps) plus locale, and the zero-MC / zero-system-clock source
- * anchors.</p>
+ * the live 1% low (the reciprocal of the mean frame duration of the 480-ring's worst 1%), the
+ * rating bands, the trend buckets (equal-count), the frame-time histogram, the TSV shape (16
+ * columns including low1_fps / p50/p99/jitter/hitches) plus locale, and the zero-MC /
+ * zero-system-clock source anchors.</p>
  */
 class PerfBenchmarkTest {
 
@@ -198,6 +201,18 @@ class PerfBenchmarkTest {
             assertEquals(FRAME_NS / 1e6, r.maxMs(), 1e-9);
             assertEquals(CANVAS_NS / 1e6, r.canvasAvgMs(), 1e-9);
             assertEquals(CANVAS_NS / 1e6, r.canvasP95Ms(), 1e-9);
+            // 均匀样本 → p50/p99 与 avg 重合、σ = 0、无卡顿帧；走势桶铺满 24 桶且全是同一 FPS。
+            // Uniform samples → p50/p99 coincide with the mean, σ = 0, no hitches; the trend
+            // fills all 24 buckets with the same FPS.
+            assertEquals(FRAME_NS / 1e6, r.p50Ms(), 1e-9);
+            assertEquals(FRAME_NS / 1e6, r.p99Ms(), 1e-9);
+            assertEquals(0.0, r.jitterMs(), 1e-9);
+            assertEquals(0, r.hitches());
+            assertEquals(PerfBenchmark.SPARK_BUCKETS, r.sparkFps().length);
+            // 桶值是 float（约 7 位有效数字）——期望值先转 float 再比，容差放宽到 1e-4。
+            // Bucket values are floats (~7 significant digits) — cast the expectation and widen
+            // the tolerance to 1e-4.
+            for (float v : r.sparkFps()) assertEquals((float) expectedFps, v, 1e-4f);
         }
 
         Summary summary = bench.summary();
@@ -213,6 +228,29 @@ class PerfBenchmarkTest {
         assertEquals(expectedFps, summary.worstChapterFps(), 1e-9,
             "worstChapterFps = min over the chapter FPS values");
         assertEquals(CANVAS_NS / 1e6, summary.avgCanvasMs(), 1e-9);
+        assertEquals(CANVAS_NS / 1e6, summary.canvasP95Ms(), 1e-9);
+        assertEquals(FRAME_NS / 1e6, summary.p50Ms(), 1e-9);
+        assertEquals(FRAME_NS / 1e6, summary.p99Ms(), 1e-9);
+        assertEquals(0.0, summary.jitterMs(), 1e-9);
+        assertEquals(0, summary.hitches());
+        // 1e9 / 16_666_667ns ≈ 59.9999988 —— 恰好压在 60 档之下 → 吃力档（边界敏感性本身也是
+        // 一份钉子）。 / 1e9 / 16_666_667 ns ≈ 59.9999988 — just under the 60 band → STRAINED
+        // (the boundary sensitivity is pinned here too).
+        assertEquals(Rating.STRAINED, PerfBenchmark.rating(summary.low1Fps()),
+            "~60fps uniform samples sit just under the 60 band → STRAINED");
+        // 缓存：样本与结果不再变 → summary() 返回同一实例（完成态每帧读不重排）。
+        // Cache: samples and results are frozen → summary() returns the same instance (the
+        // finished page reads it every frame without re-sorting).
+        assertSame(summary, bench.summary(), "the cached summary instance is reused");
+        // 直方图：均匀样本全部落进末桶（maxNs 自身恒夹到末桶），计数和 = 全局样本数。
+        // Histogram: uniform samples all land in the last bucket (the max always clamps there),
+        // counts sum to the global sample count.
+        int[] hist = bench.frameTimeHistogram(16);
+        assertEquals(16, hist.length);
+        int histSum = 0;
+        for (int c : hist) histSum += c;
+        assertEquals(4 * 799, histSum, "histogram counts sum to the global sample count");
+        assertEquals(4 * 799, hist[15], "uniform samples all land in the last bucket");
 
         // HUD 帧率走势：一整轮 38.6s 落满 46 格并滚动；所有窗的平均帧耗时一致 → 每格 ≈ 当前 FPS。
         // The HUD FPS trend: a 38.6s round fills and rolls all 46 slots; every window's mean
@@ -276,6 +314,12 @@ class PerfBenchmarkTest {
             "the worst-1%-mean duration is never below the average → low1 ≤ fps");
         assertEquals(5.5, r.canvasAvgMs(), 1e-9, "(1+..+10)/10 ms");
         assertEquals(10.0, r.canvasP95Ms(), 1e-9);
+        // 抖动 σ = {16..25}ms 的总体标准差：Σd² = 82.5，σ = √8.25；p50 = 第 5 个样本 20ms →
+        // 2×中位 = 40ms → 无卡顿帧。 / jitter σ = the population stddev of 16..25 ms: Σd² = 82.5,
+        // σ = √8.25; p50 = the 5th sample 20ms → 2×median = 40ms → no hitches.
+        assertEquals(Math.sqrt(8.25), r.jitterMs(), 1e-9);
+        assertEquals(20.0, r.p50Ms(), 1e-9);
+        assertEquals(0, r.hitches(), "no frame exceeds 2× the median (40ms)");
         assertTrue(Double.isFinite(r.fps()) && Double.isFinite(r.avgMs())
             && Double.isFinite(r.p95Ms()) && Double.isFinite(r.low1Fps())
             && Double.isFinite(r.canvasAvgMs()));
@@ -297,6 +341,13 @@ class PerfBenchmarkTest {
         // n=20 → ceil(19)-1 = 18 → 第 19 个样本（19ms），不是插值。
         // n=20 → index 18 → the 19th sample (19ms), no interpolation.
         assertEquals(19.0, r.p95Ms(), 1e-9);
+        // n=20 → p50 = ceil(10)-1 = 9 → 第 10 个样本（10ms）；p99 = ceil(19.8)-1 = 19 → 20ms。
+        // n=20 → p50 index 9 → the 10th sample (10ms); p99 index 19 → the 20th (20ms).
+        assertEquals(10.0, r.p50Ms(), 1e-9);
+        assertEquals(20.0, r.p99Ms(), 1e-9);
+        // n=20 → 2×中位 = 20ms → 严格大于才计卡顿 → 0（20ms 不大于 20ms）。
+        // n=20 → 2×median = 20ms → hitches need to be strictly over → 0 (20ms is not over 20ms).
+        assertEquals(0, r.hitches(), "the boundary frame itself is not a hitch");
         assertEquals(20.0, r.maxMs(), 1e-9);
         // n=20 → 最差 ceil(0.2)=1 帧 = 20ms → 50 FPS。
         // n=20 → the worst ceil(0.2) = 1 frame = 20ms → 50 FPS.
@@ -342,15 +393,25 @@ class PerfBenchmarkTest {
                 () -> assertEquals(0, z.fps(), 0),
                 () -> assertEquals(0, z.low1Fps(), 0),
                 () -> assertEquals(0, z.avgMs(), 0),
+                () -> assertEquals(0, z.p50Ms(), 0),
                 () -> assertEquals(0, z.p95Ms(), 0),
+                () -> assertEquals(0, z.p99Ms(), 0),
                 () -> assertEquals(0, z.maxMs(), 0),
+                () -> assertEquals(0, z.jitterMs(), 0),
+                () -> assertEquals(0, z.hitches()),
                 () -> assertEquals(0, z.canvasAvgMs(), 0),
-                () -> assertEquals(0, z.canvasP95Ms(), 0));
+                () -> assertEquals(0, z.canvasP95Ms(), 0),
+                () -> assertEquals(0, z.sparkFps().length, "no samples → no trend buckets"));
         }
         assertEquals(0, empty.summary().totalFrames());
         assertEquals(0, empty.summary().avgFps(), 0);
         assertEquals(0, empty.summary().low1Fps(), 0, "no samples → 1% low 0, not NaN");
         assertEquals(0, empty.summary().worstChapterFps(), 0);
+        assertEquals(0, empty.summary().p50Ms(), 0);
+        assertEquals(0, empty.summary().p99Ms(), 0);
+        assertEquals(0, empty.summary().jitterMs(), 0);
+        assertEquals(0, empty.summary().hitches(), 0);
+        assertEquals(0, empty.summary().canvasP95Ms(), 0);
         assertFalse(PerfBenchmark.toTsv(empty.results()).contains("NaN"),
             "zero samples never leak NaN into the TSV");
     }
@@ -554,29 +615,32 @@ class PerfBenchmarkTest {
     // ── 8. TSV / Locale ────────────────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("toTsv：12 列表头（含 low1_fps）+ 每章一行 + 末行无空行 + Locale.ROOT")
+    @DisplayName("toTsv：16 列表头（含 low1_fps / p50/p99/jitter/hitches）+ 每章一行 + 末行无空行 + Locale.ROOT")
     void tsvShapeAndRootLocale() {
         List<Result> results = List.of(
-            new Result(Shot.CRUISE_NEAR, 256, 1.0f, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0),
-            new Result(Shot.OVERVIEW, 1024, 1.0f, 0.25f, 120, 58.3, 42.7, 17.171, 21.403, 30.0,
-                12.35, 14.5));
+            new Result(Shot.CRUISE_NEAR, 256, 1.0f, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                new float[0]),
+            new Result(Shot.OVERVIEW, 1024, 1.0f, 0.25f, 120, 58.3, 42.7, 17.171, 16.2, 21.403,
+                27.9, 30.0, 3.45, 7, 12.35, 14.5, new float[] {55.5f, 60.0f}));
         String tsv = PerfBenchmark.toTsv(results);
         String[] lines = tsv.split("\n", -1);
         assertEquals(3, lines.length, "header + one line per chapter, no trailing blank line");
-        assertEquals("shot\tnodes\tzoom_start\tzoom_end\tframes\tfps\tlow1_fps\tavg_ms\tp95_ms\t"
-            + "max_ms\tcanvas_avg_ms\tcanvas_p95_ms", lines[0]);
-        assertEquals("CRUISE_NEAR\t256\t1.00\t0.50\t0\t0.0\t0.0\t0.00\t0.00\t0.00\t0.00\t0.00",
-            lines[1]);
-        assertEquals("OVERVIEW\t1024\t1.00\t0.25\t120\t58.3\t42.7\t17.17\t21.40\t30.00\t12.35\t"
-            + "14.50", lines[2]);
+        assertEquals("shot\tnodes\tzoom_start\tzoom_end\tframes\tfps\tlow1_fps\tavg_ms\tp50_ms\t"
+            + "p95_ms\tp99_ms\tmax_ms\tjitter_ms\thitches\tcanvas_avg_ms\tcanvas_p95_ms", lines[0]);
+        assertEquals("CRUISE_NEAR\t256\t1.00\t0.50\t0\t0.0\t0.0\t0.00\t0.00\t0.00\t0.00\t0.00\t"
+            + "0.00\t0\t0.00\t0.00", lines[1]);
+        assertEquals("OVERVIEW\t1024\t1.00\t0.25\t120\t58.3\t42.7\t17.17\t16.20\t21.40\t27.90\t"
+            + "30.00\t3.45\t7\t12.35\t14.50", lines[2]);
         for (String line : lines) {
-            assertEquals(12, line.split("\t", -1).length,
-                "every TSV line has exactly 12 columns: " + line);
+            assertEquals(16, line.split("\t", -1).length,
+                "every TSV line has exactly 16 columns: " + line);
         }
         assertTrue(lines[0].contains("\tlow1_fps\t"), "the header has low1_fps right after fps");
         assertFalse(tsv.endsWith("\n"), "no trailing newline");
         assertEquals(lines[0], PerfBenchmark.toTsv(List.of()), "an empty list prints the header");
         assertEquals(lines[0], PerfBenchmark.toTsv(null), "null behaves like an empty list");
+        assertFalse(tsv.contains("55.5"),
+            "the spark trend buckets stay out of the TSV (GUI-only shape)");
 
         // Locale.ROOT：德语默认区域也不得把小数点变成逗号。
         // Locale.ROOT: a German default locale must not turn dots into commas.
@@ -590,6 +654,114 @@ class PerfBenchmarkTest {
         } finally {
             Locale.setDefault(previous);
         }
+    }
+
+    // ── 8a. 评级 / 抖动与卡顿帧 / 走势桶 / 帧时间直方图 ────────────────────────────────
+
+    @Test
+    @DisplayName("评级：全局 1% low 分档边界（≥144 极佳 / ≥120 优秀 / ≥60 流畅 / ≥30 吃力）")
+    void ratingBandsAndBoundaries() {
+        assertEquals(Rating.EXCELLENT, PerfBenchmark.rating(144.0), "the 144 boundary is inclusive");
+        assertEquals(Rating.EXCELLENT, PerfBenchmark.rating(300.0));
+        assertEquals(Rating.GREAT, PerfBenchmark.rating(143.9), "just under 144 drops a band");
+        assertEquals(Rating.GREAT, PerfBenchmark.rating(120.0));
+        assertEquals(Rating.GOOD, PerfBenchmark.rating(119.9));
+        assertEquals(Rating.GOOD, PerfBenchmark.rating(60.0));
+        assertEquals(Rating.STRAINED, PerfBenchmark.rating(59.9));
+        assertEquals(Rating.STRAINED, PerfBenchmark.rating(30.0));
+        assertEquals(Rating.POOR, PerfBenchmark.rating(29.9));
+        assertEquals(Rating.POOR, PerfBenchmark.rating(0.0), "no samples read the worst band");
+        assertEquals(Rating.POOR, PerfBenchmark.rating(-1.0), "non-positive reads the worst band");
+    }
+
+    @Test
+    @DisplayName("抖动 σ 与卡顿帧：{4,4,4,20}ms → σ=√48、卡顿帧 1（>2×中位 4ms）")
+    void jitterSigmaAndHitchCount() {
+        var bench = oneChapterBench(100);
+        bench.start(0);
+        assertNotNull(bench.takeChapterToBuild(0));
+        bench.frame(0, 0, -1); // → MEASURE
+        bench.frame(1, 4_000_000L, -1);
+        bench.frame(2, 4_000_000L, -1);
+        bench.frame(3, 4_000_000L, -1);
+        bench.frame(4, 20_000_000L, -1);
+        bench.frame(100, 5, 0); // 收尾 / closes
+        Result r = bench.results().get(0);
+        assertEquals(4, r.frames());
+        assertEquals(8.0, r.avgMs(), 1e-9, "mean of {4,4,4,20} ms");
+        // n=4 → p50 = ceil(2)-1 = 1 → 4ms；2×中位 = 8ms → 只有 20ms 一帧越线（机器自适应
+        // 阈值：4ms 中位的快机按 8ms 抓尖刺，而不是绝对 25ms 全段误判）。
+        // n=4 → p50 index 1 → 4ms; 2×median = 8ms → only the 20ms frame crosses (the
+        // machine-adaptive threshold: a 4ms-median machine catches spikes at 8ms, not an
+        // absolute 25 ms rule).
+        assertEquals(4.0, r.p50Ms(), 1e-9);
+        assertEquals(1, r.hitches(), "one hitch: 20ms > 2×4ms");
+        assertEquals(Math.sqrt(48.0), r.jitterMs(), 1e-9,
+            "σ = sqrt(((4−8)²×3 + (20−8)²)/4) = sqrt(48)");
+    }
+
+    @Test
+    @DisplayName("走势桶：等计数切桶、桶数 = min(24, frames)、零样本空数组（纯函数直测）")
+    void trendBucketShape() {
+        // 纯函数：48 帧 × 10ms 均匀 → 24 桶、每桶 FPS 100。 / Pure: 48 uniform 10ms frames →
+        // 24 buckets of 100 FPS each.
+        List<Long> uniform = new ArrayList<>();
+        for (int i = 0; i < 48; i++) uniform.add(10_000_000L);
+        float[] spark = PerfBenchmark.trendBuckets(uniform, PerfBenchmark.SPARK_BUCKETS);
+        assertEquals(PerfBenchmark.SPARK_BUCKETS, spark.length);
+        for (float v : spark) assertEquals(100.0f, v, 1e-6f, "uniform frames → 100 FPS per bucket");
+
+        // 桶数随帧数收缩：10 帧 → 10 桶（等计数每桶一帧）。 / The bucket count shrinks to the
+        // frame count: 10 frames → 10 one-frame buckets.
+        List<Long> ten = new ArrayList<>();
+        for (int i = 0; i < 10; i++) ten.add(5_000_000L);
+        float[] small = PerfBenchmark.trendBuckets(ten, PerfBenchmark.SPARK_BUCKETS);
+        assertEquals(10, small.length, "bucket count shrinks to the frame count");
+        for (float v : small) assertEquals(200.0f, v, 1e-6f);
+
+        // 形状保真：慢半段与快半段在对应桶里可见（前 24 帧 5ms / 后 24 帧 20ms）。
+        // Shape fidelity: the slow and fast halves read in their own buckets (24×5ms then 24×20ms).
+        List<Long> shaped = new ArrayList<>();
+        for (int i = 0; i < 24; i++) shaped.add(5_000_000L);
+        for (int i = 0; i < 24; i++) shaped.add(20_000_000L);
+        float[] mixed = PerfBenchmark.trendBuckets(shaped, PerfBenchmark.SPARK_BUCKETS);
+        assertEquals(200.0f, mixed[0], 1e-6f, "the fast half leads");
+        assertEquals(50.0f, mixed[PerfBenchmark.SPARK_BUCKETS - 1], 1e-6f, "the slow half trails");
+
+        assertEquals(0, PerfBenchmark.trendBuckets(List.of(), PerfBenchmark.SPARK_BUCKETS).length,
+            "no samples → no buckets");
+        assertEquals(0, PerfBenchmark.trendBuckets(uniform, 0).length,
+            "a non-positive bucket cap → no buckets");
+    }
+
+    @Test
+    @DisplayName("帧时间直方图：线性 0→maxNs、计数和 = 样本数、最大样本落末桶、空样本全 0")
+    void frameTimeHistogramBuckets() {
+        // 16 桶、maxNs = 16ms：桶 b 收 [b·max, (b+1)·max)（左闭右开）——用每桶中心（b+0.5）ms
+        // 采样，每桶恰一帧。 / 16 buckets over a 16ms max: bucket b collects
+        // [b·max, (b+1)·max) (half-open) — sample each bucket's centre ((b+0.5) ms) so every
+        // bucket holds exactly one frame.
+        List<Long> ramp = new ArrayList<>();
+        for (int i = 0; i < 16; i++) ramp.add(i * 1_000_000L + 500_000L);
+        int[] hist = PerfBenchmark.frameTimeHistogram(ramp, 16);
+        assertEquals(16, hist.length);
+        int sum = 0;
+        for (int c : hist) sum += c;
+        assertEquals(16, sum, "counts sum to the sample count");
+        for (int c : hist) assertEquals(1, c, "one sample per bucket at the bucket centres");
+
+        // 最大样本恒落末桶（越界夹取），最小样本落首桶。 / The largest sample always lands in
+        // the last bucket (clamped), the smallest in the first.
+        int[] two = PerfBenchmark.frameTimeHistogram(List.of(1_000_000L, 32_000_000L), 16);
+        assertEquals(1, two[0], "the 1ms sample lands in the first bucket");
+        assertEquals(1, two[15], "the 32ms max lands in the last bucket");
+
+        // 空样本 → 全 0 计数（UI 只画轴）；桶数 ≤0 → 空数组。 / No samples → all-zero counts
+        // (axis only); a non-positive bucket count → an empty array.
+        int[] empty = PerfBenchmark.frameTimeHistogram(List.of(), 16);
+        assertEquals(16, empty.length);
+        for (int c : empty) assertEquals(0, c);
+        assertEquals(0, PerfBenchmark.frameTimeHistogram(ramp, 0).length);
     }
 
     // ── 8b. 实时帧时间历史环（HUD 小曲线 / 实时 1% low 数据源） ──────────────────────────
@@ -901,6 +1073,10 @@ class PerfBenchmarkTest {
         for (String symbol : List.of("protocolChapters", "takeChapterToBuild", "fadeAlpha",
             "cameraProgress", "liveFps", "liveLow1Fps", "fpsHistoryCount", "fpsHistoryFps",
             "fpsHistogramCap", "summary", "toTsv", "transitionSwapped",
+            "public static Rating rating(", "public static float[] trendBuckets(",
+            "public static int[] frameTimeHistogram(List<Long> frameSamplesNs, int buckets)",
+            "public int[] frameTimeHistogram(int buckets)",
+            "public static final int SPARK_BUCKETS", "public enum Rating",
             "public static final int HIST_SLOTS", "public static final long HIST_SAMPLE_NS",
             "public long warmupNs()", "public long measureNs()", "public long transitionNs()",
             "DEFAULT_TRANSITION_NS", "DEFAULT_WARMUP_NS", "DEFAULT_MEASURE_NS",
