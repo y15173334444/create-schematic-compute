@@ -19,6 +19,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import java.util.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import io.github.y15173334444.create_schematic_compute.client.editor.AbstractGraphScreen;
 import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphScreen;
 import io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer;
 
@@ -862,6 +863,15 @@ public class PortableTerminalScreen extends Screen {
         @Override public void mouseMoved(double mx, double my) { inner.mouseMoved(mx, my); }
         @Override public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) { return inner.mouseDragged(mx, my, btn, dx, dy); }
         @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) { return inner.mouseScrolled(mx, my, sx, sy); }
+        /** 窗口尺寸变化：内层图编辑器屏正在跑性能测试时先作废（否则测量几何被换掉而
+         *  本轮继续跑）；取消 = 恢复内层用户图 / 相机 / 缩放。
+         *  On a window resize, first void a running perf test of the inner graph-editor
+         *  screen (otherwise the measurement geometry is swapped while the round keeps
+         *  running); cancel restores the inner user graph / camera / zoom. */
+        @Override public void resize(Minecraft mc, int w, int h) {
+            if (inner instanceof AbstractGraphScreen ags) ags.cancelPerfTestIfRunning();
+            super.resize(mc, w, h);
+        }
         @Override public boolean keyPressed(int key, int sc, int mod) {
             // ESC — try inner screen first; if it doesn't handle it, close the wrapper
             // ESC — 先尝试内部界面；如果它不处理，则关闭包装器

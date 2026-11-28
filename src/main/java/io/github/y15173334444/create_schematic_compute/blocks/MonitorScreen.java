@@ -99,6 +99,15 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     // ── Display toggle button (graph editor mode) ──
     @Override
     protected void renderGraphCanvas(GuiGraphics g, int mx, int my, float pt) {
+        // 运镜版性能测试运行中：只画图编辑器本体——显示模式切换键 / 设置面板 / 取色器一律
+        // 不画（录屏只留顶部 HUD；宿主 UI 不进 canvas 样本）。
+        // While the cinematic perf test runs only the graph editor itself is drawn — the
+        // display-mode toggle / settings panel / colour picker are skipped (the recording keeps
+        // only the top HUD; host UI must not enter the canvas samples).
+        if (isPerfTestRunning()) {
+            editor.renderBg(g, mx, my);
+            return;
+        }
         if (displayEditor.active()) {
             displayEditor.render(g, mx, my);
         } else {
@@ -176,6 +185,12 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
 
     @Override
     protected boolean handleMouseClicked(double mx, double my, int btn) {
+        // 性能测试运行中：输入锁统一走基类（Esc=取消、其余吞掉），子类浮层/面板不得绕锁
+        // ——否则测中还能切显示模式/开面板，测量几何被换掉。
+        // While a perf test runs the base class owns the input lock (Esc cancels, everything
+        // else is swallowed); subclass overlays/panels must not bypass it — otherwise a click
+        // could still switch display mode / open a panel and swap the measured geometry.
+        if (isPerfTestRunning()) return super.mouseClicked(mx, my, btn);
         // Color picker: only handle if click is inside picker; otherwise let the graph editor use it
         if (editor.colorPicker.isVisible()) {
             if (editor.colorPicker.contains((int)mx, (int)my)) {
@@ -236,12 +251,14 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
 
     @Override
     protected void handleMouseMoved(double mx, double my) {
+        if (isPerfTestRunning()) { super.mouseMoved(mx, my); return; }
         if (displayEditor.active()) { displayEditor.handleMouseMoved(mx, my); return; }
         editor.mouseMoved(mx, my);
     }
 
     @Override
     protected boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) {
+        if (isPerfTestRunning()) return super.mouseDragged(mx, my, btn, dx, dy);
         if (editor.colorPicker.isVisible() && editor.colorPicker.contains((int)mx, (int)my))
             return editor.colorPicker.mouseDragged(mx, my, btn, dx, dy);
         if (displayEditor.active()) {
@@ -252,6 +269,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
 
     @Override
     protected boolean handleMouseReleased(double mx, double my, int btn) {
+        if (isPerfTestRunning()) return super.mouseReleased(mx, my, btn);
         if (editor.colorPicker.isVisible() && editor.colorPicker.contains((int)mx, (int)my)) {
             editor.colorPicker.mouseReleased(mx, my, btn); return true;
         }
@@ -264,6 +282,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
 
     @Override
     protected boolean handleMouseScrolled(double mx, double my, double sx, double sy) {
+        if (isPerfTestRunning()) return super.mouseScrolled(mx, my, sx, sy);
         if (editor.colorPicker.isVisible() && editor.colorPicker.mouseScrolled(mx, my, sy)) return true;
         if (displayEditor.active()) {
             return displayEditor.handleMouseScrolled(mx, sy);
@@ -273,6 +292,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
 
     @Override
     protected boolean handleKeyPressed(int key, int sc, int mod) {
+        if (isPerfTestRunning()) return super.keyPressed(key, sc, mod);
         if (editor.colorPicker.isVisible()) {
             return editor.colorPicker.keyPressed(key, sc, mod);
         }
@@ -293,11 +313,13 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     }
 
     @Override protected boolean handleKeyReleased(int key, int sc, int mod) {
+        if (isPerfTestRunning()) return super.keyReleased(key, sc, mod);
         if (displayEditor.active()) return false;
         return editor.keyReleased(key, sc, mod) || super.handleKeyReleased(key, sc, mod);
     }
 
     @Override protected boolean handleCharTyped(char ch, int mod) {
+        if (isPerfTestRunning()) return super.charTyped(ch, mod);
         if (editor.colorPicker.isVisible()) return editor.colorPicker.charTyped(ch, mod);
         // 与 keyPressed 同一条件：显示模式**或**设置面板打开时，先让显示编辑器处理；
         // 面板开着但没字段聚焦时它返回 false，字符再落到下面的节点图编辑区。

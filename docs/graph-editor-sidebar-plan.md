@@ -3,6 +3,7 @@
 > **状态**：第十二轮起在 main 上推进（2026-11-22 由 `csc-gui-sandbox` 合入，起点 7b994f10），
 > 主图实际施工轮次以本文件拍板条目为准；起草于 2026-11-20。
 > 设计以用户手绘草图 + 逐轮拍板为准；本文只做机制级记录，行号不作锚点。
+> ✅ **监视器双页签方案已确认**：现行布局见 §三，测试口径见[渲染性能方案](graph-editor-render-performance-plan.md#36-测量配套工具--measurement-companion-tools) §3.6。
 > **Status**: landing on main since round 12 (merged from `csc-gui-sandbox` on 2026-11-22 at
 > 7b994f10); the rulings below are the record of what shipped. Drafted 2026-11-20. The design
 > follows the user's hand-drawn sketch plus the round-by-round rulings; this note is
@@ -155,6 +156,141 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     everything passes; the first focus prints the `help` hint once and the awaiting marker
     stays as before.
 
+14. **（第十三轮）性能监视器内建「性能测试」运镜版自动测试（F10 退役）**：性能监视器面板底部
+    新增「性能测试」按钮——点击进入约 **40 秒**的「游戏内置 benchmark」式一轮：4 段连续运镜，
+    每段 **1.2s 预热 + 8s 测量 + 0.6s 过渡**（淡出 → 黑场换场 → 淡入；末段测完即结束，不播
+    收尾过渡）。镜头顺序：近景巡航 256 @ 1.0→0.5、中景穿行 512 @ 0.5→1.0、全景俯瞰
+    1024 @ 1.0→0.25、回航收尾 1024 @ 0.25→1.0；相机沿节点海**持续平移**（三角波、恒定速度，
+    每段 2 个横向往返 + 纵向斜向漂移），缩放按 **smoothstep** 连续推拉——除段间 0.6s 黑场
+    过渡（相机冻结）外无静止画面；换场在黑场中点完成，换场后立即按新章起点相机应用（淡入帧与
+    WARMUP 首帧共用同一相机，唯一跳变在 alpha≈1 的换场帧）。
+    **面向观看 / 录屏**：运行中**隐藏右侧侧栏、[X]/编译/运行 三键与各宿主屏自带工具栏/面板**，
+    只留屏幕顶部 HUD 条（3 行：标题 / 第几段 / 镜头名 / 节点与缩放 / 进度条 / 剩余时间 /
+    实时 FPS / 实时读数（FPS + **1% low** + 帧时间均值·峰值））与**左下角独立的帧率走势小窗**
+    （约 172×80，自带背板 + 描边 + 标题/满格刻度；监视器同款**细高**条形图：46 格 × 250ms
+    ≈ 11.5 秒、**56px 高细条**、**格间连续无暗缝**、历史格暗 / 最新一格全亮，并**叠加 1% low
+    蓝条**（当前 1% low FPS 横贯走势区的蓝色细条 + 蓝色数值标签），满格动态阶梯
+    30/60/75/90/120/144/165/240/320/480/640/960）；每段开始时屏幕中央出约 1.2s 的大字镜头
+    字幕，段间黑场过渡；HUD、走势小窗与黑场都在 canvas 计时之后绘制、不计入 canvas（走势图
+    每帧 ~46 次 fill 与监视器同价，只进帧时间样本）。结束后侧栏监视器面板显示**评分卡**：4 行章节结果（段 / FPS / **1%低** /
+    avg / p95 / 画布，6 列、段列收窄到约 34px）+ 汇总卡（两列三行：平均 FPS / **1% low**；
+    p95 / 最差段；canvas 平均 / 帧样本）+ 环境行 +「复制结果（TSV）」（**12 列**：shot /
+    nodes / zoom_start / zoom_end / frames / fps / **low1_fps** / avg_ms / p95_ms / max_ms /
+    canvas_avg_ms / canvas_p95_ms）+「返回监视」；同一份同时落 `[PerfBench]` 日志（环境行 +
+    汇总行含 `low1=` + 表头 + 4 行 TSV）。**1% low = 最差 1% 帧的平均帧耗时取倒数**（不是第
+    99 百分位单帧）。场景建在
+    **独立临时图**上：不修改用户的客户端图、不发任何**图编辑 op**（在场心跳等非图数据包照旧；
+    图 op 出口另有运行期硬守卫，拦下的 op 在恢复后重放），服务端权威图完全不受影响；测试结束
+    （或取消）恢复相机与缩放并切回用户图（开测前落定未提交草稿、清理临时 UI）。测试中锁输入
+    （含各宿主屏子类的工具栏 / 面板覆盖路径、Win32 捏合手势），点击全部吞掉——**Esc 是唯一
+    取消入口**（侧栏隐藏期间面板按钮不可达）；窗口 resize / 屏被移出显示栈 / 关屏自动取消。
+    开测前面板给出前置条件警告行（VSync 关、帧率设无限；两条同时成立合并成一行）；失焦提示
+    不在该行，改为跑完后评分卡第二行 + 日志 warn。原 F10 手工场景生成器与其键位退役，F9 采样
+    叠加层保留。
+    canvas 口径：运行期无侧栏、HUD 不计入，比上一版（面板打开观测）更接近 F9「面板关闭」口径，
+    但与 F10 时代静态 10s 读数不可直接对比（运镜本身有平移 / 推拉开销）——**同版本内 A/B 对比
+    才有效**。
+    *(Round 13) The monitor panel gains a built-in cinematic "Performance Test" auto-runner
+    (retiring F10)*: a button at the bottom of the performance monitor panel starts a
+    game-benchmark-style round of roughly **40 seconds** — four shots in a row, each **1.2s
+    warm-up + 8s measurement + 0.6s transition** (fade out → black swap → fade in; the last
+    shot ends right after its measurement). Shot order: near cruise 256 @ 1.0→0.5, mid cruise
+    512 @ 0.5→1.0, overview 1024 @ 1.0→0.25, pull-back 1024 @ 0.25→1.0; the camera **keeps
+    panning** across the node field (a constant-speed triangular wave with two horizontal round
+    trips and a diagonal vertical drift per shot) while zoom pushes continuously via
+    **smoothstep** — no frame is static outside the 0.6s inter-shot black fade (camera frozen);
+    the swap completes at the fade midpoint and the next shot's start camera applies right
+    after, so the fade-in and the WARMUP first frame share one camera and the only jump is at
+    the alpha≈1 swap frame. **Built for watching / recording**: the right sidebar, the
+    [X]/compile/run trio and every host screen's own toolbar/settings panel are hidden while
+    running, leaving a top HUD bar (three rows: title / shot i of n / shot name / nodes and zoom /
+    progress bar / time left / live FPS / live readout with FPS + **1% low** + frame-time
+    mean·peak) plus a **standalone bottom-left FPS-trend window** (~172×80, own backdrop +
+    outline + title/cap): the monitor's **tall/narrow** chart — 46 × 250ms ≈ 11.5s,
+    **56px-tall narrow bars**, contiguous (no seams), older buckets dim and the newest fully lit,
+    overlaid with the **blue 1% low bar** (a blue strip at the current 1% low FPS across the chart
+    plus a blue value label), the dynamic
+    30/60/75/90/120/144/165/240/320/480/640/960 full-scale ladder — visually a second window,
+    not a row inside the top bar; a large shot title
+    appears at the centre of each shot for ~1.2s and black fades cover the inter-shot swaps;
+    neither the HUD, the trend window nor the fade is counted towards canvas (all are drawn
+    after the canvas timer), and the chart's ~46 fills per frame are the monitor's own cost —
+    frame-time samples only. Afterwards the monitor panel shows a **scorecard**: four chapter rows
+    (shot / FPS / **1% low** / avg / p95 / canvas, six columns, the shot column narrowed to
+    ~34px) plus a summary card (three two-column rows: average FPS / **1% low**; p95 / worst
+    shot; average canvas / frame samples), an environment row and a "copy results (TSV)"
+    button (**12 columns**: shot / nodes / zoom_start / zoom_end / frames / fps / low1_fps /
+    avg_ms / p95_ms / max_ms / canvas_avg_ms / canvas_p95_ms) with a "back to monitor" button;
+    the same table goes to the `[PerfBench]` log (environment row + summary row carrying
+    low1= + header + four TSV rows). **1% low** = the reciprocal of the mean frame time of the
+    worst 1% of frames (not the 99th-percentile single frame). Scenes are built on a
+    **separate temporary graph**:
+    the user's client graph is untouched, **no graph-edit op** leaves the client (presence
+    heartbeats and other non-graph packets are unchanged; the graph-op outlet also has a
+    runtime hard guard, and ops stopped there are replayed after restore) and the
+    server-authoritative graph is unaffected; finishing or cancelling restores the camera and
+    zoom and switches back to the user graph (pending drafts are committed and transient UI
+    cleared first). Input is locked while testing (subclass host screens' toolbar/panel
+    override paths and the Win32 pinch gesture included) and every click is swallowed — **Esc
+    is the only cancel entry** (the sidebar is hidden during the run, so its panel button is
+    unreachable); a window resize, the screen being removed from the display stack or closing
+    the screen cancels automatically. The idle precondition warning row covers VSync off and
+    unlimited frame rate, merging into one line when both hold; the lost-focus note is not in
+    that row — it appears in the scorecard's second warning row and as a log warning. The old
+    F10 manual scene generator and its keybinding retire (the F9 sampling HUD stays). Canvas
+    caliber: no sidebar during the run and the HUD is not counted — closer to F9's
+    panel-closed caliber than the previous version, but not directly comparable with the
+    F10-era static 10s readings (the cinematic itself adds pan/push cost); only same-version
+    A/B comparisons are valid.
+
+15. **（第十四轮）评分卡升级为全面报告页**：跑完后的结果页从「评分卡」升级为「全面报告页」
+    ——**单页可滚动**：内容超出视口（动作区上方）时滚轮 ±30px 翻阅 + 右缘 2px 细滚动条，
+    动作区（复制 TSV + 警告）钉在面板底缘不随滚动；旧「矮窗回退紧凑布局」路径删除，任何
+    窗口高度都能读全版（报告内容无命中面、滚动只平移渲染；几何仍是渲染与命中同源）。
+    自上而下：**评级行**（全局 1% low 分档：≥144
+    极佳 / ≥120 优秀 / ≥60 流畅 / ≥30 吃力 / <30 卡顿——1% low 决定手感，评级锚它；彩色 ★ 词，
+    放得下时右侧带「最差段 X」）→ **帧时间分布直方图**（全局样本 16 桶线性 0→maxMs、34px 高
+    纵向条形，中位 / p99 两条竖刻度 + 底行数值；空样本只画轴）→ **章节表两行化**（数字行 =
+    段 / FPS / 1%低 / avg / p95 / 画布 6 列不变；走势条行 = FPS 比例彩条（满格 =
+    fpsHistogramCap(各段峰值)，≥120 绿 / ≥60 浅绿 / ≥30 黄 / <30 红）+ 1% low 蓝刻度（与
+    走势窗同色））→ **每段走势**（`min(24, frames)` 等计数字桶迷你条形、行内峰值归一、历史
+    桶暗最新桶亮）→ **汇总卡 5 行**（平均 FPS / 1% low；p50 / p99；抖动 σ / 卡顿帧；canvas
+    平均 / canvas p95；最差段 FPS / 帧样本）→ 复制 TSV（**16 列** = 原 12 列 + `p50_ms`
+    `p99_ms` `jitter_ms` `hitches`）+ 双警告行（全版下动作区钉在面板底缘）。**新指标口径**：
+    p50 / p99 = 最近秩（与 p95 同族）；抖动 σ = 帧耗时总体标准差；卡顿帧 = 帧耗时 > 2×中位
+    （机器自适应阈值）；走势桶 = 按帧序等计数切桶、桶内平均帧耗时取倒数。`summary()` 加脏
+    标记缓存（按样本数失效），完成态每帧读汇总不再重排全样本；日志汇总行同步追加
+    `p50=/p99=/jitter=/hitches=/canvasP95=/rating=`。
+    *(Round 14) The scorecard becomes a full report page*: the finished page upgrades from the
+    plain scorecard to a **single scrollable full report** — when the content overflows the
+    viewport (above the action block) the wheel reviews it in ±30px steps plus a thin 2px
+    right-edge scrollbar, and the action block (TSV copy + warnings) stays pinned to the panel
+    bottom; the legacy compact-fallback path is gone and every window height reads the whole
+    report (the report content has no hit faces, scrolling only translates the render; the
+    geometry is still render+hit single-source). Top-down: a
+    **rating row** (global 1% low banded ≥144 excellent / ≥120 great / ≥60 good / ≥30 strained /
+    <30 stuttering — the rating anchors the 1% low because it is the feel metric; a coloured ★
+    word with "worst shot X" on the right when it fits) → a **frame-time histogram** (global
+    samples, 16 linear buckets 0→maxMs, 34px-tall bars, median / p99 tick lines plus a value
+    row; axis only with no samples) → the **chapter table in two-line rows** (numeric line =
+    shot / FPS / 1% low / avg / p95 / canvas unchanged; bar line = an FPS proportional colour
+    bar (full scale = fpsHistogramCap(peak chapter FPS), ≥120 green / ≥60 light green / ≥30
+    yellow / <30 red) with the 1% low blue tick, same colour as the trend window) → **per-shot
+    trend strips** (`min(24, frames)` equal-count buckets, peak-normalised per row, older dim /
+    newest bright) → a **five-row summary card** (avg FPS / 1% low; p50 / p99; jitter σ /
+    hitches; canvas mean / canvas p95; worst-shot FPS / frame samples) → copy TSV (**16
+    columns** = the 12 plus `p50_ms` `p99_ms` `jitter_ms` `hitches`) + the two warning rows
+    (in the full layout the action block pins to the panel bottom). **Metric calibers**: p50 /
+    p99 = nearest rank (the p95 family); jitter σ = the population stddev of frame durations;
+    hitches = frames over **2× the median** (machine-adaptive); trend buckets = equal-count
+    slices in frame order, each the reciprocal of its mean frame duration. `summary()` gained
+    a dirty-flag cache (invalidated by sample count) so per-frame finished-state reads stop
+    re-sorting; the log summary line appends `p50=/p99=/jitter=/hitches=/canvasP95=/rating=`.
+
+16. **（第十五轮）监视器改为固定双页签**：第十三、十四轮保留为迭代记录；「返回监视」由
+    「实时监控 / 测试报告」两个常驻页签替代。切页不触发测试；开测和重测仍是显式动作。
+    现行布局、完成态与取消语义见 §三，运镜和测试口径不变。
+
 ## 三、布局机制 / Layout mechanics
 
 - **图标条（常驻）**：右缘竖条，宽约 22px，**自制像素图标**（16×16 手绘位图 +
@@ -178,6 +314,14 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
   *Section panels*: node library / graph / files each open from their own icon; the panel
   unfolds leftwards from the rail (200px wide), one section at a time — clicking the same
   icon again or another icon replaces it. Opening a panel does not change the rail width.
+- **性能监视器**：全高面板顶部常驻同宽的「实时监控 / 测试报告」页签。面板宽取 **280 GUI px**
+  与**图标轨左侧可用宽度的 60%** 中较小者；这是监视器专用规则，不改变其他面板宽度。
+  - **实时监控**：大号 FPS 读数、帧率走势、内存；开测按钮固定在底部。
+  - **测试报告**：没有完成结果时显示空态；测试完成自动切到本页，两页可随时切换而不重跑。
+    评级、汇总优先展示；章节和图表位于裁剪到视口的滚动区，底部固定「复制结果（TSV）」与「重测」。
+  - **取消**：重测取消时提示已取消，保留上次完整报告快照（含当次环境和图表）；没有完成快照时
+    报告仍为空态。约 40 秒的四段运镜、运行 HUD、输入锁及既有取消入口不变，完成或取消均恢复
+    相机、缩放与用户图。
 - **直控图标**：网格吸附、工具栏置底直接在图标条上切换。网格吸附用点亮表示开关；
   工具栏位置改由图标双态（条在顶 / 条在底）表达，不留常亮。
   *Direct icons*: grid snap and the toolbar position toggle straight from the rail.
@@ -224,6 +368,8 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
 - 侧边栏命中优先于画布/节点点击；展开面板打开时不吃画布拖拽。
   Sidebar hits beat canvas/node clicks; while the panel is open it does not leak
   canvas drags.
+- 指针在性能监视器面板内时，滚轮由面板消费（报告内容可滚时用于翻阅，即使不能滚也不穿透画布）；
+  面板外按原路径处理。
 - 主题色继续走 `EditorTheme`/`NodeRenderer` 色板单源。
   Theme colours stay on the `EditorTheme`/`NodeRenderer` single source.
 

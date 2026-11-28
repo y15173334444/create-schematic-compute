@@ -64,6 +64,15 @@ final class GraphViewBookmarks {
     /** 每帧推进过渡动画（ease-in-out）。 / Advance transition animation per frame (ease-in-out). */
     void advanceCameraTransition() {
         if (transStartMs == 0) return;
+        // 运镜版性能测试运行期间：丢弃进行中的书签过渡——否则它会在测试帧里覆盖 driver 每帧
+        // 写入的测试相机（≤200ms 起手抖动）。丢一次即永久结束该过渡，测后不会补跳。
+        // While the cinematic perf test runs, drop any in-flight bookmark transition — otherwise
+        // it would overwrite the test camera the driver writes every frame (≤200ms opening
+        // jitter). Dropping ends that transition for good, so there is no jump after the test.
+        if (ed.perfBench.isRunning()) {
+            transStartMs = 0;
+            return;
+        }
         long elapsed = System.currentTimeMillis() - transStartMs;
         float t = Math.min(1f, elapsed / (float) TRANSITION_MS);
         float e = t < 0.5f ? 2 * t * t : 1 - (float) Math.pow(-2 * t + 2, 2) / 2;

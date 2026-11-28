@@ -89,6 +89,10 @@ public class SpeakerScreen extends AbstractGraphScreen {
     /** 画布钩子：节点编辑器 + 第二行工具按钮 + 播放设置面板 / canvas hook: editor + toolbar row + settings panel */
     @Override protected void renderGraphCanvas(GuiGraphics g, int mx, int my, float pt) {
         editor.renderBg(g, mx, my);
+        // 运镜版性能测试运行中：隐藏宿主工具栏/设置面板（录屏只留顶部 HUD，宿主 UI 不进
+        // canvas 样本）。/ While the cinematic perf test runs, hide the host toolbar/settings
+        // panel (the recording keeps only the top HUD; host UI must not enter canvas samples).
+        if (isPerfTestRunning()) return;
         SpeakerBlockEntity be = getBE();
         if (be == null) return;
         int y = toolbarRowY();
@@ -170,6 +174,10 @@ public class SpeakerScreen extends AbstractGraphScreen {
 
     // ── Clicks ──
     @Override protected boolean handleMouseClicked(double mx, double my, int btn) {
+        // 性能测试运行中：输入锁统一走基类（Esc=取消、其余吞掉），扬声器浮层不得绕锁。
+        // While a perf test runs the base class owns the input lock (Esc cancels, everything
+        // else is swallowed); the speaker overlays must not bypass it.
+        if (isPerfTestRunning()) return super.mouseClicked(mx, my, btn);
         SpeakerBlockEntity be = getBE();
         if (be != null && btn == 0) {
             int y = toolbarRowY();
@@ -235,6 +243,7 @@ public class SpeakerScreen extends AbstractGraphScreen {
      *  the canvas behind it. */
     @Override
     protected boolean handleMouseScrolled(double mx, double my, double sx, double sy) {
+        if (isPerfTestRunning()) return super.mouseScrolled(mx, my, sx, sy);
         if (showSettings) {
             int[] r = settingsPanelRect();
             if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) return true;

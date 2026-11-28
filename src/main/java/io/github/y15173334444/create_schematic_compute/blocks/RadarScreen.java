@@ -89,6 +89,12 @@ public class RadarScreen extends AbstractGraphScreen {
     /** 画布钩子：节点编辑器 + 雷达工具栏 + 设置面板 / canvas hook: graph editor + radar toolbar + settings panel */
     @Override protected void renderGraphCanvas(GuiGraphics g, int mx, int my, float pt) {
         editor.renderBg(g, mx, my);
+        // 运镜版性能测试运行中：隐藏宿主工具栏/设置面板——录屏画面只留顶部 HUD，且宿主 UI
+        // 不得进入 canvas 样本（不同宿主屏的读数口径因此一致）。
+        // While the cinematic perf test runs, hide the host toolbar/settings panel — the
+        // recording keeps only the top HUD and host UI must not enter the canvas samples (so
+        // the readings stay comparable across host screens).
+        if (isPerfTestRunning()) return;
         RadarBlockEntity be = getBE();
         if (be == null) return;
         int y = toolbarRowY();
@@ -197,6 +203,10 @@ public class RadarScreen extends AbstractGraphScreen {
 
     // ── Clicks ──
     @Override protected boolean handleMouseClicked(double mx, double my, int btn) {
+        // 性能测试运行中：输入锁统一走基类（Esc=取消、其余吞掉），雷达工具栏/设置面板不得绕锁。
+        // While a perf test runs the base class owns the input lock (Esc cancels, everything
+        // else is swallowed); the radar toolbar/settings panel must not bypass it.
+        if (isPerfTestRunning()) return super.mouseClicked(mx, my, btn);
         RadarBlockEntity be = getBE();
         if (be != null && btn == 0) {
             int y = toolbarRowY();
@@ -295,10 +305,20 @@ public class RadarScreen extends AbstractGraphScreen {
         if (be != null) { applyInputs(be); hideInputs(); }
     }
 
-    @Override protected boolean handleMouseReleased(double mx, double my, int btn) { editor.mouseReleased(mx, my, btn); return super.handleMouseReleased(mx, my, btn); }
-    @Override protected void handleMouseMoved(double mx, double my) { editor.mouseMoved(mx, my); }
-    @Override protected boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) { return editor.mouseDragged(mx, my, btn, dx, dy) || super.handleMouseDragged(mx, my, btn, dx, dy); }
+    @Override protected boolean handleMouseReleased(double mx, double my, int btn) {
+        if (isPerfTestRunning()) return super.mouseReleased(mx, my, btn);
+        editor.mouseReleased(mx, my, btn); return super.handleMouseReleased(mx, my, btn);
+    }
+    @Override protected void handleMouseMoved(double mx, double my) {
+        if (isPerfTestRunning()) { super.mouseMoved(mx, my); return; }
+        editor.mouseMoved(mx, my);
+    }
+    @Override protected boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) {
+        if (isPerfTestRunning()) return super.mouseDragged(mx, my, btn, dx, dy);
+        return editor.mouseDragged(mx, my, btn, dx, dy) || super.handleMouseDragged(mx, my, btn, dx, dy);
+    }
     @Override protected boolean handleMouseScrolled(double mx, double my, double sx, double sy) {
+        if (isPerfTestRunning()) return super.mouseScrolled(mx, my, sx, sy);
         // 打开的面板内滚轮吞掉：面板自身不滚动，但不得缩放身后的画布。
         // Wheel inside the open panel is swallowed: the panel never scrolls, but must not
         // zoom the canvas behind it.
@@ -308,7 +328,19 @@ public class RadarScreen extends AbstractGraphScreen {
         }
         return editor.mouseScrolled(mx, my, sx, sy);
     }
-    @Override protected boolean handleKeyPressed(int key, int sc, int mod) { if (editor.keyPressed(key, sc, mod)) return true; if (key == 256) { onClose(); return true; } if (key >= 32 && key <= 96) return true; return super.handleKeyPressed(key, sc, mod); }
-    @Override protected boolean handleKeyReleased(int key, int sc, int mod) { return editor.keyReleased(key, sc, mod) || super.handleKeyReleased(key, sc, mod); }
-    @Override protected boolean handleCharTyped(char ch, int mod) { return editor.charTyped(ch, mod) || super.handleCharTyped(ch, mod); }
+    @Override protected boolean handleKeyPressed(int key, int sc, int mod) {
+        if (isPerfTestRunning()) return super.keyPressed(key, sc, mod);
+        if (editor.keyPressed(key, sc, mod)) return true;
+        if (key == 256) { onClose(); return true; }
+        if (key >= 32 && key <= 96) return true;
+        return super.handleKeyPressed(key, sc, mod);
+    }
+    @Override protected boolean handleKeyReleased(int key, int sc, int mod) {
+        if (isPerfTestRunning()) return super.keyReleased(key, sc, mod);
+        return editor.keyReleased(key, sc, mod) || super.handleKeyReleased(key, sc, mod);
+    }
+    @Override protected boolean handleCharTyped(char ch, int mod) {
+        if (isPerfTestRunning()) return super.charTyped(ch, mod);
+        return editor.charTyped(ch, mod) || super.handleCharTyped(ch, mod);
+    }
 }

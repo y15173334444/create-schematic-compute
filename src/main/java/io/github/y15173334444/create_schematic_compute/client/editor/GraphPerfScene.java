@@ -1,71 +1,95 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 
 /**
- * PERF-7 测量场景生成器 — 渲染性能方案 §3.5 测试协议的配套工具
- * （docs/graph-editor-render-performance-plan.md）。
- * <p>
- * F10 循环 256 → 512 → 1024 → 0（清空）个节点。节点直接落在**当前打开的客户端图**上
- * （主图或所在子图）；服务端权威图不受任何影响——重开编辑器（重新拉取权威图）即自愈。
- * 仅用于测量会话（虚空世界 / 固定相机 / 关 VSync），不写存档、不发操作包。
- * <p>
- * Perf-scene generator for PERF-7 — the companion tool of the render-performance plan's
- * §3.5 test protocol. F10 cycles 256 → 512 → 1024 → 0 (clear) nodes. Nodes land directly
- * on the **currently open client-side graph** (main or the sub-graph being edited); the
- * server's authoritative graph is untouched — reopening the editor (which re-pulls the
- * authoritative graph) self-heals. Measurement sessions only (void world / fixed camera /
- * VSync off); no saves, no op packets.
+ * 侧栏性能测试的场景生成器：协议矩阵里每个 {@code (节点数, zoom)} 场景由它产出一张
+ * **独立的临时图**（不碰编辑器当前图、不碰服务端权威图，用户图零影响）；场景矩阵与
+ * 预热/测量协议见 {@code docs/graph-editor-render-performance-plan.md} §3.6。
+ *
+ * <p>生成规则：{@code count} 个节点按近方形网格排布（{@code (i%cols)*200, (i/cols)*140}），
+ * 类型 ADD / PID 交替（PID 带参数面板，作中重量代表），并按存储序链式连线（前一节点
+ * 输出 0 → 当前节点输入 0；{@code addConnection} 的占用 / 自环 / 载荷域校验按构造天然
+ * 满足）。相机取 {@link #center(int)} 的相反数即可让场景中心落在屏幕中央。</p>
+ *
+ * <p>Scene generator for the sidebar performance test: every {@code (nodes, zoom)} scene of
+ * the protocol matrix gets a <b>standalone temporary graph</b> (it never touches the editor's
+ * current graph or the server-authoritative graph — the user's graph is unaffected); the
+ * matrix and the warmup/measure protocol live in
+ * {@code docs/graph-editor-render-performance-plan.md} §3.6.</p>
+ *
+ * <p>Generation: {@code count} nodes on a near-square grid ({@code (i%cols)*200, (i/cols)*140}),
+ * ADD / PID alternating (PID carries a parameter panel and stands for the mid-weight
+ * representative), chained in storage order (previous output 0 → current input 0;
+ * {@code addConnection}'s occupancy / self-loop / payload-domain checks hold by
+ * construction). Negating {@link #center(int)} puts the scene centre on screen.</p>
+ *
+ * <p><b>约束 / Constraint</b>：场景节点类型必须保持**不触发出站数据面**——只用 ADD / PID
+ * 这类无出站路径的节点。若将来有人往矩阵里加 BUS_IN/OUT、KEYBOARD、GAMEPAD_BUTTON 等会
+ * 走总线提交 / 手柄轮询等旁路的类型，那些路径会在测试中尝试发图 op（图 op 出口的运行期
+ * 硬守卫会拒绝并记错误，但样本已被污染）。 / The scene node types must stay <b>free of
+ * outbound data-plane paths</b> — ADD / PID only. Adding BUS_IN/OUT, KEYBOARD,
+ * GAMEPAD_BUTTON or similar types would let bus-commit / gamepad-polling bypass paths try to
+ * emit graph ops during a test (the graph-op outlet's runtime hard guard refuses and logs,
+ * but the samples are already polluted).</p>
  */
 final class GraphPerfScene {
 
     private GraphPerfScene() {}
 
-    /** 循环档位（0 = 清空，作 0 节点基线档）/ cycle sizes (0 = clear, the 0-node baseline). */
-    private static final int[] SIZES = {256, 512, 1024, 0};
-    private static int sizeIdx = -1;
+    /** 网格列数：近方形排布；count ≤ 0 时按 1 列兜底（不参与几何）。
+     *  Grid column count: near-square; falls back to 1 for count ≤ 0 (no geometry used). */
+    private static int cols(int count) {
+        return Math.max(1, (int) Math.ceil(Math.sqrt(count)));
+    }
 
-    /** F10 入口：切下一档并重建场景。 / F10 entry: advance one size and rebuild the scene. */
-    static void cycle(GraphEditor editor) {
-        sizeIdx = (sizeIdx + 1) % SIZES.length;
-        rebuild(editor, SIZES[sizeIdx]);
+    /** 网格行数（向上取整；count ≤ 0 → 0）。/ Grid row count (ceiling; count ≤ 0 → 0). */
+    private static int rows(int count) {
+        if (count <= 0) return 0;
+        return (count + cols(count) - 1) / cols(count);
     }
 
     /**
-     * 重建场景：count 个节点网格排布（ADD / PID 交替——PID 带参数面板，作中重量代表），
-     * 链式连线（前一节点输出 0 → 当前输入 0；{@code addConnection} 的占用/自环/载荷域
-     * 校验按构造天然满足）。相机对准场景中心；缩放不动——测试协议里 zoom 是实验者
-     * 控制的变量。
-     * Rebuild: {@code count} nodes on a grid (ADD / PID alternating — PID carries a param
-     * panel and stands for the mid-weight representative), chained wires (previous output 0
-     * → current input 0; {@code addConnection}'s occupancy / self-loop / payload-domain
-     * checks hold by construction). The camera re-centers on the scene; zoom is left alone
-     * — the protocol treats zoom as the experimenter's variable.
+     * 生成 {@code count} 个节点的独立临时图（全新实例，与任何编辑器图无关；调用两次
+     * 得到两张互不共享的图）。{@code count <= 0} 返回空图。
+     * Builds a standalone temporary graph of {@code count} nodes (a fresh instance unrelated
+     * to any editor graph; two calls yield two independent graphs). {@code count <= 0}
+     * returns an empty graph.
+     *
+     * @param count 节点数（≤0 → 空图） / node count (≤0 → empty graph)
+     * @return 全新的独立图 / a brand-new standalone graph
      */
-    private static void rebuild(GraphEditor editor, int count) {
-        var graph = editor.getGraph();
-        // 经 removeNode 逐个移除而非裸 clear：removeNode 同步清连线与 nodeMap 并失效拓扑
-        // 缓存，不留陈旧引用；1024² 的 removeIf 扫描在 F10 一次性按键上是毫秒级。
-        // Remove via removeNode instead of a raw clear: removeNode also prunes connections
-        // and the node map and invalidates the topo cache — no stale references survive.
-        // The O(n²) removeIf sweep is milliseconds on a one-off F10 press.
-        for (var n : new java.util.ArrayList<>(graph.nodes)) graph.removeNode(n.id);
-        graph.nextNodeId = 1;
-        int cols = Math.max(1, (int) Math.ceil(Math.sqrt(count)));
+    static NodeGraph build(int count) {
+        NodeGraph graph = new NodeGraph();
+        if (count <= 0) return graph;
+        int c = cols(count);
         GraphNode prev = null;
         for (int i = 0; i < count; i++) {
-            var node = graph.addNode((i % 2 == 0) ? NodeType.ADD : NodeType.PID,
-                (i % cols) * 200f, (i / cols) * 140f);
+            GraphNode node = graph.addNode(i % 2 == 0 ? NodeType.ADD : NodeType.PID,
+                (i % c) * 200f, (i / c) * 140f);
+            // 链式连线：前一节点输出 0 → 当前输入 0（pinId 由 addConnection 自行解析）。
+            // Chained wire: previous output 0 → current input 0 (addConnection resolves the pinId).
             if (prev != null) graph.addConnection(prev.id, 0, node.id, 0);
             prev = node;
         }
-        // 相机对准场景中心：c2sX = width/2 + (cx + camX)*zoom —— camX = **负的**世界中心
-        // 才让场景中心落在屏幕中央（pan 向右 camX 增、内容右移，跟手约定同源）。
-        // Recenter the camera on the scene centre: c2sX = width/2 + (cx + camX)*zoom —
-        // camX must be the **negated** world centre (same convention as panning: camX grows
-        // rightward and content follows the hand).
-        editor.camX = -cols * 200f / 2f;
-        editor.camY = -(int) Math.ceil(count / (double) cols) * 140f / 2f;
+        return graph;
+    }
+
+    /**
+     * 场景几何中心（图空间）；相机取 {@code -center} 即对准场景中央。数学与旧 F10 相机
+     * 一致：{@code cx = cols*200/2}、{@code cy = rows*140/2}；{@code count <= 0} 特例
+     * {@code {0, 0}}。
+     * Geometric centre of the scene (graph space); the camera negates it to look at the
+     * centre. Same maths as the old F10 camera: {@code cx = cols*200/2},
+     * {@code cy = rows*140/2}; {@code count <= 0} is the special case {@code {0, 0}}.
+     *
+     * @param count 节点数（≤0 → {0,0}） / node count (≤0 → {0,0})
+     * @return {@code {cx, cy}} / {@code {cx, cy}}
+     */
+    static float[] center(int count) {
+        if (count <= 0) return new float[]{0f, 0f};
+        return new float[]{cols(count) * 200f / 2f, rows(count) * 140f / 2f};
     }
 }

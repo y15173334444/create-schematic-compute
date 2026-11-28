@@ -4,9 +4,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.FormattedText;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 图编辑器右缘侧边栏：常驻图标条 + 板块面板（图 / 节点库）。
@@ -14,7 +16,7 @@ import java.util.List;
  * **图标条宽度开关**：收起态 22px 竖排「展开侧栏」，展开态向左延伸、每个图标右侧露出文字
  * （CJK 竖排，其他语言整行转 90°）；网格吸附、
  * 工具栏置底、封装导入导出是图标条上的直控（原「工具」板块解散）。书签与设置是单动作
- * 图标；性能监视器是只读浮窗（帧率/内存/图规模），终端面板是 CSC 控制台（服务端命令回执 +
+ * 图标；性能监视器含实时监控和测试报告，终端面板是 CSC 控制台（服务端命令回执 +
  * 输入行，原 ` / ` 叠加层整体搬入）。设计与拍板见 docs/graph-editor-sidebar-plan.md。
  * The graph editor's right-edge sidebar: a permanent icon rail plus a section panel
  * (graph / node library). The rail uses **self-drawn pixel icons** (hand-authored
@@ -201,9 +203,11 @@ final class GraphSidebar {
         // 弹出动画：面板从图标条底下滑出；偏移进几何单源，渲染与命中一起动。
         // Pop animation: the panel slides out from under the rail; the offset lives in
         // this single-source rect so render and hit-testing move together.
-        // （图/文件/监视器共用 PANEL_W，终端更宽 / graph/files/monitor share PANEL_W, the
-        // terminal is wider.）
-        int pw = open == Section.TERMINAL ? TERM_W : PANEL_W;
+        int pw = switch (open) {
+            case TERMINAL -> TERM_W;
+            case MONITOR -> PerfMonitorLayout.width(railX());
+            default -> PANEL_W;
+        };
         return new int[]{railX() - pw + flyoutDx(pw), 0, pw, ed.host.asScreen().height};
     }
 
@@ -235,7 +239,8 @@ final class GraphSidebar {
      *  left edge when none is open. */
     private int flyoutLeft() {
         int rx = railX();
-        if (open == Section.GRAPH || open == Section.FILES || open == Section.MONITOR) return rx - PANEL_W;
+        if (open == Section.GRAPH || open == Section.FILES) return rx - PANEL_W;
+        if (open == Section.MONITOR) return rx - PerfMonitorLayout.width(rx);
         if (open == Section.TERMINAL) return rx - TERM_W;
         if (open == Section.NODES) return (int) (rx - 2 - Math.max(ed.renderer.menuWidth(), 161));
         return rx;
@@ -1152,73 +1157,600 @@ final class GraphSidebar {
         return y + 14;
     }
 
-    /** 「性能监视器」面板：帧率 + 走势条、内存（数值 + 条）、节点/连线/缩放。只读。
-     *  "Performance" panel: FPS + trend bars, memory (value + bar), nodes/wires/zoom.
-     *  Read-only. */
+    private static final int PERF_BTN_H = PerfMonitorLayout.BUTTON_HEIGHT;
+    private static final int PERF_ROW_H = 10;
+    private static final int PERF_COL_SHOT_W = 44;
+    private static final int PERF_CHAPTER_ROW_H_FULL = 20;
+    private static final int PERF_HIST_PLOT_H = 34;
+    private static final int PERF_HIST_BUCKETS = 16;
+    private static final int PERF_SPARK_ROW_H = 12;
+    private static final int PERF_SCROLL_STEP = 30;
+    private static final int PERF_BAR_GREEN = 0xFF55CC55;
+    private static final int PERF_BAR_LIME = 0xFF99DD55;
+    private static final int PERF_BAR_YELLOW = 0xFFDDCC44;
+    private static final int PERF_BAR_RED = 0xFFDD4444;
+    private static final int PERF_RATE_EXCELLENT = 0xFF66FF66;
+    private static final int PERF_RATE_GREAT = 0xFF99EE66;
+    private static final int PERF_RATE_GOOD = 0xFFCCEE66;
+    private static final int PERF_RATE_STRAINED = 0xFFFFAA44;
+    private static final int PERF_RATE_POOR = 0xFFFF5555;
+
+    private enum MonitorPage { LIVE, REPORT }
+    private MonitorPage monitorPage = MonitorPage.LIVE;
+    private List<PerfBenchmark.Result> displayedResults = List.of();
+    private int perfReportScroll;
+    private long perfCopiedUntil;
+
+    /** 只有新完成的快照才自动切页；来回切换保留阅读位置。 / Only a newly completed
+     *  snapshot opens the report automatically; manual switches retain the reading position. */
+    private void syncReportPage() {
+        var b = ed.perfBench;
+        if (b.hasLastResults() && b.results() != displayedResults) {
+            displayedResults = b.results();
+            monitorPage = MonitorPage.REPORT;
+            perfReportScroll = 0;
+            perfCopiedUntil = 0;
+        }
+    }
+
+    private int[] perfTabRect(int[] p, MonitorPage page) {
+        int w = (p[2] - 20) / 2;
+        return new int[]{p[0] + 8 + (page == MonitorPage.REPORT ? w + 4 : 0), p[1] + 22, w, 18};
+    }
+
+    private boolean showingReport() {
+        return monitorPage == MonitorPage.REPORT && ed.perfBench.hasLastResults();
+    }
+
+    private record MonitorStatus(String warning, boolean focusLost, boolean aborted) {
+        int rows() { return (warning == null ? 0 : 1) + (focusLost ? 1 : 0) + (aborted ? 1 : 0); }
+    }
+
+    private MonitorStatus monitorStatus() {
+        var b = ed.perfBench;
+        if (showingReport()) {
+            var env = b.reportEnvironment();
+            return new MonitorStatus(perfWarning(env.vsyncOn(), env.fpsCapped(), env.fpsCap()),
+                b.lastFocusLost(), b.lastAborted());
+        }
+        return new MonitorStatus(perfWarning(PerfBenchDriver.vsyncOn(), PerfBenchDriver.fpsCapped(),
+            PerfBenchDriver.fpsCap()), false, b.lastAborted());
+    }
+
+    private static String perfWarning(boolean vsync, boolean capped, int cap) {
+        if (vsync && capped) return I18n.get("gui.create_schematic_compute.perfbench.warn_pre");
+        if (vsync) return I18n.get("gui.create_schematic_compute.perfbench.warn_vsync");
+        if (capped) return I18n.get("gui.create_schematic_compute.perfbench.warn_fps", cap);
+        return null;
+    }
+
+    /** 底部按钮、状态和正文共用布局，命中与绘制使用同一个矩形。
+     *  Footer actions, status and content share one layout; hit testing uses the drawn bounds. */
+    private int[] perfActionRect(int[] p, PerfMonitorLayout.Vertical layout, boolean copy) {
+        int x = p[0] + 8, w = p[2] - 16;
+        if (showingReport()) {
+            int copyW = (w - 4) / 2;
+            if (copy) w = copyW;
+            else { x += copyW + 4; w -= copyW + 4; }
+        }
+        return new int[]{x, p[1] + layout.buttonY(), w, PERF_BTN_H};
+    }
+
     private void renderMonitorPanel(GuiGraphics g, int mx, int my) {
-        var mc = Minecraft.getInstance();
+        syncReportPage();
         int[] p = panelRect();
+        int x = p[0] + 8, w = p[2] - 16;
+        if (w < 8 || p[3] < 18) return;
+        var mc = Minecraft.getInstance();
+        Font f = mc.font;
         g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
         g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
-        g.drawString(mc.font, "§l" + I18n.get("gui.create_schematic_compute.sidebar.monitor"),
-            p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+        g.drawString(f, f.plainSubstrByWidth(I18n.get("gui.create_schematic_compute.sidebar.monitor"), w),
+            x, p[1] + 8, NodeRenderer.CCT(), false);
+        if (p[3] < 41) return;
+        drawPerfButton(g, f, perfTabRect(p, MonitorPage.LIVE), mx, my,
+            I18n.get("gui.create_schematic_compute.perfbench.tab_live"), monitorPage == MonitorPage.LIVE);
+        drawPerfButton(g, f, perfTabRect(p, MonitorPage.REPORT), mx, my,
+            I18n.get("gui.create_schematic_compute.perfbench.tab_report"), monitorPage == MonitorPage.REPORT);
 
-        // 采样（面板打开期间累积；250ms 一格）/ sample (accrues while open; 250ms a bucket)
+        MonitorStatus status = monitorStatus();
+        var layout = new PerfMonitorLayout.Vertical(p[3], status.rows());
+        int top = p[1] + PerfMonitorLayout.BODY_TOP, bottom = p[1] + layout.bodyBottom();
+        if (bottom > top) {
+            g.enableScissor(x - 2, top, x + w + 2, bottom);
+            try {
+                if (monitorPage == MonitorPage.LIVE) renderLiveReadings(g, f, x, w, top, bottom, mc.getFps());
+                else if (showingReport()) renderPerfFinished(g, f, x, w, top, bottom, layout);
+                else {
+                    int y = drawMonitorText(g, f, "empty", x, w, top + 6, bottom, NodeRenderer.CCT());
+                    y = drawMonitorText(g, f, "desc", x, w, y + 4, bottom, 0xFFAAAAAA);
+                    drawMonitorText(g, f, "desc2", x, w, y + 4, bottom, 0xFF999999);
+                }
+            } finally {
+                g.disableScissor();
+            }
+            if (showingReport()) drawPerfReportScrollbar(g, p, top, bottom, perfReportMaxScroll(w, layout));
+        }
+        if (!layout.actionsFit()) return;
+        if (layout.statusY() >= PerfMonitorLayout.BODY_TOP) {
+            int y = p[1] + layout.statusY();
+            if (status.aborted()) {
+                g.drawString(f, f.plainSubstrByWidth(I18n.get(displayedResults.isEmpty()
+                    ? "gui.create_schematic_compute.perfbench.aborted"
+                    : "gui.create_schematic_compute.perfbench.aborted_keep"), w), x, y, 0xFFFFAA44, false);
+                y += PERF_ROW_H;
+            }
+            if (status.warning() != null) {
+                g.drawString(f, f.plainSubstrByWidth(status.warning(), w), x, y, 0xFFFFAA44, false);
+                y += PERF_ROW_H;
+            }
+            if (status.focusLost()) g.drawString(f, f.plainSubstrByWidth(
+                I18n.get("gui.create_schematic_compute.perfbench.warn_focus"), w), x, y, 0xFFFFAA44, false);
+        }
+        if (showingReport()) {
+            boolean copied = System.currentTimeMillis() < perfCopiedUntil;
+            drawPerfButton(g, f, perfActionRect(p, layout, true), mx, my, I18n.get(copied
+                ? "gui.create_schematic_compute.perfbench.copied"
+                : "gui.create_schematic_compute.perfbench.copy"), copied);
+        }
+        drawPerfButton(g, f, perfActionRect(p, layout, false), mx, my,
+            I18n.get(ed.perfBench.hasLastResults() ? "gui.create_schematic_compute.perfbench.rerun"
+                : "gui.create_schematic_compute.perfbench.run"), true);
+    }
+
+    private static void drawPerfButton(GuiGraphics g, Font f, int[] r, int mx, int my, String text, boolean active) {
+        boolean hover = inRect(r, mx, my);
+        g.fill(r[0], r[1], r[0] + r[2], r[1] + r[3], hover ? NodeRenderer.HOV()
+            : NodeRenderer.withAlpha(NodeRenderer.ACC(), active ? 0x38 : 0x12));
+        g.renderOutline(r[0], r[1], r[2], r[3], active ? NodeRenderer.ACC() : NodeRenderer.CSB());
+        String label = f.plainSubstrByWidth(text, Math.max(0, r[2] - 8));
+        g.drawString(f, label, r[0] + (r[2] - f.width(label)) / 2, r[1] + (r[3] - 8) / 2,
+            active || hover ? 0xFFFFFFFF : 0xFFDDDDDD, false);
+    }
+
+    private static int drawMonitorText(GuiGraphics g, Font f, String key, int x, int w, int y, int bottom, int color) {
+        for (var line : f.split(FormattedText.of(I18n.get("gui.create_schematic_compute.perfbench." + key)), w)) {
+            if (y + PERF_ROW_H > bottom) break;
+            g.drawString(f, line, x, y, color, false);
+            y += PERF_ROW_H;
+        }
+        return y;
+    }
+
+    private void renderLiveReadings(GuiGraphics g, Font f, int x, int w, int top, int bottom, int fps) {
         long now = System.currentTimeMillis();
         if (now - lastSampleAt >= SAMPLE_MS) {
+            if (now - lastSampleAt >= HIST_SLOTS * SAMPLE_MS) fpsHistLen = 0;
             lastSampleAt = now;
             if (fpsHistLen == HIST_SLOTS) {
                 System.arraycopy(fpsHist, 1, fpsHist, 0, HIST_SLOTS - 1);
                 fpsHistLen--;
             }
-            fpsHist[fpsHistLen++] = mc.getFps();
+            fpsHist[fpsHistLen++] = fps;
         }
 
-        int x0 = p[0] + 8, w = PANEL_W - 16;
-        int fps = Math.max(1, mc.getFps());
-        int y = monRow(g, mc.font, x0, w, p[1] + 28, I18n.get("gui.create_schematic_compute.perfmon.fps"),
-            fps + " FPS · " + String.format("%.1f", 1000f / fps) + " ms");
+        String primary = fps + " FPS";
+        var pose = g.pose();
+        pose.pushPose();
+        pose.translate(x, top + 4, 0);
+        pose.scale(2f, 2f, 1f);
+        g.drawString(f, primary, 0, 0, NodeRenderer.CCT(), false);
+        pose.popPose();
+        String frame = fps > 0 ? "≈ " + perfMs(1000.0 / fps) : "— ms";
+        if (2 * f.width(primary) + 8 + f.width(frame) <= w)
+            g.drawString(f, frame, x + w - f.width(frame), top + 9, 0xFFAAAAAA, false);
 
-        // 帧率走势（满格随峰值动态上浮）/ FPS trend (full scale floats with the peak)
-        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.perfmon.trend"), x0, y + 4, 0xFF888888, false);
-        int scale = fpsScale();
+        int y = top + 27, scale = fpsScale();
+        String title = I18n.get("gui.create_schematic_compute.perfmon.trend");
         String cap = I18n.get("gui.create_schematic_compute.perfmon.trend_cap", scale);
-        g.drawString(mc.font, cap, x0 + w - mc.font.width(cap), y + 4, 0xFF666666, false);
-        int areaH = 56;
-        int baseY = y + 18 + areaH;
-        g.fill(x0, baseY, x0 + w, baseY + 1, NodeRenderer.PBR()); // 基线 / baseline
-        float barW = (float) w / HIST_SLOTS;
+        g.drawString(f, title, x, y, 0xFFAAAAAA, false);
+        if (f.width(title) + f.width(cap) + 6 <= w)
+            g.drawString(f, cap, x + w - f.width(cap), y, 0xFFAAAAAA, false);
+        int plotTop = y + 12, plotH = Math.clamp(bottom - plotTop - 67, 16, 56), base = plotTop + plotH;
+        g.fill(x, plotTop, x + w, base, NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x11));
+        g.fill(x, plotTop + plotH / 2, x + w, plotTop + plotH / 2 + 1, NodeRenderer.PBR());
+        g.fill(x, base, x + w, base + 1, NodeRenderer.CSB());
         for (int i = 0; i < fpsHistLen; i++) {
-            float f = fpsHist[i];
-            int bh = f <= 0 ? 0 : Math.round(Math.min(f, scale) / (float) scale * areaH);
-            if (bh > 0) {
-                int bx = x0 + Math.round(i * barW);
-                int bw = Math.max(1, Math.round(barW) - 1);
-                // 历史格暗一点、最新一格全亮 / dim history, the latest bucket lit
-                g.fill(bx, baseY - bh, bx + bw, baseY,
-                    i == fpsHistLen - 1 ? NodeRenderer.ACC() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x77));
-            }
+            int bh = Math.round(Math.min(fpsHist[i], scale) / (float) scale * plotH);
+            int slot = HIST_SLOTS - fpsHistLen + i;
+            int bx = x + slot * w / HIST_SLOTS, nextX = x + (slot + 1) * w / HIST_SLOTS;
+            if (bh > 0 && nextX > bx) g.fill(bx, base - bh, nextX - (nextX - bx > 2 ? 1 : 0), base,
+                i == fpsHistLen - 1 ? NodeRenderer.ACC() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x88));
         }
-        y = baseY + 10;
 
-        // 内存（数值 + 占用条）/ memory (value + usage bar)
-        long usedMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20;
-        long maxMb = Math.max(1, Runtime.getRuntime().maxMemory() >> 20);
-        y = monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.memory"),
-            usedMb + " / " + maxMb + " MB");
-        int frac = (int) Math.min(w - 2, (double) usedMb / maxMb * (w - 2));
-        g.renderOutline(x0, y, w, 8, NodeRenderer.CSB());
-        if (frac > 0) g.fill(x0 + 1, y + 1, x0 + 1 + frac, y + 7, NodeRenderer.ACC());
-        y += 16;
-
-        // 图规模与视角 / graph size and view
+        var runtime = Runtime.getRuntime();
+        long used = (runtime.totalMemory() - runtime.freeMemory()) >> 20;
+        long max = Math.max(1, runtime.maxMemory() >> 20);
+        y = monRow(g, f, x, w, base + 8, I18n.get("gui.create_schematic_compute.perfmon.memory"),
+            used + " / " + max + " MiB");
+        g.fill(x, y, x + w, y + 4, NodeRenderer.PBR());
+        g.fill(x, y, x + (int) Math.min(w, used * (double) w / max), y + 4, NodeRenderer.ACC());
         var graph = ed.getGraph();
-        y = monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.nodes"),
-            String.valueOf(graph.nodes.size()));
-        y = monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.wires"),
-            String.valueOf(graph.connections.size()));
-        monRow(g, mc.font, x0, w, y, I18n.get("gui.create_schematic_compute.perfmon.zoom"),
-            Math.round(ed.zoom * 100) + "%");
+        int tileW = w / 3;
+        drawLiveMetric(g, f, x, tileW, y + 12, "nodes", Integer.toString(graph.nodes.size()));
+        drawLiveMetric(g, f, x + tileW, tileW, y + 12, "wires", Integer.toString(graph.connections.size()));
+        drawLiveMetric(g, f, x + 2 * tileW, w - 2 * tileW, y + 12, "zoom", Math.round(ed.zoom * 100) + "%");
+    }
+
+    private static void drawLiveMetric(GuiGraphics g, Font f, int x, int w, int y, String key, String value) {
+        g.drawString(f, f.plainSubstrByWidth(I18n.get("gui.create_schematic_compute.perfmon." + key), w - 4),
+            x, y, 0xFFAAAAAA, false);
+        g.drawString(f, f.plainSubstrByWidth(value, w - 4), x, y + 11, NodeRenderer.CCT(), false);
+    }
+
+    /** 点是否落在矩形内（几何单源命中）。/ Whether a point lands inside a rect (single-source hit). */
+    private static boolean inRect(int[] r, double mx, double my) {
+        return mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3];
+    }
+
+    /** 镜头短名 i18n 键（结果表段列）：{@code perfbench.shot_short.<snake_case>}。
+     *  Shot short-name i18n key (table's shot column):
+     *  {@code perfbench.shot_short.<snake_case>}. */
+    private static String perfShotShortKey(PerfBenchmark.Shot shot) {
+        return "gui.create_schematic_compute.perfbench.shot_short."
+            + shot.name().toLowerCase(Locale.ROOT);
+    }
+
+    /** 数字 1 位小数（Locale.ROOT，结果表 / 汇总卡共用）。 / A number with 1 decimal
+     *  (Locale.ROOT; shared by the results table and the summary card). */
+    private static String perfNum1(double v) {
+        return String.format(Locale.ROOT, "%.1f", v);
+    }
+
+    /** 毫秒 1 位小数并带单位（Locale.ROOT）。 / Milliseconds with 1 decimal and the unit
+     *  (Locale.ROOT). */
+    private static String perfMs(double v) {
+        return String.format(Locale.ROOT, "%.1f ms", v);
+    }
+
+    private static int perfShotWidth(int w) { return Math.min(PERF_COL_SHOT_W, w / 4); }
+
+    private static int perfColRight(int x, int w, int col) {
+        int shot = perfShotWidth(w);
+        return x + shot + (col + 1) * (w - shot) / 5;
+    }
+
+    /** 摘要窄窗改成单列，保留所有指标。 / Narrow reports stack every summary metric. */
+    private static int perfSummaryRows(int w) { return w >= 208 ? 5 : 10; }
+
+    private record ReportSections(int summary, int environment, int table, int histogram, int trends, int end) {}
+
+    private ReportSections reportSections(int w) {
+        int rows = ed.perfBench.results().size();
+        int summary = 16;
+        int env = summary + perfSummaryRows(w) * PERF_ROW_H + 8;
+        int table = env + PERF_ROW_H + 8;
+        int histogram = table + PERF_ROW_H + rows * PERF_CHAPTER_ROW_H_FULL + 8;
+        int trends = histogram + PERF_HIST_PLOT_H + 3 * PERF_ROW_H;
+        return new ReportSections(summary, env, table, histogram, trends,
+            trends + PERF_ROW_H + 2 + rows * PERF_SPARK_ROW_H + 4);
+    }
+
+    private int perfReportMaxScroll(int w, PerfMonitorLayout.Vertical layout) {
+        return layout.maxScroll(reportSections(w).end());
+    }
+
+    private void renderPerfFinished(GuiGraphics g, Font f, int x, int w, int top, int bottom,
+                                    PerfMonitorLayout.Vertical layout) {
+        var b = ed.perfBench;
+        var sections = reportSections(w);
+        perfReportScroll = Math.clamp(perfReportScroll, 0, layout.maxScroll(sections.end()));
+        int y = top - perfReportScroll;
+        drawPerfRatingRow(g, f, x, w, y + 2, b, b.summary());
+        int summaryY = y + sections.summary();
+        g.fill(x - 2, summaryY - 3, x + w + 2, summaryY + perfSummaryRows(w) * PERF_ROW_H + 1,
+            NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x16));
+        drawPerfSummaryFull(g, f, x, w, summaryY, b);
+        var env = b.reportEnvironment();
+        g.drawString(f, f.plainSubstrByWidth(I18n.get("gui.create_schematic_compute.perfbench.env",
+            env.width() + "×" + env.height(), I18n.get(env.textLod()
+                ? "gui.create_schematic_compute.perfbench.lod_on"
+                : "gui.create_schematic_compute.perfbench.lod_off")), w),
+            x, y + sections.environment(), 0xFFAAAAAA, false);
+        var rows = b.results();
+        int tableY = y + sections.table();
+        if (tableY < bottom && tableY + PERF_ROW_H + rows.size() * PERF_CHAPTER_ROW_H_FULL > top) {
+            drawPerfTableHeader(g, f, x, w, tableY);
+            for (int i = 0; i < rows.size(); i++)
+                drawPerfChapterRowFull(g, f, x, w, tableY + PERF_ROW_H + i * PERF_CHAPTER_ROW_H_FULL,
+                    rows.get(i), i % 2 == 0, b);
+        }
+        if (y + sections.histogram() < bottom && y + sections.trends() > top)
+            drawPerfHistogram(g, f, x, w, y + sections.histogram(), b.summary(), b);
+        int trendsY = y + sections.trends();
+        if (trendsY < bottom && y + sections.end() > top) {
+            g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.spark_title"), x, trendsY,
+                NodeRenderer.CCT(), false);
+            for (int i = 0; i < rows.size(); i++)
+                drawPerfSparkRow(g, f, x, w, trendsY + PERF_ROW_H + 2 + i * PERF_SPARK_ROW_H, rows.get(i));
+        }
+    }
+
+    private void drawPerfReportScrollbar(GuiGraphics g, int[] p, int top, int bottom, int max) {
+        int trackH = bottom - top;
+        if (max <= 0 || trackH <= 8) return;
+        int thumbH = Math.max(8, trackH * trackH / (trackH + max));
+        int thumbY = top + (int) ((long) (trackH - thumbH) * perfReportScroll / max);
+        int tx = p[0] + p[2] - 4;
+        g.fill(tx, top, tx + 2, bottom, NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x22));
+        g.fill(tx, thumbY, tx + 2, thumbY + thumbH, NodeRenderer.ACC());
+    }
+
+    /** 评级行：全局 1% low 分档的彩色 ★ 词 + 放得下时右侧「最差段 X」（含段名与 FPS）。
+     *  / The rating row: the global 1% low banded into a coloured ★ word, plus the "worst shot
+     *  X" (short name + FPS) right-aligned when it fits. */
+    private void drawPerfRatingRow(GuiGraphics g, Font f, int x0, int w, int y,
+                                   PerfBenchDriver b, PerfBenchmark.Summary s) {
+        PerfBenchmark.Rating rating = PerfBenchmark.rating(s.low1Fps());
+        String line = I18n.get("gui.create_schematic_compute.perfbench.rating_line",
+            I18n.get(ratingKey(rating)));
+        g.drawString(f, line, x0, y, ratingColor(rating), false);
+        PerfBenchmark.Result worst = null;
+        for (PerfBenchmark.Result r : b.results()) {
+            if (worst == null || r.fps() < worst.fps()) worst = r;
+        }
+        if (worst == null) return;
+        String right = I18n.get("gui.create_schematic_compute.perfbench.rating_worst",
+            I18n.get(perfShotKey(worst.shot())) + " " + perfNum1(worst.fps()));
+        if (f.width(line) + 10 + f.width(right) <= w)
+            g.drawString(f, right, x0 + w - f.width(right), y, 0xFF888888, false);
+    }
+
+    /** 帧时间分布直方图：全局 MEASURE 样本 16 桶线性 0→maxMs 纵向条形（连续无缝、走势窗同款
+     *  画法），中位 / p99 两条竖刻度线 + 底行数值；空样本只画轴。 / The frame-time histogram:
+     *  all global MEASURE samples in 16 linear buckets 0→maxMs as contiguous vertical bars (the
+     *  trend window's own drawing), median / p99 vertical tick lines plus a value row beneath;
+     *  the axis only with no samples. */
+    private void drawPerfHistogram(GuiGraphics g, Font f, int x0, int w, int y,
+                                   PerfBenchmark.Summary s, PerfBenchDriver b) {
+        g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.hist_title"),
+            x0, y, NodeRenderer.CCT(), false);
+        String peak = I18n.get("gui.create_schematic_compute.perfbench.hist_max",
+            perfNum1(s.maxMs()));
+        g.drawString(f, peak, x0 + w - f.width(peak), y, 0xFF888888, false);
+        int plotTop = y + PERF_ROW_H + 2;
+        int plotBottom = plotTop + PERF_HIST_PLOT_H;
+        g.fill(x0, plotBottom, x0 + w, plotBottom + 1, NodeRenderer.PBR()); // 基线 / baseline
+        int[] hist = b.frameTimeHistogram(PERF_HIST_BUCKETS);
+        int maxCount = 0;
+        for (int c : hist) maxCount = Math.max(maxCount, c);
+        if (maxCount > 0 && s.maxMs() > 0) {
+            float slotW = w / (float) PERF_HIST_BUCKETS;
+            int cursor = x0;
+            for (int i = 0; i < PERF_HIST_BUCKETS; i++) {
+                int bh = (int) Math.round(hist[i] / (double) maxCount * PERF_HIST_PLOT_H);
+                int nextX = i == PERF_HIST_BUCKETS - 1
+                    ? x0 + w
+                    : x0 + Math.round((i + 1) * slotW);
+                if (bh > 0 && nextX > cursor) g.fill(cursor, plotBottom - bh, nextX, plotBottom,
+                    NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x99));
+                cursor = nextX;
+            }
+            // 中位 / p99 竖刻度线（按 maxMs 线性定位） / median / p99 ticks (linear on maxMs)
+            drawPerfHistTick(g, x0, w, plotTop, plotBottom, s.p50Ms(), s.maxMs(), 0xFFEEEEEE);
+            drawPerfHistTick(g, x0, w, plotTop, plotBottom, s.p99Ms(), s.maxMs(), 0xFFFFAA44);
+        }
+        // 底行数值 / the value row
+        int labelY = plotBottom + 3;
+        String p50 = I18n.get("gui.create_schematic_compute.perfbench.hist_p50",
+            perfNum1(s.p50Ms()));
+        String p99 = I18n.get("gui.create_schematic_compute.perfbench.hist_p99",
+            perfNum1(s.p99Ms()));
+        g.drawString(f, p50, x0, labelY, 0xFF999999, false);
+        if (f.width(p50) + 10 + f.width(p99) <= w)
+            g.drawString(f, p99, x0 + w - f.width(p99), labelY, 0xFF999999, false);
+    }
+
+    /** 直方图刻度线：值落在 (0, maxMs) 内才画（1px 竖线）。 / A histogram tick line: drawn only
+     *  when the value lands inside (0, maxMs) (a 1px vertical line). */
+    private static void drawPerfHistTick(GuiGraphics g, int x0, int w, int plotTop,
+                                         int plotBottom, double valueMs, double maxMs, int color) {
+        if (!(valueMs > 0) || !(maxMs > 0) || valueMs >= maxMs) return;
+        int tx = x0 + (int) Math.round(valueMs / maxMs * w);
+        g.fill(tx, plotTop, tx + 1, plotBottom, color);
+    }
+
+    /** 全版章节行（两行）：数字行（6 列不变，段带底色）+ FPS 比例彩条（满格 = 各段峰值 FPS
+     *  的阶梯档）与 **1% low 蓝刻度**（与走势小窗同色）。 / A full-layout chapter row (two
+     *  lines): the numeric line (the same six columns, banded) over an FPS proportional colour
+     *  bar (full scale = the ladder cap of the peak chapter FPS) with the **1% low blue tick**
+     *  (same colour as the trend window). */
+    private void drawPerfChapterRowFull(GuiGraphics g, Font f, int x0, int w, int y,
+                                        PerfBenchmark.Result r, boolean band, PerfBenchDriver b) {
+        if (band) g.fill(x0 - 2, y - 1, x0 + w + 2, y + PERF_CHAPTER_ROW_H_FULL - 1,
+            NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x10));
+        drawPerfTableRow(g, f, x0, w, y, r);
+        double cap = PerfBenchmark.fpsHistogramCap(perfPeakChapterFps(b));
+        int barY = y + PERF_ROW_H + 3, barH = 4;
+        if (r.fps() > 0) {
+            int bw = (int) Math.round(Math.min(r.fps(), cap) / cap * w);
+            if (bw > 0) g.fill(x0, barY, x0 + bw, barY + barH, perfFpsBarColor(r.fps()));
+        }
+        if (r.low1Fps() > 0) {
+            int tx = x0 + (int) Math.round(Math.min(r.low1Fps(), cap) / cap * w);
+            g.fill(tx, barY - 1, tx + 1, barY + barH + 1, PerfBenchDriver.LOW1_BLUE);
+        }
+    }
+
+    /** 各段峰值 FPS（走势条满格用的阶梯档输入）。 / The peak chapter FPS (the ladder-cap input
+     *  for the bar full scale). */
+    private static double perfPeakChapterFps(PerfBenchDriver b) {
+        double peak = 0;
+        for (PerfBenchmark.Result r : b.results()) peak = Math.max(peak, r.fps());
+        return peak;
+    }
+
+    /** FPS 走势条分档色：≥120 绿 / ≥60 浅绿 / ≥30 黄 / <30 红。 / FPS bar band colour:
+     *  ≥120 green / ≥60 light green / ≥30 yellow / <30 red. */
+    private static int perfFpsBarColor(double fps) {
+        if (fps >= 120) return PERF_BAR_GREEN;
+        if (fps >= 60) return PERF_BAR_LIME;
+        if (fps >= 30) return PERF_BAR_YELLOW;
+        return PERF_BAR_RED;
+    }
+
+    /** 每段走势行：sparkFps 桶的迷你条形（行内峰值归一、连续无缝、历史桶暗最新桶亮；数字
+     *  在章节表里，这里只读形状）。 / A per-shot trend row: mini bars over the sparkFps buckets
+     *  (peak-normalised per row, contiguous, older buckets dim and the newest bright — shape
+     *  only, the numbers live in the chapter table). */
+    private void drawPerfSparkRow(GuiGraphics g, Font f, int x0, int w, int y,
+                                  PerfBenchmark.Result r) {
+        g.drawString(f, f.plainSubstrByWidth(I18n.get(perfShotShortKey(r.shot())), perfShotWidth(w) - 2), x0, y, 0xFFDDCCAA, false);
+        float[] spark = r.sparkFps();
+        if (spark.length == 0) return;
+        int sx = x0 + perfShotWidth(w);
+        int sw = w - perfShotWidth(w);
+        int baseY = y + PERF_SPARK_ROW_H - 2;
+        int areaH = PERF_SPARK_ROW_H - 4;
+        float peak = 0;
+        for (float v : spark) peak = Math.max(peak, v);
+        if (!(peak > 0)) return;
+        float pitch = sw / (float) spark.length;
+        int cursor = sx;
+        for (int i = 0; i < spark.length; i++) {
+            int bh = (int) Math.round(spark[i] / peak * areaH);
+            int nextX = i == spark.length - 1 ? sx + sw : sx + Math.round((i + 1) * pitch);
+            if (bh > 0 && nextX > cursor) {
+                g.fill(cursor, baseY - bh, nextX, baseY,
+                    i == spark.length - 1
+                        ? NodeRenderer.ACC()
+                        : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x66));
+            }
+            cursor = nextX;
+        }
+    }
+
+    /** 全版汇总卡（5 行两列）：平均 FPS / 1% low；p50 / p99；抖动 σ / 卡顿帧；canvas 平均 /
+     *  canvas p95；最差段 FPS / 帧样本。右组放不下自动省略（perfSumPair 自带适配）。
+     *  / The full summary card (five two-column rows): avg FPS / 1% low; p50 / p99; jitter σ /
+     *  hitches; canvas mean / canvas p95; worst-shot FPS / frame samples. The right group is
+     *  skipped when it does not fit (perfSumPair adapts). */
+    private void drawPerfSummaryFull(GuiGraphics g, Font f, int x0, int w, int y,
+                                     PerfBenchDriver b) {
+        var s = b.summary();
+        int pairH = perfSummaryRows(w) / 5 * PERF_ROW_H;
+        perfSumPair(g, f, x0, w, y,
+            I18n.get("gui.create_schematic_compute.perfbench.sum_avg_fps"), perfNum1(s.avgFps()),
+            I18n.get("gui.create_schematic_compute.perfbench.sum_low1"), perfNum1(s.low1Fps()));
+        perfSumPair(g, f, x0, w, y + 1 * pairH,
+            I18n.get("gui.create_schematic_compute.perfbench.sum_p50"), perfMs(s.p50Ms()),
+            I18n.get("gui.create_schematic_compute.perfbench.sum_p99"), perfMs(s.p99Ms()));
+        perfSumPair(g, f, x0, w, y + 2 * pairH,
+            I18n.get("gui.create_schematic_compute.perfbench.sum_jitter"), perfMs(s.jitterMs()),
+            I18n.get("gui.create_schematic_compute.perfbench.sum_hitch"),
+                perfHitchValue(s));
+        perfSumPair(g, f, x0, w, y + 3 * pairH,
+            I18n.get("gui.create_schematic_compute.perfbench.sum_canvas"), perfMs(s.avgCanvasMs()),
+            I18n.get("gui.create_schematic_compute.perfbench.sum_canvas_p95"),
+                perfMs(s.canvasP95Ms()));
+        perfSumPair(g, f, x0, w, y + 4 * pairH,
+            I18n.get("gui.create_schematic_compute.perfbench.sum_worst"),
+                perfNum1(s.worstChapterFps()) + " FPS",
+            I18n.get("gui.create_schematic_compute.perfbench.samples"), Integer.toString(s.totalFrames()));
+    }
+
+    /** 评级 i18n 键：{@code perfbench.rating_<snake_case>}。 / The rating i18n key:
+     *  {@code perfbench.rating_<snake_case>}. */
+    private static String ratingKey(PerfBenchmark.Rating rating) {
+        return "gui.create_schematic_compute.perfbench.rating_"
+            + rating.name().toLowerCase(Locale.ROOT);
+    }
+
+    /** 卡顿帧值格：原始计数 + **占帧比**（`329 (17.3%)` 形态）——2×中位是相对阈值，高帧段的
+     *  门槛只有几毫秒，裸计数脱离帧数分母会误读成可感知卡顿；分母 = 全局帧样本数（无样本
+     *  时占比 0）。Locale.ROOT 防逗号小数点渗入。
+     *  The hitches value cell: the raw count plus its <b>frame share</b> (`329 (17.3%)`) — the
+     *  2×median threshold is relative, so on a high-fps machine the bar is only a few ms and a
+     *  bare count reads as perceptible stutter without the frame-count denominator; the
+     *  denominator is the global frame-sample count (0 with no samples). Locale.ROOT keeps the
+     *  dot decimal separator. */
+    private static String perfHitchValue(PerfBenchmark.Summary s) {
+        double pct = s.totalFrames() > 0 ? s.hitches() * 100.0 / s.totalFrames() : 0.0;
+        return s.hitches() + " (" + String.format(Locale.ROOT, "%.1f%%", pct) + ")";
+    }
+
+    /** 评级词颜色。 / The rating-word colour. */
+    private static int ratingColor(PerfBenchmark.Rating rating) {
+        return switch (rating) {
+            case EXCELLENT -> PERF_RATE_EXCELLENT;
+            case GREAT -> PERF_RATE_GREAT;
+            case GOOD -> PERF_RATE_GOOD;
+            case STRAINED -> PERF_RATE_STRAINED;
+            case POOR -> PERF_RATE_POOR;
+        };
+    }
+
+    /** 镜头全名 i18n 键：{@code perfbench.shot.<snake_case>}。 / The shot full-name i18n key:
+     *  {@code perfbench.shot.<snake_case>}. */
+    private static String perfShotKey(PerfBenchmark.Shot shot) {
+        return "gui.create_schematic_compute.perfbench.shot."
+            + shot.name().toLowerCase(Locale.ROOT);
+    }
+
+    /** 结果表表头：段（短镜头名）左对齐、五个数字列右对齐（FPS / 1% low / avg / p95 / 画布）。
+     *  Table header: shot (short name) left-aligned, the five numeric columns right-aligned
+     *  (FPS / 1% low / avg / p95 / canvas). */
+    private void drawPerfTableHeader(GuiGraphics g, Font f, int x0, int w, int y) {
+        int c = 0xFF888888;
+        g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.col_shot"), x0, y, c, false);
+        String[] nums = {
+            I18n.get("gui.create_schematic_compute.perfbench.col_fps"),
+            I18n.get("gui.create_schematic_compute.perfbench.col_low1"),
+            I18n.get("gui.create_schematic_compute.perfbench.col_avg"),
+            I18n.get("gui.create_schematic_compute.perfbench.col_p95"),
+            I18n.get("gui.create_schematic_compute.perfbench.col_canvas"),
+        };
+        for (int i = 0; i < nums.length; i++) {
+            drawPerfColumn(g, f, x0, w, y, i, nums[i], c);
+        }
+    }
+
+    /** 结果表一行：段（短镜头名）+ FPS / 1% low / avg / p95 / 画布（1 位小数、Locale.ROOT、
+     *  右对齐）。 / One results row: shot (short name) + FPS / 1% low / avg / p95 / canvas
+     *  (1 decimal, Locale.ROOT, right-aligned). */
+    private void drawPerfTableRow(GuiGraphics g, Font f, int x0, int w, int y,
+                                  PerfBenchmark.Result r) {
+        g.drawString(f, f.plainSubstrByWidth(I18n.get(perfShotShortKey(r.shot())), perfShotWidth(w) - 2), x0, y, 0xFFDDCCAA, false);
+        String[] nums = {
+            perfNum1(r.fps()),
+            perfNum1(r.low1Fps()),
+            perfNum1(r.avgMs()),
+            perfNum1(r.p95Ms()),
+            perfNum1(r.canvasAvgMs()),
+        };
+        for (int i = 0; i < nums.length; i++) {
+            drawPerfColumn(g, f, x0, w, y, i, nums[i], 0xFFEEEEEE);
+        }
+    }
+
+    private static void drawPerfColumn(GuiGraphics g, Font f, int x, int w, int y, int col, String text, int color) {
+        int right = perfColRight(x, w, col);
+        int left = col == 0 ? x + perfShotWidth(w) : perfColRight(x, w, col - 1);
+        String label = f.plainSubstrByWidth(text, Math.max(0, right - left - 3));
+        g.drawString(f, label, right - f.width(label), y, color, false);
+    }
+
+    private static void perfSumPair(GuiGraphics g, Font f, int x, int w, int y,
+                                    String lLabel, String lValue, String rLabel, String rValue) {
+        boolean stacked = perfSummaryRows(w) == 10;
+        int colW = stacked ? w : (w - 12) / 2;
+        drawSummaryMetric(g, f, x, colW, y, lLabel, lValue);
+        drawSummaryMetric(g, f, stacked ? x : x + w - colW, colW, stacked ? y + PERF_ROW_H : y, rLabel, rValue);
+    }
+
+    private static void drawSummaryMetric(GuiGraphics g, Font f, int x, int w, int y, String label, String value) {
+        String clippedValue = f.plainSubstrByWidth(value, w);
+        int valueX = x + w - f.width(clippedValue);
+        g.drawString(f, f.plainSubstrByWidth(label, Math.max(0, valueX - x - 4)), x, y, 0xFFAAAAAA, false);
+        g.drawString(f, clippedValue, valueX, y, 0xFFEEEEEE, false);
+    }
+
+    /** 复制 TSV 到剪贴板并亮起「已复制」约 1.5s。/ Copy the TSV to the clipboard and light
+     *  "Copied" for ~1.5s. */
+    private void perfCopy() {
+        Minecraft.getInstance().keyboardHandler.setClipboard(
+            PerfBenchmark.toTsv(ed.perfBench.results()));
+        perfCopiedUntil = System.currentTimeMillis() + 1500;
     }
 
     // ── 终端控制台面板 / terminal console panel ──
@@ -1367,10 +1899,22 @@ final class GraphSidebar {
             if (filesClick(mx, my, btn)) return true;
         }
         if (open == Section.MONITOR) {
-            // 只读面板：吞掉面板上的点击（防穿透画布）。/ Read-only panel: swallow clicks
-            // inside the panel (no canvas click-through).
             int[] p = panelRect();
-            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) return true;
+            if (!inRect(p, mx, my)) return false;
+            if (btn != 0 || p[2] < 24 || p[3] < 41) return true;
+            syncReportPage();
+            for (MonitorPage page : MonitorPage.values()) {
+                if (inRect(perfTabRect(p, page), mx, my)) {
+                    monitorPage = page;
+                    return true;
+                }
+            }
+            var layout = new PerfMonitorLayout.Vertical(p[3], monitorStatus().rows());
+            if (layout.actionsFit()) {
+                if (showingReport() && inRect(perfActionRect(p, layout, true), mx, my)) perfCopy();
+                else if (inRect(perfActionRect(p, layout, false), mx, my)) ed.perfBench.start();
+            }
+            return true;
         }
         if (open == Section.TERMINAL) {
             int[] p = panelRect();
@@ -1395,6 +1939,22 @@ final class GraphSidebar {
         // 「文件」面板 IMPORT 视图的列表滚轮（面板内滚轮不影响画布缩放）。
         // The Files IMPORT view's list wheel (the panel's wheel never touches canvas zoom).
         if (filesScrollWheel(mx, my, sy)) return true;
+        if (open == Section.MONITOR) {
+            int[] p = panelRect();
+            if (!inRect(p, mx, my)) return false;
+            syncReportPage();
+            if (showingReport() && p[2] >= 24) {
+                var layout = new PerfMonitorLayout.Vertical(p[3], monitorStatus().rows());
+                int max = perfReportMaxScroll(p[2] - 16, layout);
+                if (sy != 0) {
+                    long delta = Math.max(1, Math.round(Math.abs(sy) * PERF_SCROLL_STEP));
+                    perfReportScroll = (int) Math.clamp(perfReportScroll + (sy > 0 ? -delta : delta), 0L, max);
+                }
+            }
+            // 浮窗上的滚轮不缩放底下画布（包括实时页和已到边界的报告）。
+            // Never zoom the covered canvas, even on the live tab or at report scroll limits.
+            return true;
+        }
         if (open == Section.TERMINAL) {
             // 终端输出区滚轮翻历史（精确钳制在渲染帧做）/ wheel over the console reviews
             // history (exact clamping happens on the render frame)
