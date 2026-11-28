@@ -1415,7 +1415,7 @@ final class GraphSidebar {
         perfSumPair(g, f, x0, w, y + 2 * PERF_ROW_H,
             I18n.get("gui.create_schematic_compute.perfbench.sum_jitter"), perfMs(s.jitterMs()),
             I18n.get("gui.create_schematic_compute.perfbench.sum_hitch"),
-                String.valueOf(s.hitches()));
+                perfHitchValue(s));
         perfSumPair(g, f, x0, w, y + 3 * PERF_ROW_H,
             I18n.get("gui.create_schematic_compute.perfbench.sum_canvas"), perfMs(s.avgCanvasMs()),
             I18n.get("gui.create_schematic_compute.perfbench.sum_canvas_p95"),
@@ -1431,6 +1431,19 @@ final class GraphSidebar {
     private static String ratingKey(PerfBenchmark.Rating rating) {
         return "gui.create_schematic_compute.perfbench.rating_"
             + rating.name().toLowerCase(Locale.ROOT);
+    }
+
+    /** 卡顿帧值格：原始计数 + **占帧比**（`329 (17.3%)` 形态）——2×中位是相对阈值，高帧段的
+     *  门槛只有几毫秒，裸计数脱离帧数分母会误读成可感知卡顿；分母 = 全局帧样本数（无样本
+     *  时占比 0）。Locale.ROOT 防逗号小数点渗入。
+     *  The hitches value cell: the raw count plus its <b>frame share</b> (`329 (17.3%)`) — the
+     *  2×median threshold is relative, so on a high-fps machine the bar is only a few ms and a
+     *  bare count reads as perceptible stutter without the frame-count denominator; the
+     *  denominator is the global frame-sample count (0 with no samples). Locale.ROOT keeps the
+     *  dot decimal separator. */
+    private static String perfHitchValue(PerfBenchmark.Summary s) {
+        double pct = s.totalFrames() > 0 ? s.hitches() * 100.0 / s.totalFrames() : 0.0;
+        return s.hitches() + " (" + String.format(Locale.ROOT, "%.1f%%", pct) + ")";
     }
 
     /** 评级词颜色。 / The rating-word colour. */
