@@ -214,13 +214,28 @@ public void render(GuiGraphics g, int mx, int my, float pt) {
     平均 / 总帧数）。**1% low 的口径**：样本里最差 1% 帧（`max(1, ceil(n × 1%))` 帧）的
     **平均帧耗时取倒数**——不是第 99 百分位单帧；每段取本段 MEASURE 样本、汇总取全局样本、
     HUD 实时读数取最近 480 帧环（含预热/过渡帧，跑满后滚动；样本 <2 时为 0）。
-  - **结果评分卡**：结束后侧栏监视器面板显示评分卡——4 行章节结果（段 / FPS / **1%低** /
-    avg / p95 / 画布，段列收窄到约 34px 才放得下 6 列）+ 汇总卡（两列三行：平均 FPS /
-    **1% low**；p95 / 最差段；canvas 平均 / 帧样本）+ 环境行（窗口尺寸、文字 LOD 等）+
-    「复制结果（TSV）」（**12 列**：`shot` `nodes` `zoom_start` `zoom_end` `frames` `fps`
-    `low1_fps` `avg_ms` `p95_ms` `max_ms` `canvas_avg_ms` `canvas_p95_ms`）+「返回监视」；
-    同一份同时写 `[PerfBench]` 日志（环境行 + 汇总行（含 `low1=`）+ 表头 + 4 行 TSV，便于
-    无 GUI 取证），环境行与侧栏前置条件警告共用同一判定器。
+  - **结果评分卡 → 全面报告页**：结束后侧栏监视器面板显示结果报告；垂直空间足够时是
+    **全版**，矮窗回退**紧凑版**（= 旧 240px 布局原样，含整行截断纪律）。全版自上而下：
+    **评级行**——全局 1% low 分档（≥144 极佳 / ≥120 优秀 / ≥60 流畅 / ≥30 吃力 / <30 卡顿），
+    彩色 ★ 词 + 放得下时右侧「最差段 X」（1% low 决定手感档位，评级锚它而不是平均 FPS）；
+    **帧时间分布直方图**——全局 MEASURE 样本 16 桶线性 0→maxMs 纵向条形图（34px 高），中位 /
+    p99 两条竖刻度线 + 底行数值，空样本只画轴；**章节表两行化**——数字行（段 / FPS / **1%低**
+    / avg / p95 / 画布 6 列不变）+ 走势条行（FPS 比例彩条：满格 = fpsHistogramCap(各段峰值)，
+    ≥120 绿 / ≥60 浅绿 / ≥30 黄 / <30 红，**1% low 蓝刻度**标在条上、与走势窗同色）；
+    **每段走势**——`min(24, frames)` 个等计数字桶的迷你条形（行内峰值归一、历史桶暗最新桶亮；
+    只读形状，数字在表内）；**汇总卡 5 行**（平均 FPS / **1% low**；p50 / p99；抖动 σ / 卡顿帧；
+    canvas 平均 / canvas p95；最差段 FPS / 帧样本）+ 环境行（窗口尺寸、文字 LOD 等）+
+    「复制结果（TSV）」（**16 列**：原 12 列 + `p50_ms` `p99_ms` `jitter_ms` `hitches`）+
+    「返回监视」；同一份同时写 `[PerfBench]` 日志（环境行 + 汇总行（`low1=` 追加 `p50=` `p99=`
+    `jitter=` `hitches=` `canvasP95=` `rating=`）+ 表头 + 4 行 TSV，便于无 GUI 取证），环境行
+    与侧栏前置条件警告共用同一判定器。**新指标口径**：p50 / p99 = 最近秩（升序
+    `sorted[ceil(n·q)−1]`，与 p95 同族）；**抖动 σ** = 帧耗时总体标准差；**卡顿帧** = 帧耗时
+    &gt; 2×中位的帧数（机器自适应阈值：慢机不会按绝对 25ms 把整段误判成卡顿；快机 2×4.2ms
+    = 8.4ms 照样抓尖刺）；**走势桶** = 按帧序等计数切桶、桶内平均帧耗时取倒数（与 250ms 走势
+    窗的「平均取倒数」同族，但按样本数等分、与帧率无关）。`Result` 每段新增
+    `p50Ms/p99Ms/jitterMs/hitches/sparkFps`，`Summary` 全局新增
+    `p50Ms/p99Ms/jitterMs/hitches/canvasP95Ms`（全局 canvas 此前只留和值，现补样本列表）；
+    `summary()` 加脏标记缓存（按样本数失效）——完成态评分卡每帧读汇总不再重排全样本。
   - **隔离**：场景建在**独立临时图**上（`GraphPerfScene.build` 返回全新 `NodeGraph`，
     `GraphEditor.getGraph()` 在测试期覆盖到它）——不修改用户的客户端图、不发任何**图编辑
     op**，服务端权威图完全不受影响（在场心跳等非图数据包照旧；图 op 出口另有运行期硬守卫：
@@ -286,15 +301,38 @@ frame time of the worst 1% of frames (`max(1, ceil(n × 1%))` frames) — not th
 single frame; per shot it uses that shot's MEASURE samples, the summary uses the global
 samples and the HUD readout uses the last 480-frame ring (warm-up/transition frames included,
 rolling once full; 0 with fewer than 2 samples). At the
-end the monitor panel shows a **scorecard**: four chapter rows (shot / FPS / **1% low** / avg /
-p95 / canvas, the shot column narrowed to ~34px so six columns fit) plus a summary card
-(three two-column rows: average FPS / **1% low**; p95 / worst shot; average canvas / frame
-samples), an environment row and a "copy results (TSV)" button (**12 columns**: `shot`
-`nodes` `zoom_start` `zoom_end` `frames` `fps` `low1_fps` `avg_ms` `p95_ms` `max_ms`
-`canvas_avg_ms` `canvas_p95_ms`) with a "back to monitor" button; the same table goes to the
-`[PerfBench]` log (environment row + summary row carrying `low1=` + header + four TSV rows)
-for GUI-less evidence, and the environment row shares its predicate with the sidebar
-precondition warning. Scenes live on a
+end the monitor panel shows a **full report page** (the tall layout when the panel has room,
+falling back to the **compact** legacy 240-px layout on short windows, truncation discipline
+intact): top-down — a **rating row** (the global 1% low banded: ≥144 excellent / ≥120 great /
+≥60 good / ≥30 strained / <30 stuttering, a coloured ★ word plus the "worst shot X" on the
+right when it fits — the rating anchors the 1% low, not the mean FPS, because the 1% low is
+the feel); a **frame-time histogram** (all global MEASURE samples in 16 linear buckets
+0→maxMs, 34px-tall vertical bars, median / p99 vertical tick lines with a value row beneath,
+axis only when there are no samples); the **chapter table in two-line rows** (a numeric line —
+shot / FPS / **1% low** / avg / p95 / canvas, the same six columns — over an FPS bar line:
+a proportional colour bar (full scale = `fpsHistogramCap(peak chapter FPS)`, ≥120 green /
+≥60 light green / ≥30 yellow / <30 red) with the **1% low blue tick** on it, same colour as
+the trend window); **per-shot trend strips** (`min(24, frames)` equal-count buckets as mini
+bars, peak-normalised per row, older buckets dim and the newest bright — shape only, the
+numbers live in the table); a **five-row summary card** (average FPS / **1% low**; p50 / p99;
+jitter σ / hitches; canvas mean / canvas p95; worst-shot FPS / frame samples), an environment
+row and a "copy results (TSV)" button (**16 columns**: the previous 12 plus `p50_ms` `p99_ms`
+`jitter_ms` `hitches`) with a "back to monitor" button; the same table goes to the
+`[PerfBench]` log (environment row + a summary row carrying `low1=` now with `p50=` `p99=`
+`jitter=` `hitches=` `canvasP95=` `rating=` appended + header + four TSV rows) for GUI-less
+evidence, and the environment row shares its predicate with the sidebar precondition warning.
+**New metric calibers**: p50 / p99 = nearest rank (ascending `sorted[ceil(n·q)−1]`, same
+family as p95); **jitter σ** = the population standard deviation of frame durations;
+**hitches** = frames whose duration exceeds **2× the median** (a machine-adaptive threshold:
+a slow machine does not get every frame condemned by an absolute 25 ms rule, a fast one still
+catches spikes at 2×4.2 = 8.4 ms); **trend buckets** = equal-count slices in frame order, each
+the reciprocal of the bucket's mean frame duration (same family as the 250 ms trend window's
+"mean inverted", but split by sample count so it is framerate-independent). `Result` gains
+`p50Ms/p99Ms/jitterMs/hitches/sparkFps` per chapter and `Summary` gains
+`p50Ms/p99Ms/jitterMs/hitches/canvasP95Ms` globally (global canvas previously kept only the
+sum — it now keeps the sample list); `summary()` gained a dirty-flag cache (invalidated by
+sample count) so the finished scorecard's per-frame reads stop re-sorting every sample.
+Scenes live on a
 **separate temporary graph** (`GraphPerfScene.build` returns a fresh `NodeGraph`;
 `GraphEditor.getGraph()` overlays it for the duration): the user's client graph is never
 modified, **no graph-edit op** leaves the client (presence heartbeats and other non-graph

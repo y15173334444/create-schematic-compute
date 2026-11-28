@@ -242,6 +242,45 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     F10-era static 10s readings (the cinematic itself adds pan/push cost); only same-version
     A/B comparisons are valid.
 
+15. **（第十四轮）评分卡升级为全面报告页**：跑完后的结果页从「评分卡」升级为「全面报告页」
+    ——面板垂直空间足够（约 ≥390px 内容高）时显示全版，矮窗原样回退旧紧凑布局（含整行截断
+    纪律；两模式几何都是渲染与命中同源）。全版自上而下：**评级行**（全局 1% low 分档：≥144
+    极佳 / ≥120 优秀 / ≥60 流畅 / ≥30 吃力 / <30 卡顿——1% low 决定手感，评级锚它；彩色 ★ 词，
+    放得下时右侧带「最差段 X」）→ **帧时间分布直方图**（全局样本 16 桶线性 0→maxMs、34px 高
+    纵向条形，中位 / p99 两条竖刻度 + 底行数值；空样本只画轴）→ **章节表两行化**（数字行 =
+    段 / FPS / 1%低 / avg / p95 / 画布 6 列不变；走势条行 = FPS 比例彩条（满格 =
+    fpsHistogramCap(各段峰值)，≥120 绿 / ≥60 浅绿 / ≥30 黄 / <30 红）+ 1% low 蓝刻度（与
+    走势窗同色））→ **每段走势**（`min(24, frames)` 等计数字桶迷你条形、行内峰值归一、历史
+    桶暗最新桶亮）→ **汇总卡 5 行**（平均 FPS / 1% low；p50 / p99；抖动 σ / 卡顿帧；canvas
+    平均 / canvas p95；最差段 FPS / 帧样本）→ 复制 TSV（**16 列** = 原 12 列 + `p50_ms`
+    `p99_ms` `jitter_ms` `hitches`）+ 双警告行（全版下动作区钉在面板底缘）。**新指标口径**：
+    p50 / p99 = 最近秩（与 p95 同族）；抖动 σ = 帧耗时总体标准差；卡顿帧 = 帧耗时 > 2×中位
+    （机器自适应阈值）；走势桶 = 按帧序等计数切桶、桶内平均帧耗时取倒数。`summary()` 加脏
+    标记缓存（按样本数失效），完成态每帧读汇总不再重排全样本；日志汇总行同步追加
+    `p50=/p99=/jitter=/hitches=/canvasP95=/rating=`。
+    *(Round 14) The scorecard becomes a full report page*: the finished page upgrades from the
+    plain scorecard to a **full report** when the panel has the vertical room (~≥390px of
+    content height), falling back to the legacy compact layout untouched on short windows
+    (row-truncation discipline intact; both modes share render+hit geometry). Top-down: a
+    **rating row** (global 1% low banded ≥144 excellent / ≥120 great / ≥60 good / ≥30 strained /
+    <30 stuttering — the rating anchors the 1% low because it is the feel metric; a coloured ★
+    word with "worst shot X" on the right when it fits) → a **frame-time histogram** (global
+    samples, 16 linear buckets 0→maxMs, 34px-tall bars, median / p99 tick lines plus a value
+    row; axis only with no samples) → the **chapter table in two-line rows** (numeric line =
+    shot / FPS / 1% low / avg / p95 / canvas unchanged; bar line = an FPS proportional colour
+    bar (full scale = fpsHistogramCap(peak chapter FPS), ≥120 green / ≥60 light green / ≥30
+    yellow / <30 red) with the 1% low blue tick, same colour as the trend window) → **per-shot
+    trend strips** (`min(24, frames)` equal-count buckets, peak-normalised per row, older dim /
+    newest bright) → a **five-row summary card** (avg FPS / 1% low; p50 / p99; jitter σ /
+    hitches; canvas mean / canvas p95; worst-shot FPS / frame samples) → copy TSV (**16
+    columns** = the 12 plus `p50_ms` `p99_ms` `jitter_ms` `hitches`) + the two warning rows
+    (in the full layout the action block pins to the panel bottom). **Metric calibers**: p50 /
+    p99 = nearest rank (the p95 family); jitter σ = the population stddev of frame durations;
+    hitches = frames over **2× the median** (machine-adaptive); trend buckets = equal-count
+    slices in frame order, each the reciprocal of its mean frame duration. `summary()` gained
+    a dirty-flag cache (invalidated by sample count) so per-frame finished-state reads stop
+    re-sorting; the log summary line appends `p50=/p99=/jitter=/hitches=/canvasP95=/rating=`.
+
 ## 三、布局机制 / Layout mechanics
 
 - **图标条（常驻）**：右缘竖条，宽约 22px，**自制像素图标**（16×16 手绘位图 +
