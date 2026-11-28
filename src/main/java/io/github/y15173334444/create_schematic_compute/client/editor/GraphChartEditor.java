@@ -48,7 +48,7 @@ final class GraphChartEditor {
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
     boolean tryDebugChartClick(double mx, double my, int btn, NodeGraph graph) {
     // DEBUG_SIGNAL_GEN 控制点交互（仅在无弹窗时）
-    if (!ed.popups.showExportDialog && !ed.popups.showImportDialog && !ed.colorPicker.isVisible() && ed.popups.editingCommentColorNode == null) {
+    if (!ed.colorPicker.isVisible() && ed.popups.editingCommentColorNode == null) {
         if (btn == 0) {
             // 1. 控制点命中 → 开始拖拽
             int[] cpHit = hitControlPoint(mx, my);

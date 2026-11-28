@@ -2003,8 +2003,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     // ══════════════ 导入/导出 .nbs / import & export ══════════════
 
     private static Path nbsDir() {
-        return Minecraft.getInstance().gameDirectory.toPath()
-            .resolve("create_schematic_compute").resolve("nbs");
+        return ModFolders.nbs(); // 路径单源 ModFolders（启动即建） / single-sourced in ModFolders (created at startup)
     }
 
     private void openImportDialog() {

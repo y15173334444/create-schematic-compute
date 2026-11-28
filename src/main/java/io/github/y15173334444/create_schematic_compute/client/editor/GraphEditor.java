@@ -19,8 +19,6 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -31,7 +29,6 @@ import java.util.function.Predicate;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtIo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
@@ -148,7 +145,6 @@ public class GraphEditor {
         default int toolbarWidth() { return 250; }
         /** 是否提供封装节点导入/导出按钮（蓝图计算机专属）。
          *  Whether the encap import/export buttons are available (blueprint computer only). */
-        default boolean supportsEncapImportExport() { return false; }
         /** 当前封装子图的触发器状态（服务端同步，徽标渲染用）；null = 无。
          *  Sub-graph flipflop states for the current encapsulation (synced, badge rendering);
          *  null = none. */
@@ -158,7 +154,12 @@ public class GraphEditor {
     final Host host;
     public final NodeRenderer renderer;
     final SpatialIndex spatialIndex = new SpatialIndex(); // 包级：GraphHitTester 命中查询 / package-level: GraphHitTester hit queries
-    private Predicate<NodeType> nodeFilter;
+    /** 节点准入过滤（宿主名单 ::allows，进子图时换子图过滤；包级放宽：文件系统动作面
+     *  的导入预验证复用同一谓词）。
+     *  The node admission filter (the host allowlist's ::allows, swapped for the sub-graph
+     *  filter on entry; widened to package level — the file action face's import
+     *  pre-validation reuses the same predicate). */
+    Predicate<NodeType> nodeFilter;
 
     /** 每个图的最大节点数上限（含主图和每个封装子图）。权威值在服务端准入门
      *  {@code NodeAdmission.MAX_NODES}（K10 服务端化 2026-10-31）——本常量只是稳定别名，
@@ -459,6 +460,9 @@ public class GraphEditor {
     final GraphActionExecutor actions = new GraphActionExecutor(this);
     final GraphKeyRouter keys = new GraphKeyRouter(this);
     final GraphPopups popups = new GraphPopups(this);
+    /** 「文件」面板动作面（新建图/导入/导出/撤销/重做的真正行为）。
+     *  The Files-panel action face (real behavior of new-graph/import/export/undo/redo). */
+    final GraphFileActions files = new GraphFileActions(this);
     final GraphChartEditor chart = new GraphChartEditor(this);
     final GraphCommentOps commentOps = new GraphCommentOps(this);
     final GraphEditAreaClicks editArea = new GraphEditAreaClicks(this);
@@ -758,7 +762,6 @@ public class GraphEditor {
     // shared by the comment/import/bookmark scrollbars; package level: written by GraphViewBookmarks' bookmark scrollbar）
     float scrollDragStartY = 0;
     int scrollDragStartOff = 0;
-    boolean scrollingImport = false;
     private boolean scrollingMenu = false;        // 菜单滚动条拖拽 / menu scrollbar drag
     private float menuScrollDragStartY = 0;
     private int menuScrollDragStartOff = 0;
@@ -1039,8 +1042,11 @@ public class GraphEditor {
         renderer.setRosterHost(hostKey);
     }
 
-    /** @see #setCustomRosterHost / 见 {@link #setCustomRosterHost}。 */
-    private String customRosterHost = null;
+    /** @see #setCustomRosterHost / 见 {@link #setCustomRosterHost}（包级放宽：文件系统动作面
+     *  由此派生导出文件的方块类型戳）。
+     *  (Widened to package level: the file-system action face derives the export file's
+     *  block-type stamp from it.) */
+    String customRosterHost = null;
 
     // ── 坐标转换 (Coordinate transforms) ──
     // 图空间 → 屏幕空间 / graph-space → screen-space
@@ -1513,12 +1519,8 @@ public class GraphEditor {
             // (renderGraphPanelBody's sub-graph branch).
             // 导入/导出反馈文字 (Import/export feedback text)
             popups.renderImportFeedback(g);
-            // 导出封装节点对话框 (Export encapsulation node dialog)
-            popups.renderExportDialog(g);
             // 书签列表面板 + 命名对话框（已拆至 GraphViewBookmarks，逐字搬迁 / split into GraphViewBookmarks, bodies moved verbatim）
             viewBookmarks.render(g, mx, my);
-            // 导入封装节点对话框 (Import encapsulation node dialog)
-            popups.renderImportDialog(g, mx, my);
             // 热栏弹出（点击频率槽后在节点下方显示） (Hotbar popup, shown below node after clicking frequency slot)
             popups.renderHotbarPopup(g);
         } finally {
@@ -1717,8 +1719,6 @@ public class GraphEditor {
         if (viewBookmarks.handlePanelClick(mx, my, btn)) return true;
         if (chart.tryDebugChartClick(mx, my, btn, graph)) return true;
         if (popups.tryCommentColorPopupClick(mx, my, btn)) return true;
-        if (popups.tryExportDialogClick(mx, my, btn)) return true;
-        if (popups.tryImportDialogClick(mx, my, btn)) return true;
         commitFocusedEnterActions();
         if (tryChromeClick(mx, my, btn, graph)) return true;
         if (tryAddMenuClick(mx, my, btn, graph)) return true;
@@ -2071,30 +2071,6 @@ public class GraphEditor {
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    /** 侧边栏工具板块的封装导入/导出动作（原工具栏按钮逻辑逐字搬迁）。
-     *  Encapsulation import/export action for the sidebar tools section (verbatim from the old toolbar button). */
-    void openEncapImportExport() {
-        boolean hasEncapSelected = selectedNode != null && selectedNode.type == NodeType.ENCAPSULATION && selectedNodes.size() == 1;
-        if (hasEncapSelected) {
-            popups.showExportDialog = true;
-            String defName = selectedNode.displayText.isEmpty() ? "encap" : selectedNode.displayText;
-            popups.exportNameEdit = new EditBox(Minecraft.getInstance().font, host.asScreen().width / 2 - 80, host.asScreen().height / 2 - 10, 160, 20, Component.literal(defName));
-            popups.exportNameEdit.setValue(defName);
-            popups.exportNameEdit.setFocused(true);
-        } else {
-            popups.showImportDialog = true;
-            popups.importScrollOff = 0;
-            try {
-                var dir = popups.getExportPath().getParent();
-                if (Files.exists(dir)) {
-                    try (var s = Files.list(dir)) {
-                        popups.importFiles = s.filter(p -> p.toString().endsWith(".nbt")).sorted().toList();
-                    }
-                } else popups.importFiles = java.util.Collections.emptyList();
-            } catch (Exception e) { LOGGER.warn("Failed to list import files: {}", e.getMessage()); popups.importFiles = java.util.Collections.emptyList(); }
-        }
-    }
-
     void commitFocusedEnterActions() {
     // 失焦提交：enterActions（频段 EditBox 等通过 enterActions 注册的控件） (Focus-lost commit via enterActions for band EditBoxes etc. registered via enterActions)
     boolean committed = false;
@@ -2208,11 +2184,14 @@ public class GraphEditor {
         // Scrollbar drag release
         if (scrollingMenu) { scrollingMenu = false; return; }
         if (viewBookmarks.handleRelease(my)) return;
-        if (commentOps.scrollingComment != null || scrollingImport) {
+        if (commentOps.scrollingComment != null) {
             commentOps.scrollingComment = null;
-            scrollingImport = false;
             return;
         }
+        // 「文件」面板滚动条拖拽收尾（拖拽中吞本次释放，沿旧导入滚动条口径）。
+        // The Files-panel scrollbar drag finish (a dragging release is consumed, the old
+        // import-scrollbar discipline).
+        if (sidebar.filesDragEnd()) return;
         if (finishMultiDrag(btn)) return;
         if (finishBoxSelect(btn, graph)) return;
         finishWireDrop(mx, my, btn);
@@ -2491,7 +2470,7 @@ public class GraphEditor {
         if (viewBookmarks.handleScrollbarDrag(my)) return;
         if (commentOps.handleCommentScrollbarDrag(my)) return;
         // Import dialog scrollbar drag
-        if (popups.handleImportScrollbarDrag(my)) return;
+        if (sidebar.filesDragTo(my)) return;
         // Comment parent-move
         if (commentOps.handleCommentParentMove(mx, my)) return;
         // Drag-select in expanded FORMULA/COMMENT EditBox
@@ -2669,8 +2648,6 @@ public class GraphEditor {
         if (colorPicker.isVisible() && colorPicker.mouseScrolled(mx, my, sy)) return true;
         if (showMenu) { renderer.scrollMenu((float)(-sy * 14)); return true; }
         if (sidebar.mouseScrolled(mx, my, sy)) return true;
-        if (popups.showImportDialog) { popups.importScrollOff += (sy > 0) ? -1 : 1; if (popups.importScrollOff < 0) popups.importScrollOff = 0; return true; }
-        if (popups.showExportDialog) return true;
         // 书签面板滚动 / bookmark panel scroll（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
         if (viewBookmarks.handleScroll(mx, sy)) return true;
         // Ctrl+scroll → comment text scroll; normal scroll → zoom

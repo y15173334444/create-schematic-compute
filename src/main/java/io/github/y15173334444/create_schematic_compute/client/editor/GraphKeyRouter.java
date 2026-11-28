@@ -100,6 +100,12 @@ void pollGamepadBindings() {
         // core (Esc blurs, Enter submits, editing/history); a focused input beats the rest of
         // the guard chain (Screen's ESC close included). Blurred keys pass straight through.
         if (ed.console.core.isFocused()) return ed.console.core.keyPressed(key, sc, mod);
+        // 「文件」面板分视图键盘（子视图 Esc 回主视图；EXPORT 改名框聚焦时按键全归框——
+        // 沿终端输入行先例：聚焦输入优先于守卫链）。
+        // The Files-panel sub-view keyboard (Esc in a sub-view returns to MAIN; with the
+        // EXPORT box focused every key belongs to the box — the terminal-row precedent:
+        // a focused input beats the guard chain).
+        if (ed.sidebar.filesKey(key, sc, mod)) return true;
         var graph = ed.getGraph();
         // 键位绑定查表用的修饰键快照 / modifier snapshot for the binding lookups
         boolean modC = net.minecraft.client.gui.screens.Screen.hasControlDown();
@@ -109,10 +115,6 @@ void pollGamepadBindings() {
         if (tryMenuKey(key)) return true;
         // 书签命名对话框 / bookmark name dialog（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
         if (ed.viewBookmarks.handleKey(key)) return true;
-        // 导出对话框键盘 (Export dialog keyboard)
-        if (ed.popups.showExportDialog) return ed.popups.exportDialogKey(key, sc, mod);
-        // 导入对话框键盘 (Import dialog keyboard)
-        if (ed.popups.tryImportDialogKey(key)) return true;
         // Color picker keyboard delegation (close callback handles panel cleanup)
         if (ed.colorPicker.isVisible()) return ed.popups.colorPickerKey(key, sc, mod);
         // ESC closes open panels first, then falls through to close UI
@@ -305,7 +307,6 @@ void clearEditBoxFocusForConsole() {
         for (var st : ed.nodeEditStatesById.values())
             for (var f : st.fields) if (f.isFocused()) { anyFocused = true; break; }
         if (anyFocused) return false;
-        if (ed.popups.showExportDialog || ed.popups.showImportDialog) return false;
         ed.beginUndoBatch();
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
@@ -380,6 +381,9 @@ void clearEditBoxFocusForConsole() {
         // While the sidebar terminal input row has focus every character belongs to the
         // console core; blurred characters pass through.
         if (ed.console.core.isFocused()) return ed.console.core.charTyped(ch, mod);
+        // 「文件」面板 EXPORT 改名框聚焦时字符全归框。/ The focused EXPORT name box takes
+        // every character.
+        if (ed.sidebar.filesChar(ch, mod)) return true;
         // 键序刚打开的菜单吞掉开菜单键的字符（防搜索框吃到一部分输入）。标志只在
         // 紧随其后的本次 charTyped 有效——keyPressed 入口已先行作废旧标志，开菜单
         // 键不产生字符（如 Home）也不会滞留误吞下一个输入。
@@ -406,7 +410,6 @@ void clearEditBoxFocusForConsole() {
         }
         if (ed.viewBookmarks.handleChar(ch)) return true;
         if (ed.colorPicker.isVisible()) return ed.colorPicker.charTyped(ch, mod);
-        if (ed.popups.showExportDialog && ed.popups.exportNameEdit != null) return ed.popups.exportNameEdit.charTyped(ch, mod);
         if (ed.topBarNameEdit != null && ed.topBarNameEdit.isFocused()) return ed.topBarNameEdit.charTyped(ch, mod);
         for (var st : ed.nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.charTyped(ch, mod);
         return false;

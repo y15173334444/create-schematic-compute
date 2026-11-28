@@ -70,6 +70,10 @@ final class GraphOpHistory {
     }
     private final java.util.ArrayDeque<UndoEntry> undoStack2 = new java.util.ArrayDeque<>();
     private final java.util.ArrayDeque<UndoEntry> redoStack2 = new java.util.ArrayDeque<>();
+
+    /** 撤销栈深度（包级只读探针，测试与「文件」面板动作面用）。
+     *  Undo stack depth (package-private read-only probe for tests and the Files action face). */
+    int undoDepth() { return undoStack2.size(); }
     private static final int MAX_UNDO2 = 100;
     private int batchDepth = 0;
     private final java.util.List<UndoEntry> currentBatch = new java.util.ArrayList<>();

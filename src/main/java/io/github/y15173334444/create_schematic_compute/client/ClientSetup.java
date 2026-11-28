@@ -33,6 +33,11 @@ public class ClientSetup {
     @net.neoforged.bus.api.SubscribeEvent
     public static void clientSetup(FMLClientSetupEvent event) {
         event.enqueueWork(() -> {
+            // 数据文件夹随启动落地（nbs / graphs）——此前只在首次导出时惰性出现，玩家
+            // 想放文件进来时没有可寻的落点（历史遗留）；IO 失败只记日志不崩启动。
+            // Data folders land at startup (nbs / graphs) — they used to appear lazily on
+            // the first export, leaving no discoverable drop point; IO failures log only.
+            ModFolders.ensureCreated();
             // E2：注册客户端 ACK 汇点 —— GraphEditAckPacket（network）→ GraphEditor（UI）
             // 的解耦路由，网络层不再 import 编辑器。
             // E2: register the client ACK sink — the decoupled route from

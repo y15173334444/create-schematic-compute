@@ -47,7 +47,7 @@ final class GraphSidebar {
 
     /** 图标条项目（自上而下；设置沉底）。
      *  Rail items (top to bottom; settings docked at the bottom). */
-    private enum RailItem { EXPAND, NODES, GRAPH, BOOKMARKS, SNAP, TBAR, ENCAP, MONITOR, TERMINAL, SETTINGS }
+    private enum RailItem { EXPAND, NODES, GRAPH, BOOKMARKS, SNAP, TBAR, FILES, MONITOR, TERMINAL, SETTINGS }
 
     private final GraphEditor ed;
     private Section open = Section.NONE;
@@ -79,6 +79,10 @@ final class GraphSidebar {
     private void setSection(Section s) {
         if (open == Section.GRAPH && s != Section.GRAPH) ed.unfocusNameEdit();
         if (open == Section.TERMINAL && s != Section.TERMINAL) unfocusTerminal();
+        // 离开「文件」面板复位分视图（重开即主视图；改名框/滚动态一并清）。
+        // Leaving the Files panel resets the sub-views (reopen lands on MAIN; the name box
+        // and scroll state clear with it).
+        if (open == Section.FILES && s != Section.FILES) closeFilesView();
         open = s;
         if (s != Section.NONE) flyoutOpenedAt = System.currentTimeMillis(); // 弹出动画 / pop animation
     }
@@ -119,7 +123,7 @@ final class GraphSidebar {
             case TBAR -> I18n.get(NodeRenderer.isToolbarBottom()
                 ? "gui.create_schematic_compute.sidebar.toolbar_bottom"
                 : "gui.create_schematic_compute.sidebar.toolbar_top");
-            case ENCAP -> I18n.get("gui.create_schematic_compute.sidebar.files_panel");
+            case FILES -> I18n.get("gui.create_schematic_compute.sidebar.files_panel");
             case MONITOR -> I18n.get("gui.create_schematic_compute.sidebar.monitor");
             case TERMINAL -> I18n.get("gui.create_schematic_compute.sidebar.terminal");
             case SETTINGS -> I18n.get("gui.create_schematic_compute.topbar.settings");
@@ -132,13 +136,19 @@ final class GraphSidebar {
                                      : "gui.create_schematic_compute.sidebar.expand");
     }
 
-    /** 图标条排布（沉底的设置除外）：展开、节点库、图、书签、网格、置底、封装（宿主支持时）。
+    /** 图标条排布（沉底的设置除外）：展开、节点库、图、书签、网格、置底、文件（常驻，
+     *  与其他组件同权）。
      *  Rail order (settings docked separately): expand, nodes, graph, bookmarks,
-     *  snap, bottom-toolbar, encap (when hosted). */
+     *  snap, bottom-toolbar, files (permanent, equal to the rest). */
     private List<RailItem> railItems() {
         List<RailItem> l = new ArrayList<>(List.of(
             RailItem.EXPAND, RailItem.NODES, RailItem.GRAPH, RailItem.BOOKMARKS, RailItem.SNAP, RailItem.TBAR));
-        if (ed.host.supportsEncapImportExport()) l.add(RailItem.ENCAP);
+        // 「文件」与其他侧栏组件同权常驻（2026-11-28 拍板：拆掉旧封装 IO 时代的宿主门；
+        // 导入/导出按各宿主名单与类型戳自治，蓝图机不再特殊）。
+        // The Files panel is a permanent rail resident like every other sidebar component
+        // (the legacy encap-IO host gate is gone; import/export self-govern per host via
+        // the allowance + the type stamp — the blueprint machine is no longer special).
+        l.add(RailItem.FILES);
         l.add(RailItem.MONITOR);
         l.add(RailItem.TERMINAL);
         return l;
@@ -307,8 +317,7 @@ final class GraphSidebar {
         drawRailButton(g, mx, my, RailItem.BOOKMARKS, ed.viewBookmarks.panelVisible());
         drawRailButton(g, mx, my, RailItem.SNAP, ed.gridSnapEnabled);
         drawRailButton(g, mx, my, RailItem.TBAR, false); // 位置由图标表达，不留常亮 / icon reports position, no steady lit
-        if (ed.host.supportsEncapImportExport())
-            drawRailButton(g, mx, my, RailItem.ENCAP, open == Section.FILES);
+        drawRailButton(g, mx, my, RailItem.FILES, open == Section.FILES);
         drawRailButton(g, mx, my, RailItem.MONITOR, open == Section.MONITOR);
         drawRailButton(g, mx, my, RailItem.TERMINAL, open == Section.TERMINAL);
         drawRailButton(g, mx, my, RailItem.SETTINGS, false);
@@ -524,7 +533,7 @@ final class GraphSidebar {
         "................",
     };
 
-    /** 封装导入导出：文件夹（导入导出走文件系统）。/ Encap IO: folder (import/export is file-system based). */
+    /** 「文件」面板：文件夹（图文件系统的导入导出）。/ The "Files" panel: a folder (the graph file system's import/export). */
     private static final String[] ICON_FOLDER = {
         "................",
         "................",
@@ -627,7 +636,7 @@ final class GraphSidebar {
             case BOOKMARKS -> ICON_BOOKMARK;
             case SNAP -> ICON_SNAP;
             case TBAR -> NodeRenderer.isToolbarBottom() ? ICON_BAR_BOTTOM : ICON_BAR_TOP;
-            case ENCAP -> ICON_FOLDER;
+            case FILES -> ICON_FOLDER;
             case MONITOR -> ICON_MONITOR;
             case TERMINAL -> ICON_TERMINAL;
             case SETTINGS -> ICON_GEAR;
@@ -647,24 +656,81 @@ final class GraphSidebar {
         ed.renderGraphPanelBody(g, mx, my);
     }
 
-    // ── 「文件」面板（占位：五个按钮暂不接行为）/ placeholder "Files" panel ──
+    // ── 「文件」面板（分视图：主视图 + 导入 / 导出 / 新建确认三子视图；居中弹窗退役，
+    // 全部面板内完成）──
+    // ── The "Files" panel (sub-views: main + import / export / new-graph confirm; the
+    // centered popups retire, everything completes inside the panel) ──
 
-    private static final int FILE_BTN_H = 20;
-    private static final int FILE_BTN_GAP = 24;
-    private static final int FILE_BTN_Y0 = 30;
+    private static final int FILES_ROW_H = 20;
+    private static final int FILES_GAP = 24;
+    private static final int FILES_Y0 = 30;
+    /** 导入列表行高与列表起点（返回行 30..46 + 间距）。
+     *  Import-list row height and the list's top (back row 30..46 + gap). */
+    private static final int FILES_LIST_ROW_H = 16;
+    private static final int FILES_LIST_TOP = FILES_Y0 + 24;
+    /** 滚动条几何（右侧贴边；thumb 高沿旧导入对话框口径）。/ Scrollbar geometry
+     *  (flush right; thumb height per the old import dialog). */
+    private static final int FILES_SB_W = 8;
+    private static final int FILES_THUMB_H = 12;
 
-    /** 面板按钮序号：0 新建图、1 导入、2 导出、3 撤销、4 重做（后两个并排）。
-     *  Button indices: 0 new graph, 1 import, 2 export, 3 undo, 4 redo (last two share a row).
-     *  矩形单源，渲染与命中同用。/ Rects are single-source (render + hit). */
-    private int[] fileBtnRect(int i) {
-        int[] p = panelRect();
-        int x = p[0] + 8, w = PANEL_W - 16;
-        if (i < 3) return new int[]{x, FILE_BTN_Y0 + i * FILE_BTN_GAP, w, FILE_BTN_H};
-        int half = (w - 4) / 2;
-        return new int[]{(i == 3) ? x : x + half + 4, FILE_BTN_Y0 + 3 * FILE_BTN_GAP, half, FILE_BTN_H};
+    /** 子视图。/ Sub-views. */
+    private enum FilesView { MAIN, IMPORT, EXPORT, NEW_GRAPH }
+
+    private FilesView filesView = FilesView.MAIN;
+    /** 导出改名框（进出 EXPORT 视图建/置空；面板内输入沿终端输入行先例）。
+     *  The export name box (built/dropped on entering/leaving EXPORT; in-panel input rides
+     *  the terminal-row precedent). */
+    private net.minecraft.client.gui.components.EditBox exportNameBox;
+    /** 导入视图的文件列表与滚动态 / the import view's file list and scroll state. */
+    private java.util.List<java.nio.file.Path> filesList = java.util.List.of();
+    private int filesScroll;
+    private boolean filesSbDrag;
+    private float filesDragY;
+    private int filesDragOff;
+
+    /** 切子视图（幂等；进 IMPORT 重列文件、进 EXPORT 建改名框并冻结导出节点集）。
+     *  Switches the sub-view (idempotent; IMPORT re-lists files, EXPORT builds the name box
+     *  and freezes the export node set). */
+    private void openFilesView(FilesView v) {
+        if (filesView == v) return;
+        filesView = v;
+        filesSbDrag = false;
+        if (v == FilesView.IMPORT) {
+            filesList = ed.files.listImportableFiles();
+            filesScroll = 0;
+        }
+        if (v == FilesView.EXPORT) {
+            var mc = Minecraft.getInstance();
+            String def = ed.files.beginExport();
+            exportNameBox = new net.minecraft.client.gui.components.EditBox(mc.font, 0, 0, PANEL_W - 16, 16,
+                net.minecraft.network.chat.Component.literal(def));
+            exportNameBox.setValue(def);
+            exportNameBox.setFocused(true);
+        }
+        if (v != FilesView.EXPORT && exportNameBox != null) {
+            exportNameBox.setFocused(false);
+            exportNameBox = null;
+        }
     }
 
-    private static String fileBtnLabel(int i) {
+    /** 回主视图（子视图的「返回」与 Esc 同一口）。/ Back to MAIN (the sub-views' back row
+     *  and Esc share this). */
+    private void closeFilesView() {
+        openFilesView(FilesView.MAIN);
+    }
+
+    /** 主视图动作行矩形单源（渲染与命中同用）。i: 0 新建图 1 导入 2 导出，3 撤销 4 重做
+     *  （后两并排）。/ Main-view action-row rect single source (render + hit).
+     *  i: 0 new graph, 1 import, 2 export, 3 undo, 4 redo (last two share a row). */
+    private int[] mainRowRect(int i) {
+        int[] p = panelRect();
+        int x = p[0] + 8, w = PANEL_W - 16;
+        if (i < 3) return new int[]{x, FILES_Y0 + i * FILES_GAP, w, FILES_ROW_H};
+        int half = (w - 4) / 2;
+        return new int[]{(i == 3) ? x : x + half + 4, FILES_Y0 + 3 * FILES_GAP, half, FILES_ROW_H};
+    }
+
+    private static String mainRowLabel(int i) {
         return I18n.get(switch (i) {
             case 0 -> "gui.create_schematic_compute.sidebar.new_graph";
             case 1 -> "gui.create_schematic_compute.sidebar.import_graph";
@@ -674,26 +740,382 @@ final class GraphSidebar {
         });
     }
 
-    /** 「文件」面板：新建图 / 导入 / 导出 / 撤销 / 重做。按钮暂不接行为（占位）。
-     *  "Files" panel: new graph / import / export / undo / redo. Buttons are inert
-     *  for now (placeholder). */
+    /** 导入列表几何：{x, y, w, h}（滚出右侧滚动条带）。/ Import-list geometry
+     *  {x, y, w, h} (the scrollbar band carved out on the right). */
+    private int[] importListRect() {
+        int[] p = panelRect();
+        return new int[]{p[0] + 8, FILES_LIST_TOP, PANEL_W - 16 - FILES_SB_W - 2, p[3] - FILES_LIST_TOP - 8};
+    }
+
+    /** 导入视图可见行数。/ Visible import rows. */
+    private int importVisibleRows() {
+        return Math.max(1, importListRect()[3] / FILES_LIST_ROW_H);
+    }
+
+    private int importMaxScroll() {
+        return Math.max(0, filesList.size() - importVisibleRows());
+    }
+
+    /** 主视图行绘制：左像素图标 + 右标签（自绘位图，沿图标条口径）。
+     *  Main-view row drawing: a pixel icon left, the label right (hand-authored bitmaps,
+     *  the rail's discipline). */
+    private void drawMainRow(GuiGraphics g, int i, boolean hover) {
+        int[] r = mainRowRect(i);
+        var mc = Minecraft.getInstance();
+        g.fill(r[0], r[1], r[0] + r[2], r[1] + r[3],
+            hover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C));
+        g.renderOutline(r[0], r[1], r[2], r[3], NodeRenderer.CSB());
+        String[] bmp = switch (i) {
+            case 0 -> ICON_FILE_NEW;
+            case 1 -> ICON_FILE_IMPORT;
+            case 2 -> ICON_FILE_EXPORT;
+            default -> null; // 撤销/重做窄钮不配图标 / the narrow undo/redo halves carry no icon
+        };
+        String label = mainRowLabel(i);
+        int tx = r[0] + (bmp != null ? 16 + 6 : 8);
+        if (i >= 3) tx = r[0] + (r[2] - mc.font.width(label)) / 2; // 窄钮文字居中 / centered on the halves
+        g.drawString(mc.font, label, tx, r[1] + (r[3] - 8) / 2, hover ? 0xFFFFFFFF : 0xFFDDDDDD, false);
+        if (bmp != null) blit(g, r[0] + 2, r[1] + (r[3] - 16) / 2, bmp, hover ? 0xFFFFCC66 : 0xFFCCCCCC);
+    }
+
+    private static final String[] ICON_FILE_NEW = {
+        "................",
+        "..##########....",
+        "..#........#....",
+        "..#........#....",
+        "..#...##...#....",
+        "..#...##...#....",
+        "..#.######.#....",
+        "..#...##...#....",
+        "..#...##...#....",
+        "..#........#....",
+        "..#........#....",
+        "..##########....",
+        "................",
+        "................",
+        "................",
+        "................",
+    };
+
+    private static final String[] ICON_FILE_IMPORT = {
+        "................",
+        ".......##.......",
+        ".......##.......",
+        ".......##.......",
+        ".......##.......",
+        "....########....",
+        ".....######.....",
+        "......####......",
+        ".......##.......",
+        "................",
+        ".##############.",
+        ".##############.",
+        ".##..........##.",
+        ".##############.",
+        "................",
+        "................",
+    };
+
+    private static final String[] ICON_FILE_EXPORT = {
+        "................",
+        ".......##.......",
+        "......####......",
+        ".....######.....",
+        "....########....",
+        ".......##.......",
+        ".......##.......",
+        ".......##.......",
+        ".......##.......",
+        ".......##.......",
+        "................",
+        ".##############.",
+        ".##############.",
+        ".##..........##.",
+        ".##############.",
+        "................",
+    };
+
     private void renderFilesPanel(GuiGraphics g, int mx, int my) {
         var mc = Minecraft.getInstance();
         int[] p = panelRect();
         g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
         g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
-        g.drawString(mc.font, "§l" + I18n.get("gui.create_schematic_compute.sidebar.files_panel"),
-            p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
-        for (int i = 0; i < 5; i++) {
-            int[] r = fileBtnRect(i);
-            boolean hover = mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3];
-            g.fill(r[0], r[1], r[0] + r[2], r[1] + r[3],
-                hover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C));
-            g.renderOutline(r[0], r[1], r[2], r[3], NodeRenderer.CSB());
-            String label = fileBtnLabel(i);
-            g.drawString(mc.font, label, r[0] + (r[2] - mc.font.width(label)) / 2,
-                r[1] + (r[3] - 8) / 2, hover ? 0xFFFFFFFF : 0xFFDDDDDD, false);
+        String title = I18n.get("gui.create_schematic_compute.sidebar.files_panel")
+            + switch (filesView) {
+            case IMPORT -> " · " + I18n.get("gui.create_schematic_compute.files_import");
+            case EXPORT -> " · " + I18n.get("gui.create_schematic_compute.files_export");
+            case NEW_GRAPH -> " · " + I18n.get("gui.create_schematic_compute.sidebar.new_graph");
+            default -> "";
+        };
+        g.drawString(mc.font, "§l" + title, p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+
+        switch (filesView) {
+            case MAIN -> {
+                for (int i = 0; i < 5; i++) {
+                    int[] r = mainRowRect(i);
+                    boolean hover = mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3];
+                    drawMainRow(g, i, hover);
+                }
+            }
+            case IMPORT -> renderImportView(g, mx, my);
+            case EXPORT -> renderExportView(g, mx, my);
+            case NEW_GRAPH -> renderNewGraphView(g, mx, my);
         }
+    }
+
+    /** 导入视图：返回行 + 全高文件列表（滚动条），点行 = 导入。
+     *  The import view: a back row + a full-height file list (scrollbar); a row click imports. */
+    private void renderImportView(GuiGraphics g, int mx, int my) {
+        var mc = Minecraft.getInstance();
+        int[] p = panelRect();
+        // 返回行 / back row
+        int[] br = mainRowRect(0);
+        br = new int[]{br[0], FILES_Y0, br[2], 16};
+        boolean backHover = mx >= br[0] && mx <= br[0] + br[2] && my >= br[1] && my <= br[1] + br[3];
+        g.fill(br[0], br[1], br[0] + br[2], br[1] + br[3], backHover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C));
+        g.renderOutline(br[0], br[1], br[2], br[3], NodeRenderer.CSB());
+        g.drawString(mc.font, "◀ " + I18n.get("gui.create_schematic_compute.back"),
+            br[0] + 8, br[1] + 4, backHover ? 0xFFFFFFFF : 0xFFDDDDDD, false);
+
+        int[] lr = importListRect();
+        if (filesList.isEmpty()) {
+            g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.files_import_empty"),
+                p[0] + 8, FILES_LIST_TOP + 4, 0xFFFFFFFF, false);
+            return;
+        }
+        int maxScroll = importMaxScroll();
+        if (filesScroll > maxScroll) filesScroll = maxScroll;
+        if (filesScroll < 0) filesScroll = 0;
+        int visible = importVisibleRows();
+        int endIdx = Math.min(filesList.size(), filesScroll + visible);
+        for (int i = filesScroll; i < endIdx; i++) {
+            int ry = lr[1] + (i - filesScroll) * FILES_LIST_ROW_H;
+            boolean hover = mx >= lr[0] && mx <= lr[0] + lr[2] && my >= ry && my <= ry + FILES_LIST_ROW_H;
+            if (hover) g.fill(lr[0], ry, lr[0] + lr[2], ry + FILES_LIST_ROW_H, NodeRenderer.HOV());
+            String name = filesList.get(i).getFileName().toString();
+            if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".nbt")) name = name.substring(0, name.length() - 4);
+            name = mc.font.plainSubstrByWidth(name, lr[2] - 8);
+            g.drawString(mc.font, (hover ? "§e" : "§7") + name, lr[0] + 4, ry + 4, 0xFFFFFFFF, false);
+        }
+        // 滚动条（thumb 位置沿旧导入对话框口径） / the scrollbar (thumb per the old dialog)
+        if (maxScroll > 0) {
+            int sbX = p[0] + p[2] - 8 - FILES_SB_W + 2;
+            int trackH = lr[3];
+            g.fill(sbX, lr[1], sbX + FILES_SB_W, lr[1] + trackH, 0xFF2A2822);
+            float thumbY = lr[1] + (float) filesScroll / maxScroll * (trackH - FILES_THUMB_H);
+            g.fill(sbX + 1, (int) thumbY, sbX + FILES_SB_W - 1, (int) thumbY + FILES_THUMB_H, NodeRenderer.CSB());
+        }
+    }
+
+    /** 导出视图：改名框（面板内输入）+ 确定 / 返回。确定 = performExport（反馈走动作栏）。
+     *  The export view: the name box (in-panel input) + confirm/back. Confirm =
+     *  performExport (feedback rides the action bar). */
+    private void renderExportView(GuiGraphics g, int mx, int my) {
+        var mc = Minecraft.getInstance();
+        int[] p = panelRect();
+        if (exportNameBox != null) {
+            exportNameBox.setX(p[0] + 8);
+            exportNameBox.setY(FILES_Y0 + 4);
+            exportNameBox.setWidth(PANEL_W - 16);
+            exportNameBox.render(g, 0, 0, 0);
+        }
+        int half = (PANEL_W - 16 - 4) / 2;
+        int by = FILES_Y0 + 30;
+        // [确定][返回] / [Confirm][Back]
+        drawHalfRow(g, p[0] + 8, by, half, I18n.get("gui.create_schematic_compute.save"),
+            mx, my, NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C), true);
+        drawHalfRow(g, p[0] + 8 + half + 4, by, half, I18n.get("gui.create_schematic_compute.back"),
+            mx, my, NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C), false);
+    }
+
+    /** 新建图确认视图：警示两行 + 确认清空 / 返回。/ The new-graph confirm view: two
+     *  warning lines + confirm-wipe / back. */
+    private void renderNewGraphView(GuiGraphics g, int mx, int my) {
+        var mc = Minecraft.getInstance();
+        int[] p = panelRect();
+        String[] lines = I18n.get("gui.create_schematic_compute.files_new_graph_confirm").split("\n");
+        int y = FILES_Y0 + 4;
+        for (String line : lines) {
+            g.drawString(mc.font, line, p[0] + 8, y, 0xFFCCCCCC, false);
+            y += 14;
+        }
+        int half = (PANEL_W - 16 - 4) / 2;
+        int by = y + 8;
+        drawHalfRow(g, p[0] + 8, by, half, I18n.get("gui.create_schematic_compute.files_new_graph_confirm_btn"),
+            mx, my, 0xFF4A3030, true);
+        drawHalfRow(g, p[0] + 8 + half + 4, by, half, I18n.get("gui.create_schematic_compute.back"),
+            mx, my, NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C), false);
+    }
+
+    /** 半宽行绘制（导出/新建视图的成对按钮）。/ Half-width row drawing (the export/new-graph
+     *  view button pairs). */
+    private void drawHalfRow(GuiGraphics g, int x, int y, int w, String label, double mx, double my,
+                             int bg, boolean dangerText) {
+        boolean hover = mx >= x && mx <= x + w && my >= y && my <= y + FILES_ROW_H;
+        if (hover) bg = NodeRenderer.HOV();
+        g.fill(x, y, x + w, y + FILES_ROW_H, bg);
+        g.renderOutline(x, y, w, FILES_ROW_H, NodeRenderer.CSB());
+        var mc = Minecraft.getInstance();
+        int color = hover ? 0xFFFFFFFF : (dangerText ? 0xFFFF9999 : 0xFFDDDDDD);
+        g.drawString(mc.font, label, x + (w - mc.font.width(label)) / 2, y + (FILES_ROW_H - 8) / 2, color, false);
+    }
+
+    /** 面板点击（FILES 各视图）。返回是否消费（面板内点击一律吞，沿旧口径）。
+     *  Panel clicks (all FILES views). Returns whether consumed (in-panel clicks always
+     *  swallow, the standing discipline). */
+    private boolean filesClick(double mx, double my, int btn) {
+        int[] p = panelRect();
+        if (btn != 0) return mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3];
+        boolean inside = mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3];
+        if (!inside) return false;
+        switch (filesView) {
+            case MAIN -> {
+                for (int i = 0; i < 5; i++) {
+                    int[] r = mainRowRect(i);
+                    if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) {
+                        switch (i) {
+                            case 0 -> openFilesView(FilesView.NEW_GRAPH);
+                            case 1 -> openFilesView(FilesView.IMPORT);
+                            case 2 -> openFilesView(FilesView.EXPORT);
+                            case 3 -> ed.files.undo();
+                            case 4 -> ed.files.redo();
+                        }
+                        return true;
+                    }
+                }
+            }
+            case IMPORT -> {
+                int[] br = mainRowRect(0);
+                br = new int[]{br[0], FILES_Y0, br[2], 16};
+                if (mx >= br[0] && mx <= br[0] + br[2] && my >= br[1] && my <= br[1] + br[3]) {
+                    closeFilesView();
+                    return true;
+                }
+                int[] lr = importListRect();
+                if (mx >= lr[0] && mx <= lr[0] + lr[2] && my >= lr[1] && my <= lr[1] + lr[3]) {
+                    int idx = filesScroll + (int) ((my - lr[1]) / FILES_LIST_ROW_H);
+                    if (idx >= 0 && idx < filesList.size()) {
+                        ed.files.importFile(filesList.get(idx));
+                        closeFilesView(); // 发包即回主视图（反馈走动作栏） / back to MAIN once sent (action-bar feedback)
+                    }
+                    return true;
+                }
+                // 滚动条拖拽起点（thumb 命中沿旧对话框口径） / scrollbar drag start (thumb per the old dialog)
+                int maxScroll = importMaxScroll();
+                if (maxScroll > 0 && filesList.size() > importVisibleRows()) {
+                    int sbX = p[0] + p[2] - 8 - FILES_SB_W + 2;
+                    int[] lr2 = importListRect();
+                    float thumbY = lr2[1] + (float) filesScroll / maxScroll * (lr2[3] - FILES_THUMB_H);
+                    if (mx >= sbX && mx <= sbX + FILES_SB_W && my >= (int) thumbY && my <= (int) thumbY + FILES_THUMB_H) {
+                        filesSbDrag = true;
+                        filesDragY = (float) my;
+                        filesDragOff = filesScroll;
+                        return true;
+                    }
+                }
+            }
+            case EXPORT -> {
+                if (exportNameBox != null && exportNameBox.isFocused()) exportNameBox.mouseClicked(mx, my, btn);
+                int half = (PANEL_W - 16 - 4) / 2;
+                int by = FILES_Y0 + 30;
+                if (mx >= p[0] + 8 && mx <= p[0] + 8 + half && my >= by && my <= by + FILES_ROW_H) {
+                    // 确定：值交 performExport（空名/非法名由其反馈） / confirm: the value goes
+                    // to performExport (empty/illegal names surface there)
+                    ed.files.performExport(exportNameBox != null ? exportNameBox.getValue() : "");
+                    closeFilesView();
+                    return true;
+                }
+                if (mx >= p[0] + 8 + half + 4 && mx <= p[0] + 8 + half + 4 + half && my >= by && my <= by + FILES_ROW_H) {
+                    closeFilesView();
+                    return true;
+                }
+                if (exportNameBox != null) exportNameBox.setFocused(false);
+                return true;
+            }
+            case NEW_GRAPH -> {
+                int[] p2 = panelRect();
+                String[] lines = I18n.get("gui.create_schematic_compute.files_new_graph_confirm").split("\n");
+                int half = (PANEL_W - 16 - 4) / 2;
+                int by = FILES_Y0 + 4 + lines.length * 14 + 8;
+                if (mx >= p2[0] + 8 && mx <= p2[0] + 8 + half && my >= by && my <= by + FILES_ROW_H) {
+                    ed.files.confirmNewGraph();
+                    closeFilesView();
+                    return true;
+                }
+                if (mx >= p2[0] + 8 + half + 4 && mx <= p2[0] + 8 + half + 4 + half && my >= by && my <= by + FILES_ROW_H) {
+                    closeFilesView();
+                    return true;
+                }
+                return true;
+            }
+        }
+        return true;
+    }
+
+    /** 分视图键盘（GraphKeyRouter 调用，紧随终端输入行之后）：子视图 Esc 回主视图；
+     *  EXPORT 改名框聚焦时按键全归框（Esc 回主视图、Enter 确定，沿终端先例聚焦输入
+     *  优先于守卫链）；NEW_GRAPH 的 Enter = 确认清空（沿旧确认弹窗口径）；主视图放行。
+     *  Sub-view keyboard (called by the router right after the terminal input row):
+     *  Esc in a sub-view returns to MAIN; with the EXPORT box focused every key belongs to
+     *  the box (Esc → MAIN, Enter → confirm — a focused input beats the guard chain, the
+     *  terminal precedent); Enter in NEW_GRAPH confirms the wipe (the old popup's
+     *  discipline); MAIN passes through. */
+    boolean filesKey(int key, int sc, int mod) {
+        if (open != Section.FILES) return false;
+        if (filesView == FilesView.EXPORT && exportNameBox != null && exportNameBox.isFocused()) {
+            if (key == 256) { closeFilesView(); return true; } // Esc 回主视图 / Esc → MAIN
+            if (key == 257) { ed.files.performExport(exportNameBox.getValue()); closeFilesView(); return true; } // Enter 确定 / Enter confirms
+            return exportNameBox.keyPressed(key, sc, mod);
+        }
+        if (key == 256 && filesView != FilesView.MAIN) { closeFilesView(); return true; } // Esc 回主视图 / Esc → MAIN
+        if (key == 257 && filesView == FilesView.NEW_GRAPH) { ed.files.confirmNewGraph(); closeFilesView(); return true; }
+        return false;
+    }
+
+    /** 分视图字符输入（改名框聚焦时全归框）。/ Sub-view character input (the focused
+     *  export name box takes everything). */
+    boolean filesChar(char ch, int mod) {
+        if (open != Section.FILES || filesView != FilesView.EXPORT || exportNameBox == null) return false;
+        if (!exportNameBox.isFocused()) return false;
+        return exportNameBox.charTyped(ch, mod);
+    }
+
+    /** 滚轮：IMPORT 视图翻文件列表（面板内滚轮不影响画布缩放）。/ Wheel: the IMPORT view
+     *  pages the file list (the panel's wheel never touches canvas zoom). */
+    boolean filesScrollWheel(double mx, double my, double sy) {
+        if (open != Section.FILES || filesView != FilesView.IMPORT || filesList.isEmpty()) return false;
+        int[] p = panelRect();
+        if (mx < p[0] || mx > p[0] + p[2] || my < p[1] || my > p[1] + p[3]) return false;
+        filesScroll += sy > 0 ? -1 : 1;
+        if (filesScroll < 0) filesScroll = 0;
+        if (filesScroll > importMaxScroll()) filesScroll = importMaxScroll();
+        return true;
+    }
+
+    /** 滚动条拖拽（mouseMoved 转发，沿旧 handleImportScrollbarDrag 口径）；拖拽中返回 true
+     *  供调用方断流。/ Scrollbar drag (forwarded from mouseMoved; the old
+     *  handleImportScrollbarDrag shape); returns true while dragging so the caller stops
+     *  its chain. */
+    boolean filesDragTo(double my) {
+        if (!filesSbDrag) return false;
+        int maxScroll = importMaxScroll();
+        if (maxScroll <= 0) return false;
+        int trackH = importListRect()[3];
+        float delta = (float) (my - filesDragY) / (trackH - FILES_THUMB_H);
+        int newOff = filesDragOff + (int) Math.round(delta * maxScroll);
+        if (newOff < 0) newOff = 0;
+        if (newOff > maxScroll) newOff = maxScroll;
+        filesScroll = newOff;
+        return true;
+    }
+
+    /** 拖拽收尾（mouseReleased 转发）；拖拽中返回 true 供调用方吞释放。
+     *  Drag finish (forwarded from mouseReleased); returns true while a drag was live so
+     *  the caller consumes the release. */
+    boolean filesDragEnd() {
+        boolean was = filesSbDrag;
+        filesSbDrag = false;
+        return was;
     }
 
     // ── 性能监视器面板 / performance monitor panel ──
@@ -906,7 +1328,7 @@ final class GraphSidebar {
                         NodeRenderer.saveGridSnap(ed.gridSnapEnabled);
                     }
                     case TBAR -> NodeRenderer.toggleToolbarBottom();
-                    case ENCAP -> {
+                    case FILES -> {
                         closeBookmarksFlyout();
                         setSection(open == Section.FILES ? Section.NONE : Section.FILES);
                     }
@@ -939,9 +1361,10 @@ final class GraphSidebar {
             }
         }
         if (open == Section.FILES) {
-            // 占位面板：只吞点击，按钮暂不接行为。/ Placeholder: swallow clicks; buttons inert.
-            int[] p = panelRect();
-            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) return true;
+            // 分视图点击（主视图动作行 / 导入列表 / 导出改名 / 新建确认），面板内一律吞。
+            // Sub-view clicks (main action rows / import list / export rename / new-graph
+            // confirm); in-panel clicks always swallow.
+            if (filesClick(mx, my, btn)) return true;
         }
         if (open == Section.MONITOR) {
             // 只读面板：吞掉面板上的点击（防穿透画布）。/ Read-only panel: swallow clicks
@@ -969,6 +1392,9 @@ final class GraphSidebar {
             ed.renderer.scrollMenu((float) (-sy * 14));
             return true;
         }
+        // 「文件」面板 IMPORT 视图的列表滚轮（面板内滚轮不影响画布缩放）。
+        // The Files IMPORT view's list wheel (the panel's wheel never touches canvas zoom).
+        if (filesScrollWheel(mx, my, sy)) return true;
         if (open == Section.TERMINAL) {
             // 终端输出区滚轮翻历史（精确钳制在渲染帧做）/ wheel over the console reviews
             // history (exact clamping happens on the render frame)

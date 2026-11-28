@@ -41,7 +41,7 @@ public class AllPackets {
      * either lets the packet through to the original handler, drops it, or disconnects.
      * Registration discipline: <b>a new C→S packet must go through this wrapper</b> — the
      * check is {@code grep -c "rateLimited(" AllPackets.java} equal to the number of
-     * {@code playToServer} registrations (16 as measured 2026-11-14, 17 after the console-query batch, 18 after the drag-stream batch). The player key is the
+     * {@code playToServer} registrations (16 as measured 2026-11-14, 17 after the console-query batch, 18 after the drag-stream batch, 19 after the graph-import batch). The player key is the
      * server-authoritative UUID (never the payload), the type key is the TYPE id's path.
      * Vanilla semantics: bursts allowed, an exhausted bucket rejects (drops), sustained
      * over-limit disconnects (full mechanism and per-type budget table in the
@@ -241,6 +241,11 @@ public class AllPackets {
         // v1.2.4+: Blob data channel (C→S and S→C use separate types per NeoForge requirement)
         registrar.playToServer(BlobDataPacket.TYPE, BlobDataPacket.CODEC,
                 rateLimited(BlobDataPacket.TYPE, C2SPacketRateGuard.BLOB_CHUNK, BlobPacketHandler::handleServer));
+        // 图文件导入（「文件」面板）：Blob 分片先行，引用包紧随（SongSync 顺序契约）。
+        // Graph-file import (the "Files" panel): Blob chunks first, the reference right after
+        // (the SongSync ordering contract).
+        registrar.playToServer(GraphImportPacket.TYPE, GraphImportPacket.CODEC,
+                rateLimited(GraphImportPacket.TYPE, C2SPacketRateGuard.GRAPH_IMPORT, GraphImportPacket::handle));
         registrar.playToClient(BlobDataSyncPacket.TYPE, BlobDataSyncPacket.CODEC,
             (pkt, ctx) -> BlobPacketHandler.handleClient(pkt.inner(), ctx));
         // K6 交互面:公式预算调整(C→S,OP 服务端裁定) + 权威值同步(S→C) + /cscsettings 开面板(S→C)
