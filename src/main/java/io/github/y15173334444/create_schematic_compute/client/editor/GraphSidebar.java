@@ -854,16 +854,11 @@ final class GraphSidebar {
     /** 结果表行数：协议正好 4 段（多出的不画）。/ Table rows: the protocol has exactly 4
      *  chapters (extras are not drawn). */
     private static final int PERF_TABLE_ROWS = 4;
-    /** 汇总卡行数（平均 FPS/1% low / p95/最差段 / 画布平均/帧样本，压成 3 行两列）。
-     *  Summary-card rows (avg FPS/1% low, p95/worst, canvas/frames — three two-column rows). */
-    private static final int PERF_SUM_ROWS = 3;
-    /** 性能页面（让位态）区块起点：标题行在 8，按钮贴顶 24，240px 高面板也放得下整页。
+    /** 性能页面（让位态）区块起点：标题行在 8，按钮贴顶 24。报告页**单页可滚动**后不再有
+     *  「240px 高也放得下整页」的约束（超出视口的内容滚轮翻阅）。
      *  Block top while the perf page owns the panel: the title row sits at 8, the button
-     *  hugs 24 — the whole page fits in a 240-px-tall panel.
-     *  （240 高推导：按钮 24–44、body 48、env 48、标题 62、表头 74、4 行 84–124、
-     *  汇总 128–158、复制 162–182、警告 186–206（≤236）。/
-     *  240-px derivation: button 24–44, body 48, env 48, title 62, header 74, 4 rows 84–124,
-     *  summary 128–158, copy 162–182, warnings 186–206 (≤236).） */
+     *  hugs 24. With the report page being **a single scrollable page** there is no longer a
+     *  "the whole page fits a 240-px-tall panel" constraint (overflowing content scrolls). */
     private static final int PERF_PAGE_BLOCK_Y = 24;
     /** 读数区下方（非让位态）的区块起点：读数止于 y≈198，留 4px；body 226 正好让警告首行
      *  落在 226–236（240 高面板的最后一行）。
@@ -888,10 +883,8 @@ final class GraphSidebar {
     private static final int PERF_HIST_BUCKETS = 16;
     /** 每段走势行高。 / Per-shot trend strip row height. */
     private static final int PERF_SPARK_ROW_H = 12;
-    /** 全版正文需要的总高（环境行 + 评级 + 直方图 + 章节表 + 每段走势 + 汇总卡 + 间隙；
-     *  动作区另加）。 / Total content height the full layout needs (env + rating + histogram +
-     *  chapter table + trend strips + summary card + gaps; the action block comes on top). */
-    private static final int PERF_FULL_CONTENT_H = 284;
+    /** 报告页滚轮步长（px）。 / The report page's wheel step (px). */
+    private static final int PERF_SCROLL_STEP = 30;
     /** FPS 走势条分档色：≥120 绿 / ≥60 浅绿 / ≥30 黄 / <30 红。 / FPS bar band colours:
      *  ≥120 green / ≥60 light green / ≥30 yellow / <30 red. */
     private static final int PERF_BAR_GREEN = 0xFF55CC55;
@@ -909,16 +902,24 @@ final class GraphSidebar {
     /** 「已复制」提示的截止时刻（毫秒）。/ Deadline of the "Copied" hint (ms). */
     private long perfCopiedUntil;
 
+    /** 报告页滚动偏移（0 = 页顶；渲染时钳制在范围内；新一轮开始清零）。
+     *  The report page's scroll offset (0 = top; clamped on render; cleared when a new round
+     *  starts). */
+    private int perfReportScroll;
+
     /** 用户是否点过「返回监视」收起结果页（新一轮开始/重跑会清回 false，跑完自动回到结果页）。
      *  Whether the user dismissed the results page via "Back" (a new run / rerun clears it, so
      *  a finished run lands on the results page again). */
     private boolean perfPageDismissed;
 
     /** 性能页面是否占据面板：运行中，或有结果且没被「返回监视」收起。让位时读数区不画，
-     *  性能区块从 {@link #PERF_PAGE_BLOCK_Y} 起——240px 高的小窗才能完整显示结果页。
+     *  性能区块从 {@link #PERF_PAGE_BLOCK_Y} 起。报告页是**单页可滚动**：内容超出视口的部分
+     *  用滚轮翻阅（旧紧凑回退路径已删——任何窗口高度都能读全版）。
      *  Whether the perf page owns the panel: running, or results exist and were not dismissed
      *  via "Back". While it owns the panel the readings are skipped and the block starts at
-     *  {@link #PERF_PAGE_BLOCK_Y} — only then does the results page fit a 240-px-tall window. */
+     *  {@link #PERF_PAGE_BLOCK_Y}. The report page is **a single scrollable page**: content that
+     *  overflows the viewport is read with the wheel (the legacy compact fallback is gone —
+     *  every window height reads the whole report). */
     private boolean perfPageActive() {
         return ed.perfBench.isRunning() || (ed.perfBench.hasLastResults() && !perfPageDismissed);
     }
@@ -941,18 +942,6 @@ final class GraphSidebar {
     /** 区块第一个内容行（按钮下方 4px）。/ First content row of the block (4px under the button). */
     private int perfBodyY() { return perfRunBtnRect()[1] + PERF_BTN_H + 4; }
 
-    /** 完成态：环境行 y。/ Finished state: environment-line y. */
-    private int perfEnvY() { return perfBodyY(); }
-    /** 完成态：结果标题行 y。/ Finished state: results-title y. */
-    private int perfTitleY() { return perfEnvY() + 14; }
-    /** 完成态：表头行 y。/ Finished state: table-header y. */
-    private int perfTableHeaderY() { return perfEnvY() + 26; }
-    /** 完成态：第一行结果 y。/ Finished state: first result-row y. */
-    private int perfTableRowsY() { return perfEnvY() + 36; }
-    /** 完成态：汇总卡首行 y（4 行结果之后 4px：84 + 40 + 4 = 128）。
-     *  Finished state: summary-card first row (4px after the 4 result rows: 84 + 40 + 4 = 128). */
-    private int perfSummaryY() { return perfTableRowsY() + PERF_TABLE_ROWS * PERF_ROW_H + 4; }
-
     /** 面板内容安全底缘：任何内容行不得越过它（小窗防溢出）。
      *  The panel's safe content bottom: no content row may cross it (small-window overflow guard). */
     private int perfBottom() {
@@ -960,43 +949,47 @@ final class GraphSidebar {
         return p[1] + p[3] - 4;
     }
 
-    /** 当前面板高度下结果表能画的行数（放不下就截断，绝不溢出）：预留给汇总卡 + 复制按钮 +
-     *  两行警告（240 高时 4 行全放得下，更矮的面板按整行截断）。
-     *  Rows the results table can draw at the current panel height (truncated, never overflowing):
-     *  the summary card + copy button + two warning rows are reserved (4 rows fit at 240 px;
-     *  shorter panels truncate whole rows). */
-    private int perfVisibleRows() {
-        int reserve = PERF_SUM_ROWS * PERF_ROW_H + 8   // 汇总卡 + 上下间隙 / summary + gaps
-            + PERF_BTN_H + 4                          // 复制按钮 / copy button
-            + 2 * PERF_ROW_H + 4;                     // 两行警告 / two warning rows
-        int fit = (perfBottom() - reserve - perfTableRowsY()) / PERF_ROW_H;
-        return Math.max(0, Math.min(PERF_TABLE_ROWS, fit));
-    }
-
-    /** 全版报告页是否可用：有完成结果、未在跑、且面板垂直空间足够放下全版正文 + 动作区
-     *  （不够 = 矮窗回退紧凑版旧布局，整行截断纪律不变）。渲染分支与 perfCopyBtnRect 的 y
-     *  共用本判定（单一事实源）。 / Whether the full report page is available: finished results
-     *  exist, no run is active, and the panel has the vertical room for the full content plus
-     *  the action block (otherwise short windows fall back to the compact legacy layout,
-     *  row-truncation discipline unchanged). The render branch and perfCopyBtnRect's y share
-     *  this predicate (a single source of truth). */
-    private boolean perfReportFull() {
-        if (!ed.perfBench.hasLastResults() || ed.perfBench.isRunning()) return false;
-        return perfBottom() - perfBodyY() >= PERF_FULL_CONTENT_H + PERF_BTN_H
-            + 2 * PERF_ROW_H + 8;
-    }
-
-    /** 复制结果（TSV）按钮矩形（渲染与命中同用；高度不足时渲染层会跳过）：紧凑版在汇总卡
-     *  下方 4px（240 高：128 + 30 + 4 = 162–182）；全版钉在面板底缘（上方留两行警告）。
+    /** 复制结果（TSV）按钮矩形（渲染与命中同用；高度不足时渲染层会跳过）：**钉在面板底缘**
+     *  （上方留两行警告）——滚动只发生在其上方的报告视口里，按钮任何时刻都可达。
      *  Copy-results (TSV) button rect (render + hit share it; render skips it when there is no
-     *  vertical room): compact pins it 4px under the summary card (240 px: 128 + 30 + 4 =
-     *  162–182); the full layout pins it to the panel bottom (two warning rows above). */
+     *  vertical room): **pinned to the panel bottom** (two warning rows above it) — scrolling
+     *  only happens in the report viewport above, so the button stays reachable at all times. */
     int[] perfCopyBtnRect() {
         int[] p = panelRect();
-        int y = perfReportFull()
-            ? perfBottom() - PERF_BTN_H - 4 - 2 * PERF_ROW_H
-            : perfSummaryY() + PERF_SUM_ROWS * PERF_ROW_H + 4;
+        int y = perfBottom() - PERF_BTN_H - 4 - 2 * PERF_ROW_H;
         return new int[]{p[0] + 8, y, PANEL_W - 16, PERF_BTN_H};
+    }
+
+    /** 报告页内容总高（滚动范围单源）：环境行 + 评级行 + 直方图段 + 章节表段 + 每段走势段 +
+     *  汇总卡（含各段间隙；与渲染游标的累加完全同式，改渲染布局必须同步改这里）。
+     *  The report page's total content height (the single source of the scroll range): env +
+     *  rating + histogram + chapter table + trend strips + summary card (gaps included; the
+     *  same expressions as the render cursor — changing the layout means changing both). */
+    private int perfReportContentH() {
+        return PERF_ROW_H + 2                                    // 环境行 / env
+            + PERF_ROW_H + 4                                     // 评级行 / rating
+            + PERF_ROW_H + PERF_HIST_PLOT_H + PERF_ROW_H + 4     // 直方图 / histogram
+            + PERF_ROW_H + 4 * PERF_CHAPTER_ROW_H_FULL + 4       // 章节表 / chapter table
+            + PERF_ROW_H + 2 + 4 * PERF_SPARK_ROW_H + 2          // 每段走势 / trend strips
+            + 5 * PERF_ROW_H;                                    // 汇总卡 / summary card
+    }
+
+    /** 报告页视口（动作区上方的可滚动区）高。 / The report viewport height (the scrollable area
+     *  above the action block). */
+    private int perfReportViewportH() {
+        return Math.max(0, perfCopyBtnRect()[1] - 4 - perfBodyY());
+    }
+
+    /** 报告页滚动上限（内容不超视口 = 0，滚轮直通画布缩放）。 / The report's scroll cap (0 when
+     *  the content fits — the wheel passes through to canvas zoom). */
+    private int perfReportMaxScroll() {
+        return Math.max(0, perfReportContentH() - perfReportViewportH());
+    }
+
+    /** 把滚动偏移钳回范围内（渲染前与滚轮后调用；面板变矮自动收敛）。 / Clamps the scroll offset
+     *  into range (before render and after wheel; a shorter panel converges on its own). */
+    private void clampPerfReportScroll() {
+        perfReportScroll = Math.max(0, Math.min(perfReportScroll, perfReportMaxScroll()));
     }
 
     /** 复制按钮在当前面板高度下是否放得下（渲染与命中同源判断）。
@@ -1106,63 +1099,105 @@ final class GraphSidebar {
         if (fill > 0) g.fill(x0 + 1, y + 1, x0 + 1 + fill, y + 6, NodeRenderer.ACC());
     }
 
-    /** 完成态评分卡：环境行 + 4 行章节结果 + 汇总卡 + 复制按钮（TSV）+ 最多两行警告。
-     *  Finished-state scorecard: environment row + four chapter rows + summary card + copy
-     *  button (TSV) + at most two warning rows.
-     *
-     *  <p>240px 高推导：按钮 24–44、body 48、env 48、标题 62、表头 74、4 行 84–124、汇总
-     *  128–158、复制 162–182、警告 186–206（&le;236）。{@link #perfBottom()} 兜底截断。
-     *  240-px derivation: button 24–44, body 48, env 48, title 62, header 74, 4 rows 84–124,
-     *  summary 128–158, copy 162–182, warnings 186–206 (&le;236). {@link #perfBottom()}
-     *  truncates anything that would not fit.</p> */
+    /** 完成态报告页（**单页可滚动**）：环境行 + 评级行 + 帧时间分布直方图 + 章节表（两行化）
+     *  + 每段走势 + 汇总卡 5 行，内容超出视口（动作区上方的可滚区）时滚轮翻阅 + 右缘细滚动条；
+     *  动作区（复制 TSV + 两行警告）钉在面板底缘、不随滚动。滚动只影响渲染——报告内容无
+     *  命中面（复制按钮在视口外钉住），无需按偏移平移命中矩形。
+     *  Finished-state report page (**a single scrollable page**): environment line + rating row
+     *  + frame-time histogram + the two-line chapter table + per-shot trend strips + a five-row
+     *  summary card; content beyond the viewport (the scrollable area above the action block)
+     *  is read with the wheel plus a thin right-edge scrollbar; the action block (TSV copy +
+     *  two warning rows) is pinned to the panel bottom and never scrolls. Scrolling affects
+     *  rendering only — the report content has no hit faces (the copy button is pinned outside
+     *  the viewport), so no hit rect needs offsetting. */
     private void renderPerfFinished(GuiGraphics g, Font f, int mx, int my, PerfBenchDriver b) {
-        if (perfReportFull()) {
-            renderPerfFinishedFull(g, f, mx, my, b);
-            return;
-        }
         int[] p = panelRect();
-        int x0 = p[0] + 8, w = PANEL_W - 16, bottom = perfBottom();
+        int x0 = p[0] + 8, w = PANEL_W - 16;
+        clampPerfReportScroll();
+        int top = perfBodyY();
+        int bottom = perfCopyBtnRect()[1] - 4; // 视口底缘（动作区上方）/ viewport bottom
+        int scroll = perfReportScroll;
         var screen = ed.host.asScreen();
-        String lod = I18n.get(EditorPerfSettings.textLod()
-            ? "gui.create_schematic_compute.perfbench.lod_on"
-            : "gui.create_schematic_compute.perfbench.lod_off");
+        var s = b.summary();
+        int c = 0; // 内容坐标（0 = 页顶）/ content coordinate (0 = page top)
         // 环境行：结果必须带着测量环境一起看（窗口省 / 文字 LOD 开）。
         // Environment line: results must be read together with the measurement environment
         // (window size / text LOD on-off).
-        if (perfEnvY() + PERF_ROW_H <= bottom)
+        int sy = c - scroll;
+        if (sy + PERF_ROW_H > top && sy < bottom)
             g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.env",
-                screen.width + "×" + screen.height, lod), x0, perfEnvY(), 0xFF999999, false);
-        if (perfTitleY() + PERF_ROW_H <= bottom)
-            g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.results"),
-                x0, perfTitleY(), NodeRenderer.CCT(), false);
-
-        // 章节结果表：表头 + 放得下的行（协议 4 段；小窗截断整行，绝不溢出面板）。
-        // Chapter result table: header + the rows that fit (4 protocol chapters; whole rows are
-        // truncated in small windows, never overflowing the panel).
-        int headerY = perfTableHeaderY();
-        if (headerY + PERF_ROW_H <= bottom) {
-            drawPerfTableHeader(g, f, x0, headerY);
+                screen.width + "×" + screen.height,
+                I18n.get(EditorPerfSettings.textLod()
+                    ? "gui.create_schematic_compute.perfbench.lod_on"
+                    : "gui.create_schematic_compute.perfbench.lod_off")),
+                x0, sy, 0xFF999999, false);
+        c += PERF_ROW_H + 2;
+        // 评级行 / rating row
+        sy = c - scroll;
+        if (sy + PERF_ROW_H > top && sy < bottom) drawPerfRatingRow(g, f, x0, w, sy, b, s);
+        c += PERF_ROW_H + 4;
+        // 帧时间分布直方图 / the frame-time histogram
+        int histH = PERF_ROW_H + PERF_HIST_PLOT_H + PERF_ROW_H;
+        sy = c - scroll;
+        if (sy + histH > top && sy < bottom) drawPerfHistogram(g, f, x0, w, sy, s, b);
+        c += histH + 4;
+        // 章节表（两行化，行级裁剪）/ the chapter table (two-line rows, row-level culling)
+        int tableH = PERF_ROW_H + 4 * PERF_CHAPTER_ROW_H_FULL;
+        sy = c - scroll;
+        if (sy + tableH > top && sy < bottom) {
+            drawPerfTableHeader(g, f, x0, sy);
+            int ry = sy + PERF_ROW_H;
             var rows = b.results();
-            int visible = Math.min(perfVisibleRows(), rows.size());
-            for (int i = 0; i < visible; i++)
-                drawPerfTableRow(g, f, x0, w, perfTableRowsY() + i * PERF_ROW_H, rows.get(i), i % 2 == 0);
+            for (int i = 0; i < rows.size(); i++) {
+                if (ry + PERF_CHAPTER_ROW_H_FULL > top && ry < bottom)
+                    drawPerfChapterRowFull(g, f, x0, w, ry, rows.get(i), i % 2 == 0, b);
+                ry += PERF_CHAPTER_ROW_H_FULL;
+            }
         }
-
-        // 汇总卡（平均 FPS / 1% low / p95 / 最差段 / 画布平均 / 帧样本）。
-        // Summary card (avg FPS / 1% low / p95 / worst chapter / canvas mean / frame samples).
-        drawPerfSummary(g, f, x0, w, b);
-
-        // 复制按钮：整块放得下才画并接受命中（hit 用同一矩形）；警告区在其下方两行。
-        // Copy button: drawn and hit-testable only when the whole rect fits (same rect for hit);
-        // the two warning rows sit under it.
+        c += tableH + 4;
+        // 每段走势 / per-shot trend strips
+        int sparkH = PERF_ROW_H + 2 + 4 * PERF_SPARK_ROW_H;
+        sy = c - scroll;
+        if (sy + sparkH > top && sy < bottom) {
+            g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.spark_title"),
+                x0, sy, NodeRenderer.CCT(), false);
+            int ry = sy + PERF_ROW_H + 2;
+            var rows = b.results();
+            for (int i = 0; i < rows.size(); i++) {
+                if (ry + PERF_SPARK_ROW_H > top && ry < bottom)
+                    drawPerfSparkRow(g, f, x0, w, ry, rows.get(i));
+                ry += PERF_SPARK_ROW_H;
+            }
+        }
+        c += sparkH + 2;
+        // 汇总卡 5 行 / the five-row summary card
+        sy = c - scroll;
+        if (sy + 5 * PERF_ROW_H > top && sy < bottom) drawPerfSummaryFull(g, f, x0, w, sy, b);
+        // 右缘细滚动条（内容不超视口不画）/ the thin right-edge scrollbar (skipped when content
+        // fits)
+        drawPerfReportScrollbar(g, p, top, bottom);
+        // 动作区（复制按钮 + 警告；钉底缘，不随滚动）/ the action block (copy button + warnings;
+        // pinned to the bottom, never scrolled)
         int[] copy = perfCopyBtnRect();
         if (perfCopyVisible()) {
             drawPerfCopyButton(g, f, mx, my, copy);
             renderPerfResultWarnings(g, f, x0, w, copy[1] + copy[3] + 4, b);
-        } else {
-            int fallback = perfSummaryY() + PERF_SUM_ROWS * PERF_ROW_H + 4;
-            renderPerfResultWarnings(g, f, x0, w, fallback, b);
         }
+    }
+
+    /** 报告页右缘细滚动条：2px 轨道 + ACC 滑块（滑块高按视口/内容比例、最小 8px）。
+     *  The report page's thin right-edge scrollbar: a 2px track with an ACC thumb (the thumb
+     *  height follows the viewport/content ratio, at least 8px). */
+    private void drawPerfReportScrollbar(GuiGraphics g, int[] p, int top, int bottom) {
+        int max = perfReportMaxScroll();
+        if (max <= 0) return;
+        int trackH = bottom - top;
+        if (trackH <= 8) return;
+        int thumbH = Math.max(8, trackH * trackH / (trackH + max));
+        int thumbY = top + (int) ((long) (trackH - thumbH) * perfReportScroll / max);
+        int tx = p[0] + PANEL_W - 3;
+        g.fill(tx, top, tx + 2, bottom, NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x22));
+        g.fill(tx, thumbY, tx + 2, thumbY + thumbH, NodeRenderer.ACC());
     }
 
     /** 复制按钮绘制（紧凑版 / 全版共用；hover 与「已复制」反馈同款）。 / The copy button's
@@ -1180,76 +1215,6 @@ final class GraphSidebar {
         g.drawString(f, label, copy[0] + (copy[2] - f.width(label)) / 2,
             copy[1] + (PERF_BTN_H - 8) / 2,
             copied ? 0xFF66DD66 : (hover ? 0xFFFFFFFF : 0xFFDDDDDD), false);
-    }
-
-    /** 全版报告页：环境行 + 评级行 + 帧时间分布直方图 + 章节表（两行化）+ 每段走势 + 汇总卡
-     *  5 行，动作区（复制 TSV + 两行警告）钉在面板底缘。整版放不下时 {@link #perfReportFull()}
-     *  已回退紧凑版，这里不做逐行截断（仍留 perfBottom 兜底）。
-     *  The full report page: environment line + rating row + frame-time histogram + the
-     *  two-line chapter table + per-shot trend strips + a five-row summary card, with the action
-     *  block (TSV copy + two warning rows) pinned to the panel bottom. perfReportFull() has
-     *  already fallen back to the compact layout when the page would not fit, so no per-row
-     *  truncation here (the perfBottom guard stays). */
-    private void renderPerfFinishedFull(GuiGraphics g, Font f, int mx, int my, PerfBenchDriver b) {
-        int[] p = panelRect();
-        int x0 = p[0] + 8, w = PANEL_W - 16;
-        int bottom = perfBottom();
-        var screen = ed.host.asScreen();
-        var s = b.summary();
-        int actionTop = perfCopyBtnRect()[1];
-        int y = perfBodyY();
-        // 环境行 / environment line
-        if (y + PERF_ROW_H <= bottom)
-            g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.env",
-                screen.width + "×" + screen.height,
-                I18n.get(EditorPerfSettings.textLod()
-                    ? "gui.create_schematic_compute.perfbench.lod_on"
-                    : "gui.create_schematic_compute.perfbench.lod_off")),
-                x0, y, 0xFF999999, false);
-        y += PERF_ROW_H + 2;
-        // 评级行 / rating row
-        if (y + PERF_ROW_H <= bottom) drawPerfRatingRow(g, f, x0, w, y, b, s);
-        y += PERF_ROW_H + 4;
-        // 帧时间分布直方图（整段放不下就不画，后续段同序顺延） / the frame-time histogram (the
-        // whole section is skipped when it does not fit; later sections follow in order)
-        int histH = PERF_ROW_H + PERF_HIST_PLOT_H + PERF_ROW_H;
-        if (y + histH <= actionTop) {
-            drawPerfHistogram(g, f, x0, w, y, s, b);
-            y += histH + 4;
-        }
-        // 章节表（两行化）/ the chapter table (two-line rows)
-        int tableH = PERF_ROW_H + 4 * PERF_CHAPTER_ROW_H_FULL;
-        if (y + tableH <= actionTop) {
-            drawPerfTableHeader(g, f, x0, y);
-            y += PERF_ROW_H;
-            var rows = b.results();
-            for (int i = 0; i < rows.size(); i++) {
-                drawPerfChapterRowFull(g, f, x0, w, y, rows.get(i), i % 2 == 0, b);
-                y += PERF_CHAPTER_ROW_H_FULL;
-            }
-            y += 4;
-        }
-        // 每段走势 / per-shot trend strips
-        int sparkH = PERF_ROW_H + 2 + 4 * PERF_SPARK_ROW_H;
-        if (y + sparkH <= actionTop) {
-            g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.spark_title"),
-                x0, y, NodeRenderer.CCT(), false);
-            y += PERF_ROW_H + 2;
-            var rows = b.results();
-            for (int i = 0; i < rows.size(); i++) {
-                drawPerfSparkRow(g, f, x0, w, y, rows.get(i));
-                y += PERF_SPARK_ROW_H;
-            }
-            y += 2;
-        }
-        // 汇总卡 5 行（放不下整段不画）/ the five-row summary card (skipped as a whole)
-        if (y + 5 * PERF_ROW_H <= actionTop) drawPerfSummaryFull(g, f, x0, w, y, b);
-        // 动作区（复制按钮 + 警告）/ the action block (copy button + warnings)
-        int[] copy = perfCopyBtnRect();
-        if (perfCopyVisible()) {
-            drawPerfCopyButton(g, f, mx, my, copy);
-            renderPerfResultWarnings(g, f, x0, w, copy[1] + copy[3] + 4, b);
-        }
     }
 
     /** 评级行：全局 1% low 分档的彩色 ★ 词 + 放得下时右侧「最差段 X」（含段名与 FPS）。
@@ -1501,39 +1466,6 @@ final class GraphSidebar {
         for (int i = 0; i < nums.length; i++) {
             int right = perfColRight(x0, i);
             g.drawString(f, nums[i], right - f.width(nums[i]), y, 0xFFEEEEEE, false);
-        }
-    }
-
-    /** 汇总卡（3 行两列）：平均 FPS / 1% low、p95 / 最差段、画布平均 / 帧样本数。左列标签灰、
-     *  数值白，右列同理；窄面板放不下右列时只画左列（不溢出、不重叠）。沿用
-     *  {@link #perfBottom()}。
-     *  Summary card (three two-column rows): avg FPS / 1% low, p95 / worst chapter, canvas mean
-     *  / frame samples. Left labels are grey and values white, same on the right; when a narrow
-     *  panel cannot fit the right column only the left one is drawn (no overflow, no overlap).
-     *  {@link #perfBottom()} applies. */
-    private void drawPerfSummary(GuiGraphics g, Font f, int x0, int w, PerfBenchDriver b) {
-        var s = b.summary();
-        int y = perfSummaryY();
-        int bottom = perfBottom();
-        if (y + PERF_ROW_H <= bottom) {
-            perfSumPair(g, f, x0, w, y,
-                I18n.get("gui.create_schematic_compute.perfbench.sum_avg_fps"), perfNum1(s.avgFps()),
-                I18n.get("gui.create_schematic_compute.perfbench.sum_low1"), perfNum1(s.low1Fps()));
-        }
-        if (y + 2 * PERF_ROW_H <= bottom) {
-            perfSumPair(g, f, x0, w, y + PERF_ROW_H,
-                I18n.get("gui.create_schematic_compute.perfbench.sum_p95"), perfMs(s.p95Ms()),
-                I18n.get("gui.create_schematic_compute.perfbench.sum_worst"),
-                perfNum1(s.worstChapterFps()) + " FPS");
-        }
-        if (y + 3 * PERF_ROW_H <= bottom) {
-            // 第 3 行：左「画布平均 + 值」，右「帧样本 N」整句（右对齐；放不下只画左列）。
-            // Row 3: canvas-mean label + value on the left, the whole "frames N" sentence on the
-            // right (right-aligned; only the left group when it does not fit).
-            perfSumPairText(g, f, x0, w, y + 2 * PERF_ROW_H,
-                I18n.get("gui.create_schematic_compute.perfbench.sum_canvas"),
-                perfMs(s.avgCanvasMs()),
-                I18n.get("gui.create_schematic_compute.perfbench.sum_frames", s.totalFrames()));
         }
     }
 
@@ -1881,6 +1813,7 @@ final class GraphSidebar {
             // clears the dismissed flag, so a finished run lands on the results page.
             if (inRect(perfRunBtnRect(), mx, my)) {
                 perfPageDismissed = false;
+                perfReportScroll = 0; // 新一轮回页顶 / a new round reads from the top
                 if (ed.perfBench.isRunning()) ed.perfBench.cancel();
                 else ed.perfBench.start();
                 return true;
@@ -1938,6 +1871,20 @@ final class GraphSidebar {
         if (open == Section.NODES && ed.renderer.isMenuHit(mx, my)) {
             ed.renderer.scrollMenu((float) (-sy * 14));
             return true;
+        }
+        if (open == Section.MONITOR && perfPageActive() && ed.perfBench.hasLastResults()
+            && !ed.perfBench.isRunning()) {
+            // 报告页滚轮翻阅（单页可滚动；内容不超视口时 maxScroll=0，滚轮直通画布缩放，
+            // 不偷滚轮）。 / Wheel over the report page (single scrollable page; when the
+            // content fits, maxScroll = 0 and the wheel passes through to canvas zoom — no
+            // stolen wheel).
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]
+                && perfReportMaxScroll() > 0) {
+                perfReportScroll += sy > 0 ? -PERF_SCROLL_STEP : PERF_SCROLL_STEP;
+                clampPerfReportScroll();
+                return true;
+            }
         }
         if (open == Section.TERMINAL) {
             // 终端输出区滚轮翻历史（精确钳制在渲染帧做）/ wheel over the console reviews

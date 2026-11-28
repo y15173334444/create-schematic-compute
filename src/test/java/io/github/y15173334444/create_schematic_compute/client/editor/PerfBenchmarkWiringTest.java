@@ -286,7 +286,8 @@ class PerfBenchmarkWiringTest {
         assertTrue(t.contains(PFX + "perfbench.sum_avg_fps"), "the summary card carries avg FPS");
         assertTrue(t.contains(PFX + "perfbench.sum_low1"), "the summary card carries the round 1% low");
         assertTrue(t.contains("s.low1Fps()"), "the summary card reads Summary.low1Fps()");
-        assertTrue(t.contains(PFX + "perfbench.sum_p95"), "the summary card carries p95");
+        assertTrue(t.contains(PFX + "perfbench.col_p95"),
+            "the chapter table carries the p95 column (the summary card reads p50/p99)");
         assertTrue(t.contains(PFX + "perfbench.sum_worst"), "the summary card carries the worst chapter");
         assertTrue(t.contains(PFX + "perfbench.sum_canvas"), "the summary card carries the canvas mean");
         assertTrue(t.contains(PFX + "perfbench.sum_frames"), "the summary card carries the frame samples");
@@ -295,13 +296,14 @@ class PerfBenchmarkWiringTest {
             "the scorecard warning area is capped at its own two-row renderer");
         assertTrue(t.contains("PerfBenchmark.toTsv(ed.perfBench.results())"),
             "the copy button exports the 16-column TSV");
-        // 全面报告版（第十四轮）：全/紧凑双模单源判定 + 评级行 + 帧时间分布直方图 + 每段走势 +
-        // 蓝刻度与阶梯满格复用单源。
-        // The full-report page (round 14): the single-source full-vs-compact predicate + the
-        // rating row + the frame-time histogram + per-shot trend strips + the blue tick and the
-        // ladder cap reusing their single sources.
-        assertTrue(t.contains("perfReportFull"),
-            "the full-vs-compact mode predicate is single-source");
+        // 全面报告版（第十四轮）：**单页可滚动**（滚轮 ±30px + 右缘细滚动条，动作区钉底缘）
+        // + 评级行 + 帧时间分布直方图 + 每段走势 + 蓝刻度与阶梯满格复用单源。
+        // The full-report page (round 14): **a single scrollable page** (wheel ±30px + a thin
+        // right-edge scrollbar, the action block pinned to the bottom) + the rating row + the
+        // frame-time histogram + per-shot trend strips + the blue tick and the ladder cap
+        // reusing their single sources.
+        assertTrue(t.contains("perfReportScroll") && t.contains("perfReportMaxScroll"),
+            "the report page is a single scrollable page (wheel + scrollbar, no compact fallback)");
         assertTrue(t.contains("PerfBenchmark.rating("), "the report page bands the global 1% low");
         assertTrue(t.contains(PFX + "perfbench.rating_line"), "the rating row key is present");
         assertTrue(t.contains("frameTimeHistogram"),
@@ -466,58 +468,65 @@ class PerfBenchmarkWiringTest {
     }
 
     @Test
-    @DisplayName("⑩ 240px 高面板布局算术：评分卡各行不越底缘、按钮/汇总矩形不重叠")
-    void scorecardLayoutFits240Px() throws Exception {
-        // GUI 无法实测，但 200px 宽 × 240px 高（854×480 物理 / GUI scale 2）的 y 推导可以
-        // 用源码常量复算：面板 y=0、高 240、安全底缘 = 236。任一常量改动若破坏推导会被钉住。
-        // The GUI cannot be exercised here, but the 200×240-px (854×480 physical / GUI scale 2)
-        // y-derivation can be recomputed from the source constants: panel y=0, height 240,
-        // safe bottom = 236. Any constant change that breaks the derivation is pinned here.
+    @DisplayName("⑩ 报告页可滚动几何：内容高与渲染游标同式、矮窗必滚动、高窗全展示、动作区钉底缘")
+    void scorecardScrollableGeometry() throws Exception {
+        // GUI 无法实测，但滚动几何可以用源码常量复算：内容高 = perfReportContentH() 的各段
+        // 累加（必须与渲染游标同式，否则滚动范围失真）；动作区钉底缘、滚轮只在溢出时接管。
+        // The GUI cannot be exercised here, but the scroll geometry can be recomputed from the
+        // source constants: the content height = perfReportContentH()'s per-section sums (it
+        // must stay formula-identical to the render cursor, or the scroll range drifts); the
+        // action block pins to the bottom and the wheel engages only on overflow.
         String t = read(SIDEBAR);
         int rowH = intConst(t, "PERF_ROW_H");
         int btnH = intConst(t, "PERF_BTN_H");
         int pageTop = intConst(t, "PERF_PAGE_BLOCK_Y");
         int tableRows = intConst(t, "PERF_TABLE_ROWS");
-        int sumRows = intConst(t, "PERF_SUM_ROWS");
+        int histPlotH = intConst(t, "PERF_HIST_PLOT_H");
+        int chapterRowFull = intConst(t, "PERF_CHAPTER_ROW_H_FULL");
+        int sparkRowH = intConst(t, "PERF_SPARK_ROW_H");
         assertEquals(10, rowH, "table/monitor row pitch stays 10px");
         assertEquals(20, btnH, "button height stays 20px");
         assertEquals(4, tableRows, "the table is four chapters (the protocol)");
-        assertEquals(3, sumRows, "the summary card is three rows");
-        // 复刻 GraphSidebar 的 y 推导 / replay GraphSidebar's y derivation:
-        int button = pageTop;                        // 24
-        int body = button + btnH + 4;                // 48
-        int env = body;                              // 48
-        int title = env + 14;                        // 62
-        int header = env + 26;                       // 74
-        int rows = env + 36;                         // 84
-        int summary = rows + tableRows * rowH + 4;   // 128
-        int copy = summary + sumRows * rowH + 4;     // 162
-        int warn = copy + btnH + 4;                  // 186
-        int bottom = 240 - 4;                        // 236
-        assertEquals(24, button, "button 24–44");
-        assertEquals(48, body, "body/env 48");
-        assertEquals(62, title, "title 62");
-        assertEquals(74, header, "header 74");
-        assertEquals(84, rows, "rows start 84");
-        assertEquals(128, summary, "summary 128–158");
-        assertEquals(162, copy, "copy 162–182");
-        assertEquals(186, warn, "warnings 186–206");
-        assertTrue(rows + tableRows * rowH <= summary, "the 4 chapter rows end before the summary");
-        assertTrue(summary + sumRows * rowH <= copy, "the summary ends before the copy button");
-        assertTrue(copy + btnH <= warn, "the copy button ends before the warning rows");
-        assertTrue(warn + 2 * rowH <= bottom,
+        // 内容高复刻（与 perfReportContentH() 同式）/ the content height replay (same formula
+        // as perfReportContentH()):
+        int body = pageTop + btnH + 4;                                   // 48
+        int contentH = rowH + 2                                          // 环境行 / env
+            + rowH + 4                                                   // 评级行 / rating
+            + rowH + histPlotH + rowH + 4                                // 直方图 / histogram
+            + rowH + tableRows * chapterRowFull + 4                      // 章节表 / table
+            + rowH + 2 + tableRows * sparkRowH + 2                       // 每段走势 / sparks
+            + 5 * rowH;                                                  // 汇总卡 / summary
+        assertEquals(290, contentH, "the report content is 290px tall (render cursor parity)");
+        // 动作区钉底缘：复制按钮 y = bottom − btnH − 4 − 2×rowH；两行警告收在安全底缘内。
+        // The action block pins to the bottom: the copy button's y = bottom − btnH − 4 − 2×rowH;
+        // the two warning rows end inside the safe bottom.
+        assertTrue(t.contains("perfBottom() - PERF_BTN_H - 4 - 2 * PERF_ROW_H"),
+            "the copy button rect is pinned to the panel bottom");
+        int bottom240 = 240 - 4;                     // 236（854×480 物理 / GUI scale 2）
+        int copy240 = bottom240 - btnH - 4 - 2 * rowH;                   // 192
+        int viewport240 = copy240 - 4 - body;                            // 140
+        int warn240 = copy240 + btnH + 4;                                // 216
+        assertTrue(warn240 + 2 * rowH <= bottom240,
             "the two warning rows (precondition + focus loss) fit inside the panel bottom");
-        // 章节行不得压到汇总卡、汇总卡不得压到复制按钮（同一几何单源的 y 源在渲染层复用）。
-        // Chapter rows must not overlap the summary card and the summary must not overlap the
-        // copy button (the same single-source y values are reused by the renderer).
-        assertTrue(pageTop + btnH < body, "the run button never overlaps the first content row");
+        // 240 逻辑高的 dev 窗口：视口 140 < 内容 290 → 必滚动（16:9 小窗也要能读全版）。
+        // A 240 logical-px dev window: viewport 140 < content 290 → it must scroll (16:9 small
+        // windows read the whole report too).
+        assertTrue(viewport240 < contentH, "a 240px window scrolls (the 16:9 small-window case)");
+        assertTrue(t.contains("perfReportMaxScroll() > 0"),
+            "the wheel only engages when the content overflows (no stolen wheel)");
+        // 高逻辑窗（960×540 @ scale 2）：视口 440 ≥ 内容 290 → 全展示、无滚动条。
+        // A tall logical window (960×540 @ scale 2): viewport 440 ≥ content 290 → everything
+        // visible, no scrollbar.
+        int viewport540 = (540 - 4) - btnH - 4 - 2 * rowH - 4 - body;    // 440
+        assertTrue(viewport540 >= contentH,
+            "a 540px window shows the whole report unscrolled");
         // 表头与 4 行结果在同一列宽下右对齐；内容宽 = 200 - 16。
         // 6 列表格 = 段列 + 5 个数字列（FPS / 1% low / avg / p95 / 画布）：段列收窄到 34px，
-        // 剩余 150px 被 5 个数字列等分（每列 30px），240px 高布局的 y 推导不变。
-        // Header + four rows are right-aligned in the same column widths; content width = 184.
+        // 剩余 150px 被 5 个数字列等分（每列 30px）。
+        // Header + rows are right-aligned in the same column widths; content width = 184.
         // The six-column table = shot column + five numeric columns (FPS / 1% low / avg / p95 /
         // canvas): the shot column narrows to 34px and the remaining 150px splits evenly across
-        // the five numeric columns (30px each); the 240-px-tall y derivation is unchanged.
+        // the five numeric columns (30px each).
         assertEquals(184, 200 - 16, "panel content width");
         int shotW = intConst(t, "PERF_COL_SHOT_W");
         int numericCols = 5;
