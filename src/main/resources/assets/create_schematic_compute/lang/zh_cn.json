@@ -1,7 +1,5 @@
 {
   "itemGroup.create_schematic_compute": "机械动力：蓝图计算机",
-  "key.categories.create_schematic_compute": "机械动力：蓝图计算机",
-  "key.create_schematic_compute.toggle_graph_idle": "切换图编辑器待机演示",
   "block.create_schematic_compute.blueprint": "蓝图计算机",
   "container.create_schematic_compute.blueprint": "蓝图编辑器",
   "container.create_schematic_compute.host_graph": "图宿主编辑器",
@@ -129,6 +127,7 @@
   "gui.create_schematic_compute.editorkeys.save_bookmark": "保存视角书签",
   "gui.create_schematic_compute.editorkeys.box_select": "框选多选",
   "gui.create_schematic_compute.editorkeys.delete_wire": "删除悬停连线",
+  "gui.create_schematic_compute.editorkeys.idle_toggle": "切换待机演示",
   "gui.create_schematic_compute.editorkeys.pixel_brush": "像素编辑：画笔",
   "gui.create_schematic_compute.editorkeys.pixel_eraser": "像素编辑：橡皮",
   "gui.create_schematic_compute.editorkeys.pixel_fill": "像素编辑：填充",

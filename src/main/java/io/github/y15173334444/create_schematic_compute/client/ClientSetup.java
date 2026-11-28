@@ -7,8 +7,6 @@ import io.github.y15173334444.create_schematic_compute.blocks.RadarBlockEntity;
 import io.github.y15173334444.create_schematic_compute.entity.ControlSeatEntity;
 import io.github.y15173334444.create_schematic_compute.items.PortableTerminalItem;
 import io.github.y15173334444.create_schematic_compute.network.ScanSableResponsePacket;
-import com.mojang.blaze3d.platform.InputConstants;
-import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -18,22 +16,11 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
-import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
-import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.minecraft.client.resources.model.ModelResourceLocation;
 
 @EventBusSubscriber(modid = SchematicCompute.MOD_ID, value = Dist.CLIENT)
 public class ClientSetup {
     public static final ModelResourceLocation SCANNER_MODEL = ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(SchematicCompute.MOD_ID, "block/radar_scanner"));
-
-    public static final KeyMapping TOGGLE_GRAPH_IDLE = new KeyMapping(
-            "key.create_schematic_compute.toggle_graph_idle", KeyConflictContext.GUI,
-            InputConstants.UNKNOWN, "key.categories.create_schematic_compute");
-
-    @net.neoforged.bus.api.SubscribeEvent
-    public static void registerKeyMappings(RegisterKeyMappingsEvent event) {
-        event.register(TOGGLE_GRAPH_IDLE);
-    }
 
     @net.neoforged.bus.api.SubscribeEvent
     public static void registerModels(ModelEvent.RegisterAdditional event) {

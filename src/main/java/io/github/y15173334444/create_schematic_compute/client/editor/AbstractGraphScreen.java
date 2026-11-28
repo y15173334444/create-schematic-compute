@@ -1,7 +1,5 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
-import com.mojang.blaze3d.platform.InputConstants;
-import io.github.y15173334444.create_schematic_compute.client.ClientSetup;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -229,8 +227,9 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     // ── 唤醒优先：宿主只覆盖 handle*，不能先于待机守卫处理输入。
     // ── Wake first: hosts override handle* so their input never runs ahead of the idle guard.
     @Override public final boolean mouseClicked(double mx, double my, int btn) {
-        boolean toggle = getPresenceMode() == 0 && ClientSetup.TOGGLE_GRAPH_IDLE.isActiveAndMatches(
-                InputConstants.Type.MOUSE.getOrCreate(btn));
+        // 切换绑定在模组自有键位表（EditorKeys.IDLE_TOGGLE），不占原版键位。
+        // The toggle binds in the mod's own key table (EditorKeys.IDLE_TOGGLE), not vanilla's.
+        boolean toggle = getPresenceMode() == 0 && EditorKeys.matchesIdleToggleClick(btn);
         return idle.mousePressed(btn, System.nanoTime(), toggle) || handleMouseClicked(mx, my, btn);
     }
     @Override public final boolean mouseReleased(double mx, double my, int btn) {
@@ -246,8 +245,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         return idle.activity(System.nanoTime()) || handleMouseScrolled(mx, my, sx, sy);
     }
     @Override public final boolean keyPressed(int key, int sc, int mod) {
-        boolean toggle = getPresenceMode() == 0 && !ClientSetup.TOGGLE_GRAPH_IDLE.isUnbound()
-                && ClientSetup.TOGGLE_GRAPH_IDLE.isActiveAndMatches(InputConstants.getKey(key, sc));
+        boolean toggle = getPresenceMode() == 0 && EditorKeys.matchesIdleToggle(key, editorMods());
         return idle.keyPressed(key, System.nanoTime(), toggle) || handleKeyPressed(key, sc, mod);
     }
     @Override public final boolean keyReleased(int key, int sc, int mod) {
@@ -255,6 +253,15 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     }
     @Override public final boolean charTyped(char ch, int mod) {
         return idle.charTyped(System.nanoTime()) || handleCharTyped(ch, mod);
+    }
+
+    /** GLFW 修饰位（Shift=1/Ctrl=2/Alt=4）折算 EditorKeys 掩码（Ctrl=1/Shift=2/Alt=4），
+     *  与 GraphKeyRouter 的 Screen.has*Down 折算同语义。 / Folds GLFW modifier bits into
+     *  the EditorKeys mask, the same folding as GraphKeyRouter's Screen.has*Down. */
+    private static int editorMods() {
+        return (Screen.hasControlDown() ? EditorKeys.MOD_CTRL : 0)
+             | (Screen.hasShiftDown() ? EditorKeys.MOD_SHIFT : 0)
+             | (Screen.hasAltDown() ? EditorKeys.MOD_ALT : 0);
     }
 
     // ── 编辑器默认输入处理 / Default editor input handlers ──
