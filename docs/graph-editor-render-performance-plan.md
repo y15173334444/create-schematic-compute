@@ -17,6 +17,7 @@
 > [`graph-editor-interaction-render-layering-plan.md`](graph-editor-interaction-render-layering-plan.md)（分层重构）、
 > [`graph-editor-canvas-jitter-plan.md`](graph-editor-canvas-jitter-plan.md)（视觉抖动）、
 > [`gui-decomposition-plan.md`](gui-decomposition-plan.md)（步骤 5–6 的拆分记录）、
+> [`graph-editor-sidebar-plan.md`](graph-editor-sidebar-plan.md)（性能监视器现行布局与输入路由）、
 > [`code-architecture.md`](code-architecture.md)、[`CLAUDE.md`](../CLAUDE.md)。
 >
 > **引用约定 / Reference convention**：复核后的条目用方法 / 字段名引用（如 `NodeRenderer.drawNode()`），
@@ -170,6 +171,25 @@ public void render(GuiGraphics g, int mx, int my, float pt) {
 随 PERF-7 落地的两个测量入口（F9 拦在 `AbstractGraphScreen.keyPressed` 的
 `editor.keyPressed` 之前——调试键不进编辑器键位序列（也不受终端输入行聚焦影响，F9 不是可
 输入字符）；性能测试住侧栏面板，不按键位）：
+
+#### 性能监视器双页签（现行设计）
+
+> ✅ 已确认；本轮只调整侧栏呈现和输入路由，不改测试协议、运镜或运行 HUD。
+
+- 面板顶部固定同宽的「实时监控 / 测试报告」两页签；面板宽取 **280 GUI px** 与图标轨左侧
+  **可用宽度的 60%** 中较小者，仅用于性能监视器。实时页展示大号 FPS、帧率走势和内存，
+  开测按钮固定在底部。
+- 报告页在无完成结果时显示空态，测试完成后自动切入；两个页签可往返切换而不重跑。评级、
+  汇总优先展示，章节和图表在裁剪到视口的滚动区，底部固定「复制结果（TSV）」和「重测」。
+- 报告使用最近一次完成的快照（含当次环境和图表）；重测取消时提示已取消，不用未完成数据
+  覆盖快照。没有已完成快照时仍显示空态。TSV 字段和指标口径沿用下文记录。
+- 指针在监视器面板内时，滚轮由面板消费，即使当前页无内容可滚也不缩放画布；面板外照旧。
+  布局与输入路由见[侧栏方案](graph-editor-sidebar-plan.md#三布局机制--layout-mechanics)。
+
+#### 测试协议与报告迭代记录 / Protocol and report history
+
+下文保留第十四轮全面报告页的布局记录；单页顺序与「返回监视」按钮已由上文的双页签设计替代。
+测试协议、指标与日志口径不变。
 
 - **F9 — 采样叠加层**：FPS / 帧时间 avg·p95·max（240 帧环）+ `canvasNs` +
   节点 / 连线数 + 缩放，画在顶栏与工具栏下方左上角；widget 之后绘制（侧栏终端已是普通

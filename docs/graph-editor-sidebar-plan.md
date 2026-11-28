@@ -3,6 +3,7 @@
 > **状态**：第十二轮起在 main 上推进（2026-11-22 由 `csc-gui-sandbox` 合入，起点 7b994f10），
 > 主图实际施工轮次以本文件拍板条目为准；起草于 2026-11-20。
 > 设计以用户手绘草图 + 逐轮拍板为准；本文只做机制级记录，行号不作锚点。
+> ✅ **监视器双页签方案已确认**：现行布局见 §三，测试口径见[渲染性能方案](graph-editor-render-performance-plan.md#36-测量配套工具--measurement-companion-tools) §3.6。
 > **Status**: landing on main since round 12 (merged from `csc-gui-sandbox` on 2026-11-22 at
 > 7b994f10); the rulings below are the record of what shipped. Drafted 2026-11-20. The design
 > follows the user's hand-drawn sketch plus the round-by-round rulings; this note is
@@ -286,6 +287,10 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     a dirty-flag cache (invalidated by sample count) so per-frame finished-state reads stop
     re-sorting; the log summary line appends `p50=/p99=/jitter=/hitches=/canvasP95=/rating=`.
 
+16. **（第十五轮）监视器改为固定双页签**：第十三、十四轮保留为迭代记录；「返回监视」由
+    「实时监控 / 测试报告」两个常驻页签替代。切页不触发测试；开测和重测仍是显式动作。
+    现行布局、完成态与取消语义见 §三，运镜和测试口径不变。
+
 ## 三、布局机制 / Layout mechanics
 
 - **图标条（常驻）**：右缘竖条，宽约 22px，**自制像素图标**（16×16 手绘位图 +
@@ -309,24 +314,14 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
   *Section panels*: node library / graph / files each open from their own icon; the panel
   unfolds leftwards from the rail (200px wide), one section at a time — clicking the same
   icon again or another icon replaces it. Opening a panel does not change the rail width.
-- **性能监视器**：读数区照旧是只读全高面板；底部新增**性能测试**区块——开测按钮（约 40 秒 /
-  4 段运镜；运行中**侧栏整体隐藏**，画面只留屏幕顶部 HUD 条 + 左下角独立帧率走势小窗，让给
-  录屏），结束后侧栏恢复并显示
-  **评分卡**（4 行章节结果含 **1%低** 列 + 含 **1% low** 的汇总 + 环境行 +「复制结果（TSV）」+
-  「返回监视」）。测试期间锁输入、
-  点击全吞（**Esc 是唯一取消入口**；侧栏隐藏期间按钮不可达），resize / 关屏自动取消；跑完或
-  取消即恢复相机、缩放与用户图（失焦提示在评分卡第二行，不在开测前警告行）。
-  *Performance monitor*: the readout stays a read-only full-height panel, which gains a
-  **performance-test block** at its bottom — a start button (~40-second / four-shot run; the
-  **whole sidebar hides while running**, leaving the top HUD bar plus the standalone bottom-left
-  FPS-trend window on screen for recording) and,
-  afterwards, a **scorecard** shown once the sidebar returns (four chapter rows with a **1% low**
-  column + a summary carrying **1% low** + environment row + "copy results (TSV)" + "back to
-  monitor"). Input is locked and every click
-  is swallowed during a run (**Esc is the only cancel entry** — the hidden sidebar's button is
-  unreachable; resize / closing cancels too); finishing or cancelling restores the camera,
-  zoom and the user's graph (the lost-focus note lives in the scorecard's second warning row,
-  not in the pre-run warning row).
+- **性能监视器**：全高面板顶部常驻同宽的「实时监控 / 测试报告」页签。面板宽取 **280 GUI px**
+  与**图标轨左侧可用宽度的 60%** 中较小者；这是监视器专用规则，不改变其他面板宽度。
+  - **实时监控**：大号 FPS 读数、帧率走势、内存；开测按钮固定在底部。
+  - **测试报告**：没有完成结果时显示空态；测试完成自动切到本页，两页可随时切换而不重跑。
+    评级、汇总优先展示；章节和图表位于裁剪到视口的滚动区，底部固定「复制结果（TSV）」与「重测」。
+  - **取消**：重测取消时提示已取消，保留上次完整报告快照（含当次环境和图表）；没有完成快照时
+    报告仍为空态。约 40 秒的四段运镜、运行 HUD、输入锁及既有取消入口不变，完成或取消均恢复
+    相机、缩放与用户图。
 - **直控图标**：网格吸附、工具栏置底直接在图标条上切换。网格吸附用点亮表示开关；
   工具栏位置改由图标双态（条在顶 / 条在底）表达，不留常亮。
   *Direct icons*: grid snap and the toolbar position toggle straight from the rail.
@@ -373,6 +368,8 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
 - 侧边栏命中优先于画布/节点点击；展开面板打开时不吃画布拖拽。
   Sidebar hits beat canvas/node clicks; while the panel is open it does not leak
   canvas drags.
+- 指针在性能监视器面板内时，滚轮由面板消费（报告内容可滚时用于翻阅，即使不能滚也不穿透画布）；
+  面板外按原路径处理。
 - 主题色继续走 `EditorTheme`/`NodeRenderer` 色板单源。
   Theme colours stay on the `EditorTheme`/`NodeRenderer` single source.
 
