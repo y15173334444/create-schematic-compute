@@ -86,7 +86,7 @@ final class GraphIdleShowcase {
         demo = new GraphIdleDemo(screen);
     }
 
-    void render(GuiGraphics g, Font font, int width, int height, double seconds) {
+    void render(GuiGraphics g, Font font, int width, int height, double seconds, boolean showFps) {
         if (width <= 0 || height <= 0) return;
         Scene scene = Scene.at(seconds);
         boolean palette = scene.palette;
@@ -107,6 +107,7 @@ final class GraphIdleShowcase {
         g.fill(RenderType.guiOverlay(), 0, 0, width, height, dim << 24 | 0x050910);
         if (palette) for (Caption caption : PALETTE_CAPTIONS) caption.draw(g, font, width, height, scene);
         else for (Caption caption : CAPTIONS) caption.draw(g, font, width, height, scene);
+        if (showFps) drawFpsBadge(g, font, width, height, scene.visibility);
     }
 
     private void renderScene(GuiGraphics g, int width, int height, double seconds, Scene scene, int color) {
@@ -195,11 +196,17 @@ final class GraphIdleShowcase {
         var perspective = new Matrix4f().m23(-1f / Math.max(1f, 620 * fit));
         // 交接时轻轻退远，淡入后恢复原有取景。 / Ease back for the handoff without changing the established framing.
         float scale = camera.scale * lerp(0.90f, 1f, (float) visibility);
+        // 幕间转场：淡出/淡入期间整幅画布同向滑移（两幕一致），交接读作"同一个世界的
+        // 横移"而非原地淡切；常态帧（visibility=1）零偏移，跟拍窗不受影响。
+        // Scene handoff: during the cross-fade the whole canvas slides one way (both scenes
+        // alike), so the handoff reads as a lateral move of one world instead of a cut in
+        // place; steady frames (visibility 1) get zero offset, leaving the follow window untouched.
+        float drift = (float) ((1 - visibility) * 46);
         return new Matrix4f().translate(centerX, height * 0.47f, 300)
                 .mul(perspective)
                 .rotateX(camera.pitch).rotateY(camera.yaw)
                 .scale(scale, scale, 1)
-                .translate(-centerX - camera.targetX * fit, -height * 0.5f, 0);
+                .translate(-centerX - (camera.targetX + drift) * fit, -height * 0.5f, 0);
     }
 
     record Scene(boolean palette, double time, double visibility) {
@@ -217,6 +224,18 @@ final class GraphIdleShowcase {
             // Fade captions with the scene so no text hangs over the handoff.
             return Math.min(visibility, smooth((time - start) / 0.6) * smooth((end - time) / 0.8));
         }
+    }
+
+    /** 待机帧率角标：perf 统计开启时在右下角读出 mc.getFps()，用于验证屏保不烧帧；
+     *  随场景 visibility 淡入，极低 alpha 直接不画（原版字体把低 alpha 当不透明）。
+     *  Idle FPS badge: with perf stats on, reads mc.getFps() bottom-right to verify the
+     *  screensaver burns no frames; fades with scene visibility, skipping very low alpha
+     *  (vanilla font treats it as opaque). */
+    private void drawFpsBadge(GuiGraphics g, Font font, int width, int height, double visibility) {
+        if (visibility < 0.025) return;
+        String text = "FPS " + Minecraft.getInstance().getFps();
+        int color = ((int) Math.round(200 * visibility) << 24) | 0x9FB4C4;
+        g.drawString(font, text, width - 4 - font.width(text), height - 4 - font.lineHeight, color, true);
     }
 
     private static void drawGrid(GuiGraphics g, int width, int height, double time) {

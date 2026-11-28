@@ -10,6 +10,7 @@ import io.github.y15173334444.create_schematic_compute.network.GraphSaveRequestP
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -132,7 +133,17 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         double idleSeconds = idle.frame(perfNow, getPresenceMode() == 0);
         if (idleSeconds >= 0) {
             if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
-            idleShowcase.render(g, font, width, height, idleSeconds);
+            idleShowcase.render(g, font, width, height, idleSeconds, perfStatsOn);
+            return;
+        }
+        // 唤醒淡出 phase A：黑罩渐压、演示仍在罩下走；phase B 揭开黑罩露出编辑器。
+        // Wake fade phase A: the overlay dips while the showcase still plays beneath;
+        // phase B reveals the editor as the overlay clears.
+        var wake = idle.wakeFade(perfNow);
+        if (wake != null && wake.overShowcase()) {
+            if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
+            idleShowcase.render(g, font, width, height, wake.showcaseSeconds(), perfStatsOn);
+            drawWakeOverlay(g, wake);
             return;
         }
         this.renderBackground(g, mx, my, pt);     // 背景层 / background layer
@@ -142,8 +153,18 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         for (var r : this.renderables)            // EditBox 等 widget 在画布之上（复刻 AbstractContainerScreen 契约）/ widgets above the canvas
             r.render(g, mx, my, pt);
         if (perfStatsOn) drawPerfStats(g, perfCanvasNs); // 采样 HUD：widget 之上（侧栏里的终端是普通面板，不再是叠加层）/ HUD above widgets (the sidebar terminal is a normal panel now, not an overlay)
+        drawWakeOverlay(g, wake);
         // tooltip 由 GraphEditor/NodeRenderer 自行绘制（AbstractContainerScreen.renderTooltip 仅画槽位提示，无槽位界面下为空操作）
         // tooltips are drawn by GraphEditor/NodeRenderer themselves; AbstractContainerScreen.renderTooltip only draws slot tips (no-op without slots)
+    }
+
+    /** 唤醒淡出的黑罩：纯黑、无深度测试，phase A 罩演示、phase B 罩编辑器。
+     *  The wake fade's black overlay: pure black, no depth test; phase A covers the
+     *  showcase, phase B covers the editor. */
+    private void drawWakeOverlay(GuiGraphics g, GraphIdleSession.WakeFade wake) {
+        if (wake == null) return;
+        int alpha = (int) Math.round(wake.alpha() * 255);
+        if (alpha > 0) g.fill(RenderType.guiOverlay(), 0, 0, width, height, alpha << 24);
     }
 
     /**

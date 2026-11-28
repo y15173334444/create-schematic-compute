@@ -6,9 +6,14 @@ import java.util.Set;
 /** 图编辑器本地待机时钟；不持有图或视角 / Local editor idle clock; owns neither graph nor camera. */
 final class GraphIdleSession {
     private static final long DELAY_NS = 120_000_000_000L;
+    /** 唤醒淡出：先压黑（罩下仍是演示）再揭黑（罩下已是编辑器）。 / Wake fade: dip to
+     *  black (showcase beneath) then reveal (editor beneath). */
+    private static final long DIP_NS = 250_000_000L, REVEAL_NS = 300_000_000L;
     private long lastActivity;
     private long startedAt;
     private boolean showing;
+    private boolean fading;
+    private long wokeAt;
     private final Set<Integer> consumedKeys = new HashSet<>();
     private final Set<Integer> heldButtons = new HashSet<>();
     private final Set<Integer> consumedButtons = new HashSet<>();
@@ -36,7 +41,39 @@ final class GraphIdleSession {
         lastActivity = now;
         boolean woke = showing;
         showing = false;
+        // 唤醒进入黑罩淡出（纯视觉层，不改输入语义；淡出跑完为止，输入期间照常直通编辑器）。
+        // Waking starts the dip-to-black fade (a purely visual layer; it runs to completion
+        // while inputs pass straight through to the editor as usual).
+        if (woke) {
+            fading = true;
+            wokeAt = now;
+        }
         return woke;
+    }
+
+    /** 唤醒淡出的当前状态：null=无；否则黑罩 alpha（0..1）与罩下内容——
+     *  phase A 演示仍在走（showcaseSeconds 继续计时），phase B 编辑器已接管。
+     *  The wake fade's state: null when none; otherwise the overlay alpha (0..1) and what
+     *  sits beneath it — phase A still plays the showcase (showcaseSeconds keeps counting),
+     *  phase B hands over to the editor. */
+    record WakeFade(double alpha, boolean overShowcase, double showcaseSeconds) {}
+
+    WakeFade wakeFade(long now) {
+        if (!fadeActive(now)) {
+            fading = false;
+            return null;
+        }
+        double t = (now - wokeAt) / 1e9;
+        double dip = DIP_NS / 1e9, reveal = REVEAL_NS / 1e9;
+        if (t < dip) return new WakeFade(t / dip, true, (now - startedAt) / 1e9);
+        return new WakeFade(1 - (t - dip) / reveal, false, -1);
+    }
+
+    /** 淡出是否仍在进行（按时刻判断，不依赖渲染帧来清过期——否则两帧之间的 toggle
+     *  会读到陈旧状态）。 / Whether the fade is still running, judged from the clock (not
+     *  from render-frame expiry — a toggle between frames would otherwise read stale state). */
+    private boolean fadeActive(long now) {
+        return fading && now - wokeAt < DIP_NS + REVEAL_NS;
     }
 
     boolean keyPressed(int key, long now) {
@@ -69,8 +106,13 @@ final class GraphIdleSession {
 
     private void toggle(long now) {
         if (!activity(now)) {
-            startedAt = now;
-            showing = true;
+            // 淡出期间再按切换键不得重进演示（否则黑罩与演示画面互相缠绕）。
+            // Re-toggling during the fade must not re-enter the showcase (the overlay and
+            // the showcase would otherwise wind around each other).
+            if (!fadeActive(now)) {
+                startedAt = now;
+                showing = true;
+            }
         }
     }
 
@@ -111,5 +153,6 @@ final class GraphIdleSession {
         heldButtons.clear();
         consumedButtons.clear();
         swallowCharacter = false;
+        fading = false;
     }
 }
