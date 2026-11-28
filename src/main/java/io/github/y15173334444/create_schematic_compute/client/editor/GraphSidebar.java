@@ -136,13 +136,19 @@ final class GraphSidebar {
                                      : "gui.create_schematic_compute.sidebar.expand");
     }
 
-    /** 图标条排布（沉底的设置除外）：展开、节点库、图、书签、网格、置底、封装（宿主支持时）。
+    /** 图标条排布（沉底的设置除外）：展开、节点库、图、书签、网格、置底、文件（常驻，
+     *  与其他组件同权）。
      *  Rail order (settings docked separately): expand, nodes, graph, bookmarks,
-     *  snap, bottom-toolbar, encap (when hosted). */
+     *  snap, bottom-toolbar, files (permanent, equal to the rest). */
     private List<RailItem> railItems() {
         List<RailItem> l = new ArrayList<>(List.of(
             RailItem.EXPAND, RailItem.NODES, RailItem.GRAPH, RailItem.BOOKMARKS, RailItem.SNAP, RailItem.TBAR));
-        if (ed.host.supportsFileSystem()) l.add(RailItem.FILES);
+        // 「文件」与其他侧栏组件同权常驻（2026-11-28 拍板：拆掉旧封装 IO 时代的宿主门；
+        // 导入/导出按各宿主名单与类型戳自治，蓝图机不再特殊）。
+        // The Files panel is a permanent rail resident like every other sidebar component
+        // (the legacy encap-IO host gate is gone; import/export self-govern per host via
+        // the allowance + the type stamp — the blueprint machine is no longer special).
+        l.add(RailItem.FILES);
         l.add(RailItem.MONITOR);
         l.add(RailItem.TERMINAL);
         return l;
@@ -311,8 +317,7 @@ final class GraphSidebar {
         drawRailButton(g, mx, my, RailItem.BOOKMARKS, ed.viewBookmarks.panelVisible());
         drawRailButton(g, mx, my, RailItem.SNAP, ed.gridSnapEnabled);
         drawRailButton(g, mx, my, RailItem.TBAR, false); // 位置由图标表达，不留常亮 / icon reports position, no steady lit
-        if (ed.host.supportsFileSystem())
-            drawRailButton(g, mx, my, RailItem.FILES, open == Section.FILES);
+        drawRailButton(g, mx, my, RailItem.FILES, open == Section.FILES);
         drawRailButton(g, mx, my, RailItem.MONITOR, open == Section.MONITOR);
         drawRailButton(g, mx, my, RailItem.TERMINAL, open == Section.TERMINAL);
         drawRailButton(g, mx, my, RailItem.SETTINGS, false);

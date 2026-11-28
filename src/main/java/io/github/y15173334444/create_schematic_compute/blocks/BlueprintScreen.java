@@ -45,7 +45,6 @@ public class BlueprintScreen extends AbstractGraphScreen {
     // the editor forks through narrow queries instead of instanceof-ing this class;
     // 326 = the regular 250 plus the encap import/export button span (196..268).
     @Override public int toolbarWidth() { return 326; }
-    @Override public boolean supportsFileSystem() { return true; }
 
     @Override
     public void toggleRunning(boolean start) {

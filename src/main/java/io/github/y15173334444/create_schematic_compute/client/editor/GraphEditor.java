@@ -145,7 +145,6 @@ public class GraphEditor {
         default int toolbarWidth() { return 250; }
         /** 是否提供封装节点导入/导出按钮（蓝图计算机专属）。
          *  Whether the encap import/export buttons are available (blueprint computer only). */
-        default boolean supportsFileSystem() { return false; }
         /** 当前封装子图的触发器状态（服务端同步，徽标渲染用）；null = 无。
          *  Sub-graph flipflop states for the current encapsulation (synced, badge rendering);
          *  null = none. */
