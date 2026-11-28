@@ -21,12 +21,13 @@ import net.minecraft.world.item.ItemStack;
  * <ul>
  *   <li>地皮 —— {@link io.github.y15173334444.create_schematic_compute.mixin.ItemPickerMenuMixin}
  *       在自家 tab 的物品列表顶部垫一整行 {@link ItemStack#EMPTY}（9 格 = 162px = 一整行宽）；</li>
- *   <li>绘制 —— 创造屏渲染尾部把 GUI 图集 sprite（{@code textures/gui/sprites/banner.png}，
- *       用户在 Blockbench 绘制的像素字标题图「CREATE / SCHEMATIC-COMPUTE」，162×18 静态单帧，
- *       源图与适配脚本在 {@code assets-src/creative_tab_banner/}）blit 进空行，
- *       跟滚动行号对齐；</li>
- *   <li>悬停播放 —— 横幅不在鼠标矩形内时冻结帧动画。当前静态贴图不播帧（ticker 为空、
- *       门控空转），将来换成动画条带（纵向多帧 + mcmeta）即自动生效；</li>
+ *   <li>绘制 —— 创造屏渲染尾部把 GUI 图集动画 sprite（{@code textures/gui/sprites/banner.png}：
+ *       用户在 Blockbench 绘制的像素字标题图「CREATE / SCHEMATIC-COMPUTE」居中作图中的节点，
+ *       两侧按图上采样配色画节点与金/蓝连线，数据脉冲沿连线流动（左入流→左节点→图标；
+ *       图标→右节点双线→流出边缘），12 帧 × 162×18 + mcmeta；源图与合成脚本在
+ *       {@code assets-src/creative_tab_banner/}）blit 进空行，跟滚动行号对齐；</li>
+ *   <li>悬停播放 —— 横幅不在鼠标矩形内时冻结帧动画（脉冲停在当前帧）；动画面纯资产侧，
+ *       换贴图无需动代码；</li>
  * </ul>
  * 标题已画进贴图本体，初版的 drawAuraText 标题标签 overlay 随贴图替换退役。
  * 不注册假物品、不污染搜索与掉落；非自家 tab（含搜索态）零介入。
@@ -37,14 +38,17 @@ import net.minecraft.world.item.ItemStack;
  *   <li>Ground — {@link io.github.y15173334444.create_schematic_compute.mixin.ItemPickerMenuMixin}
  *       pads one full empty row ({@link ItemStack#EMPTY}, 9 slots = 162px = one row wide)
  *       onto the top of our tab's item list;</li>
- *   <li>Draw — at the tail of the creative screen's render, the GUI-atlas sprite
- *       ({@code textures/gui/sprites/banner.png} — the user-drawn pixel-letter title art
- *       "CREATE / SCHEMATIC-COMPUTE", a static 162×18 single frame; source + fit script
- *       under {@code assets-src/creative_tab_banner/}) is blitted into that empty row,
+ *   <li>Draw — at the tail of the creative screen's render, the animated GUI-atlas sprite
+ *       ({@code textures/gui/sprites/banner.png}: the user-drawn pixel-letter title art
+ *       "CREATE / SCHEMATIC-COMPUTE" centered as a node in the graph, with same-palette
+ *       nodes and gold/blue wires on both sides — pulses flow in from the left edge,
+ *       through a node, into the art, and out through a two-wire node off the right edge;
+ *       12 frames × 162×18 + mcmeta; source + compose script under
+ *       {@code assets-src/creative_tab_banner/}) is blitted into that empty row,
  *       aligned with the scrolled row;</li>
- *   <li>Hover-play — the frame animation freezes while the cursor is off the banner. The
- *       current static art plays no frames (no ticker, the gate idles); swapping in an
- *       animated strip (multi-frame + mcmeta) lights it up automatically.</li>
+ *   <li>Hover-play — the frame animation freezes while the cursor is off the banner
+ *       (pulses stop on the current frame); the animation face is asset-only, so art
+ *       swaps never touch code.</li>
  * </ul>
  * The title lives in the art itself, so the initial drawAuraText title-label overlay
  * retired with this art swap. No fake items are registered, so search and drops stay
@@ -52,7 +56,7 @@ import net.minecraft.world.item.ItemStack;
  */
 public final class CreativeTabBanner {
 
-    /** 横幅 sprite（GUI 图集，静态单帧；动画化时补 mcmeta 即可）/ banner sprite (GUI atlas, static; add an mcmeta to animate) */
+    /** 横幅 sprite（GUI 图集动画：图标 + 节点连线，12 帧 + mcmeta）/ banner sprite (GUI-atlas animated: art + node wires, 12 frames + mcmeta) */
     public static final ResourceLocation SPRITE = ResourceLocation.fromNamespaceAndPath(SchematicCompute.MOD_ID, "banner");
 
     /** 一整行 9 格、每格 18px / one row of 9 slots, 18px per slot */
@@ -108,9 +112,9 @@ public final class CreativeTabBanner {
         RenderSystem.disableDepthTest();
     }
 
-    /** 悬停门控：置原版 Ticker 的 playing 开关（静态贴图无 Ticker 时为空操作；Ticker 以公开
-     *  的 SpriteTicker 接口持有，包私有的 SpriteContents$Ticker 不出 mixin 层）。
-     *  Hover gate: flips the vanilla ticker's play switch (no-op when the static art has no
+    /** 悬停门控：置原版 Ticker 的 playing 开关（sprite 无动画即无 Ticker，空操作；Ticker 以
+     *  公开的 SpriteTicker 接口持有，包私有的 SpriteContents$Ticker 不出 mixin 层）。
+     *  Hover gate: flips the vanilla ticker's play switch (no-op when the sprite has no
      *  ticker; held as the public SpriteTicker interface — the package-private
      *  SpriteContents$Ticker never leaves the mixin layer). */
     private static void setPlaying(boolean playing) {
