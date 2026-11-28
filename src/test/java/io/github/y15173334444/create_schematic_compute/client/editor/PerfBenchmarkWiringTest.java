@@ -256,15 +256,13 @@ class PerfBenchmarkWiringTest {
     }
 
     @Test
-    @DisplayName("④ 侧栏：评分卡（4 行章节 + 汇总 + TSV + 双警告行）+ 性能页面让位")
+    @DisplayName("④ 侧栏：实时监控和测试报告双页签")
     void sidebarCarriesPerfScorecard() throws Exception {
         String t = read(SIDEBAR);
         assertTrue(t.contains(PFX + "perfbench.run"), "the run button label key is present");
         assertTrue(t.contains(PFX + "perfbench.copy"), "the copy button label key is present");
         assertTrue(t.contains(PFX + "perfbench.warn_vsync"), "the VSync warning key is present");
-        assertTrue(t.contains("perfTestClick"), "the (now unreachable) running click handler is kept");
-        assertTrue(t.contains("perfRunBtnRect"), "the run-button rect is single-source");
-        assertTrue(t.contains("perfCopyBtnRect"), "the copy-button rect is single-source");
+        assertTrue(t.contains("perfActionRect"), "footer drawing and hit testing share action geometry");
         // 前置条件判定单源：侧栏警告行与日志共用 PerfBenchDriver 的判定器（两条件同真时
         // 合并成一行，240px 高的小窗不会静默丢掉第二条）。
         // Single-source precondition checks: the sidebar warning row and the log share the
@@ -278,7 +276,6 @@ class PerfBenchmarkWiringTest {
         // Scorecard: four chapter rows (shot/FPS/1% low/avg/p95/canvas) + summary card (with
         // the 1% low) + TSV copy (the new 12 columns including low1_fps) + the focus-loss
         // warning.
-        assertTrue(t.contains("PERF_TABLE_ROWS = 4"), "the table is sized for the four protocol chapters");
         assertTrue(t.contains(PFX + "perfbench.col_shot"), "the shot column header key is used");
         assertTrue(t.contains(PFX + "perfbench.col_low1"), "the table carries the 1% low column header");
         assertTrue(t.contains("r.low1Fps()"), "the chapter rows print Result.low1Fps()");
@@ -290,10 +287,9 @@ class PerfBenchmarkWiringTest {
             "the chapter table carries the p95 column (the summary card reads p50/p99)");
         assertTrue(t.contains(PFX + "perfbench.sum_worst"), "the summary card carries the worst chapter");
         assertTrue(t.contains(PFX + "perfbench.sum_canvas"), "the summary card carries the canvas mean");
-        assertTrue(t.contains(PFX + "perfbench.sum_frames"), "the summary card carries the frame samples");
+        assertTrue(t.contains(PFX + "perfbench.samples"), "the summary card carries the frame samples");
         assertTrue(t.contains(PFX + "perfbench.warn_focus"), "the focus-loss warning row key is used");
-        assertTrue(t.contains("renderPerfResultWarnings"),
-            "the scorecard warning area is capped at its own two-row renderer");
+        assertTrue(t.contains("b.reportEnvironment()"), "report warnings read the saved run settings");
         assertTrue(t.contains("PerfBenchmark.toTsv(ed.perfBench.results())"),
             "the copy button exports the 16-column TSV");
         // 全面报告版（第十四轮）：**单页可滚动**（滚轮 ±30px + 右缘细滚动条，动作区钉底缘）
@@ -313,24 +309,23 @@ class PerfBenchmarkWiringTest {
             "the 1% low tick shares the trend window's blue");
         assertTrue(t.contains("PerfBenchmark.fpsHistogramCap("),
             "the FPS bar full scale reuses the ladder cap");
-        // 性能页面让位：读数区在有结果/运行中不画，性能区块贴面板顶（240px 高 dev 窗口只有
-        // 让位后评分卡才放得下）；「返回监视」把面板还给读数区。
-        // Perf-page takeover: the readings are skipped while running / results are shown, and
-        // the block hugs the panel top (only then does the scorecard fit the 240-px-tall dev
-        // window); "Back" hands the panel back to the readings.
-        assertTrue(t.contains("perfPageActive"), "the page-takeover predicate is present");
-        assertTrue(t.contains("perfPageDismissed"), "the dismissed flag is present");
-        assertTrue(t.contains("perfBlockY"), "the dynamic block top is present");
-        assertTrue(t.contains("perfBackVisible"), "the Back-button visibility gate is present");
-        assertTrue(t.contains("perfBackBtnRect"), "the Back-button rect is single-source");
-        assertTrue(t.contains(PFX + "perfbench.back"), "the Back label key is present");
-        int readingsGate = t.indexOf("if (!perfPageActive())");
-        int blockCall = t.indexOf("renderPerfBenchBlock(g, mx, my)");
-        assertTrue(readingsGate >= 0, "the readings block must be gated by perfPageActive()");
-        assertTrue(blockCall > readingsGate,
-            "the perf block must render after the gated readings block (page reads its own layout)");
-        assertTrue(t.contains("perfPageDismissed = false"),
-            "starting a new round clears the dismissed flag");
+        assertTrue(t.contains("perfTabRect(p, page)"), "the tabs reuse their drawing rects for hit testing");
+        assertTrue(t.contains("b.results() != displayedResults"), "a new result automatically takes focus once");
+        assertTrue(t.contains("monitorPage = page"), "both pages remain independently accessible");
+        assertTrue(t.contains("g.enableScissor(x - 2, top, x + w + 2, bottom)"), "scroll content is clipped");
+    }
+
+    @Test
+    @DisplayName("取消重测保留完成报告及其直方图样本")
+    void cancellingRerunKeepsCompletedReport() throws Exception {
+        String t = read(DRIVER);
+        int publish = t.indexOf("completedReport = report;");
+        assertTrue(publish > t.indexOf("if (!bench.isFinished()) return;"));
+        assertEquals(1, Pattern.compile("completedReport\\s*=(?!=)").matcher(t).results().count(),
+            "only completion replaces the published report");
+        assertTrue(t.contains("if (bench.isFinished()) bench = new PerfBenchmark();"),
+            "rerunning must not reset the core whose samples back the report");
+        assertTrue(t.contains("completedReport.finishedBench().frameTimeHistogram(buckets)"));
     }
 
     @Test
@@ -452,102 +447,20 @@ class PerfBenchmarkWiringTest {
         Set<String> en = perfbenchKeys(read(EN));
         assertEquals(zh, en, "zh_cn and en_us must carry the same perfbench key set");
         String[] required = {
-            "run", "stop", "rerun", "desc", "desc2", "progress", "results",
+            "tab_live", "tab_report", "empty", "aborted_keep", "samples",
+            "run", "rerun", "desc", "desc2",
             "col_shot", "col_fps", "col_low1", "col_avg", "col_p95", "col_canvas",
-            "copy", "copied", "aborted", "back", "warn_vsync", "warn_fps", "warn_pre", "warn_focus",
+            "copy", "copied", "aborted", "warn_vsync", "warn_fps", "warn_pre", "warn_focus",
             "env", "lod_on", "lod_off",
             "shot.cruise_near", "shot.cruise_mid", "shot.overview", "shot.pull_back",
             "shot_short.cruise_near", "shot_short.cruise_mid",
             "shot_short.overview", "shot_short.pull_back",
             "hud_title", "hud_chapter", "hud_scene", "hud_remaining", "hud_fps", "hud_esc",
             "hud_frame", "hud_low1",
-            "sum_avg_fps", "sum_low1", "sum_p95", "sum_worst", "sum_canvas", "sum_frames",
+            "sum_avg_fps", "sum_low1", "sum_worst", "sum_canvas",
         };
         for (String k : required)
             assertTrue(zh.contains(PFX + "perfbench." + k), "missing key: perfbench." + k);
-    }
-
-    @Test
-    @DisplayName("⑩ 报告页可滚动几何：内容高与渲染游标同式、矮窗必滚动、高窗全展示、动作区钉底缘")
-    void scorecardScrollableGeometry() throws Exception {
-        // GUI 无法实测，但滚动几何可以用源码常量复算：内容高 = perfReportContentH() 的各段
-        // 累加（必须与渲染游标同式，否则滚动范围失真）；动作区钉底缘、滚轮只在溢出时接管。
-        // The GUI cannot be exercised here, but the scroll geometry can be recomputed from the
-        // source constants: the content height = perfReportContentH()'s per-section sums (it
-        // must stay formula-identical to the render cursor, or the scroll range drifts); the
-        // action block pins to the bottom and the wheel engages only on overflow.
-        String t = read(SIDEBAR);
-        int rowH = intConst(t, "PERF_ROW_H");
-        int btnH = intConst(t, "PERF_BTN_H");
-        int pageTop = intConst(t, "PERF_PAGE_BLOCK_Y");
-        int tableRows = intConst(t, "PERF_TABLE_ROWS");
-        int histPlotH = intConst(t, "PERF_HIST_PLOT_H");
-        int chapterRowFull = intConst(t, "PERF_CHAPTER_ROW_H_FULL");
-        int sparkRowH = intConst(t, "PERF_SPARK_ROW_H");
-        assertEquals(10, rowH, "table/monitor row pitch stays 10px");
-        assertEquals(20, btnH, "button height stays 20px");
-        assertEquals(4, tableRows, "the table is four chapters (the protocol)");
-        // 内容高复刻（与 perfReportContentH() 同式）/ the content height replay (same formula
-        // as perfReportContentH()):
-        int body = pageTop + btnH + 4;                                   // 48
-        int contentH = rowH + 2                                          // 环境行 / env
-            + rowH + 4                                                   // 评级行 / rating
-            + rowH + histPlotH + rowH + 4                                // 直方图 / histogram
-            + rowH + tableRows * chapterRowFull + 4                      // 章节表 / table
-            + rowH + 2 + tableRows * sparkRowH + 2                       // 每段走势 / sparks
-            + 5 * rowH;                                                  // 汇总卡 / summary
-        assertEquals(290, contentH, "the report content is 290px tall (render cursor parity)");
-        // 动作区钉底缘：复制按钮 y = bottom − btnH − 4 − 2×rowH；两行警告收在安全底缘内。
-        // The action block pins to the bottom: the copy button's y = bottom − btnH − 4 − 2×rowH;
-        // the two warning rows end inside the safe bottom.
-        assertTrue(t.contains("perfBottom() - PERF_BTN_H - 4 - 2 * PERF_ROW_H"),
-            "the copy button rect is pinned to the panel bottom");
-        int bottom240 = 240 - 4;                     // 236（854×480 物理 / GUI scale 2）
-        int copy240 = bottom240 - btnH - 4 - 2 * rowH;                   // 192
-        int viewport240 = copy240 - 4 - body;                            // 140
-        int warn240 = copy240 + btnH + 4;                                // 216
-        assertTrue(warn240 + 2 * rowH <= bottom240,
-            "the two warning rows (precondition + focus loss) fit inside the panel bottom");
-        // 240 逻辑高的 dev 窗口：视口 140 < 内容 290 → 必滚动（16:9 小窗也要能读全版）。
-        // A 240 logical-px dev window: viewport 140 < content 290 → it must scroll (16:9 small
-        // windows read the whole report too).
-        assertTrue(viewport240 < contentH, "a 240px window scrolls (the 16:9 small-window case)");
-        assertTrue(t.contains("perfReportMaxScroll() > 0"),
-            "the wheel only engages when the content overflows (no stolen wheel)");
-        // 高逻辑窗（960×540 @ scale 2）：视口 440 ≥ 内容 290 → 全展示、无滚动条。
-        // A tall logical window (960×540 @ scale 2): viewport 440 ≥ content 290 → everything
-        // visible, no scrollbar.
-        int viewport540 = (540 - 4) - btnH - 4 - 2 * rowH - 4 - body;    // 440
-        assertTrue(viewport540 >= contentH,
-            "a 540px window shows the whole report unscrolled");
-        // 表头与 4 行结果在同一列宽下右对齐；内容宽 = 200 - 16。
-        // 6 列表格 = 段列 + 5 个数字列（FPS / 1% low / avg / p95 / 画布）：段列收窄到 34px，
-        // 剩余 150px 被 5 个数字列等分（每列 30px）。
-        // Header + rows are right-aligned in the same column widths; content width = 184.
-        // The six-column table = shot column + five numeric columns (FPS / 1% low / avg / p95 /
-        // canvas): the shot column narrows to 34px and the remaining 150px splits evenly across
-        // the five numeric columns (30px each).
-        assertEquals(184, 200 - 16, "panel content width");
-        int shotW = intConst(t, "PERF_COL_SHOT_W");
-        int numericCols = 5;
-        assertEquals(34, shotW, "the shot column narrows to 34px for the six-column table");
-        assertEquals(150, 184 - shotW, "the five numeric columns share 150px");
-        assertEquals(0, (184 - shotW) % numericCols, "the numeric columns split evenly");
-        assertEquals(30, (184 - shotW) / numericCols, "each numeric column is 30px");
-        assertTrue(t.contains("PERF_COL_SHOT_W) / 5"),
-            "perfColRight iterates the five numeric columns (right edges 64/94/124/154/184)");
-        assertEquals(184, shotW + numericCols * ((184 - shotW) / numericCols),
-            "the last numeric column's right edge lands on the content right edge (no overflow)");
-    }
-
-    /** 读取 {@code static final int NAME = <digits>;} 常量值（源码锚，无需实例化 GUI 类）。
-     *  Reads a {@code static final int NAME = <digits>;} constant from source (source anchor —
-     *  the GUI class never needs to be instantiated). */
-    private static int intConst(String src, String name) {
-        Matcher m = Pattern.compile("static final int " + Pattern.quote(name) + " = (\\d+);")
-            .matcher(src);
-        assertTrue(m.find(), "missing int constant " + name);
-        return Integer.parseInt(m.group(1));
     }
 
     /** 取出 JSON 文本里的 perfbench 键集合（不解析 JSON——键字面量足够，且避免给测试引入

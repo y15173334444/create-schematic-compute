@@ -266,13 +266,9 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     @Override public boolean mouseClicked(double mx, double my, int btn) {
         if (editor.perfBench.isRunning()) {
             // 运镜录制期间**所有点击都吞掉**（含侧栏隐藏后那块区域）：唯一取消入口是 Esc，
-            // 避免观众/录制者点窗口聚焦时误触而被提前结束。侧栏隐藏期间按钮矩形不可见，
-            // 故不再把点击转给 sidebar.perfTestClick（方法保留但不再可达）。
-            // During the cinematic run every click is swallowed (the hidden-sidebar area
-            // included): Esc is the only cancel entry, so clicking to focus the window while
-            // recording can never end the run early. With the sidebar hidden the button rect is
-            // invisible, so clicks are no longer routed to sidebar.perfTestClick (kept, but
-            // unreachable).
+            // 避免观众/录制者点窗口聚焦时误触而被提前结束。
+            // During the cinematic run every click is swallowed (including the hidden sidebar):
+            // Esc is the only cancel action, so clicking to focus the window cannot end the run.
             return true;
         }
         return editor.mouseClicked(mx, my, btn) || super.mouseClicked(mx, my, btn);

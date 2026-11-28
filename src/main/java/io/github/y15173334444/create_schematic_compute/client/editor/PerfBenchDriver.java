@@ -10,6 +10,8 @@ import net.minecraft.client.resources.language.I18n;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -17,8 +19,8 @@ import java.util.Locale;
  * 侧栏「性能测试」的编辑器侧驱动器：把纯状态机 {@link PerfBenchmark} 与相机路径
  * {@link PerfCameraPath} 接到编辑器上（每帧建临时图 / 推相机 / 采样 / 结束或取消后恢复 /
  * 日志取证），并画运镜期间屏幕顶部的 HUD（黑场过渡 / 进度条 / 镜头字幕 / Esc 提示）。
- * 本类刻意保持**薄**——生命周期与数据全在 {@link PerfBenchmark} 里，这里只做与
- * {@link GraphEditor} / 渲染层的接线，因此无头单测覆盖不到（由源码锚测试钉接线）。
+ * 测量协议与采样由 {@link PerfBenchmark} 承担；这里保留最近完成的报告，并负责与
+ * {@link GraphEditor} / 渲染层的接线（由源码锚测试钉接线）。
  *
  * <p><b>相机</b>：每帧按当前章的 {@link PerfBenchmark#cameraProgress(long)} 用
  * {@link PerfCameraPath} 求缩放与归一化平移，再换算成编辑器的世界坐标相机——缩放连续推拉、
@@ -36,9 +38,9 @@ import java.util.Locale;
  * (rebuild the scratch graph per chapter / drive the camera per frame / sample each frame /
  * restore on finish or cancel / log for evidence gathering) and draws the cinematic HUD
  * (black fade, progress bar, monitor-style FPS-trend chart with the live 1% low, shot caption,
- * Esc hint). The class is deliberately <b>thin</b> —
- * lifecycle and data live in {@link PerfBenchmark}; this only wires it to {@link GraphEditor}
- * and the render layer, so it is not headless testable (source-anchor tests pin the wiring).</p>
+ * Esc hint). The protocol and sampling live in {@link PerfBenchmark}; this driver retains the
+ * last completed report and wires the core to {@link GraphEditor} and the render layer
+ * (source-anchor tests pin the wiring).</p>
  *
  * <p><b>Camera</b>: every frame maps {@link PerfBenchmark#cameraProgress(long)} through
  * {@link PerfCameraPath} to the zoom and normalised pan and converts them into the editor's
@@ -103,8 +105,24 @@ final class PerfBenchDriver {
      *  on purpose). */
     static final int LOW1_BLUE = 0xFF4FA3FF;
 
+    /** 报告使用的起测环境。 / The report's environment at the start of its round. */
+    record ReportEnvironment(int width, int height, boolean textLod, boolean vsyncOn,
+                             boolean fpsCapped, int fpsCap) {}
+
+    private record StartEnvironment(ReportEnvironment report, int windowWidth, int windowHeight,
+                                    double guiScale, boolean hudOn) {}
+
+    /** 完成轮的核心不再重用，保留原始帧样本供报告按需分桶。
+     *  A finished core is never reused; it keeps the frame samples for arbitrary histogram buckets. */
+    private record CompletedReport(List<PerfBenchmark.Result> results, PerfBenchmark.Summary summary,
+                                   boolean focusLost, StartEnvironment environment,
+                                   PerfBenchmark finishedBench) {}
+
     private final GraphEditor ed;
-    private final PerfBenchmark bench = new PerfBenchmark();
+    private PerfBenchmark bench = new PerfBenchmark();
+    /** 仅在整轮完成时一次性发布。 / Published in one assignment, only on completion. */
+    private CompletedReport completedReport;
+    private StartEnvironment startEnvironment;
 
     /** 起测前的相机 / 缩放快照（完成后 / 取消后都靠它复位）。
      *  Camera / zoom snapshot taken at start (restored on finish and on cancel). */
@@ -116,12 +134,6 @@ final class PerfBenchDriver {
      *  Scene centre of the current chapter's scratch graph (recorded on build; the camera pans
      *  around it every frame). */
     private float[] chapterCenter;
-    /** 最近一轮完成的结果（不可变快照；取消后为空）。 / The last completed round's results
-     *  (immutable snapshot; empty after a cancel). */
-    private List<PerfBenchmark.Result> lastResults = List.of();
-    /** 最近一轮完成的汇总（完成时快照；取消 / 未测过为全 0）。 / The last completed round's
-     *  summary (snapshotted on finish; all zeros after a cancel / before any run). */
-    private PerfBenchmark.Summary lastSummary = ZERO_SUMMARY;
     /** 最近一轮是否被取消（UI 显示「已取消」用；下一次 start 清掉）。
      *  Whether the last round was cancelled (drives the UI's "Cancelled" line; cleared by
      *  the next start). */
@@ -141,10 +153,6 @@ final class PerfBenchDriver {
      *  and OS scheduling and can depress the numbers; logged at the end and shown as the
      *  scorecard's second warning row). */
     private boolean sawFocusLoss;
-    /** 上一轮是否在失焦状态下测过（起测清、完成/取消时落 sawFocusLoss；评分卡警告行读它）。
-     *  Whether the previous round ran with a lost focus (cleared on start, stamped from
-     *  sawFocusLoss on finish/cancel; the scorecard's warning row reads it). */
-    private boolean lastFocusLost;
     /** 测试期间被图 op 出口拦下的用户 op（开测前 <1 RTT 内在途编辑的 ACK 补发等）：暂存到
      *  restore 后经统一出口重放，不丢数据、也不在测试期污染服务端权威。
      *  User ops stopped by the graph-op outlet during a test (late ACK flushes for edits made
@@ -179,13 +187,14 @@ final class PerfBenchDriver {
         savedCamX = ed.camX;
         savedCamY = ed.camY;
         savedZoom = ed.zoom;
-        lastResults = List.of();
-        lastSummary = ZERO_SUMMARY;
         lastAborted = false;
-        lastFocusLost = false;
         chapterCenter = null;
         sawFocusLoss = false;
         refusedOps.clear();
+        // 已完成的核心归报告，不再清样本；未完成（包括取消）的核心可以重用。
+        // The report owns the finished core and its samples; an unfinished core can be reused.
+        if (bench.isFinished()) bench = new PerfBenchmark();
+        startEnvironment = captureStartEnvironment();
         bench.start(System.nanoTime());
         // 全轮进度分母：起测后立刻读「整轮剩余」= 协议总时长（≈38.6s）；HUD 进度 =
         // 1 − remaining/full（核心的 remainingNs 就是剩余时间，起点即总时长）。
@@ -297,6 +306,8 @@ final class PerfBenchDriver {
      * @param canvasNs canvas 段耗时（纳秒；&lt;0 = 无样本） / canvas-segment cost (ns; &lt;0 = no sample)
      */
     void afterRender(long nowNs, long frameNs, long canvasNs) {
+        if (startEnvironment == null) return;
+        if (!Minecraft.getInstance().isWindowActive()) sawFocusLoss = true;
         bench.frame(nowNs, frameNs, canvasNs);
         // 注意：最后一章收尾时 frame() 已把 running 置 false、finished 置 true——**不能**在
         // 这里以 isRunning() 提前返回，否则结果收集 / restore / 日志整条完成路径被挡死
@@ -304,27 +315,28 @@ final class PerfBenchDriver {
         // Careful: closing the last chapter makes frame() clear running and set finished — this
         // method must NOT early-return on isRunning(), otherwise result collection / restore /
         // the log are all skipped (the temporary graph and the test camera would stay behind).
-        if (bench.isRunning() && !Minecraft.getInstance().isWindowActive()) sawFocusLoss = true;
         if (!bench.isFinished()) return;
-        lastResults = List.copyOf(bench.results());
-        lastSummary = bench.summary();
-        lastFocusLost = sawFocusLoss;
+        // UI 用列表身份识别新报告，不依赖不可变列表工厂是否复用实例。
+        // The UI detects new reports by list identity; don't rely on immutable factory identity.
+        var results = Collections.unmodifiableList(new ArrayList<>(bench.results()));
+        CompletedReport report = new CompletedReport(results, bench.summary(),
+            sawFocusLoss, startEnvironment, bench);
+        completedReport = report;
+        startEnvironment = null;
         restore();
-        logReport();
+        logReport(report);
     }
 
     /**
-     * 取消当前轮并恢复（未运行时空操作）。{@code lastAborted} 置真供 UI 显示「已取消」；
-     * 失焦标记同样落下（取消时也可显示警告）。
-     * Cancels the round and restores (no-op when not running). {@code lastAborted} turns true
-     * so the UI can show "Cancelled"; the focus-loss flag is stamped too (the warning may show
-     * after a cancel).
+     * 取消当前轮并恢复（未运行时空操作）。{@code lastAborted} 供 UI 显示「已取消」；已完成报告不变。
+     * Cancels the round and restores (no-op when not running). {@code lastAborted} lets the UI
+     * show "Cancelled"; the completed report is unchanged.
      */
     void cancel() {
         if (!bench.isRunning()) return;
         bench.cancel();
         lastAborted = true;
-        lastFocusLost = sawFocusLoss;
+        startEnvironment = null;
         chapterCenter = null;
         restore();
     }
@@ -406,40 +418,45 @@ final class PerfBenchDriver {
         return bench.isRunning();
     }
 
-    /** 是否有上一轮完成的结果（取消后为 false）。 / Whether the last round completed with
-     *  results (false after a cancel). */
+    /** 是否已有完成报告。 / Whether a completed report is available. */
     boolean hasLastResults() {
-        return !lastResults.isEmpty();
+        return completedReport != null;
     }
 
-    /** 上一轮是否被取消。 / Whether the last round was cancelled. */
+    /** 最近一次尝试是否被取消。 / Whether the most recent attempt was cancelled. */
     boolean lastAborted() {
         return lastAborted;
     }
 
-    /** 上一轮是否在窗口失焦状态下测过（评分卡第二行警告用）。 / Whether the last round ran
-     *  with the window unfocused (drives the scorecard's second warning row). */
+    /** 最近完成的一轮是否曾失焦（报告警告行使用）。 / Whether the last completed round
+     *  lost window focus (drives the report's warning row). */
     boolean lastFocusLost() {
-        return lastFocusLost;
+        return completedReport != null && completedReport.focusLost();
     }
 
-    /** 上一轮完成的结果（不可变；评分卡 / TSV 复制共用）。 / The last completed round's
-     *  results (immutable; shared by the scorecard and the TSV copy). */
+    /** 最近完成的结果（不可变；对象身份仅在新一轮完成时变化）。
+     *  The last completed results (immutable; list identity changes only on a new completion). */
     List<PerfBenchmark.Result> results() {
-        return lastResults;
+        return completedReport == null ? List.of() : completedReport.results();
     }
 
-    /** 上一轮完成的汇总（未测过 / 取消后全 0）。 / The last completed round's summary (all
-     *  zeros before a run / after a cancel). */
+    /** 最近完成的汇总（首轮完成前全 0）。 / The last completed summary (all zeros until
+     *  the first completion). */
     PerfBenchmark.Summary summary() {
-        return lastSummary;
+        return completedReport == null ? ZERO_SUMMARY : completedReport.summary();
     }
 
-    /** 全局帧样本直方图（报告页「帧时间分布」读它；桶数由调用方定）。
-     *  The global frame-sample histogram (the report page's frame-time distribution reads it;
-     *  the caller picks the bucket count). */
+    /** 最近完成的一轮的起测环境，首轮完成前为 null。
+     *  Start environment of the last completed round, or null before the first completion. */
+    ReportEnvironment reportEnvironment() {
+        return completedReport == null ? null : completedReport.environment().report();
+    }
+
+    /** 最近完成的一轮的全局帧样本直方图（桶数由调用方定）。
+     *  The last completed round's global frame-sample histogram (caller picks the bucket count). */
     int[] frameTimeHistogram(int buckets) {
-        return bench.frameTimeHistogram(buckets);
+        return completedReport == null ? PerfBenchmark.frameTimeHistogram(List.of(), buckets)
+            : completedReport.finishedBench().frameTimeHistogram(buckets);
     }
 
     /** 当前章序号（1-based；未 start 为 0）。 / Current chapter number (1-based; 0 before start). */
@@ -851,6 +868,17 @@ final class PerfBenchDriver {
         return String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60);
     }
 
+    /** 起测时一次性读取 GUI 与日志环境。 / Captures the GUI and log environment once at start. */
+    private StartEnvironment captureStartEnvironment() {
+        var window = Minecraft.getInstance().getWindow();
+        var screen = ed.host.asScreen();
+        int cap = fpsCap();
+        var report = new ReportEnvironment(screen.width, screen.height, EditorPerfSettings.textLod(),
+            vsyncOn(), fpsCapped(cap), cap);
+        return new StartEnvironment(report, window.getWidth(), window.getHeight(),
+            window.getGuiScale(), AbstractGraphScreen.perfHudOn());
+    }
+
     /**
      * 无 GUI 取证的落日志：环境（物理窗口 / GUI 尺寸 / GUI scale / 焦点 / 文字 LOD / F9 HUD /
      * VSync / 帧率上限警告）+ 整轮汇总行 + TSV 每行（表头 + 4 段）。
@@ -858,35 +886,34 @@ final class PerfBenchDriver {
      * GUI size / GUI scale / focus / text LOD / F9 HUD / VSync / frame-cap warnings) plus the
      * round summary row and every TSV line (header + four chapters).
      */
-    private void logReport() {
-        var mc = Minecraft.getInstance();
-        var window = mc.getWindow();
-        var screen = ed.host.asScreen();
+    private void logReport(CompletedReport report) {
+        StartEnvironment start = report.environment();
+        ReportEnvironment env = start.report();
         LOGGER.info("[PerfBench] window={}x{} gui={}x{} guiScale={} focusLostDuringRun={} "
                 + "textLod={} hud={} vsync={} fpsCap={}",
-            window.getWidth(), window.getHeight(), screen.width, screen.height,
-            window.getGuiScale(), sawFocusLoss, EditorPerfSettings.textLod(),
-            AbstractGraphScreen.perfHudOn(), vsyncOn(), fpsCap());
-        if (vsyncOn())
+            start.windowWidth(), start.windowHeight(), env.width(), env.height(),
+            start.guiScale(), report.focusLost(), env.textLod(), start.hudOn(), env.vsyncOn(), env.fpsCap());
+        if (env.vsyncOn())
             LOGGER.warn("[PerfBench] VSync is on — the FPS numbers are capped, disable it before testing");
-        if (fpsCapped())
-            LOGGER.warn("[PerfBench] framerate is capped at {} — set it to unlimited before testing", fpsCap());
-        if (sawFocusLoss)
+        if (env.fpsCapped())
+            LOGGER.warn("[PerfBench] framerate is capped at {} — set it to unlimited before testing", env.fpsCap());
+        if (report.focusLost())
             LOGGER.warn("[PerfBench] the window lost focus during the run — focus/visibility can "
                 + "affect swap pacing and OS scheduling; treat the chapters measured after it with caution");
         // 整轮汇总（评分卡同源）：平均 FPS / 1% low / 全局 p50·p95·p99 / 抖动 σ / 卡顿帧 /
         // 最差段 FPS / canvas 平均·p95 / 总帧样本 / 评级。 / Round summary (same source as the
         // report page): avg FPS / 1% low / global p50·p95·p99 / jitter σ / hitches / worst
         // chapter FPS / canvas mean·p95 / total frame samples / the rating.
+        var summary = report.summary();
         LOGGER.info("[PerfBench] summary avgFps={} low1={} p50={} p95={} p99={} jitter={} "
                 + "hitches={} worstChapterFps={} avgCanvas={} canvasP95={} frames={} rating={}",
-            fmt1(lastSummary.avgFps()), fmt1(lastSummary.low1Fps()),
-            fmt2(lastSummary.p50Ms()), fmt2(lastSummary.p95Ms()), fmt2(lastSummary.p99Ms()),
-            fmt2(lastSummary.jitterMs()), lastSummary.hitches(),
-            fmt1(lastSummary.worstChapterFps()), fmt2(lastSummary.avgCanvasMs()),
-            fmt2(lastSummary.canvasP95Ms()), lastSummary.totalFrames(),
-            PerfBenchmark.rating(lastSummary.low1Fps()));
-        for (String line : PerfBenchmark.toTsv(lastResults).split("\n", -1))
+            fmt1(summary.avgFps()), fmt1(summary.low1Fps()),
+            fmt2(summary.p50Ms()), fmt2(summary.p95Ms()), fmt2(summary.p99Ms()),
+            fmt2(summary.jitterMs()), summary.hitches(),
+            fmt1(summary.worstChapterFps()), fmt2(summary.avgCanvasMs()),
+            fmt2(summary.canvasP95Ms()), summary.totalFrames(),
+            PerfBenchmark.rating(summary.low1Fps()));
+        for (String line : PerfBenchmark.toTsv(report.results()).split("\n", -1))
             LOGGER.info("[PerfBench] {}", line);
     }
 
@@ -910,5 +937,7 @@ final class PerfBenchDriver {
     static int fpsCap() { return Minecraft.getInstance().options.framerateLimit().get(); }
 
     /** 帧率是否被设了上限（< 无限档）。 / Whether the framerate is capped (below unlimited). */
-    static boolean fpsCapped() { return fpsCap() < Options.UNLIMITED_FRAMERATE_CUTOFF; }
+    static boolean fpsCapped() { return fpsCapped(fpsCap()); }
+
+    private static boolean fpsCapped(int cap) { return cap < Options.UNLIMITED_FRAMERATE_CUTOFF; }
 }
