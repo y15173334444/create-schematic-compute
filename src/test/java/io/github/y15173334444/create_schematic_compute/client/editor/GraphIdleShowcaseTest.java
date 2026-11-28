@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerWidget;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -93,5 +94,52 @@ class GraphIdleShowcaseTest {
         assertEquals(-218, GraphIdleShowcase.Shot.at(7.4).targetX(), 1e-6);
         assertEquals(0, GraphIdleShowcase.Shot.at(11.6).targetX(), 1e-6);
         assertEquals(268, GraphIdleShowcase.Shot.at(14.0).targetX(), 1e-6);
+    }
+
+    @Test
+    void thePaletteTourCaptionsTileTheirSceneAndEachWindowHighlightsItsControl() {
+        double step = GraphIdlePalette.TOUR_SECONDS;
+        for (int w = 0; w <= 4; w++) {
+            double mid = (w + 0.5) * step;
+            for (int other = 0; other <= 4; other++) {
+                double opacity = GraphIdleShowcase.Scene.at(mid).captionOpacity(other * step, (other + 1) * step);
+                if (other == w) assertTrue(opacity > 0.9, "tour caption " + w + " must show at its own midpoint");
+                else assertEquals(0, opacity, 1e-9, "tour caption " + other + " must stay dark during " + w);
+            }
+        }
+        assertNull(GraphIdleShowcase.paletteControl(0));
+        assertEquals(ColorPickerWidget.PreviewControl.HUE_BAR, GraphIdleShowcase.paletteControl(1));
+        assertEquals(ColorPickerWidget.PreviewControl.SV_PLANE, GraphIdleShowcase.paletteControl(2));
+        assertEquals(ColorPickerWidget.PreviewControl.SV_PLANE, GraphIdleShowcase.paletteControl(3));
+        assertEquals(ColorPickerWidget.PreviewControl.ALPHA_BAR, GraphIdleShowcase.paletteControl(4));
+    }
+
+    @Test
+    void thePaletteCameraLeansIntoTheHighlightedControlAndSettlesAtWindowEdges() {
+        double step = GraphIdlePalette.TOUR_SECONDS;
+        // 窗界两侧连续。 / Continuous across window edges.
+        for (int w = 1; w <= 4; w++) {
+            double edge = w * step;
+            var before = GraphIdleShowcase.Shot.palette(edge - 0.01);
+            var after = GraphIdleShowcase.Shot.palette(edge);
+            assertEquals(before.scale(), after.scale(), 0.01);
+            assertEquals(before.targetX(), after.targetX(), 0.5);
+        }
+        // 中段俯身量：相对基础环绕曲线恰为 +0.26 缩放与控件取景平移。
+        // Mid-window lean: exactly +0.26 zoom plus the control's framing shift over the base orbit.
+        for (int w = 1; w <= 4; w++) {
+            double mid = (w + 0.5) * step;
+            double angle = mid / GraphIdlePalette.SECONDS * Math.PI * 2;
+            float baseScale = (float) (1.03 + 0.11 * Math.sin(angle));
+            double baseX = 30 * Math.sin(angle + 0.4);
+            var lean = GraphIdleShowcase.Shot.palette(mid);
+            assertEquals(baseScale + 0.26, lean.scale(), 1e-4);
+            int centerX = ColorPickerWidget.previewControlRect(GraphIdleShowcase.paletteControl(w)).centerX();
+            assertEquals(baseX + (centerX - ColorPickerWidget.WIDTH / 2.0) * 0.8, lean.targetX(), 1e-3);
+        }
+        // 总起窗保持纯环绕。 / The intro window keeps the plain orbit.
+        double introMid = 0.5 * step;
+        double introAngle = introMid / GraphIdlePalette.SECONDS * Math.PI * 2;
+        assertEquals(1.03 + 0.11 * Math.sin(introAngle), GraphIdleShowcase.Shot.palette(introMid).scale(), 1e-4);
     }
 }

@@ -17,6 +17,18 @@ class GraphIdlePaletteTest {
     }
 
     @Test
+    void theTourWindowsTileThePaletteSceneInFifths() {
+        assertEquals(5 * GraphIdlePalette.TOUR_SECONDS, GraphIdlePalette.SECONDS, 1e-9);
+        assertEquals(0, GraphIdlePalette.tourWindow(0));
+        assertEquals(0, GraphIdlePalette.tourWindow(GraphIdlePalette.TOUR_SECONDS - 0.01));
+        for (int w = 1; w <= 4; w++) {
+            assertEquals(w, GraphIdlePalette.tourWindow(w * GraphIdlePalette.TOUR_SECONDS));
+            assertEquals(w, GraphIdlePalette.tourWindow((w + 1) * GraphIdlePalette.TOUR_SECONDS - 0.01));
+        }
+        assertEquals(4, GraphIdlePalette.tourWindow(GraphIdlePalette.SECONDS));
+    }
+
+    @Test
     void backdropFollowsTheSelectedColorAndStaysDark() {
         int base = 0xFF101828;
         assertEquals(base, GraphIdlePalette.backdrop(0xFFFF0000, base, 0, 0.42));
