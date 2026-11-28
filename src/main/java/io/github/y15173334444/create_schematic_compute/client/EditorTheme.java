@@ -218,7 +218,12 @@ public final class EditorTheme {
     /** 保存当前配色到配置文件（保留已有非颜色属性）。
      *  Save the current palette to the config file (existing non-colour properties are kept). */
     public static void saveColorConfig() {
-        saveColorConfig(Path.of(CONFIG_DIR, CONFIG_FILE));
+        trySaveColorConfig();
+    }
+
+    /** 保存成功才返回 true，供配色页决定是否清除草稿状态。 / Report success so the settings draft is cleared only after a successful write. */
+    public static boolean trySaveColorConfig() {
+        return saveColorConfig(Path.of(CONFIG_DIR, CONFIG_FILE));
     }
 
     /** 同上，路径可注入（测试用；生产路径见无参重载）。 / Same, with an injectable path (for
@@ -241,7 +246,7 @@ public final class EditorTheme {
     }
 
     /** 同上，路径可注入（测试用）。 / Same, with an injectable path (for tests). */
-    static void saveColorConfig(Path path) {
+    static boolean saveColorConfig(Path path) {
         try {
             Files.createDirectories(path.getParent());
             var props = new Properties();
@@ -250,6 +255,10 @@ public final class EditorTheme {
             int[] c = ACTIVE.snapshot();
             for (int i = 0; i < NUM_COLORS; i++) props.setProperty("color." + COLOR_KEYS[i], String.format("%08X", c[i]));
             try (var os = Files.newOutputStream(path)) { props.store(os, "Create: Schematic Compute Theme"); }
-        } catch (Exception e) { LOGGER.error("Failed to save color config", e); }
+            return true;
+        } catch (Exception e) {
+            LOGGER.error("Failed to save color config", e);
+            return false;
+        }
     }
 }

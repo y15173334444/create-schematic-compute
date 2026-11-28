@@ -44,6 +44,7 @@ public class ColorPickerWidget {
 
     // ── Layout ──
     public static final int WIDTH = 164;
+    public static final int EMBEDDED_HEIGHT = 310;
 
     private static final int TITLE_H = 10;
     private static final int SV_X = 4, SV_Y = TITLE_H + 2, SV_SIZE = 120;
@@ -71,7 +72,7 @@ public class ColorPickerWidget {
     private int recHeaderH() { return embedded ? 16 : 14; }
     private int recY() { return FAV_Y + favHeaderH() + favVisibleRows() * CELL + 3; }
     private int bottomY() { return recY() + recHeaderH() + recVisibleRows() * CELL + 3; }
-    private int height() { return embedded ? 310 : 246; }
+    private int height() { return embedded ? EMBEDDED_HEIGHT : 246; }
 
     // ── State ──
     private boolean visible;

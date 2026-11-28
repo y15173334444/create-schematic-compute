@@ -102,7 +102,7 @@ final class EditorSettingsKeysTab {
     };
 
     /** 键位 tab 展开态：动作列表窄列宽 / 鼠标键列宽。 / expanded keys tab: narrow list width / mouse-column width. */
-    int keysListW() { return Math.max(110, Math.min(260, h.w() / 3)); }
+    int keysListW() { return Math.max(76, Math.min(260, h.w() / 3)); }
 
     // ── 键位列表几何（渲染 / 命中 / 拖拽共用单一来源） ──
     // ── Key-list geometry (single source shared by render, hit-testing and dragging) ──
@@ -116,10 +116,10 @@ final class EditorSettingsKeysTab {
     /** 鼠标键列宽（渲染与命中共用）。 / mouse-chip column width (shared by render and hit-testing). */
     static final int KEYS_CHIPS_W = 72;
 
-    /** 键帽单位尺寸：可用宽度 ÷ 最宽行（≈15.5 单位），钳制 10..24（窄窗口自动缩小）。 / keycap unit: available width ÷ the widest row (~15.5 units), clamped 10..24. */
+    /** 键帽单位尺寸：可用宽度 ÷ 最宽行（≈15.5 单位），钳制 6..24（窄窗口自动缩小）。 / keycap unit: available width ÷ the widest row (~15.5 units), clamped 6..24. */
     float keysUnit() {
         int avail = h.w() - 14 - keysListW() - 12 - KEYS_CHIPS_W - 12 - 24;
-        return Math.max(10f, Math.min(24f, avail / 15.75f));
+        return Math.max(6f, Math.min(24f, (avail - 14) / 15.75f));
     }
 
     /** 键帽间距：小键帽缩到 1px 省宽（渲染与命中共用同一规则）。 / cap gap: 1px for small caps (shared by render and hit-testing). */
@@ -159,8 +159,7 @@ final class EditorSettingsKeysTab {
             var a = actions[i];
             boolean selected = h.expanded() && keybindTarget == i;
             boolean hov = !selected && mx >= cx && mx <= listRight - 10 && my >= ry && my <= ry + KEY_ROW_H - 2;
-            if (selected) g.fill(cx, ry, listRight, ry + KEY_ROW_H - 2, NodeRenderer.HOV()); // 选中行 = 悬停高亮 / selected row = hover highlight
-            else if (hov) g.fill(cx, ry, listRight, ry + KEY_ROW_H - 2, NodeRenderer.HOV());
+            EditorSettingsChrome.panel(g, cx, ry, listRight - cx - 10, KEY_ROW_H - 2, selected, hov);
             // 行文本 = 该动作唯一触发（统一序列，鼠标步照渲染）：Ctrl+Z、右键、
             // Tab → 左键、Tab → 左键 → A → 右键，未绑为「—」。
             // Row text = the action's single trigger (the unified sequence, mouse steps
@@ -178,8 +177,8 @@ final class EditorSettingsKeysTab {
         // Scrollbar (draggable thumb) — geometry shared with hit-testing/dragging.
         if (maxScroll > 0) {
             int[] sb = keysScrollbarThumb(listRight);
-            g.fill(sb[0], listTop, sb[0] + sb[2], listBot, NodeRenderer.PINS()); // 滚动条轨道 = 内凹井 / track = inset well
-            g.fill(sb[0] + 1, sb[1], sb[0] + sb[2] - 1, sb[1] + sb[3], NodeRenderer.CSB());
+            g.fill(sb[0], listTop, sb[0] + sb[2], listBot, EditorSettingsChrome.SURFACE); // 滚动条轨道 = 内凹井 / track = inset well
+            g.fill(sb[0] + 1, sb[1], sb[0] + sb[2] - 1, sb[1] + sb[3], EditorSettingsChrome.LINE);
         }
         // 冲突提示：收起态在列表底部；展开态移到操作条下方（contentBottom-12 处会被
         // 「收起」按钮盖住 —— 按钮后画）。
@@ -213,10 +212,10 @@ final class EditorSettingsKeysTab {
                 // click cancels it).
                 boolean bound = EditorKeys.sequence(target).stream().anyMatch(s -> s.key() < 0 && -1 - s.key() == btn)
                     || pendingSeq.stream().anyMatch(s -> s.key() < 0 && -1 - s.key() == btn);
-                g.fill(chipsX, chy, chipsX + KEYS_CHIPS_W, chy + 20, chov ? NodeRenderer.HOV() : NodeRenderer.PINS());
-                g.renderOutline(chipsX, chy, KEYS_CHIPS_W, 20, bound ? 0xFF5A8A3A : NodeRenderer.CSB());
+                g.fill(chipsX, chy, chipsX + KEYS_CHIPS_W, chy + 20, chov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE);
+                g.renderOutline(chipsX, chy, KEYS_CHIPS_W, 20, bound ? 0xFF5A8A3A : EditorSettingsChrome.LINE);
                 g.drawString(h.font(), I18n.get("gui.create_schematic_compute.editorkeys.mouse." + m),
-                    chipsX + 8, chy + 6, bound ? 0xFFCCFFCC : NodeRenderer.ACC(), false);
+                    chipsX + 8, chy + 6, bound ? 0xFFCCFFCC : EditorSettingsChrome.BRASS, false);
             }
         }
 
@@ -237,8 +236,8 @@ final class EditorSettingsKeysTab {
             for (var c : row) {
                 float w = c.w() * u;
                 boolean hov = mx >= kx && mx <= kx + w && my >= ky && my <= ky + u;
-                int bg = hov ? NodeRenderer.HOV() : NodeRenderer.PINS();
-                if (c.modBit() != 0 && (shownMods & c.modBit()) != 0) bg = NodeRenderer.HOV(); // 挂起/末步修饰点亮 / latched or last-step mods lit
+                int bg = hov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE;
+                if (c.modBit() != 0 && (shownMods & c.modBit()) != 0) bg = EditorSettingsChrome.ACTIVE; // 挂起/末步修饰点亮 / latched or last-step mods lit
                 g.fill((int) kx, (int) ky, (int) (kx + w), (int) (ky + u), bg);
                 // 录入中序列的键帽绿描边（打开时预填 = 现绑定，录入后 = 已录步骤）。
                 // Caps of the recorded sequence get the green outline (pre-filled with the
@@ -248,7 +247,7 @@ final class EditorSettingsKeysTab {
                     inSeq = false;
                     for (var st : pendingSeq) if (st.key() == c.code()) { inSeq = true; break; }
                 }
-                g.renderOutline((int) kx, (int) ky, (int) w, (int) u, inSeq ? 0xFF5A8A3A : NodeRenderer.CSB());
+                g.renderOutline((int) kx, (int) ky, (int) w, (int) u, inSeq ? 0xFF5A8A3A : EditorSettingsChrome.LINE);
                 g.drawString(h.font(), c.label(), (int) (kx + w / 2 - h.font().width(c.label()) / 2), (int) (ky + u / 2 - 4), 0xFFCCCCCC, false);
                 kx += w + gap;
             }
@@ -264,44 +263,24 @@ final class EditorSettingsKeysTab {
         String preview = I18n.get("gui.create_schematic_compute.settings.bind_label") + ": " + EditorKeys.seqText(pendingSeq, EditorKeysTabMouseNames)
             + (latchedMods != 0 ? (pendingSeq.isEmpty() ? "" : " → ") + EditorKeys.modsText(latchedMods) + "…" : "");
         g.drawString(h.font(), "§e" + preview, (int) kx0, previewY, 0xFFFFFFFF, false);
-        // 操作条：删一步 / 默认 / 清除 / 确定绑定 —— 宽度平衡、右缘锚定；左缘压到列表
-        // 滚动条时整条下移到滚动条下方（几何经 keysBarGeometry 与命中共用）。
-        // Bar: step-back / default / clear / bind — balanced widths, right-anchored;
-        // when its left edge would cover the list scrollbar the whole bar drops below
-        // the track (geometry shared with hit-testing via keysBarGeometry).
-        int[] bar = keysBarGeometry(ky, listRight);
-        int barY = bar[1];
-        int confirmX = h.w() - 14 - 66;
-        int clearX = confirmX - 62;
-        int defX = clearX - 62;
-        int backX = bar[0];
-        // 删一步（移除最后录入的步骤）/ step-back (remove the last recorded step)
-        boolean bHov = mx >= backX && mx <= backX + 58 && my >= barY && my <= barY + 16;
-        g.fill(backX, barY, backX + 58, barY + 16, bHov ? 0xFF4A5A2A : NodeRenderer.PBG());
-        g.renderOutline(backX, barY, 58, 16, 0xFF6A8A3A);
-        g.drawString(h.font(), "§a" + I18n.get("gui.create_schematic_compute.settings.bind_step_back"), backX + 15, barY + 4, 0xFFFFFFFF, false);
-        // 默认（恢复当前选中动作的出厂绑定，录入状态同步重预填）/ default (restore the
-        // selected action's factory binding and re-prefill the recording from it)
-        boolean dHov = mx >= defX && mx <= defX + 56 && my >= barY && my <= barY + 16;
-        g.fill(defX, barY, defX + 56, barY + 16, dHov ? 0xFF4A5A2A : NodeRenderer.PBG());
-        g.renderOutline(defX, barY, 56, 16, 0xFF6A8A3A);
-        g.drawString(h.font(), "§a" + I18n.get("gui.create_schematic_compute.settings.reset_default"), defX + 19, barY + 4, 0xFFFFFFFF, false);
-        g.fill(clearX, barY, clearX + 56, barY + 16, NodeRenderer.PBG());
-        g.renderOutline(clearX, barY, 56, 16, NodeRenderer.CSB());
-        g.drawString(h.font(), "§7" + I18n.get("gui.create_schematic_compute.settings.bind_clear"), clearX + 19, barY + 4, 0xFFFFFFFF, false);
-        g.fill(confirmX, barY, confirmX + 66, barY + 16, 0xFF3A5A2A);
-        g.renderOutline(confirmX, barY, 66, 16, 0xFF5A8A3A);
-        g.drawString(h.font(), "§a" + I18n.get("gui.create_schematic_compute.settings.bind_confirm"), confirmX + 15, barY + 4, 0xFFFFFFFF, false);
+        var bar = keysBarGeometry(ky, cx, listRight);
+        String[] actionsText = {"bind_step_back", "reset_default", "bind_clear", "bind_confirm"};
+        for (int i = 0; i < actionsText.length; i++) {
+            int bx = bar.x(i);
+            EditorSettingsChrome.panel(g, bx, bar.y(), bar.width(), 16, i == 3, bar.hit(i, mx, my));
+            EditorSettingsChrome.label(g, h.font(), I18n.get("gui.create_schematic_compute.settings." + actionsText[i]),
+                bx + 4, bar.y() + 4, bar.width() - 8, EditorSettingsChrome.TEXT);
+        }
         // 展开态冲突提示：紧跟操作条下方（键盘区左缘），不与「收起」按钮同域。
         // Expanded clash message: right below the bar at the keyboard's left edge.
         if (rebindConflict != null)
-            g.drawString(h.font(), "§c" + rebindConflict, (int) kx0, barY + 18, 0xFFFFFFFF, false);
+            g.drawString(h.font(), "§c" + rebindConflict, (int) kx0, bar.y() + 18, 0xFFFFFFFF, false);
 
         // 收起按钮（列表列底部，与颜色 tab 的收起同款样式） / collapse button (list column bottom)
         int clY = keysListBot() + 4; // 列表下方固定位，不随行数增长 / fixed below the list
         boolean clHov = mx >= cx && mx <= cx + 64 && my >= clY && my <= clY + 16;
-        g.fill(cx, clY, cx + 64, clY + 16, clHov ? NodeRenderer.HOV() : NodeRenderer.PBG());
-        g.renderOutline(cx, clY, 64, 16, NodeRenderer.CSB());
+        g.fill(cx, clY, cx + 64, clY + 16, clHov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE);
+        g.renderOutline(cx, clY, 64, 16, EditorSettingsChrome.LINE);
         g.drawString(h.font(), "§f" + I18n.get("gui.create_schematic_compute.settings.collapse"), cx + 16, clY + 4, 0xFFFFFFFF, false);
     }
 
@@ -423,17 +402,22 @@ final class EditorSettingsKeysTab {
         keysScroll = Math.max(0, Math.min(maxScroll, newOff));
     }
 
-    /** 键位操作条几何 {backX, barY}：宽度平衡（58/56/56/66 + 6px 间距，总 254）右缘锚定；
-     *  左缘压到列表滚动条（窄窗口）时整条下移到滚动条轨道之下。渲染与命中共用同一来源。
-     *  Key-bar geometry {backX, barY}: balanced widths (58/56/56/66 + 6px gaps, 254
-     *  total), right-anchored; when the left edge would cover the list scrollbar (narrow
-     *  windows) the whole bar drops below the track. One source shared by render and
-     *  hit-testing. */
-    int[] keysBarGeometry(float ky, int listRight) {
-        int backX = h.w() - 14 - 254;
-        int barY = (int) ky + 20;
-        if (backX < listRight + 6) barY = keysListBot() + 4;
-        return new int[]{backX, barY};
+    /** 操作栏左缘不足时停靠底部并缩短按键。 / Dock and shorten the buttons when space is tight. */
+    KeyBar keysBarGeometry(float ky, int cx, int listRight) {
+        int right = h.w() - 14;
+        int y = (int) ky + 20;
+        if (right - 254 < listRight + 6 || y + 16 > h.h() - 8) {
+            int width = Math.min(59, Math.max(1, (right - cx - 70 - 12) / 4));
+            return new KeyBar(right - 4 * width - 12, keysListBot() + 4, width, 4);
+        }
+        return new KeyBar(right - 254, y, 59, 6);
+    }
+
+    record KeyBar(int left, int y, int width, int gap) {
+        int x(int i) { return left + i * (width + gap); }
+        boolean hit(int i, double mx, double my) {
+            return mx >= x(i) && mx < x(i) + width && my >= y && my < y + 16;
+        }
     }
 
     /** seqText 的鼠标步显示名解析器（按钮索引 → I18n 标签：左键/右键/中键）。
