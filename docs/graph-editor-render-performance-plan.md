@@ -223,8 +223,10 @@ public void render(GuiGraphics g, int mx, int my, float pt) {
     / avg / p95 / 画布 6 列不变）+ 走势条行（FPS 比例彩条：满格 = fpsHistogramCap(各段峰值)，
     ≥120 绿 / ≥60 浅绿 / ≥30 黄 / <30 红，**1% low 蓝刻度**标在条上、与走势窗同色）；
     **每段走势**——`min(24, frames)` 个等计数字桶的迷你条形（行内峰值归一、历史桶暗最新桶亮；
-    只读形状，数字在表内）；**汇总卡 5 行**（平均 FPS / **1% low**；p50 / p99；抖动 σ / 卡顿帧；
-    canvas 平均 / canvas p95；最差段 FPS / 帧样本）+ 环境行（窗口尺寸、文字 LOD 等）+
+    只读形状，数字在表内）；**汇总卡 5 行**（平均 FPS / **1% low**；p50 / p99；抖动 σ /
+    卡顿帧（计数 + **占帧比**，`329 (17.3%)` 形态——2×中位是相对阈值，裸计数脱离帧数分母
+    会误读成可感知卡顿）；canvas 平均 / canvas p95；最差段 FPS / 帧样本）+ 环境行（窗口
+    尺寸、文字 LOD 等）+
     「复制结果（TSV）」（**16 列**：原 12 列 + `p50_ms` `p99_ms` `jitter_ms` `hitches`）+
     「返回监视」；同一份同时写 `[PerfBench]` 日志（环境行 + 汇总行（`low1=` 追加 `p50=` `p99=`
     `jitter=` `hitches=` `canvasP95=` `rating=`）+ 表头 + 4 行 TSV，便于无 GUI 取证），环境行
@@ -315,7 +317,9 @@ a proportional colour bar (full scale = `fpsHistogramCap(peak chapter FPS)`, ≥
 the trend window); **per-shot trend strips** (`min(24, frames)` equal-count buckets as mini
 bars, peak-normalised per row, older buckets dim and the newest bright — shape only, the
 numbers live in the table); a **five-row summary card** (average FPS / **1% low**; p50 / p99;
-jitter σ / hitches; canvas mean / canvas p95; worst-shot FPS / frame samples), an environment
+jitter σ / hitches (the count plus its <b>frame share</b>, `329 (17.3%)` — the 2×median
+threshold is relative, so a bare count without the frame-count denominator reads as perceptible
+stutter); canvas mean / canvas p95; worst-shot FPS / frame samples), an environment
 row and a "copy results (TSV)" button (**16 columns**: the previous 12 plus `p50_ms` `p99_ms`
 `jitter_ms` `hitches`) with a "back to monitor" button; the same table goes to the
 `[PerfBench]` log (environment row + a summary row carrying `low1=` now with `p50=` `p99=`
@@ -399,7 +403,8 @@ PULL_BACK	1024	0.25	1.00	2391	298.9	75.0	3.35	2.58	7.53	11.70	25.89	2.08	306	2.5
 - **卡顿帧口径的读法**：2×中位是**相对阈值**——高帧段（中位 ~2.5ms）的门槛只有 ~5ms，
   NEAR/MID 的 150/116 帧（~4–5%）≈ p95 以上帧的固有占比，是「相对尖刺检测」的基线地板，
   不等于可感知卡顿；OVERVIEW 329（17.3%）/ PULL_BACK 306（12.8%）才是真重尾信号。
-  卡顿数脱离帧数分母不可读（汇总卡显示原始计数，判读时除以 frames）。
+  汇总卡的卡顿帧格**自带占帧比**（`329 (17.3%)` 形态，2026-11-28 实机首验后加），
+  无需再手工除 frames。
 
 **帧时间矩阵**（frame avg / p95 / canvas，ms）：
 
