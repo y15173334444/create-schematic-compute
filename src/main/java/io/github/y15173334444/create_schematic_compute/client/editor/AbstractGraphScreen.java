@@ -10,6 +10,7 @@ import io.github.y15173334444.create_schematic_compute.network.GraphSaveRequestP
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -33,6 +34,8 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     protected final BlockPos blockPos;
     /** 节点图编辑器 / node graph editor */
     protected final GraphEditor editor;
+    private final GraphIdleSession idle = new GraphIdleSession(System.nanoTime());
+    private GraphIdleShowcase idleShowcase;
 
     protected AbstractGraphScreen(Component title, BlockPos pos) {
         super(title);
@@ -68,6 +71,12 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     @Override
     public boolean isPauseScreen() {
         return false;
+    }
+
+    @Override
+    public void added() {
+        super.added();
+        idle.reset(System.nanoTime());
     }
 
     @Override
@@ -119,6 +128,24 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         if (perfLastFrameNs != 0)
             perfFrameNs[perfFrameIdx++ % perfFrameNs.length] = perfNow - perfLastFrameNs;
         perfLastFrameNs = perfNow;
+        // 待机只替换渲染，不切屏、不搬动编辑视角。显示布局不是节点图，继续正常显示。
+        // Idle replaces rendering only; no screen switch or editor camera changes. Display layout stays visible.
+        double idleSeconds = idle.frame(perfNow, getPresenceMode() == 0);
+        if (idleSeconds >= 0) {
+            if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
+            idleShowcase.render(g, font, width, height, idleSeconds, perfStatsOn);
+            return;
+        }
+        // 唤醒淡出 phase A：黑罩渐压、演示仍在罩下走；phase B 揭开黑罩露出编辑器。
+        // Wake fade phase A: the overlay dips while the showcase still plays beneath;
+        // phase B reveals the editor as the overlay clears.
+        var wake = idle.wakeFade(perfNow);
+        if (wake != null && wake.overShowcase()) {
+            if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
+            idleShowcase.render(g, font, width, height, wake.showcaseSeconds(), perfStatsOn);
+            drawWakeOverlay(g, wake);
+            return;
+        }
         this.renderBackground(g, mx, my, pt);     // 背景层 / background layer
         long perfT0 = perfStatsOn ? System.nanoTime() : 0L;
         renderGraphCanvas(g, mx, my, pt);         // 节点画布 / graph canvas
@@ -126,8 +153,18 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         for (var r : this.renderables)            // EditBox 等 widget 在画布之上（复刻 AbstractContainerScreen 契约）/ widgets above the canvas
             r.render(g, mx, my, pt);
         if (perfStatsOn) drawPerfStats(g, perfCanvasNs); // 采样 HUD：widget 之上（侧栏里的终端是普通面板，不再是叠加层）/ HUD above widgets (the sidebar terminal is a normal panel now, not an overlay)
+        drawWakeOverlay(g, wake);
         // tooltip 由 GraphEditor/NodeRenderer 自行绘制（AbstractContainerScreen.renderTooltip 仅画槽位提示，无槽位界面下为空操作）
         // tooltips are drawn by GraphEditor/NodeRenderer themselves; AbstractContainerScreen.renderTooltip only draws slot tips (no-op without slots)
+    }
+
+    /** 唤醒淡出的黑罩：纯黑、无深度测试，phase A 罩演示、phase B 罩编辑器。
+     *  The wake fade's black overlay: pure black, no depth test; phase A covers the
+     *  showcase, phase B covers the editor. */
+    private void drawWakeOverlay(GuiGraphics g, GraphIdleSession.WakeFade wake) {
+        if (wake == null) return;
+        int alpha = (int) Math.round(wake.alpha() * 255);
+        if (alpha > 0) g.fill(RenderType.guiOverlay(), 0, 0, width, height, alpha << 24);
     }
 
     /**
@@ -208,14 +245,54 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         g.drawString(font, l2, 4, by + 13, 0xFFFFFF00, false);
     }
 
-    // ── 输入事件委托（所有子类共享）/ input delegation shared by all subclasses ──
+    // ── 唤醒优先：宿主只覆盖 handle*，不能先于待机守卫处理输入。
+    // ── Wake first: hosts override handle* so their input never runs ahead of the idle guard.
+    @Override public final boolean mouseClicked(double mx, double my, int btn) {
+        // 切换绑定在模组自有键位表（EditorKeys.IDLE_TOGGLE），不占原版键位。
+        // The toggle binds in the mod's own key table (EditorKeys.IDLE_TOGGLE), not vanilla's.
+        boolean toggle = getPresenceMode() == 0 && EditorKeys.matchesIdleToggleClick(btn);
+        return idle.mousePressed(btn, System.nanoTime(), toggle) || handleMouseClicked(mx, my, btn);
+    }
+    @Override public final boolean mouseReleased(double mx, double my, int btn) {
+        return idle.mouseReleased(btn, System.nanoTime()) || handleMouseReleased(mx, my, btn);
+    }
+    @Override public final void mouseMoved(double mx, double my) {
+        if (!idle.mouseMoved(System.nanoTime())) handleMouseMoved(mx, my);
+    }
+    @Override public final boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+        return idle.mouseDragged(btn, System.nanoTime()) || handleMouseDragged(mx, my, btn, dx, dy);
+    }
+    @Override public final boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        return idle.activity(System.nanoTime()) || handleMouseScrolled(mx, my, sx, sy);
+    }
+    @Override public final boolean keyPressed(int key, int sc, int mod) {
+        boolean toggle = getPresenceMode() == 0 && EditorKeys.matchesIdleToggle(key, editorMods());
+        return idle.keyPressed(key, System.nanoTime(), toggle) || handleKeyPressed(key, sc, mod);
+    }
+    @Override public final boolean keyReleased(int key, int sc, int mod) {
+        return idle.keyReleased(key, System.nanoTime()) || handleKeyReleased(key, sc, mod);
+    }
+    @Override public final boolean charTyped(char ch, int mod) {
+        return idle.charTyped(System.nanoTime()) || handleCharTyped(ch, mod);
+    }
 
-    @Override public boolean mouseClicked(double mx, double my, int btn) { return editor.mouseClicked(mx, my, btn) || super.mouseClicked(mx, my, btn); }
-    @Override public boolean mouseReleased(double mx, double my, int btn) { editor.mouseReleased(mx, my, btn); return super.mouseReleased(mx, my, btn); }
-    @Override public void mouseMoved(double mx, double my) { editor.mouseMoved(mx, my); }
-    @Override public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) { return editor.mouseDragged(mx, my, btn, dx, dy) || super.mouseDragged(mx, my, btn, dx, dy); }
-    @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) { return editor.mouseScrolled(mx, my, sx, sy); }
-    @Override public boolean keyPressed(int key, int sc, int mod) {
+    /** GLFW 修饰位（Shift=1/Ctrl=2/Alt=4）折算 EditorKeys 掩码（Ctrl=1/Shift=2/Alt=4），
+     *  与 GraphKeyRouter 的 Screen.has*Down 折算同语义。 / Folds GLFW modifier bits into
+     *  the EditorKeys mask, the same folding as GraphKeyRouter's Screen.has*Down. */
+    private static int editorMods() {
+        return (Screen.hasControlDown() ? EditorKeys.MOD_CTRL : 0)
+             | (Screen.hasShiftDown() ? EditorKeys.MOD_SHIFT : 0)
+             | (Screen.hasAltDown() ? EditorKeys.MOD_ALT : 0);
+    }
+
+    // ── 编辑器默认输入处理 / Default editor input handlers ──
+
+    protected boolean handleMouseClicked(double mx, double my, int btn) { return editor.mouseClicked(mx, my, btn) || super.mouseClicked(mx, my, btn); }
+    protected boolean handleMouseReleased(double mx, double my, int btn) { editor.mouseReleased(mx, my, btn); return super.mouseReleased(mx, my, btn); }
+    protected void handleMouseMoved(double mx, double my) { editor.mouseMoved(mx, my); }
+    protected boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) { return editor.mouseDragged(mx, my, btn, dx, dy) || super.mouseDragged(mx, my, btn, dx, dy); }
+    protected boolean handleMouseScrolled(double mx, double my, double sx, double sy) { return editor.mouseScrolled(mx, my, sx, sy); }
+    protected boolean handleKeyPressed(int key, int sc, int mod) {
         // PERF-7 调试键拦在 editor.keyPressed 之前（方案 §3.2：编辑器守卫链先吞键，调试键
         // 不进 EditorKeys 序列引擎）。终端输入行聚焦时也照旧——F9/F10 不是可输入字符。
         // PERF-7 debug keys intercepted BEFORE editor.keyPressed (plan §3.2: the editor guard
@@ -229,8 +306,8 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         if (key >= 32 && key <= 96) return true;     // 可打印字符交给 charTyped / printable keys go to charTyped
         return super.keyPressed(key, sc, mod);
     }
-    @Override public boolean keyReleased(int key, int sc, int mod) { return editor.keyReleased(key, sc, mod) || super.keyReleased(key, sc, mod); }
-    @Override public boolean charTyped(char ch, int mod) { return editor.charTyped(ch, mod) || super.charTyped(ch, mod); }
+    protected boolean handleKeyReleased(int key, int sc, int mod) { return editor.keyReleased(key, sc, mod) || super.keyReleased(key, sc, mod); }
+    protected boolean handleCharTyped(char ch, int mod) { return editor.charTyped(ch, mod) || super.charTyped(ch, mod); }
 
     // ── GraphEditor.Host 多人协作 / multiplayer collaboration ──
 

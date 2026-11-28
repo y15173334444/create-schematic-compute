@@ -169,7 +169,7 @@ public class SpeakerScreen extends AbstractGraphScreen {
     }
 
     // ── Clicks ──
-    @Override public boolean mouseClicked(double mx, double my, int btn) {
+    @Override protected boolean handleMouseClicked(double mx, double my, int btn) {
         SpeakerBlockEntity be = getBE();
         if (be != null && btn == 0) {
             int y = toolbarRowY();
@@ -227,19 +227,19 @@ public class SpeakerScreen extends AbstractGraphScreen {
                 }
             }
         }
-        return editor.mouseClicked(mx, my, btn) || super.mouseClicked(mx, my, btn);
+        return editor.mouseClicked(mx, my, btn) || super.handleMouseClicked(mx, my, btn);
     }
 
     /** 打开的面板内滚轮吞掉：面板自身不滚动，但不得缩放身后的画布。
      *  Wheel inside the open panel is swallowed: the panel never scrolls, but must not zoom
      *  the canvas behind it. */
     @Override
-    public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+    protected boolean handleMouseScrolled(double mx, double my, double sx, double sy) {
         if (showSettings) {
             int[] r = settingsPanelRect();
             if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) return true;
         }
-        return super.mouseScrolled(mx, my, sx, sy);
+        return super.handleMouseScrolled(mx, my, sx, sy);
     }
 
     /** 关界面前钩子：未保存的面板编辑写回并发包（雷达同款）。 / flush unsaved panel edits on close (radar-style). */

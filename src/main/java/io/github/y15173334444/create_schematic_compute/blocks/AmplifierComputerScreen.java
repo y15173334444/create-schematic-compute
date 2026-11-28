@@ -302,7 +302,7 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
     // ── 双击 MUSIC 节点 → NBS 编辑器 / double-click a MUSIC node → the NBS editor ──
 
     @Override
-    public boolean mouseClicked(double mx, double my, int btn) {
+    protected boolean handleMouseClicked(double mx, double my, int btn) {
         // 监听按钮/面板先行消费（面板盖住的画布区域不得触发双击开 NBS 编辑器）。
         // The monitor button/panel consumes first (canvas under the panel must not trigger
         // the double-click NBS editor).
@@ -337,12 +337,12 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
                 lastClickNodeId = -1;
             }
         }
-        return super.mouseClicked(mx, my, btn);
+        return super.handleMouseClicked(mx, my, btn);
     }
 
     /** 面板内滚轮滚动列表（不缩放画布）。 / wheel scrolls the panel list (never zooms the canvas). */
     @Override
-    public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+    protected boolean handleMouseScrolled(double mx, double my, double sx, double sy) {
         if (showMonitor) {
             int[] r = monitorPanelRect();
             if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) {
@@ -350,13 +350,13 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
                 return true;
             }
         }
-        return super.mouseScrolled(mx, my, sx, sy);
+        return super.handleMouseScrolled(mx, my, sx, sy);
     }
 
     /** 滚动条拖拽：位移按 (trackH − thumbH) 比例换算成行（NodeAddMenu 同款）。
      *  Scrollbar drag: cursor travel scaled by (trackH − thumbH) into rows (NodeAddMenu-style). */
     @Override
-    public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+    protected boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (monitorScrollDragging) {
             int[] track = monitorScrollbarTrack();
             int[] thumb = monitorScrollbarThumb();
@@ -366,13 +366,13 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
             }
             return true;
         }
-        return super.mouseDragged(mx, my, btn, dx, dy);
+        return super.handleMouseDragged(mx, my, btn, dx, dy);
     }
 
     @Override
-    public boolean mouseReleased(double mx, double my, int btn) {
+    protected boolean handleMouseReleased(double mx, double my, int btn) {
         monitorScrollDragging = false;
-        return super.mouseReleased(mx, my, btn);
+        return super.handleMouseReleased(mx, my, btn);
     }
 
     /** 打开 NBS 钢琴卷帘编辑器（转移前标记跳过离开协作会话）。

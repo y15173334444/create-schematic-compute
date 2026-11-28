@@ -128,6 +128,10 @@ public final class EditorKeys {
         BOX_SELECT(Scope.GRAPH, "editorkeys.box_select"),
         /** 删除悬停连线（原 Tab+左键 点连线；该组合路径保留） / delete the hovered wire (was Tab+left-click; that chord path stays) */
         DELETE_WIRE(Scope.GRAPH, "editorkeys.delete_wire"),
+        /** 切换待机演示（出厂不绑；编辑器设置键位页录入，待机守卫在宿主输入前消费） /
+         * toggle the idle showcase (unbound by default; bound on the editor settings'
+         * keys tab, consumed by the idle guard ahead of host input) */
+        IDLE_TOGGLE(Scope.GRAPH, "editorkeys.idle_toggle"),
 
         // ── 像素编辑器 / pixel editor (PS-style hardcodes, now bindable) ──
         /** 像素编辑：画笔工具 / pixel editor: brush tool */
@@ -289,6 +293,9 @@ public final class EditorKeys {
             case PAN -> java.util.List.of(new Step(mouseStepKey(0), 0));            // 左键拖动图 / left-drag pan
             case CONTEXT_MENU -> java.util.List.of(new Step(mouseStepKey(1), 0));   // 右键菜单 / right-click menu
             case DELETE_WIRE -> java.util.List.of(new Step(258, 0), new Step(mouseStepKey(0), 0)); // Tab → 左键（老组合）/ Tab → left-click (legacy chord)
+            // 待机切换出厂不绑（无历史硬编码路径；设置页是唯一录入口）/ the idle toggle
+            // ships unbound (no historical hardcode path; the settings tab is the only way in)
+            case IDLE_TOGGLE -> java.util.List.of();
             case DELETE_NODE -> java.util.List.of(new Step(88, 0));          // X
             case DELETE_SELECTED -> java.util.List.of(new Step(261, 0));     // Delete
             case UNDO -> java.util.List.of(new Step(90, MOD_CTRL));          // Ctrl+Z
@@ -378,6 +385,28 @@ public final class EditorKeys {
     public static boolean isPanHoldKey(int key) {
         var seq = sequence(Action.PAN);
         return seq.size() == 1 && seq.get(0).key() == key;
+    }
+
+    /** (key, mods) 是否命中待机演示切换的单步键触发（修饰包含语义，与
+     *  {@link #matchesPanHold} 同：裸键绑定时任何修饰组合都命中）。未绑返回 false。
+     *  由待机守卫在宿主输入前调用——引擎不参与（与 PAN 同款排除）。
+     *  Does (key, mods) hit the idle-showcase toggle's single key step (modifier
+     *  containment, same as {@link #matchesPanHold}: a bare-key binding matches under
+     *  any modifier combo)? False when unbound. Called by the idle guard ahead of
+     *  host input — the engine never participates (excluded like PAN). */
+    public static boolean matchesIdleToggle(int key, int mods) {
+        var seq = sequence(Action.IDLE_TOGGLE);
+        if (seq.size() != 1) return false;
+        var st = seq.get(0);
+        return st.key() == key && (mods & st.mods()) == st.mods();
+    }
+
+    /** 点击的按钮是否命中待机演示切换的单步鼠标触发。未绑 / 键步绑定返回 false。
+     *  Does the clicked button hit the idle-showcase toggle's single mouse step?
+     *  False when unbound or bound to a key step. */
+    public static boolean matchesIdleToggleClick(int button) {
+        var seq = sequence(Action.IDLE_TOGGLE);
+        return seq.size() == 1 && seq.get(0).key() == mouseStepKey(button);
     }
 
     /** 修饰位掩码的可读文本（Ctrl+…），供设置界面显示。 / Readable modifier text for the settings UI. */
@@ -480,7 +509,11 @@ public final class EditorKeys {
      *  intercepted by the gesture — neither fires here. */
     private static Action fullMatch(java.util.List<Step> candidate, Scope scope) {
         for (var a : Action.values()) {
-            if (a.scope != scope || a == Action.PAN || sequence(a).isEmpty() || hasMouseStep(sequence(a))) continue;
+            // IDLE_TOGGLE 与 PAN 同款不参与引擎：待机守卫在宿主输入前消费该键，引擎永不见它。
+            // IDLE_TOGGLE stays out of the engine like PAN: the idle guard consumes its key
+            // ahead of host input, so the engine never sees it.
+            if (a.scope != scope || a == Action.PAN || a == Action.IDLE_TOGGLE
+                || sequence(a).isEmpty() || hasMouseStep(sequence(a))) continue;
             if (stepsMatch(candidate, sequence(a))) return a;
         }
         return null;
@@ -540,7 +573,7 @@ public final class EditorKeys {
     /** 候选是否完整命中某混合序列。 / Does the candidate fully match some mixed sequence? */
     private static Action mixedFullMatch(java.util.List<Step> candidate, Scope scope) {
         for (var a : Action.values()) {
-            if (a.scope != scope || a == Action.PAN || !hasMouseStep(sequence(a))) continue;
+            if (a.scope != scope || a == Action.PAN || a == Action.IDLE_TOGGLE || !hasMouseStep(sequence(a))) continue;
             if (stepsMatch(candidate, sequence(a))) return a;
         }
         return null;
@@ -549,7 +582,7 @@ public final class EditorKeys {
     /** 候选是否为某混合序列的真前缀。 / Is the candidate a proper prefix of some mixed sequence? */
     private static boolean mixedIsPrefix(java.util.List<Step> candidate, Scope scope) {
         for (var a : Action.values()) {
-            if (a.scope != scope || a == Action.PAN) continue;
+            if (a.scope != scope || a == Action.PAN || a == Action.IDLE_TOGGLE) continue;
             var seq = sequence(a);
             if (!hasMouseStep(seq)) continue;
             if (seq.size() > candidate.size() && stepsMatch(candidate, seq.subList(0, candidate.size()))) return true;
@@ -585,7 +618,7 @@ public final class EditorKeys {
         return a == Action.PAN || a == Action.CONTEXT_MENU || a == Action.DELETE_NODE
             || a == Action.DELETE_SELECTED || a == Action.DELETE_WIRE || a == Action.UNDO
             || a == Action.REDO || a == Action.DUPLICATE || a == Action.RESET_VIEW
-            || a == Action.SAVE_BOOKMARK;
+            || a == Action.SAVE_BOOKMARK || a == Action.IDLE_TOGGLE;
     }
 
     /** PAN 序列的鼠标步按钮（单鼠标步 = 该按钮拖拽平移；键步 / 异常态 -1）。

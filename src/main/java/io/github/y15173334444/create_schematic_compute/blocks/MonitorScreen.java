@@ -63,7 +63,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     @Override public UUID playerUUID() { return getPlayerUUID(); }
 
     @Override public boolean screenMouseDragged(double mx, double my, int btn, double dx, double dy) {
-        return MonitorScreen.super.mouseDragged(mx, my, btn, dx, dy);
+        return MonitorScreen.super.handleMouseDragged(mx, my, btn, dx, dy);
     }
     @Override public void openPixelEditor(GraphNode node) { openPixelEditorImpl(node); }
 
@@ -175,7 +175,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     @Override public int getPresenceSelectedNodeId() { return displayEditor.presenceSelectedNodeId(); }
 
     @Override
-    public boolean mouseClicked(double mx, double my, int btn) {
+    protected boolean handleMouseClicked(double mx, double my, int btn) {
         // Color picker: only handle if click is inside picker; otherwise let the graph editor use it
         if (editor.colorPicker.isVisible()) {
             if (editor.colorPicker.contains((int)mx, (int)my)) {
@@ -231,27 +231,27 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
                 lastClickNodeId = -1;
             }
         }
-        return editor.mouseClicked(mx, my, btn) || super.mouseClicked(mx, my, btn);
+        return editor.mouseClicked(mx, my, btn) || super.handleMouseClicked(mx, my, btn);
     }
 
     @Override
-    public void mouseMoved(double mx, double my) {
+    protected void handleMouseMoved(double mx, double my) {
         if (displayEditor.active()) { displayEditor.handleMouseMoved(mx, my); return; }
         editor.mouseMoved(mx, my);
     }
 
     @Override
-    public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+    protected boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (editor.colorPicker.isVisible() && editor.colorPicker.contains((int)mx, (int)my))
             return editor.colorPicker.mouseDragged(mx, my, btn, dx, dy);
         if (displayEditor.active()) {
             return displayEditor.handleMouseDragged(mx, my, btn, dx, dy);
         }
-        return editor.mouseDragged(mx, my, btn, dx, dy) || super.mouseDragged(mx, my, btn, dx, dy);
+        return editor.mouseDragged(mx, my, btn, dx, dy) || super.handleMouseDragged(mx, my, btn, dx, dy);
     }
 
     @Override
-    public boolean mouseReleased(double mx, double my, int btn) {
+    protected boolean handleMouseReleased(double mx, double my, int btn) {
         if (editor.colorPicker.isVisible() && editor.colorPicker.contains((int)mx, (int)my)) {
             editor.colorPicker.mouseReleased(mx, my, btn); return true;
         }
@@ -259,11 +259,11 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             return displayEditor.handleMouseReleased(mx, my);
         }
         editor.mouseReleased(mx, my, btn);
-        return super.mouseReleased(mx, my, btn);
+        return super.handleMouseReleased(mx, my, btn);
     }
 
     @Override
-    public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+    protected boolean handleMouseScrolled(double mx, double my, double sx, double sy) {
         if (editor.colorPicker.isVisible() && editor.colorPicker.mouseScrolled(mx, my, sy)) return true;
         if (displayEditor.active()) {
             return displayEditor.handleMouseScrolled(mx, sy);
@@ -272,7 +272,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     }
 
     @Override
-    public boolean keyPressed(int key, int sc, int mod) {
+    protected boolean handleKeyPressed(int key, int sc, int mod) {
         if (editor.colorPicker.isVisible()) {
             return editor.colorPicker.keyPressed(key, sc, mod);
         }
@@ -289,15 +289,15 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             onClose(); return true;
         }
         if (key >= 32 && key <= 96) return true;
-        return super.keyPressed(key, sc, mod);
+        return super.handleKeyPressed(key, sc, mod);
     }
 
-    @Override public boolean keyReleased(int key, int sc, int mod) {
+    @Override protected boolean handleKeyReleased(int key, int sc, int mod) {
         if (displayEditor.active()) return false;
-        return editor.keyReleased(key, sc, mod) || super.keyReleased(key, sc, mod);
+        return editor.keyReleased(key, sc, mod) || super.handleKeyReleased(key, sc, mod);
     }
 
-    @Override public boolean charTyped(char ch, int mod) {
+    @Override protected boolean handleCharTyped(char ch, int mod) {
         if (editor.colorPicker.isVisible()) return editor.colorPicker.charTyped(ch, mod);
         // 与 keyPressed 同一条件：显示模式**或**设置面板打开时，先让显示编辑器处理；
         // 面板开着但没字段聚焦时它返回 false，字符再落到下面的节点图编辑区。
@@ -308,7 +308,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             boolean r = displayEditor.handleCharTyped(ch, mod);
             if (r) return true;
         }
-        return editor.charTyped(ch, mod) || super.charTyped(ch, mod);
+        return editor.charTyped(ch, mod) || super.handleCharTyped(ch, mod);
     }
 
     /** 关界面前钩子：只提交尚未同步的局部编辑（EditBox/busBox/频段改名/
