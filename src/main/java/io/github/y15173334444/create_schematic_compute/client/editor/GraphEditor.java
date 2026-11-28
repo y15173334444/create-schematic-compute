@@ -19,8 +19,6 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -31,7 +29,6 @@ import java.util.function.Predicate;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtIo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
@@ -148,7 +145,7 @@ public class GraphEditor {
         default int toolbarWidth() { return 250; }
         /** 是否提供封装节点导入/导出按钮（蓝图计算机专属）。
          *  Whether the encap import/export buttons are available (blueprint computer only). */
-        default boolean supportsEncapImportExport() { return false; }
+        default boolean supportsFileSystem() { return false; }
         /** 当前封装子图的触发器状态（服务端同步，徽标渲染用）；null = 无。
          *  Sub-graph flipflop states for the current encapsulation (synced, badge rendering);
          *  null = none. */
@@ -2085,30 +2082,6 @@ public class GraphEditor {
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    /** 侧边栏工具板块的封装导入/导出动作（原工具栏按钮逻辑逐字搬迁）。
-     *  Encapsulation import/export action for the sidebar tools section (verbatim from the old toolbar button). */
-    void openEncapImportExport() {
-        boolean hasEncapSelected = selectedNode != null && selectedNode.type == NodeType.ENCAPSULATION && selectedNodes.size() == 1;
-        if (hasEncapSelected) {
-            popups.showExportDialog = true;
-            String defName = selectedNode.displayText.isEmpty() ? "encap" : selectedNode.displayText;
-            popups.exportNameEdit = new EditBox(Minecraft.getInstance().font, host.asScreen().width / 2 - 80, host.asScreen().height / 2 - 10, 160, 20, Component.literal(defName));
-            popups.exportNameEdit.setValue(defName);
-            popups.exportNameEdit.setFocused(true);
-        } else {
-            popups.showImportDialog = true;
-            popups.importScrollOff = 0;
-            try {
-                var dir = popups.getExportPath().getParent();
-                if (Files.exists(dir)) {
-                    try (var s = Files.list(dir)) {
-                        popups.importFiles = s.filter(p -> p.toString().endsWith(".nbt")).sorted().toList();
-                    }
-                } else popups.importFiles = java.util.Collections.emptyList();
-            } catch (Exception e) { LOGGER.warn("Failed to list import files: {}", e.getMessage()); popups.importFiles = java.util.Collections.emptyList(); }
-        }
-    }
-
     void commitFocusedEnterActions() {
     // 失焦提交：enterActions（频段 EditBox 等通过 enterActions 注册的控件） (Focus-lost commit via enterActions for band EditBoxes etc. registered via enterActions)
     boolean committed = false;

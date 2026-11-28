@@ -7,7 +7,6 @@ import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorP
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtIo;
 import net.minecraft.world.item.ItemStack;
 import java.nio.file.Files;
 import java.util.function.Consumer;
@@ -15,7 +14,6 @@ import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorP
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
-import java.nio.file.Path;
 
 /** 弹窗/对话框面 — 导入导出对话框、快捷栏弹窗、注释取色弹窗与取色器胶水的
  *  render/click/key 三口同居（功能面拆分刀 6，行为逐字搬迁）+ 弹窗私有态。
@@ -516,86 +514,6 @@ final class GraphPopups {
             int sw = Minecraft.getInstance().getWindow().getGuiScaledWidth();
             ed.colorPicker.open(sw - ColorPickerWidget.WIDTH / 2, Minecraft.getInstance().getWindow().getGuiScaledHeight() / 2,
                 color, setter);
-        }
-    }
-
-    /** 获取封装节点导出目录的默认路径。 / Get the default export directory path for encapsulation nodes.
-     *  @return 导出路径（create_schematic_compute/exports/ 目录） */
-    static Path getExportPath() {
-        return Minecraft.getInstance().gameDirectory.toPath()
-            .resolve("create_schematic_compute").resolve("exports").resolve("encap_export.nbt");
-    }
-
-    /** 将封装节点导出为 NBT 文件。自动跳过重名文件（追加序号），导出时移除调试节点。
-     *  Export an encapsulation node as an NBT file. Auto-renames to avoid overwrites, strips debug nodes.
-     *  @param node 待导出的封装节点 / the encapsulation node to export
-     *  @param name 导出文件名（不含 .nbt 后缀）/ export filename (without .nbt extension) */
-    private void exportEncapNode(GraphNode node, String name) {
-        if (node.type != NodeType.ENCAPSULATION) return;
-        name = GraphEditor.sanitizeFileName(name);
-        if (name.isEmpty()) {
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            ed.saveFeedbackText = "§c" + I18n.get("gui.create_schematic_compute.encap_export_failed");
-            return;
-        }
-        try {
-            var level = Minecraft.getInstance().level;
-            if (level == null) return;
-            Path dir = getExportPath().getParent();
-            Files.createDirectories(dir);
-            // 同名文件自动追加序号，避免覆盖 (Auto-append sequence number to same-name files to avoid overwrites)
-            Path file = dir.resolve(name + ".nbt");
-            String finalName = name;
-            if (Files.exists(file)) {
-                for (int n = 2; n < 1000; n++) {
-                    Path alt = dir.resolve(name + "_" + n + ".nbt");
-                    if (!Files.exists(alt)) { file = alt; finalName = name + "_" + n; break; }
-                }
-            }
-            // 克隆节点并从子图移除调试节点（导出时跳过调试节点）
-            // Clone node and remove debug nodes from sub-graph (skip debug nodes on export)
-            GraphNode exportCopy = node.shallowCopyWithNewId(node.id);
-            if (exportCopy.subGraph != null) {
-                exportCopy.subGraph.nodes.removeIf(n -> n.type.isDebug());
-                exportCopy.subGraph.connections.removeIf(c ->
-                    exportCopy.subGraph.findNode(c.fromId) == null
-                    || exportCopy.subGraph.findNode(c.toId) == null);
-                exportCopy.subGraph.rebuildNodeMap();
-            }
-            CompoundTag tag = exportCopy.save(level.registryAccess());
-            NbtIo.writeCompressed(tag, file);
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            ed.saveFeedbackText = "§a" + I18n.get("gui.create_schematic_compute.encap_exported") + ": " + finalName;
-        } catch (Exception e) {
-            // 含 InvalidPathException（文件名非法字符）——一律反馈，不崩游戏
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            ed.saveFeedbackText = "§c" + e.getMessage();
-        }
-    }
-
-    /** 从 NBT 文件导入封装节点，分配新 ID 并加入当前图。
-     *  Import an encapsulation node from an NBT file, assign new ID and add to the current graph.
-     *  @param file 包含封装节点的 .nbt 文件路径 / path to the .nbt file containing the encapsulation node */
-    private void importEncapNode(Path file) {
-        try {
-            var level = Minecraft.getInstance().level;
-            if (level == null) return;
-            CompoundTag tag = NbtIo.readCompressed(file, NbtAccounter.create(2 * 1024 * 1024));
-            GraphNode imported = GraphNode.load(tag, level.registryAccess());
-            // 分配到当前图中，分配新 ID (Assign to current graph with a new ID)
-            var g = ed.getGraph();
-            imported.id = g.nextNodeId++;
-            imported.x = 100; imported.y = 100; // 默认位置 (Default position)
-            imported.expanded = false;
-            g.nodes.add(imported);
-            ed.selectedNode = imported;
-            ed.selectedNodes.clear();
-            ed.selectedNodes.add(imported);
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            ed.saveFeedbackText = I18n.get("gui.create_schematic_compute.encap_imported");
-        } catch (Exception e) {
-            importFeedbackUntil = System.currentTimeMillis() + 3000;
-            ed.saveFeedbackText = "§c" + I18n.get("gui.create_schematic_compute.encap_import_failed");
         }
     }
 

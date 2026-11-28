@@ -47,7 +47,7 @@ final class GraphSidebar {
 
     /** 图标条项目（自上而下；设置沉底）。
      *  Rail items (top to bottom; settings docked at the bottom). */
-    private enum RailItem { EXPAND, NODES, GRAPH, BOOKMARKS, SNAP, TBAR, ENCAP, MONITOR, TERMINAL, SETTINGS }
+    private enum RailItem { EXPAND, NODES, GRAPH, BOOKMARKS, SNAP, TBAR, FILES, MONITOR, TERMINAL, SETTINGS }
 
     private final GraphEditor ed;
     private Section open = Section.NONE;
@@ -119,7 +119,7 @@ final class GraphSidebar {
             case TBAR -> I18n.get(NodeRenderer.isToolbarBottom()
                 ? "gui.create_schematic_compute.sidebar.toolbar_bottom"
                 : "gui.create_schematic_compute.sidebar.toolbar_top");
-            case ENCAP -> I18n.get("gui.create_schematic_compute.sidebar.files_panel");
+            case FILES -> I18n.get("gui.create_schematic_compute.sidebar.files_panel");
             case MONITOR -> I18n.get("gui.create_schematic_compute.sidebar.monitor");
             case TERMINAL -> I18n.get("gui.create_schematic_compute.sidebar.terminal");
             case SETTINGS -> I18n.get("gui.create_schematic_compute.topbar.settings");
@@ -138,7 +138,7 @@ final class GraphSidebar {
     private List<RailItem> railItems() {
         List<RailItem> l = new ArrayList<>(List.of(
             RailItem.EXPAND, RailItem.NODES, RailItem.GRAPH, RailItem.BOOKMARKS, RailItem.SNAP, RailItem.TBAR));
-        if (ed.host.supportsEncapImportExport()) l.add(RailItem.ENCAP);
+        if (ed.host.supportsFileSystem()) l.add(RailItem.FILES);
         l.add(RailItem.MONITOR);
         l.add(RailItem.TERMINAL);
         return l;
@@ -307,8 +307,8 @@ final class GraphSidebar {
         drawRailButton(g, mx, my, RailItem.BOOKMARKS, ed.viewBookmarks.panelVisible());
         drawRailButton(g, mx, my, RailItem.SNAP, ed.gridSnapEnabled);
         drawRailButton(g, mx, my, RailItem.TBAR, false); // 位置由图标表达，不留常亮 / icon reports position, no steady lit
-        if (ed.host.supportsEncapImportExport())
-            drawRailButton(g, mx, my, RailItem.ENCAP, open == Section.FILES);
+        if (ed.host.supportsFileSystem())
+            drawRailButton(g, mx, my, RailItem.FILES, open == Section.FILES);
         drawRailButton(g, mx, my, RailItem.MONITOR, open == Section.MONITOR);
         drawRailButton(g, mx, my, RailItem.TERMINAL, open == Section.TERMINAL);
         drawRailButton(g, mx, my, RailItem.SETTINGS, false);
@@ -524,7 +524,7 @@ final class GraphSidebar {
         "................",
     };
 
-    /** 封装导入导出：文件夹（导入导出走文件系统）。/ Encap IO: folder (import/export is file-system based). */
+    /** 「文件」面板：文件夹（图文件系统的导入导出）。/ The "Files" panel: a folder (the graph file system's import/export). */
     private static final String[] ICON_FOLDER = {
         "................",
         "................",
@@ -627,7 +627,7 @@ final class GraphSidebar {
             case BOOKMARKS -> ICON_BOOKMARK;
             case SNAP -> ICON_SNAP;
             case TBAR -> NodeRenderer.isToolbarBottom() ? ICON_BAR_BOTTOM : ICON_BAR_TOP;
-            case ENCAP -> ICON_FOLDER;
+            case FILES -> ICON_FOLDER;
             case MONITOR -> ICON_MONITOR;
             case TERMINAL -> ICON_TERMINAL;
             case SETTINGS -> ICON_GEAR;
@@ -906,7 +906,7 @@ final class GraphSidebar {
                         NodeRenderer.saveGridSnap(ed.gridSnapEnabled);
                     }
                     case TBAR -> NodeRenderer.toggleToolbarBottom();
-                    case ENCAP -> {
+                    case FILES -> {
                         closeBookmarksFlyout();
                         setSection(open == Section.FILES ? Section.NONE : Section.FILES);
                     }
