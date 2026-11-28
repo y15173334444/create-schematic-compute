@@ -278,10 +278,31 @@ public class NodeRenderer {
         // c2s of world 0 (the quantized translation), so the grid shares the exact phase
         // of nodes and wires (jitter batch 1).
         float spacing = GS * zoom;
-        for (int ix : ScreenTransform.gridLattice(c2sX.apply(0), spacing, width))
-            g.fill(ix, 0, ix+1, height, CGL());
-        for (int iy : ScreenTransform.gridLattice(c2sY.apply(0), spacing, height))
-            g.fill(0, iy, width, iy+1, CGL());
+        // 线宽恒等于 zoom 像素、按覆盖率画：GUI 只有整像素，亚像素宽度用不透明度折算——
+        // 缩小侧 1px 线变淡（0.5x 半透明、0.125x 一成多，不再相对小格子显得过粗），放大侧
+        // 实线核心 + 小数部分尾线连续加粗。整数档（1.5 处一跳）实机判突兀，已弃；
+        // 核心线仍钉在整数格上，尾线只向右/下探 1px——位置仍是 JIT-2 整数格，刚性平移不受扰。
+        // The width equals zoom px, painted as coverage: the GUI has whole pixels only, so a
+        // sub-pixel width becomes opacity — zoomed out the 1px line fades (half-opacity at 0.5x,
+        // barely a tenth at 0.125x, no longer heavy against the small cells), zoomed in a solid
+        // core plus a fractional tail thickens continuously. The integer-step version popped at
+        // 1.5 and was ruled abrupt live; the core stays on the integer lattice and the tail
+        // reaches 1px right/down — positions remain JIT-2 integer cells, so the rigid lattice
+        // is untouched.
+        int theme = CGL();
+        int themeAlpha = theme >>> 24;
+        int coreAlpha = ScreenTransform.gridLineCoreAlpha(zoom, themeAlpha);
+        int core = (coreAlpha << 24) | (theme & 0xFFFFFF);
+        int tailAlpha = ScreenTransform.gridLineTailAlpha(zoom, themeAlpha);
+        int tail = (tailAlpha << 24) | (theme & 0xFFFFFF);
+        for (int ix : ScreenTransform.gridLattice(c2sX.apply(0), spacing, width)) {
+            if (coreAlpha > 0) g.fill(ix, 0, ix+1, height, core);
+            if (tailAlpha > 0) g.fill(ix+1, 0, ix+2, height, tail);
+        }
+        for (int iy : ScreenTransform.gridLattice(c2sY.apply(0), spacing, height)) {
+            if (coreAlpha > 0) g.fill(0, iy, width, iy+1, core);
+            if (tailAlpha > 0) g.fill(0, iy+1, width, iy+2, tail);
+        }
     }
 
     // 编辑区高度（像素，本地坐标空间）

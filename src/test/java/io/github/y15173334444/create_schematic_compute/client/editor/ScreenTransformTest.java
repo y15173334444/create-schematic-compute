@@ -106,6 +106,61 @@ class ScreenTransformTest {
         assertEquals(0, ScreenTransform.gridLattice(0f, -3f, 100).length);
     }
 
+    @Test
+    @DisplayName("网格线宽恒等于缩放、线性无换档 / the grid line weight equals the zoom, linear with no steps")
+    void gridLineWeightTracksZoomContinuously() {
+        // 亚像素宽度不再钳到 1px——缩小侧靠覆盖率变淡表现变细
+        // Sub-pixel widths are no longer clamped to 1px — confidence: zoom-out thins via coverage
+        assertEquals(0.125f, ScreenTransform.gridLineWeight(ScreenTransform.MIN_ZOOM), 1e-6f);
+        assertEquals(0.5f, ScreenTransform.gridLineWeight(0.5f), 1e-6f);
+        assertEquals(1f, ScreenTransform.gridLineWeight(1f), 1e-6f);   // 基线不变 / baseline
+        assertEquals(1.4f, ScreenTransform.gridLineWeight(1.4f), 1e-6f);
+        assertEquals(1.5f, ScreenTransform.gridLineWeight(1.5f), 1e-6f);
+        assertEquals(2f, ScreenTransform.gridLineWeight(ScreenTransform.MAX_ZOOM), 1e-6f);
+        // 全程严格随 zoom、单调 / strictly follows zoom and stays monotone
+        float prev = -1f;
+        for (float z = ScreenTransform.MIN_ZOOM; z <= ScreenTransform.MAX_ZOOM; z += 0.01f) {
+            float w = ScreenTransform.gridLineWeight(z);
+            assertEquals(z, w, 1e-6f, "zoom " + z + " 线宽不等于缩放 / weight differs from zoom");
+            assertTrue(w >= prev, "zoom " + z + " 线宽回退 / weight went backwards");
+            prev = w;
+            // 核心像素永不消失（下限 = MIN_ZOOM 的 12.5% 覆盖）/ the core never vanishes
+            // (floor = 12.5% coverage at MIN_ZOOM)
+            assertTrue(ScreenTransform.gridLineCoreAlpha(z, 255) > 0,
+                "zoom " + z + " 网格线消失 / grid line vanished");
+        }
+    }
+
+    @Test
+    @DisplayName("核心不透明度：缩小侧覆盖率折算、1x 起满不透明 / the core alpha folds coverage below 1x, fully opaque from 1x")
+    void gridLineCoreAlphaFoldsSubPixelCoverage() {
+        assertEquals(32, ScreenTransform.gridLineCoreAlpha(ScreenTransform.MIN_ZOOM, 255)); // 12.5% 覆盖
+        assertEquals(128, ScreenTransform.gridLineCoreAlpha(0.5f, 255));                    // 半透明
+        assertEquals(255, ScreenTransform.gridLineCoreAlpha(1f, 255));                      // 基线不变
+        assertEquals(255, ScreenTransform.gridLineCoreAlpha(1.5f, 255));                    // 放大侧饱和
+        assertEquals(255, ScreenTransform.gridLineCoreAlpha(ScreenTransform.MAX_ZOOM, 255));
+        // 继承主题色的 alpha（半透明网格色整体等比变淡）/ inherits the theme alpha
+        assertEquals(64, ScreenTransform.gridLineCoreAlpha(1f, 64));
+        assertEquals(16, ScreenTransform.gridLineCoreAlpha(0.5f, 32));
+    }
+
+    @Test
+    @DisplayName("尾线不透明度:小数部分线性映射、整数权重为 0 / the tail opacity maps the fraction linearly, 0 on integer weights")
+    void gridLineTailAlphaMapsTheFraction() {
+        // 整数权重与缩小侧都不画尾线 / integer weights and the zoomed-out side draw no tail
+        assertEquals(0, ScreenTransform.gridLineTailAlpha(1f, 255));
+        assertEquals(0, ScreenTransform.gridLineTailAlpha(0.5f, 255));
+        // 半数权重 = 半透明尾线 / half a pixel of weight = a half-opacity tail
+        assertEquals(128, ScreenTransform.gridLineTailAlpha(1.5f, 255));
+        assertEquals(26, ScreenTransform.gridLineTailAlpha(1.1f, 255));
+        // 上限 2 → 尾线满不透明（等价 2px 实线）/ the 2x cap → a fully opaque tail (a 2px line)
+        assertEquals(255, ScreenTransform.gridLineTailAlpha(ScreenTransform.MAX_ZOOM, 255));
+        // 尾线继承核心线的 alpha（半透明主题网格色不会突然变实）
+        // The tail inherits the core's alpha (a translucent theme grid color never turns solid)
+        assertEquals(64, ScreenTransform.gridLineTailAlpha(1.5f, 128));
+        assertEquals(0, ScreenTransform.gridLineTailAlpha(1.9f, 0));
+    }
+
     // ── GZ-1 高精度手势缩放 / high-precision gesture zoom ──────────────────────
 
     @Test
