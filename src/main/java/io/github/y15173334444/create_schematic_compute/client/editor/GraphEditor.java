@@ -1042,8 +1042,11 @@ public class GraphEditor {
         renderer.setRosterHost(hostKey);
     }
 
-    /** @see #setCustomRosterHost / 见 {@link #setCustomRosterHost}。 */
-    private String customRosterHost = null;
+    /** @see #setCustomRosterHost / 见 {@link #setCustomRosterHost}（包级放宽：文件系统动作面
+     *  由此派生导出文件的方块类型戳）。
+     *  (Widened to package level: the file-system action face derives the export file's
+     *  block-type stamp from it.) */
+    String customRosterHost = null;
 
     // ── 坐标转换 (Coordinate transforms) ──
     // 图空间 → 屏幕空间 / graph-space → screen-space

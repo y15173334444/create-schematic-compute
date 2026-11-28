@@ -73,13 +73,16 @@ final class GraphPopups {
     /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
      *  6f second-half extraction: a verbatim inline block of the former renderBg. */
     void renderExportDialog(GuiGraphics g) {
-        if (!(showExportDialog && exportNameEdit != null && ed.selectedNode != null)) return;
+        // 文件系统语义：导出不再要求选中节点（默认整图、有选中存所选）。
+        // File-system semantics: export no longer requires a selection (whole graph by
+        // default, the selection only when one exists).
+        if (!(showExportDialog && exportNameEdit != null)) return;
         var mc = Minecraft.getInstance();
         int w = 280, h = 80;
         int cx = (ed.host.asScreen().width - w) / 2, cy = (ed.host.asScreen().height - h) / 2;
         g.fill(cx, cy, cx + w, cy + h, NodeRenderer.withAlpha(EditorTheme.get().panelBg(), 0xEE));
         g.renderOutline(cx, cy, w, h, EditorTheme.get().sysBorder());
-        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.encap_export"), cx + 8, cy + 6, 0xFFFFCC88, false);
+        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.files_export"), cx + 8, cy + 6, 0xFFFFCC88, false);
         exportNameEdit.setX(cx + 8);
         exportNameEdit.setY(cy + 26);
         exportNameEdit.setWidth(w - 70);
@@ -320,9 +323,9 @@ final class GraphPopups {
         int cx = (ed.host.asScreen().width - w) / 2, cy = (ed.host.asScreen().height - h) / 2;
         // Save 按钮 (Save button)
         if (mx >= cx + w - 60 && mx <= cx + w - 10 && my >= cy + 24 && my <= cy + 44) {
-            if (exportNameEdit != null && ed.selectedNode != null) {
+            if (exportNameEdit != null) {
                 String name = exportNameEdit.getValue().trim();
-                if (!name.isEmpty()) exportEncapNode(ed.selectedNode, name);
+                if (!name.isEmpty()) ed.files.performExport(name);
             }
             showExportDialog = false; exportNameEdit = null; return true;
         }
@@ -390,9 +393,9 @@ final class GraphPopups {
      *  later handlers (original semantics). */
     boolean exportDialogKey(int key, int sc, int mod) {
         if (key == 256) { showExportDialog = false; exportNameEdit = null; return true; } // Esc (退出)
-        if (key == 257 && exportNameEdit != null && ed.selectedNode != null) { // Enter (确认)
+        if (key == 257 && exportNameEdit != null) { // Enter (确认)
             String name = exportNameEdit.getValue().trim();
-            if (!name.isEmpty()) exportEncapNode(ed.selectedNode, name);
+            if (!name.isEmpty()) ed.files.performExport(name);
             showExportDialog = false; exportNameEdit = null; return true;
         }
         if (exportNameEdit != null) return exportNameEdit.keyPressed(key, sc, mod);

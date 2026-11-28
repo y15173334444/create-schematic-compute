@@ -60,9 +60,13 @@ public final class GraphFileFormat {
     /** D5 名单键（{@code csc:blueprint}）→ 文件名短方块类型（{@code blueprint}）。单源派生。
      *  D5 roster key ({@code csc:blueprint}) → the filename short block type
      *  ({@code blueprint}). Single-source derivation. */
+    public static String shortBlockType(String hostKey) {
+        return hostKey != null && hostKey.startsWith("csc:") ? hostKey.substring(4) : hostKey;
+    }
+
+    /** 同上，自名单对象取键。/ Same, keyed from the allowance object. */
     public static String shortBlockType(NodeAllowance allowance) {
-        String hk = allowance.hostKey();
-        return hk.startsWith("csc:") ? hk.substring(4) : hk;
+        return shortBlockType(allowance.hostKey());
     }
 
     // ── 文件名解析 / filename parsing ──

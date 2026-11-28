@@ -78,4 +78,95 @@ final class GraphFileActions {
         return Minecraft.getInstance().gameDirectory.toPath()
             .resolve("create_schematic_compute").resolve("exports");
     }
+
+    // ── 导出（plan §4：默认全图，有选中时只存所选）/ export (plan §4: whole graph by
+    // default, the selection only when one exists) ──
+
+    /** 导出对话框打开时冻结的节点 id 集（对话框存续期间选择变化不影响导出意图）。
+     *  The node-id set frozen at export-dialog open (later selection changes don't alter
+     *  the export intent). */
+    private java.util.Set<Integer> pendingExportIds = null;
+
+    /** 打开导出对话框：有选中 → 冻结选中集；否则冻结整图（当前作用域）。
+     *  Opens the export dialog: with a selection the selected set freezes; otherwise the
+     *  whole graph (current scope) does. */
+    void export() {
+        var g = ed.getGraph();
+        var ids = new java.util.HashSet<Integer>();
+        if (!ed.selectedNodes.isEmpty()) {
+            for (var n : ed.selectedNodes) ids.add(n.id);
+        } else {
+            for (var n : g.nodes) ids.add(n.id);
+        }
+        pendingExportIds = ids;
+        // 默认名：单封装选中取其显示文本，否则图名，兜底 export。
+        // Default name: a lone selected encapsulation's display text, else the graph name,
+        // else "export".
+        String def = "export";
+        if (ed.selectedNodes.size() == 1 && ed.selectedNode != null
+            && ed.selectedNode.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION
+            && !ed.selectedNode.displayText.isEmpty()) {
+            def = ed.selectedNode.displayText;
+        } else if (!g.customName.isEmpty()) {
+            def = g.customName;
+        }
+        var mc = Minecraft.getInstance();
+        ed.popups.showExportDialog = true;
+        ed.popups.exportNameEdit = new net.minecraft.client.gui.components.EditBox(
+            mc.font, ed.host.asScreen().width / 2 - 80, ed.host.asScreen().height / 2 - 10, 160, 20,
+            net.minecraft.network.chat.Component.literal(def));
+        ed.popups.exportNameEdit.setValue(def);
+        ed.popups.exportNameEdit.setFocused(true);
+    }
+
+    /** 执行导出（对话框 Save/Enter）：片段构建（调试节点剔除）→ {@code <类型>+<名>.nbt} 落盘。
+     *  Runs the export (dialog Save/Enter): fragment build (debug nodes pruned) → write
+     *  {@code <type>+<name>.nbt}. */
+    void performExport(String rawName) {
+        String name = GraphEditor.sanitizeFileName(rawName == null ? "" : rawName.trim());
+        if (name.isEmpty()) { feedback("gui.create_schematic_compute.files_export_failed"); return; }
+        var ids = pendingExportIds;
+        if (ids == null || ids.isEmpty()) { feedback("gui.create_schematic_compute.files_export_empty"); return; }
+        var frag = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
+            .buildFragment(ed.getGraph(), ids);
+        if (frag.nodes.isEmpty()) { feedback("gui.create_schematic_compute.files_export_empty"); return; }
+        try {
+            var level = Minecraft.getInstance().level;
+            var registries = level != null ? level.registryAccess() : null;
+            // 来源类型戳：与菜单/服务端准入门同源（宿主名单键），派生文件名短类型。
+            // The source-type stamp: same source as the menu/server gate (the host roster
+            // key), deriving the filename's short block type.
+            String type = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
+                .shortBlockType(ed.customRosterHost == null ? "" : ed.customRosterHost);
+            var root = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
+                .wrapFile(frag.save(registries), type);
+            Path dir = graphsDir();
+            java.nio.file.Files.createDirectories(dir);
+            // 同名自动追加序号（沿旧导出口径）/ auto-append a sequence number on name clashes
+            Path file = dir.resolve(name + ".nbt");
+            String finalName = name;
+            if (java.nio.file.Files.exists(file)) {
+                for (int n = 2; n < 1000; n++) {
+                    Path alt = dir.resolve(name + "_" + n + ".nbt");
+                    if (!java.nio.file.Files.exists(alt)) { file = alt; finalName = name + "_" + n; break; }
+                }
+            }
+            net.minecraft.nbt.NbtIo.writeCompressed(root, file);
+            pendingExportIds = null;
+            ed.saveFeedbackText = "§a" + net.minecraft.client.resources.language.I18n
+                .get("gui.create_schematic_compute.files_exported", finalName);
+            ed.popups.importFeedbackUntil = System.currentTimeMillis() + 3000;
+        } catch (Exception e) {
+            // 含 registries 缺席 / InvalidPathException——一律反馈，不崩游戏。
+            // Covers a missing registry / invalid paths — always surface, never crash the game.
+            pendingExportIds = null;
+            ed.saveFeedbackText = "§c" + e.getMessage();
+            ed.popups.importFeedbackUntil = System.currentTimeMillis() + 3000;
+        }
+    }
+
+    private void feedback(String key) {
+        ed.saveFeedbackText = "§c" + net.minecraft.client.resources.language.I18n.get(key);
+        ed.popups.importFeedbackUntil = System.currentTimeMillis() + 3000;
+    }
 }

@@ -951,6 +951,7 @@ final class GraphSidebar {
                     if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) {
                         switch (i) {
                             case 0 -> ed.files.newGraph();
+                            case 2 -> ed.files.export();
                             case 3 -> ed.files.undo();
                             case 4 -> ed.files.redo();
                             default -> { }
