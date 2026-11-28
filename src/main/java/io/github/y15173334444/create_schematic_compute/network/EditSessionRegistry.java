@@ -693,6 +693,20 @@ public final class EditSessionRegistry {
             BlobRegistry.endOwnerScope();
         }
         if (bytes == null || bytes.length == 0) return "blob missing";
+        return applyGraphImportBytes(level.registryAccess(), gbe, ownerNodeId, anchorX, anchorY, bytes);
+    }
+
+    /**
+     * 导入落地的纯核（blob / level 边缘剥离后可无头直测）：字节解析 → 严格同型 → 准入 →
+     * 落图 → 落盘 + 全量同步。
+     * <p>The import landing's pure core (blob / level edges stripped; headless-testable):
+     * byte parsing → strict same-type → admission → insertion → persist + full sync.
+     *
+     * @return null = 成功；否则拒绝原因 / null on success, else the refusal reason.
+     */
+    public static String applyGraphImportBytes(net.minecraft.core.HolderLookup.Provider registries,
+                                               EditSessionTarget gbe, int ownerNodeId,
+                                               int anchorX, int anchorY, byte[] bytes) {
         net.minecraft.nbt.CompoundTag root;
         try (var in = new java.io.ByteArrayInputStream(bytes)) {
             root = net.minecraft.nbt.NbtIo.readCompressed(in,
@@ -703,7 +717,7 @@ public final class EditSessionRegistry {
         io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat.ParsedFile parsed;
         try {
             parsed = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
-                .parseFile(root, level.registryAccess());
+                .parseFile(root, registries);
         } catch (Exception e) {
             return "bad format: " + e.getMessage();
         }
