@@ -246,4 +246,63 @@ class EditorKeysSequenceTest {
         // 框选按住键跟随绑定（默认 Tab）/ the hold key follows the binding (Tab by default)
         assertEquals(258, EditorKeys.nbsBoxSelectHoldKey());
     }
+
+    @Test
+    @DisplayName("待机切换 —— 出厂未绑；单步键/鼠标匹配；引擎永不触发")
+    void idleToggleMatchesSingleStepsButNeverFiresThroughTheEngine() {
+        // 出厂不绑，两种单步匹配都为 false / ships unbound; both single-step matchers false
+        assertTrue(EditorKeys.sequence(EditorKeys.Action.IDLE_TOGGLE).isEmpty());
+        assertFalse(EditorKeys.matchesIdleToggle(75, 0));
+        assertFalse(EditorKeys.matchesIdleToggleClick(2));
+        // 键步 = 修饰包含语义（裸键绑定在任何修饰组合下命中，同 PAN 抓图）/
+        // key step = modifier containment (a bare-key binding matches under any
+        // modifier combo, same as the PAN grab)
+        assertTrue(EditorKeys.setSequence(EditorKeys.Action.IDLE_TOGGLE, List.of(step(75, EditorKeys.MOD_CTRL))));
+        assertTrue(EditorKeys.matchesIdleToggle(75, EditorKeys.MOD_CTRL));
+        assertTrue(EditorKeys.matchesIdleToggle(75, EditorKeys.MOD_CTRL | EditorKeys.MOD_SHIFT));
+        assertFalse(EditorKeys.matchesIdleToggle(75, 0));
+        assertFalse(EditorKeys.matchesIdleToggle(76, EditorKeys.MOD_CTRL));
+        assertFalse(EditorKeys.matchesIdleToggleClick(2));
+        // 鼠标步 = 按钮比对；键步绑定不吞点击 / mouse step = button comparison; a key
+        // binding never matches clicks
+        assertTrue(EditorKeys.setSequence(EditorKeys.Action.IDLE_TOGGLE,
+            List.of(step(EditorKeys.mouseStepKey(2), 0))));
+        assertTrue(EditorKeys.matchesIdleToggleClick(2));
+        assertFalse(EditorKeys.matchesIdleToggleClick(0));
+        assertFalse(EditorKeys.matchesIdleToggle(75, EditorKeys.MOD_CTRL));
+        // 引擎排除（PAN 同款）：喂切换键不触发本动作、不武装缓冲、不误伤其他动作 /
+        // engine exclusion (PAN-style): feeding the toggle key fires nothing here,
+        // arms no buffer and leaves other actions intact
+        assertEquals(EditorKeys.Action.DELETE_NODE, EditorKeys.feedKey(88, 0, T, EditorKeys.Scope.GRAPH));
+        assertNull(EditorKeys.feedKey(75, EditorKeys.MOD_CTRL, T + 1, EditorKeys.Scope.GRAPH));
+        assertFalse(EditorKeys.bufferActive());
+        assertFalse(EditorKeys.mixedBufferActive());
+    }
+
+    @Test
+    @DisplayName("待机切换鼠标绑定的同域冲突 —— 左键撞 PAN、右键撞菜单、中键可绑")
+    void idleToggleMouseBindingClashesFollowDomainRules() {
+        // 与 PAN 左键拖动等长全同 → 拒 / equal-length all-equal with PAN's left-drag → refused
+        assertFalse(EditorKeys.setSequence(EditorKeys.Action.IDLE_TOGGLE,
+            List.of(step(EditorKeys.mouseStepKey(0), 0))));
+        // 与 CONTEXT_MENU 右键等长全同 → 拒 / with CONTEXT_MENU's right-click → refused
+        assertFalse(EditorKeys.setSequence(EditorKeys.Action.IDLE_TOGGLE,
+            List.of(step(EditorKeys.mouseStepKey(1), 0))));
+        assertTrue(EditorKeys.sequence(EditorKeys.Action.IDLE_TOGGLE).isEmpty()); // 拒绝时数据不动 / refused, data untouched
+        // 中键无主 → 可绑 / the middle button is free → binds
+        assertTrue(EditorKeys.setSequence(EditorKeys.Action.IDLE_TOGGLE,
+            List.of(step(EditorKeys.mouseStepKey(2), 0))));
+        assertEquals(List.of(step(EditorKeys.mouseStepKey(2), 0)),
+            EditorKeys.sequence(EditorKeys.Action.IDLE_TOGGLE));
+    }
+
+    @Test
+    @DisplayName("待机切换绑定持久化往返 —— 按动作名存取")
+    void idleToggleBindingPersists() throws Exception {
+        assertTrue(EditorKeys.setSequence(EditorKeys.Action.IDLE_TOGGLE, List.of(step(75, 0))));
+        EditorKeys.reloadForTest();
+        assertEquals(List.of(step(75, 0)), EditorKeys.sequence(EditorKeys.Action.IDLE_TOGGLE));
+        String content = Files.readString(tempDir.resolve("config.properties"));
+        assertTrue(content.contains("editorKeys.IDLE_TOGGLE.seq=75,0"));
+    }
 }
