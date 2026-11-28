@@ -28,7 +28,7 @@ final class GraphIdleShowcase {
     private static final double WIRE2_END = WIRE2_START + GraphIdleDemo.WIRE_SECONDS;
     private static final double FOLLOW_END = WIRE2_END + 0.27;
     private static final float FOLLOW_SCALE = 1.45f, FOLLOW_PITCH = 0.13f;
-    private static final Caption PALETTE_CAPTION = new Caption(0, GraphIdlePalette.SECONDS, "intro.palette", null);
+    private static final Caption[] PALETTE_CAPTIONS = paletteCaptions();
     private static final Shot[] SHOTS = {
             new Shot(0, -0.24f, 0.17f, 0.82f, 0),
             new Shot(6.2, -0.35f, 0.16f, 1.01f, -100),
@@ -50,6 +50,26 @@ final class GraphIdleShowcase {
             new Caption(12.9, 16.6, "intro.output", NodeType.DEBUG_PROBE),
             new Caption(17.9, 20.3, "intro.journey", null)
     };
+
+    /** 调色板幕字幕：与巡览窗（GraphIdlePalette.TOUR_SECONDS 五等分）一一对应。
+     *  Palette captions: one per tour window (the fifths of GraphIdlePalette.TOUR_SECONDS). */
+    private static Caption[] paletteCaptions() {
+        String[] keys = {"intro.palette", "palette.hue", "palette.sat", "palette.bri", "palette.alpha"};
+        var out = new Caption[keys.length];
+        for (int i = 0; i < keys.length; i++)
+            out[i] = new Caption(i * GraphIdlePalette.TOUR_SECONDS, (i + 1) * GraphIdlePalette.TOUR_SECONDS, keys[i], null);
+        return out;
+    }
+
+    /** 巡览窗 → 高亮控件（0=总起，无高亮）。 / Tour window → highlighted control (0=intro, none). */
+    static ColorPickerWidget.PreviewControl paletteControl(int window) {
+        return switch (window) {
+            case 1 -> ColorPickerWidget.PreviewControl.HUE_BAR;
+            case 2, 3 -> ColorPickerWidget.PreviewControl.SV_PLANE;
+            case 4 -> ColorPickerWidget.PreviewControl.ALPHA_BAR;
+            default -> null;
+        };
+    }
 
     private static Shot followPark() {
         return new Shot(FOLLOW_START, 0f, FOLLOW_PITCH, FOLLOW_SCALE, (float) GraphIdleDemo.launchX(PULSE_GRAPH));
@@ -85,7 +105,7 @@ final class GraphIdleShowcase {
         // Dim even bright user themes; keep captions in screen space for legibility.
         int dim = (int) Math.round(255 - 153 * scene.visibility);
         g.fill(RenderType.guiOverlay(), 0, 0, width, height, dim << 24 | 0x050910);
-        if (palette) PALETTE_CAPTION.draw(g, font, width, height, scene);
+        if (palette) for (Caption caption : PALETTE_CAPTIONS) caption.draw(g, font, width, height, scene);
         else for (Caption caption : CAPTIONS) caption.draw(g, font, width, height, scene);
     }
 
@@ -135,6 +155,7 @@ final class GraphIdleShowcase {
                 int x = Math.round((width - ColorPickerWidget.WIDTH * fit) / 2);
                 int y = Math.round((height - ColorPickerWidget.PREVIEW_HEIGHT * fit) / 2);
                 picker.renderPreview(g, x, y, fit, color);
+                drawControlHighlight(g, x, y, fit, scene);
             } else {
                 demo.render(g, width, height, fit, seconds, featuredNode(scene.time));
             }
@@ -145,6 +166,27 @@ final class GraphIdleShowcase {
                 RenderSystem.setProjectionMatrix(original, sorting);
                 RenderSystem.clear(256, Minecraft.ON_OSX);
             }
+        }
+    }
+
+    /** 巡览窗高亮：控件矩形外扩 1px 的金色描边，0.9s 呼吸明暗并随场景淡入淡出；
+     *  画在同一张透视画布里，随取色器面板一起倾斜。 / Tour highlight: a gold outline 1px
+     *  outside the control rect, breathing on a 0.9s cycle while fading with the scene; drawn
+     *  on the same perspective canvas so it tilts with the picker panel. */
+    private void drawControlHighlight(GuiGraphics g, int x, int y, float fit, Scene scene) {
+        var control = paletteControl(GraphIdlePalette.tourWindow(scene.time));
+        if (control == null) return;
+        var rect = ColorPickerWidget.previewControlRect(control);
+        int alpha = (int) Math.round(255 * (0.62 + 0.30 * Math.sin(scene.time * (Math.PI * 2 / 0.9))) * scene.visibility);
+        if (alpha <= 0) return;
+        var pose = g.pose();
+        pose.pushPose();
+        try {
+            pose.translate(x, y, 0);
+            pose.scale(fit, fit, 1);
+            g.renderOutline(rect.x() - 1, rect.y() - 1, rect.width() + 2, rect.height() + 2, (alpha << 24) | 0xD4A017);
+        } finally {
+            pose.popPose();
         }
     }
 
@@ -247,9 +289,20 @@ final class GraphIdleShowcase {
     record Shot(double time, float yaw, float pitch, float scale, float targetX) {
         static Shot palette(double time) {
             double angle = time / GraphIdlePalette.SECONDS * Math.PI * 2;
+            // 巡览窗内镜头向当前控件俯身：窗缘归零（跨窗连续），中段 +0.26 缩放并平移
+            // 取景中心。 / Inside a tour window the camera leans toward the control: zero at
+            // window edges (continuous across windows), +0.26 zoom and a framing shift at mid-window.
+            int window = GraphIdlePalette.tourWindow(time);
+            double u = (time - window * GraphIdlePalette.TOUR_SECONDS) / GraphIdlePalette.TOUR_SECONDS;
+            var control = paletteControl(window);
+            // 总起窗没有可俯身的控件，保持纯环绕。 / The intro window has no control to lean into; keep the plain orbit.
+            double lean = control == null ? 0 : smooth(Math.min(u, 1 - u) * 2.4);
+            float nudge = control == null ? 0f
+                    : (float) ((ColorPickerWidget.previewControlRect(control).centerX() - ColorPickerWidget.WIDTH / 2.0) * 0.8);
             return new Shot(time, (float) (0.41 * Math.sin(angle - 0.65)),
-                    (float) (0.20 + 0.09 * Math.cos(angle)), (float) (1.03 + 0.11 * Math.sin(angle)),
-                    (float) (30 * Math.sin(angle + 0.4)));
+                    (float) (0.20 + 0.09 * Math.cos(angle)),
+                    (float) (1.03 + 0.11 * Math.sin(angle) + 0.26 * lean),
+                    (float) (30 * Math.sin(angle + 0.4) + nudge * lean));
         }
 
         static Shot at(double time) {

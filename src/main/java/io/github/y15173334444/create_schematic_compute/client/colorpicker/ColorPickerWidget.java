@@ -66,6 +66,23 @@ public class ColorPickerWidget {
     /** 无缩放的只读预览高度 / Unscaled height of the render-only preview. */
     public static final int PREVIEW_HEIGHT = PREVIEW_BOTTOM_Y + HEX_H + 4;
 
+    /** 只读预览内可被外部（如待机演示）高亮的控件。 / Controls inside the read-only preview an outside view (e.g. the idle showcase) may highlight. */
+    public enum PreviewControl { SV_PLANE, HUE_BAR, ALPHA_BAR }
+
+    /** 预览本地坐标（缩放前）里的控件矩形。 / A control rectangle in preview-local (unscaled) coordinates. */
+    public record ControlRect(int x, int y, int width, int height) {
+        public int centerX() { return x + width / 2; }
+    }
+
+    /** 指定控件在只读预览内的矩形。 / The rectangle of the given control inside the read-only preview. */
+    public static ControlRect previewControlRect(PreviewControl control) {
+        return switch (control) {
+            case SV_PLANE -> new ControlRect(SV_X, SV_Y, SV_SIZE, SV_SIZE);
+            case HUE_BAR -> new ControlRect(HUE_X, HUE_Y, HUE_W, HUE_H);
+            case ALPHA_BAR -> new ControlRect(ALPHA_X, ALPHA_Y, ALPHA_W, ALPHA_H);
+        };
+    }
+
     // ── 布局随模式：内嵌（像素编辑器）更多行、更高；浮空（GraphEditor 等）保持原样 ──
     // Layout varies by mode: embedded (pixel editor) uses more rows & taller; floating keeps the original.
     private int favVisibleRows() { return embedded ? 4 : 2; }
