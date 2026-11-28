@@ -140,4 +140,46 @@ final class ScreenTransform {
         }
         return java.util.Arrays.copyOf(out, count);
     }
+
+    /** 网格线宽（连续，亚像素折算）：格距按 {@code GS·zoom} 缩放而线条钉死 1px 时，网格读起来
+     *  没跟着缩放——放大侧线相对格子越显越细，缩小侧 1px 实线又相对格子太粗（实机两轮反馈）。
+     *  线宽于是恒等于 {@code zoom} 像素，GUI 只能画整像素，亚像素宽度按**覆盖率折算不透明度**：
+     *  1px 线的不透明度 = min(1, zoom)（0.5x → 50%、0.125x → 12.5%，越缩越淡），整数部分仍是
+     *  实线、小数部分是同一条尾线（{@link #gridLineTailAlpha}）——重量连续、位置仍是 JIT-2 整数格。
+     *  **整数档换档（1.5 处 1px→2px 一跳）已弃**（实机判突兀）。
+     *  zoom=1 与旧观感逐像素相同；线宽只随 zoom 变化、不随平移变化，刚性平移不受扰。
+     *  Continuous grid line weight (sub-pixel coverage): with the spacing scaling by {@code GS·zoom}
+     *  but the line pinned at 1px, the grid read as not scaling — zoomed in the hairline thinned
+     *  against the growing cells, zoomed out a solid 1px line looked too heavy against the small
+     *  cells (two live rounds of feedback). The weight is now exactly {@code zoom} px; the GUI can
+     *  only paint whole pixels, so sub-pixel width is emulated as coverage opacity: the 1px line's
+     *  opacity is min(1, zoom) (0.5x → 50%, 0.125x → 12.5% — fainter the further out), the integer
+     *  part stays solid and the fraction is the same tail line ({@link #gridLineTailAlpha}) — the
+     *  weight moves continuously and positions stay on the JIT-2 integer lattice. The integer-step
+     *  version (the 1px→2px pop at 1.5) is retired as ruled abrupt live. Zoom 1 stays
+     *  pixel-identical to the old look; the weight depends on zoom only, never the pan, so the
+     *  rigid lattice is undisturbed. */
+    static float gridLineWeight(float zoom) {
+        return Math.max(0f, zoom);
+    }
+
+    /** 网格线核心像素的不透明度（0–coreAlpha）：1px 线的覆盖率 = min(1, zoom)，缩小侧靠变淡
+     *  表现变细（0.5x 半透明、0.125x 一成多），放大侧饱和到满不透明。
+     *  The core pixel's opacity (0–coreAlpha): the 1px line's coverage = min(1, zoom), so zooming
+     *  out reads as thinning via fading (0.5x half-opacity, 0.125x barely a tenth) while zooming
+     *  in saturates to fully opaque. */
+    static int gridLineCoreAlpha(float zoom, int coreAlpha) {
+        float cover = Math.max(0f, Math.min(1f, gridLineWeight(zoom)));
+        return Math.round(cover * Math.max(0, coreAlpha));
+    }
+
+    /** 网格线尾线不透明度（0–coreAlpha）：权重超出 1px 的小数部分线性映射，0 = 不画尾线。
+     *  实线核心 + 这条尾线共同读出差值线宽（zoom 1.5 = 1px 实 + 1px 半透明）。
+     *  The tail line's opacity (0–coreAlpha): the part of the weight beyond 1px mapped linearly,
+     *  0 meaning no tail. The solid core plus this tail reads as the fractional width
+     *  (zoom 1.5 = 1px solid + 1px half-opacity). */
+    static int gridLineTailAlpha(float zoom, int coreAlpha) {
+        float frac = Math.max(0f, Math.min(1f, gridLineWeight(zoom) - 1f));
+        return Math.round(frac * Math.max(0, coreAlpha));
+    }
 }
