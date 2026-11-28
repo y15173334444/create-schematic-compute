@@ -2,7 +2,7 @@ package io.github.y15173334444.create_schematic_compute.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import io.github.y15173334444.create_schematic_compute.mixin.duck.SpriteTickerDuck;
+import io.github.y15173334444.create_schematic_compute.duck.SpriteTickerDuck;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;

@@ -1,6 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.mixin;
 
-import io.github.y15173334444.create_schematic_compute.mixin.duck.SpriteContentsDuck;
+import io.github.y15173334444.create_schematic_compute.duck.SpriteContentsDuck;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.SpriteTicker;
 import org.spongepowered.asm.mixin.Mixin;
