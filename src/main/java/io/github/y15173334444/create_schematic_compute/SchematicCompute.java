@@ -139,6 +139,31 @@ public class SchematicCompute {
     public static final DeferredHolder<Item, PortableTerminalItem> PORTABLE_TERMINAL =
             ITEMS.register("portable_terminal", () -> new PortableTerminalItem(new Item.Properties()));
 
+    /** 创造栏主 tab；CreativeTabBanner 靠它做「当前 tab 是否自家」的身份判定。
+     *  放在全部物品 holder 之后：字段初始化器按文本顺序引用，垫前的简单名前向引用是非法的。
+     *  The main creative tab; CreativeTabBanner identity-checks against it. Kept after all
+     *  item holders: field initializers reference by simple name in textual order, so a
+     *  forward reference before them is illegal. */
+    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> TAB_MAIN =
+            TABS.register("main", () -> CreativeModeTab.builder()
+                    .title(Component.translatable("itemGroup." + MOD_ID))
+                    .icon(() -> new ItemStack(BLUEPRINT_ITEM.get()))
+                    .displayItems((params, output) -> {
+                        output.accept(BLUEPRINT_ITEM.get());
+                        output.accept(SPEED_PROXY_ITEM.get());
+                        output.accept(TRANSMISSION_ITEM.get());
+                        output.accept(CNC_GEARBOX_ITEM.get());
+                        output.accept(KINETIC_GAUGE_ITEM.get());
+                        output.accept(PROGRAM_ITEM.get());
+                        output.accept(CONTROL_SEAT_ITEM.get());
+                        output.accept(SENSOR_ITEM.get());
+                        output.accept(MONITOR_ITEM.get());
+                        output.accept(RADAR_ITEM.get());
+                        output.accept(AMPLIFIER_COMPUTER_ITEM.get());
+                        output.accept(SPEAKER_ITEM.get());
+                        output.accept(PORTABLE_TERMINAL.get());
+                    }).build());
+
     public SchematicCompute(IEventBus modEventBus, ModContainer container) {
         LOGGER.info("{} initializing...", MOD_ID);
         BLOCKS.register(modEventBus);
@@ -179,25 +204,6 @@ public class SchematicCompute {
         // Same sinking for SET_SONG's blob bytes (graph never touches BlobRegistry).
         io.github.y15173334444.create_schematic_compute.graph.OpExecutor
             .setBlobStore(io.github.y15173334444.create_schematic_compute.network.BlobRegistry::poll);
-
-        TABS.register("main", () -> CreativeModeTab.builder()
-                .title(Component.translatable("itemGroup." + MOD_ID))
-                .icon(() -> new ItemStack(BLUEPRINT_ITEM.get()))
-                .displayItems((params, output) -> {
-                    output.accept(BLUEPRINT_ITEM.get());
-                    output.accept(SPEED_PROXY_ITEM.get());
-                    output.accept(TRANSMISSION_ITEM.get());
-                    output.accept(CNC_GEARBOX_ITEM.get());
-                    output.accept(KINETIC_GAUGE_ITEM.get());
-                    output.accept(PROGRAM_ITEM.get());
-                    output.accept(CONTROL_SEAT_ITEM.get());
-                    output.accept(SENSOR_ITEM.get());
-                    output.accept(MONITOR_ITEM.get());
-                    output.accept(RADAR_ITEM.get());
-                    output.accept(AMPLIFIER_COMPUTER_ITEM.get());
-                    output.accept(SPEAKER_ITEM.get());
-                    output.accept(PORTABLE_TERMINAL.get());
-                }).build());
 
         // 在注册事件完成后再注册 SafeNbtWriter
         modEventBus.addListener(net.neoforged.neoforge.registries.RegisterEvent.class, event -> {
