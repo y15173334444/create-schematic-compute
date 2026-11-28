@@ -62,6 +62,9 @@ public class ColorPickerWidget {
 
     private static final int HEX_X = 4, HEX_W = 76, HEX_H = 16;
     private static final int OK_X = 114, OK_W = 50, OK_H = 16;   // 浮空模式确定键位置（保持原位置）/ OK button position (floating mode)
+    private static final int PREVIEW_BOTTOM_Y = FAV_Y + 2;
+    /** 无缩放的只读预览高度 / Unscaled height of the render-only preview. */
+    public static final int PREVIEW_HEIGHT = PREVIEW_BOTTOM_Y + HEX_H + 4;
 
     // ── 布局随模式：内嵌（像素编辑器）更多行、更高；浮空（GraphEditor 等）保持原样 ──
     // Layout varies by mode: embedded (pixel editor) uses more rows & taller; floating keeps the original.
@@ -99,6 +102,9 @@ public class ColorPickerWidget {
     private String feedbackText = "";
     private long feedbackUntil = 0;
     private final EditBox hexInput;
+    private EditBox previewHex;
+    private int previewArgb;
+    private float[] previewHsb;
     private final Font font;
     private boolean updatingHexFromPicker;
 
@@ -204,6 +210,41 @@ public class ColorPickerWidget {
 
     // ── Rendering ──
 
+    /**
+     * 绘制给定 ARGB 的只读取色器预览，左上角为 (x, y)，尺寸为 WIDTH × PREVIEW_HEIGHT（缩放前）。
+     * Draw a read-only picker for the supplied ARGB at (x, y), sized WIDTH × PREVIEW_HEIGHT before scaling.
+     * 不打开取色器，不读取收藏或历史，不修改交互状态。 / Does not open the picker, read saved swatches,
+     * or change interactive state.
+     */
+    public void renderPreview(GuiGraphics g, int x, int y, float scale, int argb) {
+        if (!Float.isFinite(scale) || scale <= 0f) return;
+        if (previewHex == null) {
+            previewHex = new EditBox(font, HEX_X, PREVIEW_BOTTOM_Y, HEX_W, HEX_H, Component.literal(""));
+            previewHex.setMaxLength(8);
+            previewHex.setEditable(false);
+            previewHex.setTextColorUneditable(0xFFE0E0E0);
+        }
+        if (previewHsb == null || previewArgb != argb) {
+            previewArgb = argb;
+            previewHsb = ColorUtils.rgbToHsb(argb);
+            previewHex.setValue(ColorUtils.hex8(argb));
+            previewHex.setCursorPosition(0);
+            previewHex.setHighlightPos(0);
+        }
+        var pose = g.pose();
+        pose.pushPose();
+        try {
+            pose.translate(x, y, 0f);
+            pose.scale(scale, scale, 1f);
+            renderFrame(g, 0, 0, PREVIEW_HEIGHT, 0xFF3A3227);
+            renderColorControls(g, 0, 0, previewHsb[0], previewHsb[1], previewHsb[2], argb);
+            previewHex.render(g, -1, -1, 0);
+            renderSwatch(g, 0, PREVIEW_BOTTOM_Y, WIDTH - 4, argb, 0xFF292824);
+        } finally {
+            pose.popPose();
+        }
+    }
+
     public void render(GuiGraphics g, int mx, int my) {
         if (!visible) return;
         int px = screenX, py = screenY;
@@ -215,17 +256,10 @@ public class ColorPickerWidget {
         g.pose().scale(scale, scale, 1f);
         g.pose().translate(-px, -py, 0f);
 
-        if (!embedded) {
-            g.fill(px, py, px + WIDTH, py + height(), 0xEE2A2822);
-            g.renderOutline(px, py, WIDTH, height(), 0xFFD4A017);
-            g.renderOutline(px + 1, py + 1, WIDTH - 2, height() - 2, 0xFF444444);
-            g.fill(px + 2, py + 2, px + WIDTH - 2, py + TITLE_H, EditorTheme.get().panelHeader());
-            g.drawString(font, I18n.get("gui.create_schematic_compute.colorpicker.title"), px + 6, py + 3, 0xFFFFCC88, false);
-        }
+        if (!embedded) renderFrame(g, px, py, height(), EditorTheme.get().panelHeader());
 
-        renderSVPlane(g, px + SV_X, py + SV_Y);
-        renderHueBar(g, px + HUE_X, py + HUE_Y);
-        renderAlphaBar(g, px + ALPHA_X, py + ALPHA_Y);
+        int argb = currentArgb();
+        renderColorControls(g, px, py, hue, saturation, brightness, argb);
         renderColorGrid(g, px, py + FAV_Y, true, mx, my);
         renderColorGrid(g, px, py + recY(), false, mx, my);
 
@@ -238,12 +272,7 @@ public class ColorPickerWidget {
         // (alpha included — translucent colors render over a dark backing). In
         // floating mode it yields to the OK button (narrow); embedded takes the full
         // remaining width.
-        int prevX = px + HEX_X + HEX_W + 4;
-        int prevW = (embedded ? WIDTH - 4 : OK_X - 4) - (HEX_X + HEX_W + 4);
-        int prevY = py + bottomY();
-        g.fill(prevX, prevY, prevX + prevW, prevY + HEX_H, EditorTheme.get().panelBg());
-        g.fill(prevX, prevY, prevX + prevW, prevY + HEX_H, currentArgb());
-        g.renderOutline(prevX, prevY, prevW, HEX_H, 0xFF888888);
+        renderSwatch(g, px, py + bottomY(), embedded ? WIDTH - 4 : OK_X - 4, argb, EditorTheme.get().panelBg());
         // 确定键：仅浮空模式显示（内嵌常驻面板不显示）/ OK button only in floating mode (hidden when embedded)
         if (!embedded) {
             int okY = py + bottomY();
@@ -280,7 +309,28 @@ public class ColorPickerWidget {
         g.pose().popPose();
     }
 
-    private void renderSVPlane(GuiGraphics g, int sx, int sy) {
+    private void renderFrame(GuiGraphics g, int x, int y, int height, int header) {
+        g.fill(x, y, x + WIDTH, y + height, 0xEE2A2822);
+        g.renderOutline(x, y, WIDTH, height, 0xFFD4A017);
+        g.renderOutline(x + 1, y + 1, WIDTH - 2, height - 2, 0xFF444444);
+        g.fill(x + 2, y + 2, x + WIDTH - 2, y + TITLE_H, header);
+        g.drawString(font, I18n.get("gui.create_schematic_compute.colorpicker.title"), x + 6, y + 3, 0xFFFFCC88, false);
+    }
+
+    private static void renderSwatch(GuiGraphics g, int x, int y, int right, int argb, int background) {
+        int left = HEX_X + HEX_W + 4;
+        g.fill(x + left, y, x + right, y + HEX_H, background);
+        g.fill(x + left, y, x + right, y + HEX_H, argb);
+        g.renderOutline(x + left, y, right - left, HEX_H, 0xFF888888);
+    }
+
+    private void renderColorControls(GuiGraphics g, int x, int y, float hue, float saturation, float brightness, int argb) {
+        renderSVPlane(g, x + SV_X, y + SV_Y, hue, saturation, brightness);
+        renderHueBar(g, x + HUE_X, y + HUE_Y, hue);
+        renderAlphaBar(g, x + ALPHA_X, y + ALPHA_Y, argb);
+    }
+
+    private void renderSVPlane(GuiGraphics g, int sx, int sy, float hue, float saturation, float brightness) {
         // Per-column vertical gradients (fillGradient is vertical: top→bottom)
         for (int x = 0; x < SV_SIZE; x++) {
             float sat = (float) x / SV_SIZE;
@@ -295,7 +345,7 @@ public class ColorPickerWidget {
         g.fill(cx, cy - 4, cx + 1, cy + 5, cc);
     }
 
-    private void renderHueBar(GuiGraphics g, int hx, int hy) {
+    private void renderHueBar(GuiGraphics g, int hx, int hy, float hue) {
         for (int y = 0; y < HUE_H; y++)
             g.fill(hx, hy + y, hx + HUE_W, hy + y + 1, ColorUtils.hsbToRgb((float)y / HUE_H, 1f, 1f));
         int cy = hy + Mth.clamp((int)(hue * HUE_H), 0, HUE_H - 1);
@@ -304,14 +354,15 @@ public class ColorPickerWidget {
     }
 
     /** Vertical alpha bar — checkerboard + gradient, cursor arrows. */
-    private void renderAlphaBar(GuiGraphics g, int ax, int ay) {
+    private void renderAlphaBar(GuiGraphics g, int ax, int ay, int argb) {
         // Checkerboard
         for (int y = 0; y < ALPHA_H; y += 5)
             for (int x = 0; x < ALPHA_W; x += 5)
                 g.fill(ax + x, ay + y, ax + Math.min(x + 5, ALPHA_W), ay + Math.min(y + 5, ALPHA_H),
                     ((x / 5 + y / 5) & 1) == 0 ? 0xFFCCCCCC : 0xFF888888);
         // Gradient (top=opaque, bottom=transparent)
-        int rgb = ColorUtils.setAlpha(ColorUtils.hsbToRgb(hue, saturation, brightness), 0xFF);
+        int rgb = ColorUtils.setAlpha(argb, 0xFF);
+        int alpha = ColorUtils.alpha(argb);
         for (int y = 0; y < ALPHA_H; y++) {
             int a = 255 - (int)((float)y / (ALPHA_H - 1) * 255f);
             g.fill(ax, ay + y, ax + ALPHA_W, ay + y + 1, ColorUtils.setAlpha(rgb, a));

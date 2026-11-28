@@ -196,7 +196,7 @@ public class RadarScreen extends AbstractGraphScreen {
     private String t(String key) { return I18n.get("gui.create_schematic_compute.radar." + key); }
 
     // ── Clicks ──
-    @Override public boolean mouseClicked(double mx, double my, int btn) {
+    @Override protected boolean handleMouseClicked(double mx, double my, int btn) {
         RadarBlockEntity be = getBE();
         if (be != null && btn == 0) {
             int y = toolbarRowY();
@@ -246,7 +246,7 @@ public class RadarScreen extends AbstractGraphScreen {
             }
             if (handleToolbarClick((int)mx, (int)my, y, be)) return true;
         }
-        return editor.mouseClicked(mx, my, btn) || super.mouseClicked(mx, my, btn);
+        return editor.mouseClicked(mx, my, btn) || super.handleMouseClicked(mx, my, btn);
     }
 
     private boolean handleToolbarClick(int mx, int my, int y, RadarBlockEntity be) {
@@ -295,10 +295,10 @@ public class RadarScreen extends AbstractGraphScreen {
         if (be != null) { applyInputs(be); hideInputs(); }
     }
 
-    @Override public boolean mouseReleased(double mx, double my, int btn) { editor.mouseReleased(mx, my, btn); return super.mouseReleased(mx, my, btn); }
-    @Override public void mouseMoved(double mx, double my) { editor.mouseMoved(mx, my); }
-    @Override public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) { return editor.mouseDragged(mx, my, btn, dx, dy) || super.mouseDragged(mx, my, btn, dx, dy); }
-    @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+    @Override protected boolean handleMouseReleased(double mx, double my, int btn) { editor.mouseReleased(mx, my, btn); return super.handleMouseReleased(mx, my, btn); }
+    @Override protected void handleMouseMoved(double mx, double my) { editor.mouseMoved(mx, my); }
+    @Override protected boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) { return editor.mouseDragged(mx, my, btn, dx, dy) || super.handleMouseDragged(mx, my, btn, dx, dy); }
+    @Override protected boolean handleMouseScrolled(double mx, double my, double sx, double sy) {
         // 打开的面板内滚轮吞掉：面板自身不滚动，但不得缩放身后的画布。
         // Wheel inside the open panel is swallowed: the panel never scrolls, but must not
         // zoom the canvas behind it.
@@ -308,7 +308,7 @@ public class RadarScreen extends AbstractGraphScreen {
         }
         return editor.mouseScrolled(mx, my, sx, sy);
     }
-    @Override public boolean keyPressed(int key, int sc, int mod) { if (editor.keyPressed(key, sc, mod)) return true; if (key == 256) { onClose(); return true; } if (key >= 32 && key <= 96) return true; return super.keyPressed(key, sc, mod); }
-    @Override public boolean keyReleased(int key, int sc, int mod) { return editor.keyReleased(key, sc, mod) || super.keyReleased(key, sc, mod); }
-    @Override public boolean charTyped(char ch, int mod) { return editor.charTyped(ch, mod) || super.charTyped(ch, mod); }
+    @Override protected boolean handleKeyPressed(int key, int sc, int mod) { if (editor.keyPressed(key, sc, mod)) return true; if (key == 256) { onClose(); return true; } if (key >= 32 && key <= 96) return true; return super.handleKeyPressed(key, sc, mod); }
+    @Override protected boolean handleKeyReleased(int key, int sc, int mod) { return editor.keyReleased(key, sc, mod) || super.handleKeyReleased(key, sc, mod); }
+    @Override protected boolean handleCharTyped(char ch, int mod) { return editor.charTyped(ch, mod) || super.handleCharTyped(ch, mod); }
 }

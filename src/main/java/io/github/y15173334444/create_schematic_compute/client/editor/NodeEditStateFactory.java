@@ -1,7 +1,10 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox;
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerButton;
+import io.github.y15173334444.create_schematic_compute.graph.FormulaParser;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
@@ -154,32 +157,11 @@ final class NodeEditStateFactory {
             }
             return s;
         }
-        s.paramKeys = node.type.paramNames.clone();
         var mc = Minecraft.getInstance();
-        for (int i = 0; i < node.params.length; i++) {
-            // 仅 editableParamCount 以内的参数走 EditBox；rev 等按钮参数不在此列
-            // Only params within editableParamCount get an EditBox; rev and other
-            // button params are excluded here.
-            if (i >= node.type.editableParamCount()
-                && node.type != NodeType.ACCUMULATOR && node.type != NodeType.INTEGRATOR) continue;
-            if (node.type == NodeType.BOOL || node.type == NodeType.GATE || node.type == NodeType.T_FLIPFLOP || node.type == NodeType.LATCH || node.type == NodeType.KEYBOARD || node.type == NodeType.GAMEPAD_BUTTON
-                || node.type == NodeType.ENCAP_INPUT || node.type == NodeType.ENCAP_OUTPUT
-                || node.type == NodeType.IMAGE || node.type == NodeType.IMAGE_SEQUENCE
-                || node.type == NodeType.DEBUG_SIGNAL_GEN || node.type == NodeType.MOUSE_JOYSTICK
-                // FORMULA 的 warm 参数(刀5)由编辑区自己渲染为切换按钮(GATE 同款),不走通用 EditBox——EditBox 会抢走脚本编辑区的键盘焦点
-                // FORMULA's warm param (knife 5) renders as its own toggle button (GATE-style) — a generic EditBox would steal keyboard focus from the script editor
-                || node.type == NodeType.FORMULA) continue;
-            // 参数输入引脚已连线 → 阻止折叠（值由连线提供，但引脚仍可见） (Param input pin has connection → block collapse; value driven by connection but pin still visible)
-            // 刀5:参数引脚索引用 paramPinIndex(FORMULA 功能引脚数动态,参数在其后)
-            // Knife 5: param pin index via paramPinIndex (FORMULA's functional count is dynamic, params follow it)
-            int pinIdx = node.paramPinIndex(i);
-            if (node.type.editableParamCount() > 0 && ed.getGraph().hasInputConnection(node.id, pinIdx)) {
-                s.blockCollapse = true;
-            }
-            int idx = i;
-            var b = new EditBox(mc.font, 0, 0, 60, 16, Component.literal(""));
-            b.setMaxLength(12);
-            b.setValue(GraphEditor.ff3Faithful(node.params[i]));
+        addParameterFields(s, node, mc);
+        for (int i = 0; i < s.fieldParamIndices.size(); i++) {
+            int idx = s.fieldParamIndices.get(i);
+            var b = s.fields.get(i);
             final float[] preEditParam = {node.params[idx]}; // captured before edit session / 编辑会话开始前捕获
             final float[] lastSentParam = {node.params[idx]};
             final String[] lastSentDraft = {GraphEditor.ff3Faithful(node.params[idx])};
@@ -235,8 +217,6 @@ final class NodeEditStateFactory {
                 b.setValue(canonical);
                 ed.suppressEditBoxResponder = false;
             });
-            s.fields.add(b);
-            s.fieldParamIndices.add(i);
         }
         if ((node.type == NodeType.REDSTONE_IN || node.type == NodeType.REDSTONE_OUT) && node.itemParams.length < 2)
             node.itemParams = new net.minecraft.world.item.ItemStack[]{net.minecraft.world.item.ItemStack.EMPTY, net.minecraft.world.item.ItemStack.EMPTY};
@@ -504,18 +484,8 @@ final class NodeEditStateFactory {
             s.fields.add(mle);
         }
         if (node.type == NodeType.FORMULA) {
-            // Multi-line script editor — single MultiLineEditBox
-            int editW = NodeRenderer.WIDE_NW - 36;
-            var mle = new io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox(
-                mc.font, 0, 0, editW, 18);
-            // 16KB 上限:火控等大脚本(~5KB)可整篇粘贴 / 16KB cap: fire-control-scale scripts (~5KB) paste whole
-            mle.setMaxLength(io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox.MAX_LENGTH);
-            mle.setValue(node.formula);
+            var mle = createFormulaField(mc, node);
             node.cachedScript = null;
-
-            // ── Syntax highlighting / 语法高亮 ──
-            mle.setHighlighter(io.github.y15173334444.create_schematic_compute.graph.FormulaParser::tokenize);
-            mle.setTokenPalette(io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox.DEFAULT_PALETTE);
 
             // ── Autocomplete / 自动补全 ──
             mle.setCompletionProvider(
@@ -846,4 +816,63 @@ final class NodeEditStateFactory {
             else { st.pendingOutMode = targetVal; st.pendingOutModeExpireMs = now + 3000; }
         }
     }
+
+    /** 仅供待机演示绘制：字段不接输入、提交或网络操作。
+     *  Render-only idle fields; no input routing, commit actions or network operations. */
+    static GraphEditor.EditState createIdlePreview(NodeGraph graph, GraphNode node) {
+        if (node.type != NodeType.CONST && node.type != NodeType.FORMULA && node.type != NodeType.DEBUG_PROBE)
+            throw new IllegalArgumentException("Unsupported idle preview node: " + node.type);
+        var s = new GraphEditor.EditState();
+        s.graph = graph;
+        var mc = Minecraft.getInstance();
+        addParameterFields(s, node, mc);
+        if (node.type == NodeType.FORMULA) {
+            var mle = createFormulaField(mc, node);
+            if (!node.formula.isEmpty()) {
+                node.ensureScriptParsed();
+                mle.setHasError(hasErrors(FormulaParser.validate(node.formula, node.cachedScript)));
+            }
+            s.fields.add(mle);
+        }
+        for (var field : s.fields) field.setEditable(false);
+        return s;
+    }
+
+    private static void addParameterFields(GraphEditor.EditState s, GraphNode node, Minecraft mc) {
+        s.paramKeys = node.type.paramNames.clone();
+        for (int i = 0; i < node.params.length; i++) {
+            // 仅 editableParamCount 以内的参数走 EditBox；rev 等按钮参数不在此列。
+            // Only params within editableParamCount get an EditBox; button params like rev are excluded.
+            if (i >= node.type.editableParamCount()
+                && node.type != NodeType.ACCUMULATOR && node.type != NodeType.INTEGRATOR) continue;
+            if (node.type == NodeType.BOOL || node.type == NodeType.GATE || node.type == NodeType.T_FLIPFLOP || node.type == NodeType.LATCH || node.type == NodeType.KEYBOARD || node.type == NodeType.GAMEPAD_BUTTON
+                || node.type == NodeType.ENCAP_INPUT || node.type == NodeType.ENCAP_OUTPUT
+                || node.type == NodeType.IMAGE || node.type == NodeType.IMAGE_SEQUENCE
+                || node.type == NodeType.DEBUG_SIGNAL_GEN || node.type == NodeType.MOUSE_JOYSTICK
+                // FORMULA 的 warm 参数是切换按钮，不能让通用 EditBox 抢焦点。
+                // FORMULA's warm param is a toggle; a generic EditBox would steal keyboard focus.
+                || node.type == NodeType.FORMULA) continue;
+            // 接线驱动参数时保留引脚并阻止折叠。 / A wired parameter keeps its pin visible and blocks collapse.
+            int pinIdx = node.paramPinIndex(i);
+            if (node.type.editableParamCount() > 0 && s.graph.hasInputConnection(node.id, pinIdx)) {
+                s.blockCollapse = true;
+            }
+            var b = new EditBox(mc.font, 0, 0, 60, 16, Component.literal(""));
+            b.setMaxLength(12);
+            b.setValue(GraphEditor.ff3Faithful(node.params[i]));
+            s.fields.add(b);
+            s.fieldParamIndices.add(i);
+        }
+    }
+
+    private static MultiLineEditBox createFormulaField(Minecraft mc, GraphNode node) {
+        var mle = new MultiLineEditBox(mc.font, 0, 0, NodeRenderer.WIDE_NW - 36, 18);
+        // 16KB 上限支持粘贴大脚本。 / The 16KB cap allows pasting large scripts.
+        mle.setMaxLength(MultiLineEditBox.MAX_LENGTH);
+        mle.setValue(node.formula);
+        mle.setHighlighter(FormulaParser::tokenize);
+        mle.setTokenPalette(MultiLineEditBox.DEFAULT_PALETTE);
+        return mle;
+    }
+
 }
