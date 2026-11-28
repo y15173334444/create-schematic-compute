@@ -30,7 +30,7 @@
 - 文件格式载荷直接复用 `NodeGraph.save/load`（存档级 round-trip 面，`GraphMigration` 迁移自动生效）；封装级旧文件按单节点片段归一化。
 - 导入走**专用 C→S 包 + Blob 分片**而非复制漏斗（`flushCopyGroup`）——后者是有损面（不发 `sig`（BUS_OUT 频道名）/`cid`/`ctp`（自定义节点稳定 id）/`busData`），文件系统要的是「与存盘同保真」。代价 = 导入不做撤销（旧系统同样没有；删除仍可用）。
 - 新建图 = **全选 + 既有删除管线**（逐 `REMOVE_NODE` op、批量撤销组），可撤销、服务端权威、带确认弹窗。
-- 目录：新格式放 `<gameDir>/create_schematic_compute/graphs/`；导入列表同时扫旧 `exports/`（兼容件）。
+- 目录：新格式放 `<gameDir>/create_schematic_compute/graphs/`；导入列表同时扫旧 `exports/`（兼容件）。目录集（根 / nbs / graphs）随客户端启动幂等创建（`ModFolders` 单源，IO 失败不崩启动；exports 退役为兼容扫描目录不再新建）——历史遗留「首次导出前玩家找不到导入落点」随批修复。
 - 能力缝改名 `supportsEncapImportExport` → `supportsFileSystem`（语义随面走；仍仅蓝图机开启）。
 
 ## 3. 文件格式

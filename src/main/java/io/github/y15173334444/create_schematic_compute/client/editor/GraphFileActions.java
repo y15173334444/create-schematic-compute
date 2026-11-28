@@ -1,4 +1,5 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
+import io.github.y15173334444.create_schematic_compute.client.ModFolders;
 
 import net.minecraft.client.Minecraft;
 
@@ -64,19 +65,19 @@ final class GraphFileActions {
 
     // ── 文件系统目录（graph 文件，plan §3）/ file-system directories (graph files, plan §3) ──
 
-    /** 新格式图文件目录：{@code <gameDir>/create_schematic_compute/graphs}。
-     *  The new-format graph file directory. */
+    /** 新格式图文件目录：{@code <gameDir>/create_schematic_compute/graphs}（单源
+     *  {@link ModFolders}，启动即建）。
+     *  The new-format graph file directory (single-sourced in {@link ModFolders}, created
+     *  at startup). */
     static Path graphsDir() {
-        return Minecraft.getInstance().gameDirectory.toPath()
-            .resolve("create_schematic_compute").resolve("graphs");
+        return ModFolders.graphs();
     }
 
-    /** 旧版封装导出目录（已发布 1.2.x 形态，导入兼容扫描用）。
+    /** 旧版封装导出目录（已发布 1.2.x 形态，导入兼容扫描用；单源 {@link ModFolders}）。
      *  The legacy encapsulation-export directory (released 1.2.x shape; scanned for
-     *  import compatibility). */
+     *  import compatibility; single-sourced in {@link ModFolders}). */
     static Path legacyExportsDir() {
-        return Minecraft.getInstance().gameDirectory.toPath()
-            .resolve("create_schematic_compute").resolve("exports");
+        return ModFolders.legacyExports();
     }
 
     // ── 导出（plan §4：默认全图，有选中时只存所选）/ export (plan §4: whole graph by
