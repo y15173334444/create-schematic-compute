@@ -41,7 +41,7 @@
 
 - 待机轮播加入原生调色板的 3D 演示：色相、饱和度、明度与透明度缓慢变化，背景以较低亮度同步跟色，不读取或改写玩家的收藏色、最近使用或主题设置。节点图与调色板之间平滑淡出、淡入；长字幕在窄窗口中自动换行。 / The idle loop adds a 3D tour of the native color picker. Hue, saturation, brightness, and opacity vary slowly, tinting the dim backdrop without reading or changing saved swatches, recent colors, or theme settings. The two scenes fade smoothly between one another, and long captions wrap in narrow windows.
 
-- 可在「选项 → 控制 → 键位绑定」设置「切换图编辑器待机演示」（默认未绑定），无需等待即可在节点图中手动播放或退出。 / Bind “Toggle Graph Editor Idle Showcase” under Options → Controls → Key Binds (unbound by default) to start or stop the showcase in a node graph without waiting.
+- 切换待机演示的按键在图编辑器设置的「键位」页录入（动作「切换待机演示」，默认未绑定，键步/鼠标步皆可），绑定存于模组自有键位表，不占用原版键位绑定；绑好后无需等待即可在节点图中手动播放或退出。 / Bind “Toggle Idle Showcase” on the Keys tab of the editor settings (unbound by default; a key step or a mouse step both work); the binding lives in the mod's own key table instead of vanilla's, and once bound the showcase can be started or stopped in a node graph without waiting.
 
 ### 🧹 1.3.0 WIP：全量技术债清理 / Full Tech-Debt Cleanup
 
