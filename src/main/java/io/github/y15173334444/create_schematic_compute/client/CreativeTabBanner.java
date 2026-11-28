@@ -31,8 +31,8 @@ import org.joml.Vector3f;
  *       （{@code textures/gui/sprites/banner.png} + 同名 mcmeta，12 帧纵向条带）
  *       blit 进空行，跟滚动行号对齐；</li>
  *   <li>悬停播放 —— 横幅不在鼠标矩形内时冻结帧动画；</li>
- *   <li>标题标签 —— 左上角半透明底 + 双色文字（暗层全字带阴影打底、亮层 scissor 裁下半截
- *       叠画），文案复用 itemGroup 语言键，中英文自动跟随。</li>
+ *   <li>标题标签 —— 左上角半透明底 + 双色文字（暗层全字带阴影打底、亮层经 scissor 只叠画
+ *       文字上半截：上亮下暗浮雕感），文案复用 itemGroup 语言键，中英文自动跟随。</li>
  * </ul>
  * 不注册假物品、不污染搜索与掉落；非自家 tab（含搜索态）零介入。
  *
@@ -65,10 +65,12 @@ public final class CreativeTabBanner {
     /** 创造网格可见 6 行 / the creative grid shows 6 rows */
     private static final int VISIBLE_ROWS = 6;
 
-    /** 标签配色：半透明深蓝图底 / 亮层 / 暗层。label palette: translucent deep-navy backdrop / light / dark */
-    private static final int LABEL_BG = 0xbb0c2144;
-    private static final int LABEL_LIGHT = 0xffd9e8ff;
-    private static final int LABEL_DARK = 0xff8aa9cf;
+    /** 标签配色：半透明暖炭底（取主题 inset_bg）/ 亮层 / 暗层 —— 与横幅、图编辑器同一暖色系。
+     *  label palette: translucent warm-charcoal backdrop (theme inset_bg) / light / dark —
+     *  same warm family as the banner and the graph editor. */
+    private static final int LABEL_BG = 0xb41a1814;
+    private static final int LABEL_LIGHT = 0xfff2dfc0;
+    private static final int LABEL_DARK = 0xffa89678;
 
     /** 横幅所在网格行（固定第 0 行）对应的可视行，由 ItemPickerMenuMixin 随滚动更新。
      *  Visible row of the banner's grid row (fixed at row 0), updated on scroll by ItemPickerMenuMixin. */
@@ -127,11 +129,13 @@ public final class CreativeTabBanner {
         drawAuraText(graphics, text, LABEL_DARK, LABEL_LIGHT, x + 5, y + 5);
     }
 
-    /** 双色文字：暗层全字带阴影打底，亮层经 scissor 只叠画文字下半截 —— 得到上暗下亮
-     *  的浮雕感（机制移植自 Simulated 的 drawAuraText）。
+    /** 双色文字：暗层全字带阴影打底，亮层经 scissor 只叠画文字上半截（GL scissor 原点在
+     *  底部，换算回来盖住的是 glyphs 顶部 lineHeight/1.8 一段）—— 得到上亮下暗的浮雕感
+     *  （机制移植自 Simulated 的 drawAuraText）。
      *  Dual-color text: the dark layer (with shadow) is drawn whole, then the light layer
-     *  is re-drawn through a scissor over only the lower half of the glyphs — an embossed
-     *  darker-top/brighter-bottom look (ported from Simulated's drawAuraText). */
+     *  is re-drawn through a scissor over only the top of the glyphs (GL scissor origin is
+     *  bottom-up; converted back it covers the top lineHeight/1.8 of the glyphs) — an
+     *  embossed brighter-top/darker-bottom look (ported from Simulated's drawAuraText). */
     private static void drawAuraText(GuiGraphics graphics, Component text, int colorDark, int colorLight, int x, int y) {
         Font font = Minecraft.getInstance().font;
         Window window = Minecraft.getInstance().getWindow();
