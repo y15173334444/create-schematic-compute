@@ -15,13 +15,13 @@ io.github.y15173334444.create_schematic_compute/
 ├── graph/          (65 files)     ← 节点图核心引擎 + 音频纯类（零非平台依赖，平台能力经端口注入）/ Node graph core engine + audio pure classes (zero non-platform dependencies; platform capabilities arrive via injected ports)
 ├── blocks/         (44 files)     ← 方块·BE·宿主 Screen·图引擎 / Blocks, BEs, host Screens, graph engine
 ├── network/        (41 files)     ← 网络包·BUS 总线·音频频段表·编辑会话注册表 / Packets, BUS, audio bands, edit-session registry
-├── client/         (70 files)     ← 客户端渲染·编辑器家族·NBS/像素编辑器·音频引擎 / Rendering, editor family, NBS/pixel editors, audio engine
-│   ├── (28 根目录 / root)  ├── editor/ (25)  ├── colorpicker/ (4)  ├── renderer/ (7)  └── audio/ (6)
+├── client/         (71 files)     ← 客户端渲染·编辑器家族·NBS/像素编辑器·音频引擎 / Rendering, editor family, NBS/pixel editors, audio engine
+│   ├── (29 根目录 / root)  ├── editor/ (25)  ├── colorpicker/ (4)  ├── renderer/ (7)  └── audio/ (6)
 ├── compat/          (7 files)     ← Sable 物理引擎兼容层 / Sable physics compat layer
 ├── radar/           (1 file)      ← 雷达目标管理 / Radar target management
 ├── entity/          (1 file)      ← 控制座椅隐形实体 / Control seat invisible entity
 ├── items/           (1 file)      ← 便携终端物品 / Portable terminal item
-└── mixin/           (5 files)     ← Mixin 注入 / Mixin injection
+└── mixin/           (13 files + duck/ ×2) ← Mixin 注入 / Mixin injection
 ```
 
 ### `api/` — 公开 API 门面（1.3.0 公开 API 波 1）/ Public API facade
@@ -560,6 +560,7 @@ Sable 子层级兼容工具 / Sable sub-level compat utilities.
 |----|------|
 | `ClientSetup.java` | 客户端初始化 / Client init |
 | `ControlSeatInputHandler.java` | 座椅 GLFW 原始输入；原始→归一化摇杆缩放常量（JOYSTICK_SCALE/ABS_SCALE）随快照类型住 `graph.SeatInputState`（预备者与消费者的契约） / Raw GLFW input bypassing MC keybindings; the raw→normalized stick scaling constants (JOYSTICK_SCALE/ABS_SCALE) live on the snapshot type `graph.SeatInputState` — the preparer↔consumer contract |
+| `CreativeTabBanner.java` | 创造栏横幅（机制对齐 Create: Aeronautics 的 creative_tab_sections，简化到单 section）：自家 tab 物品列表顶部垫一整行空格作地皮（`ItemPickerMenu.scrollTo` 前垫 9 × `ItemStack.EMPTY`，首格已空=垫过，幂等），创造屏渲染尾部把 GUI 图集动画 sprite（`banner.png` 12 帧 × 162×18 + mcmeta）blit 进空行、跟滚动行号对齐；悬停在横幅上才播放帧动画（Ticker duck + frame 写入门控）；左上角半透明底条 + 双色标题标签（暗层带阴影打底、亮层 scissor 裁下半截叠画），文案复用 itemGroup 语言键；不注册假物品，非自家 tab（含搜索态）零介入 / The creative tab banner (mechanism follows Create: Aeronautics' creative_tab_sections, reduced to a single section): pads one full empty row on top of our tab's item list as ground (9 × `ItemStack.EMPTY` before `ItemPickerMenu.scrollTo`, first-slot-empty = already padded, idempotent); at the creative screen's render tail the animated GUI-atlas sprite (`banner.png`, 12 frames × 162×18 + mcmeta) is blitted into the row, aligned with the scrolled row; frames play only while hovered (ticker duck + a frame-write gate); a translucent backdrop bar + dual-color title label rides the top-left (dark layer with shadow underneath, light layer re-drawn over the lower half through a scissor), text reuses the itemGroup lang key; no fake items registered, other tabs (search included) untouched |
 | `FormulaCompletion.java` | FORMULA 编辑器自动补全候选构建 / Autocomplete candidate builder |
 | `FormulaSuggestPopup.java` | 自动补全浮层（光标附近，z 层 C=5.5）/ Suggestion dropdown overlay |
 | `GeometryConstants.java` | 统一布局常量 / Unified layout constants |
@@ -693,8 +694,16 @@ v1.2.4.1 起访问机制为**编译期桥 + 反射混合**：入口 `SubLevelCon
 | `LocalPlayerMixin.java` | `Entity.turn()` | 摇杆抑制 + 鼠标增量导出（HEAD 拦截）/ Joystick suppression + raw mouse delta export | `create_schematic_compute.mixins.json` (client) |
 | `SoundManagerAccessor.java` | `SoundManager` | accessor：直取 `SoundEngine`（音频引擎通道自愈链入口）/ Accessor: reach the `SoundEngine` | `create_schematic_compute.mixins.json` (client) |
 | `SoundEngineAccessor.java` | `SoundEngine` | accessor：直取 `ChannelAccess`（STREAMING 声部挂 `CscAudioStream`）/ Accessor: reach `ChannelAccess` to attach `CscAudioStream` to a STREAMING voice | `create_schematic_compute.mixins.json` (client) |
+| `AbstractContainerScreenAccessor.java` | `AbstractContainerScreen` | accessor：取 `leftPos`/`topPos`（创造横幅的网格区屏幕锚点）/ Accessor: reach `leftPos`/`topPos` (screen-space anchor of the creative grid) | `create_schematic_compute.mixins.json` (client) |
+| `CreativeModeInventoryScreenAccessor.java` | `CreativeModeInventoryScreen` | accessor：读静态 `selectedTab`（搜索态原版切到全局搜索 tab，兼作非搜索守卫）/ Accessor: read the static `selectedTab` (vanilla swaps it to the global search tab in search mode — doubles as the not-searching guard) | `create_schematic_compute.mixins.json` (client) |
+| `CreativeModeInventoryScreenMixin.java` | `CreativeModeInventoryScreen.render()` | 创造横幅绘制：TAIL 把横幅 sprite + 标题标签画进网格第 0 行垫行（仅自家 tab）/ Creative banner draw: at TAIL blits the banner sprite + title label into the padded grid row 0 (our tab only) | `create_schematic_compute.mixins.json` (client) |
+| `ItemPickerMenuMixin.java` | `CreativeModeInventoryScreen$ItemPickerMenu.scrollTo()` | 创造横幅地皮：HEAD 垫 9 × `EMPTY` 幂等空行 + 记滚动行号；非自家 tab 不动 / Creative banner ground: pads an idempotent 9 × `EMPTY` row at HEAD + records the scrolled row; other tabs untouched | `create_schematic_compute.mixins.json` (client) |
+| `SpriteContentsMixin.java` | `SpriteContents.createTicker()` | 捕获动画 Ticker 进 duck 字段（以公开 `SpriteTicker` 接口持有，包私有的 `$Ticker` 不出 mixin 层）/ Captures the animation ticker into a duck field (held as the public `SpriteTicker` — the package-private `$Ticker` never leaves the mixin layer) | `create_schematic_compute.mixins.json` (client) |
+| `SpriteContentsTickerMixin.java` | `SpriteContents$Ticker.tickAndUpload()` | WrapOperation 包住 `frame` 写入：暂停 = 帧停在原地的悬停播放门控落点 / WrapOperation over the `frame` write: where the hover-play pause (frames frozen) lands | `create_schematic_compute.mixins.json` (client) |
 | `RotationPropagatorMixin.java` | Create `RotationPropagator` | 变速器 `getConveyedSpeed` 语义接入转速传播链 / Lets the transmission's conveyed-speed semantics ride kinetic propagation | `create_schematic_compute.mixins.json` (common) |
 | `ControlSeatCameraMixin.java` | Sable 相机 | 禁用 Sable 相机旋转防双重旋转 / Disable Sable camera rotation to prevent double-rotation | `create_schematic_compute.sable.mixins.json` (`required:false`) |
+
+`mixin/duck/`（`SpriteContentsDuck` / `SpriteTickerDuck`，2 个纯接口、不注册 mixin）：给 `SpriteContents` / 动画 Ticker 挂 `csc$` 缝隙方法，供 client 侧创造横幅调用。/ `mixin/duck/` (`SpriteContentsDuck` / `SpriteTickerDuck`, two plain interfaces not registered as mixins) adds the `csc$` seams on `SpriteContents` / the animation ticker for the client-side creative banner.
 
 ---
 
