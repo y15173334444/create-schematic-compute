@@ -110,9 +110,9 @@ final class GraphPopups {
         int cx = (ed.host.asScreen().width - w) / 2, cy = (ed.host.asScreen().height - h) / 2;
         g.fill(cx, cy, cx + w, cy + h, NodeRenderer.withAlpha(EditorTheme.get().panelBg(), 0xEE));
         g.renderOutline(cx, cy, w, h, EditorTheme.get().sysBorder());
-        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.encap_import"), cx + 8, cy + 6, EditorTheme.get().accent(), false);
+        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.files_import"), cx + 8, cy + 6, EditorTheme.get().accent(), false);
         if (fileCount == 0) {
-            g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.encap_import_failed"), cx + 8, cy + 30, 0xFFFFFFFF, false);
+            g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.files_import_empty"), cx + 8, cy + 30, 0xFFFFFFFF, false);
         } else {
             int maxScroll = Math.max(0, fileCount - visRows);
             if (importScrollOff < 0) importScrollOff = 0;
@@ -304,7 +304,12 @@ final class GraphPopups {
             for (int i = importScrollOff; i < endIdx; i++) {
                 int ry = cy + 28 + (i - importScrollOff) * 18;
                 if (mx >= cx + 4 && mx <= cx + w - 20 && my >= ry && my <= ry + 16) {
-                    importEncapNode(importFiles.get(i));
+                    // 文件系统语义：新增节点加入（服务端权威落地）；反馈走动作栏，
+                    // 对话框统一关闭（失败提示仍显示 3s）。
+                    // File-system semantics: additive nodes (server-authoritative landing);
+                    // feedback rides the action bar and the dialog closes uniformly (failure
+                    // hints still show for 3 s).
+                    ed.files.importFile(importFiles.get(i));
                     showImportDialog = false; importFiles = null; return true;
                 }
             }

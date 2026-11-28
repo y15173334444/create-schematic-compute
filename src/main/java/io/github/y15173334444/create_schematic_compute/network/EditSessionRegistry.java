@@ -665,6 +665,86 @@ public final class EditSessionRegistry {
      *
      * @param gbe the graph block entity whose state changed / 状态发生变更的图方块实体
      */
+    /**
+     * 图文件导入落地（服务端权威，plan：docs/sidebar-file-system-plan.md §5.2）。全有或全无：
+     * blob 取回 → 解析 → 严格同型（新格式件；兼容件无戳免检）→ 逐节点准入（名单 ∪ 装载普查，
+     * 作用域放行 ENCAP_INPUT/OUTPUT）→ 落图（服务端分配 id + 环校验，任一失败整包回滚）→
+     * 落盘 + 全量同步。不进 op 流（无逐节点 op、无撤销记账——导入本身不可 Ctrl+Z，删除管线
+     * 照常可用），也不进 opLogs（纯审计面只记 op）。
+     * <p>Graph-file import landing (server-authoritative, all-or-nothing): blob retrieval →
+     * parse → strict same-type (new-format files only; legacy files carry no stamp) →
+     * per-node admission (allowlist ∪ load census, sub-graph scope admits ENCAP_INPUT/OUTPUT)
+     * → insertion (server-assigned ids + cycle checks, whole-batch rollback on any failure)
+     * → persist + full sync. Not op-flow (no per-node ops, no undo bookkeeping — the import
+     * itself is not Ctrl+Z-able while the delete pipeline stays available) and not opLogs
+     * (the audit face records ops only).
+     *
+     * @return null = 成功；否则拒绝原因（回执给导入者） / null on success, else the refusal
+     *         reason (surfaced to the importer).
+     */
+    public static String applyGraphImport(ServerLevel level, BlockPos pos, ServerPlayer importer,
+                                          EditSessionTarget gbe, int ownerNodeId,
+                                          int anchorX, int anchorY, int blobId) {
+        byte[] bytes;
+        BlobRegistry.beginOwnerScope(importer.getUUID());
+        try {
+            bytes = BlobRegistry.poll(blobId);
+        } finally {
+            BlobRegistry.endOwnerScope();
+        }
+        if (bytes == null || bytes.length == 0) return "blob missing";
+        net.minecraft.nbt.CompoundTag root;
+        try (var in = new java.io.ByteArrayInputStream(bytes)) {
+            root = net.minecraft.nbt.NbtIo.readCompressed(in,
+                net.minecraft.nbt.NbtAccounter.create(8 * 1024 * 1024));
+        } catch (Exception e) {
+            return "unreadable: " + e.getMessage();
+        }
+        io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat.ParsedFile parsed;
+        try {
+            parsed = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
+                .parseFile(root, level.registryAccess());
+        } catch (Exception e) {
+            return "bad format: " + e.getMessage();
+        }
+        // 严格同型（服务端权威验证：以文件内类型戳为准，改文件名绕不过）。
+        // Strict same-type (the authoritative check reads the in-file stamp — renaming the
+        // file cannot bypass it).
+        var allowance = gbe.nodeAllowance();
+        if (!parsed.legacy()) {
+            String hostType = allowance != null
+                ? io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat.shortBlockType(allowance)
+                : null;
+            if (!parsed.sourceShortType().equals(hostType))
+                return "type mismatch: " + parsed.sourceShortType() + " vs " + hostType;
+        }
+        // 目标图路由（沿 applyOp 的子图路由口径，懒建子图同款）。
+        // Target-graph routing (applyOp's sub-graph shape, lazy subGraph creation included).
+        var target = gbe.getNodeGraph();
+        if (ownerNodeId >= 0) {
+            var encap = target.findNode(ownerNodeId);
+            if (encap == null) return "encap missing";
+            if (encap.subGraph == null) encap.subGraph = new io.github.y15173334444.create_schematic_compute.graph.NodeGraph();
+            target = encap.subGraph;
+        }
+        // 准入（与 NodeAdmission.violation 同法：名单 ∪ 装载普查拼装谓词）。
+        // Admission (the NodeAdmission.violation shape: the allowlist ∪ census predicate).
+        String admission = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
+            .validateFragmentAdmission(parsed.fragment(),
+                t -> (allowance != null && allowance.allows(t)) || gbe.loadTimeNodeTypes().contains(t),
+                allowance != null ? allowance.hostKey() : null,
+                ownerNodeId >= 0, gbe.loadTimeCustomIds());
+        if (admission != null) return admission;
+        // 落图（id 换发 / 锚点偏移 / 环校验 / 全有或全无）。
+        // Insertion (id remap / anchor offset / cycle checks / all-or-nothing).
+        String insert = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
+            .insertFragment(target, parsed.fragment(), anchorX, anchorY);
+        if (insert != null) return insert;
+        markDirty(gbe);
+        gbe.requestFullSync();
+        return null;
+    }
+
     private static void markDirty(EditSessionTarget gbe) {
         // 形参收窄（反向包边解环 2026-10-31）：落盘脏标只需 setChanged——旧签名的
         // GraphBlockEntity 形参纯属名义（方法体本就上转 BlockEntity 调 setChanged）。

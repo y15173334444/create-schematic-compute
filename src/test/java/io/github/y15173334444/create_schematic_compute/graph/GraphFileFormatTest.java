@@ -226,18 +226,23 @@ class GraphFileFormatTest {
         var allowance = NodeAllowance.of("csc:test", java.util.EnumSet.allOf(NodeCategory.class));
         NodeGraph frag = new NodeGraph();
         frag.addNode(NodeType.CONST, 0, 0);
-        assertNull(GraphFileFormat.validateFragmentAdmission(frag, allowance, false, null, null));
+        assertNull(GraphFileFormat.validateFragmentAdmission(frag, allowance::allows, "csc:test", false, null));
 
         NodeGraph encap = new NodeGraph();
         encap.addNode(NodeType.ENCAP_INPUT, 0, 0);
-        assertNotNull(GraphFileFormat.validateFragmentAdmission(encap, allowance, false, null, null)); // 主图作用域拒 / main-graph scope refused
-        assertNull(GraphFileFormat.validateFragmentAdmission(encap, allowance, true, null, null)); // 子图作用域放行 / sub-graph scope admitted
+        assertNotNull(GraphFileFormat.validateFragmentAdmission(encap, allowance::allows, "csc:test", false, null)); // 主图作用域拒 / main-graph scope refused
+        assertNull(GraphFileFormat.validateFragmentAdmission(encap, allowance::allows, "csc:test", true, null)); // 子图作用域放行 / sub-graph scope admitted
 
         NodeGraph alien = new NodeGraph();
         alien.addNode(NodeType.ADD, 0, 0);
         var emptyAllowance = NodeAllowance.of("csc:test", java.util.EnumSet.noneOf(NodeCategory.class));
-        assertNotNull(GraphFileFormat.validateFragmentAdmission(alien, emptyAllowance, false, null, null)); // 名单外类型 / outside the allowlist
-        assertNull(GraphFileFormat.validateFragmentAdmission(alien, emptyAllowance, false, Set.of(NodeType.ADD), null)); // 装载普查兜底 / load census admits
+        assertNotNull(GraphFileFormat.validateFragmentAdmission(alien, emptyAllowance::allows, "csc:test", false, null)); // 名单外类型 / outside the allowlist
+        // 装载普查兜底（调用方拼装 名单 ∪ 普查 谓词，与 NodeAdmission.violation 同法）
+        // The census bottom line (the caller assembles the allowlist ∪ census predicate —
+        // the NodeAdmission.violation shape).
+        assertNull(GraphFileFormat.validateFragmentAdmission(alien,
+            ((java.util.function.Predicate<NodeType>) emptyAllowance::allows).or(t -> t == NodeType.ADD),
+            "csc:test", false, null));
     }
 
     @Test
@@ -247,15 +252,15 @@ class GraphFileFormatTest {
         NodeGraph smuggled = new NodeGraph();
         GraphNode c = smuggled.addNode(NodeType.CONST, 0, 0);
         c.customId = "gff:bogus"; // 非 CUSTOM 携带 / carried by a non-CUSTOM
-        assertNotNull(GraphFileFormat.validateFragmentAdmission(smuggled, allowance, false, null, null));
+        assertNotNull(GraphFileFormat.validateFragmentAdmission(smuggled, allowance::allows, "csc:blueprint", false, null));
 
         NodeGraph naked = new NodeGraph();
         naked.addNode(NodeType.CUSTOM, 0, 0); // CUSTOM 缺 id / CUSTOM without an id
-        assertNotNull(GraphFileFormat.validateFragmentAdmission(naked, allowance, false, null, null));
+        assertNotNull(GraphFileFormat.validateFragmentAdmission(naked, allowance::allows, "csc:blueprint", false, null));
 
         NodeGraph unregistered = new NodeGraph();
         GraphNode u = unregistered.addNode(NodeType.CUSTOM, "gff:missing", 0, 0);
-        assertNotNull(GraphFileFormat.validateFragmentAdmission(unregistered, allowance, false, null, null));
+        assertNotNull(GraphFileFormat.validateFragmentAdmission(unregistered, allowance::allows, "csc:blueprint", false, null));
 
         // 注册 + 名单 admit → 放行；装载普查兜底同语义。
         // Registered + rostered → admitted; the load census takes the same path.
@@ -263,9 +268,9 @@ class GraphFileFormatTest {
         CustomNodeRoster.admit(BlockNodeAllowances.BLUEPRINT.hostKey(), "gff:widget");
         NodeGraph registered = new NodeGraph();
         registered.addNode(NodeType.CUSTOM, "gff:widget", 0, 0);
-        assertNull(GraphFileFormat.validateFragmentAdmission(registered, allowance, false, null, Set.of()));
+        assertNull(GraphFileFormat.validateFragmentAdmission(registered, allowance::allows, BlockNodeAllowances.BLUEPRINT.hostKey(), false, Set.of()));
         // 未注册但在装载普查 → 放行（与 ADD_NODE 准入同法） / unregistered but in the load census → admitted (the ADD_NODE shape)
-        assertNull(GraphFileFormat.validateFragmentAdmission(unregistered, allowance, false, null, Set.of("gff:missing")));
+        assertNull(GraphFileFormat.validateFragmentAdmission(unregistered, allowance::allows, "csc:blueprint", false, Set.of("gff:missing")));
     }
 
     @Test

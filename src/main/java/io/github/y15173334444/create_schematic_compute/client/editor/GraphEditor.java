@@ -158,7 +158,12 @@ public class GraphEditor {
     final Host host;
     public final NodeRenderer renderer;
     final SpatialIndex spatialIndex = new SpatialIndex(); // 包级：GraphHitTester 命中查询 / package-level: GraphHitTester hit queries
-    private Predicate<NodeType> nodeFilter;
+    /** 节点准入过滤（宿主名单 ::allows，进子图时换子图过滤；包级放宽：文件系统动作面
+     *  的导入预验证复用同一谓词）。
+     *  The node admission filter (the host allowlist's ::allows, swapped for the sub-graph
+     *  filter on entry; widened to package level — the file action face's import
+     *  pre-validation reuses the same predicate). */
+    Predicate<NodeType> nodeFilter;
 
     /** 每个图的最大节点数上限（含主图和每个封装子图）。权威值在服务端准入门
      *  {@code NodeAdmission.MAX_NODES}（K10 服务端化 2026-10-31）——本常量只是稳定别名，

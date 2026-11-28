@@ -169,4 +169,139 @@ final class GraphFileActions {
         ed.saveFeedbackText = "§c" + net.minecraft.client.resources.language.I18n.get(key);
         ed.popups.importFeedbackUntil = System.currentTimeMillis() + 3000;
     }
+
+    private void feedbackOk(String text) {
+        ed.saveFeedbackText = "§a" + text;
+        ed.popups.importFeedbackUntil = System.currentTimeMillis() + 3000;
+    }
+
+    // ── 导入（plan §5：新增节点加入，服务端权威）/ import (plan §5: additive nodes,
+    // server-authoritative) ──
+
+    /** 已知宿主短方块类型集合（D5 十二条名单单源派生）——文件名前缀解析与列表过滤用。
+     *  The known host short-type set (derived single-source from the twelve D5 rosters),
+     *  for filename-prefix parsing and list filtering. */
+    private static java.util.Set<String> knownShortTypes() {
+        var out = new java.util.HashSet<String>();
+        for (var a : java.util.List.of(
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.BLUEPRINT,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.PROGRAM_COMPUTER,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.CNC_GEARBOX,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.KINETIC_GAUGE,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.CONTROL_SEAT,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.SENSOR,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.MONITOR,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.RADAR,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.SPEED_PROXY,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.TRANSMISSION,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.AMPLIFIER,
+            io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances.SPEAKER)) {
+            out.add(io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat.shortBlockType(a));
+        }
+        return out;
+    }
+
+    /** 本宿主短方块类型（D5 名单键派生）。/ This host's short block type (from the D5 roster key). */
+    private String hostShortType() {
+        return io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
+            .shortBlockType(ed.customRosterHost == null ? "" : ed.customRosterHost);
+    }
+
+    /** 打开导入对话框：列表 = graphs/ 与旧 exports/ 的合并扫描，按严格同型过滤
+     *  （新格式件只留同类型；前缀不认识的按兼容件全宿主可见）。
+     *  Opens the import dialog: a merged scan of graphs/ and the legacy exports/, filtered
+     *  by strict same-type (new-format files keep only the matching type; unrecognized
+     *  prefixes are legacy and visible everywhere). */
+    void openImportDialog() {
+        ed.popups.showImportDialog = true;
+        ed.popups.importScrollOff = 0;
+        ed.popups.importFiles = listImportableFiles();
+    }
+
+    private java.util.List<Path> listImportableFiles() {
+        String hostType = hostShortType();
+        var known = knownShortTypes();
+        var out = new java.util.ArrayList<Path>();
+        for (Path dir : java.util.List.of(graphsDir(), legacyExportsDir())) {
+            if (!java.nio.file.Files.isDirectory(dir)) continue;
+            try (var s = java.nio.file.Files.list(dir)) {
+                s.filter(p -> p.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".nbt"))
+                    .forEach(p -> {
+                        var split = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
+                            .splitFileName(p.getFileName().toString(), known);
+                        // null = 兼容件（无前缀 / 未知前缀）→ 任何宿主可见；否则严格同型。
+                        // null = legacy (no / unknown prefix) → visible on every host; else strict same-type.
+                        if (split == null || split.blockType().equals(hostType)) out.add(p);
+                    });
+            } catch (Exception e) {
+                GraphEditor.LOGGER.warn("Failed to list import files: {}", e.getMessage());
+            }
+        }
+        out.sort(java.util.Comparator.comparing(p -> p.getFileName().toString()));
+        return out;
+    }
+
+    /** 执行导入（对话框点行）：单次解析 → 严格同型（文件内类型戳，改文件名绕不过）→
+     *  预验证（与服务端同一判据的客户端快路径）→ 原文件字节经 Blob 分片先行上传 →
+     *  {@link io.github.y15173334444.create_schematic_compute.network.GraphImportPacket} 引用包。
+     *  本地不做乐观插入（无 pending op，无需回滚记账）；服务端落地后随全量同步收敛。
+     *  Runs the import (a dialog row click): one parse → strict same-type (the in-file
+     *  stamp; renaming cannot bypass) → pre-validation (the client fast path of the same
+     *  criterion) → the raw file bytes upload first as Blob chunks → the
+     *  {@code GraphImportPacket} reference. No optimistic local insertion (no pending ops,
+     *  no rollback bookkeeping); the server's landing converges via the full sync.
+     *  @return 是否已发出请求（用于对话框关闭时机）/ whether the request was sent (the
+     *  dialog closes only then). */
+    boolean importFile(Path file) {
+        try {
+            long size = java.nio.file.Files.size(file);
+            // Blob 载荷上限（64 × 30KB）：超限直接拒绝，不分片不发包。
+            // The blob payload ceiling (64 × 30KB): oversized files are refused outright.
+            if (size > io.github.y15173334444.create_schematic_compute.network.BlobDataPacket.MAX_TOTAL_CHUNKS
+                    * io.github.y15173334444.create_schematic_compute.network.BlobDataPacket.MAX_CHUNK_SIZE) {
+                feedback("gui.create_schematic_compute.files_import_too_large");
+                return false;
+            }
+            var level = Minecraft.getInstance().level;
+            var registries = level != null ? level.registryAccess() : null;
+            var root = net.minecraft.nbt.NbtIo.readCompressed(file,
+                net.minecraft.nbt.NbtAccounter.create(8 * 1024 * 1024));
+            var parsed = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
+                .parseFile(root, registries);
+            if (!parsed.legacy() && !parsed.sourceShortType().equals(hostShortType())) {
+                feedback("gui.create_schematic_compute.files_import_type_mismatch");
+                return false;
+            }
+            // 预验证（普查面客户端不持有 → null 传空）。
+            // Pre-validation (the census plane isn't held client-side → null).
+            var admission = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
+                .validateFragmentAdmission(parsed.fragment(), ed.nodeFilter, ed.customRosterHost,
+                    ed.ownerNodeId() >= 0, null);
+            if (admission != null) {
+                feedback("gui.create_schematic_compute.files_import_admission");
+                GraphEditor.LOGGER.debug("Import pre-admission refused: {}", admission);
+                return false;
+            }
+            byte[] bytes = java.nio.file.Files.readAllBytes(file);
+            var gpos = ed.host.getBlockPos();
+            int blobId = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE);
+            for (var chunk : io.github.y15173334444.create_schematic_compute.network.BlobDataPacket
+                    .fromBytes(gpos, blobId, 0, bytes)) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(chunk);
+            }
+            // 落位锚点 = 视口中心（transX = 屏宽/2 + camX·zoom → 图坐标中心 = −cam）。
+            // The drop anchor = the viewport center (transX = screenW/2 + camX·zoom → the
+            // graph-space center = −cam).
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                new io.github.y15173334444.create_schematic_compute.network.GraphImportPacket(
+                    gpos, ed.ownerNodeId(), Math.round(-ed.camX), Math.round(-ed.camY), blobId));
+            feedbackOk(net.minecraft.client.resources.language.I18n
+                .get("gui.create_schematic_compute.files_import_sent"));
+            return true;
+        } catch (Exception e) {
+            feedback("gui.create_schematic_compute.files_import_failed");
+            GraphEditor.LOGGER.debug("Import failed: {}", e.getMessage());
+            return false;
+        }
+    }
 }

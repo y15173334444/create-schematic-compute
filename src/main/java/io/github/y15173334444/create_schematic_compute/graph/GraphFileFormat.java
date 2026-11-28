@@ -236,23 +236,26 @@ public final class GraphFileFormat {
      * 片段准入预检（客户端 UX 快速反馈与服务端权威验证共用判据）。返回 null = 通过，
      * 否则拒绝原因。判据与 {@link NodeAdmission#violation} 同法：
      * <ul>
-     *   <li>逐节点白名单（allowance ∪ 装载普查）；</li>
+     *   <li>逐节点类型面（{@code typeAdmission} 谓词 = 名单 ∪ 装载普查，调用方拼装）；</li>
      *   <li>{@code ENCAP_INPUT}/{@code ENCAP_OUTPUT} 仅子图作用域（子图过滤器编辑器自理，
      *       与白名单排除项的装载普查放行同语义）；</li>
      *   <li>customNodeId 卫生（仅 CUSTOM 哨兵可携带、CUSTOM 必须携带）+ D5 名单
-     *       （注册 ∧ 名单 ∪ 装载普查）。</li>
+     *       （注册 ∧ 名单 ∪ 装载普查；{@code rosterHostKey} 缺席按空名单 fail-closed）。</li>
      * </ul>
      * <p>Fragment admission pre-check (one criterion shared by the client's UX fast-path
      * and the server's authoritative gate). Returns null on pass, else the refusal reason.
-     * Same shape as {@link NodeAdmission#violation}: per-node allowlist (allowance ∪
-     * load census); {@code ENCAP_INPUT}/{@code ENCAP_OUTPUT} only in sub-graph scope
-     * (the editor governs sub-graph filters — same semantics as their load-census
-     * admission despite the allowlist exclusions); customNodeId hygiene (only the CUSTOM
-     * sentinel carries one, CUSTOM must) + the D5 roster (registered ∧ roster ∪ census).
+     * Same shape as {@link NodeAdmission#violation}: per-node type plane (the
+     * {@code typeAdmission} predicate = allowlist ∪ load census, assembled by the caller);
+     * {@code ENCAP_INPUT}/{@code ENCAP_OUTPUT} only in sub-graph scope (the editor governs
+     * sub-graph filters — same semantics as their load-census admission despite the
+     * allowlist exclusions); customNodeId hygiene (only the CUSTOM sentinel carries one,
+     * CUSTOM must) + the D5 roster (registered ∧ roster ∪ census; an absent
+     * {@code rosterHostKey} is an empty roster, fail-closed).
      */
-    public static String validateFragmentAdmission(NodeGraph fragment, NodeAllowance allowance,
+    public static String validateFragmentAdmission(NodeGraph fragment,
+                                                   java.util.function.Predicate<NodeType> typeAdmission,
+                                                   String rosterHostKey,
                                                    boolean inSubGraph,
-                                                   Set<NodeType> loadTimeTypes,
                                                    Set<String> loadTimeCustomIds) {
         for (GraphNode n : fragment.nodes) {
             boolean hasCid = n.customId != null && !n.customId.isEmpty();
@@ -262,7 +265,7 @@ public final class GraphFileFormat {
                 if (!CustomNodeRegistry.isRegistered(n.customId)) {
                     if (!inCensus) return "customNodeId=" + n.customId + " not registered";
                 } else {
-                    boolean inRoster = CustomNodeRoster.forHost(allowance != null ? allowance.hostKey() : null).contains(n.customId);
+                    boolean inRoster = CustomNodeRoster.forHost(rosterHostKey).contains(n.customId);
                     if (!inRoster && !inCensus) return "customNodeId=" + n.customId + " not admitted for host";
                 }
             } else if (hasCid) {
@@ -270,9 +273,8 @@ public final class GraphFileFormat {
             }
             boolean scopeOk = !(n.type == NodeType.ENCAP_INPUT || n.type == NodeType.ENCAP_OUTPUT) || inSubGraph;
             if (!scopeOk) return "nodeType=" + n.type.id + " outside sub-graph scope";
-            boolean admitted = (allowance != null && allowance.allows(n.type))
-                || (loadTimeTypes != null && loadTimeTypes.contains(n.type));
-            if (!admitted) return "nodeType=" + n.type.id + " not admitted";
+            if (typeAdmission == null || !typeAdmission.test(n.type))
+                return "nodeType=" + n.type.id + " not admitted";
         }
         return null;
     }

@@ -179,6 +179,14 @@ public class C2SPacketRateGuard {
      *  BlobDataSync (amplification). */
     public static final Policy BLOB_CHUNK = new Policy(64, 4.0);
 
+    /** 图文件导入（「文件」面板）：引用包紧随 Blob 分片（分片走 BLOB_CHUNK 桶），合法节奏
+     *  = 偶发的导入点击；突发 10 / 回填 1/s（连点导入也只是多落几份片段，无放大面）。
+     *  / Graph-file import (the "Files" panel): the reference packet follows its Blob
+     *  chunks (which ride the BLOB_CHUNK bucket); the legitimate pace is the occasional
+     *  import click — burst 10 / refill 1/s (rapid re-imports just add more fragments,
+     *  no amplification). */
+    public static final Policy GRAPH_IMPORT = new Policy(10, 1.0);
+
     /** 显示器设置：设置面板 Apply 按钮（显式提交契约，无滑杆连发）。突发 10 / 回填 1/s。
      *  / Monitor settings: the settings panel's Apply button (explicit-commit contract, no
      *  slider firehose). Burst 10 / refill 1/s. */
