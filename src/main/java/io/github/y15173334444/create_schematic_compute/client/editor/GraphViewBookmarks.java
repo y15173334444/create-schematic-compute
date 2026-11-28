@@ -326,7 +326,7 @@ final class GraphViewBookmarks {
      *  Returns true if consumed. */
     boolean handlePanelClick(double mx, double my, int btn) {
         var graph = ed.getGraph();
-        if (showBookmarkPanel && !editingBookmarkName && !ed.popups.showExportDialog && !ed.popups.showImportDialog && !ed.popups.showNewGraphConfirm && !ed.colorPicker.isVisible() && ed.popups.editingCommentColorNode == null) {
+        if (showBookmarkPanel && !editingBookmarkName && !ed.colorPicker.isVisible() && ed.popups.editingCommentColorNode == null) {
             int panelW = PANEL_W, rowH = ROW_H, maxRows = MAX_ROWS, titleH = TITLE_H, btnRowH = BTN_ROW_H;
             var bks = graph.bookmarks;
             int totalRows = bks.size();
@@ -393,7 +393,7 @@ final class GraphViewBookmarks {
     void togglePanel() {
         showBookmarkPanel = !showBookmarkPanel;
         bookmarkScrollOff = 0;
-        if (showBookmarkPanel) { ed.colorPicker.close(); ed.popups.showExportDialog = false; ed.popups.showImportDialog = false; ed.popups.showNewGraphConfirm = false; }
+        if (showBookmarkPanel) { ed.colorPicker.close(); }
     }
 
     /** 关闭书签面板（侧栏单浮窗口径调用：不带 toggle 的开合翻转）。

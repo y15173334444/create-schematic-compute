@@ -43,17 +43,10 @@ final class GraphFileActions {
         ed.history.opRedo();
     }
 
-    /** 新建图：弹确认窗（防误触清空整图）。/ New graph: open the confirm popup (guarding
-     *  against accidentally wiping the graph). */
-    void newGraph() {
-        ed.popups.showNewGraphConfirm = true;
-    }
-
     /** 新建图确认：当前作用域全选 → 既有删除管线。撤销栈记一个批量组，整批可恢复。
      *  New-graph confirm: select all in the current scope → the existing delete pipeline.
      *  The undo stack records one batch — the whole wipe is restorable. */
     void confirmNewGraph() {
-        ed.popups.showNewGraphConfirm = false;
         var g = ed.getGraph();
         ed.selectedNodes.clear();
         ed.selectedNodes.addAll(g.nodes);
@@ -88,10 +81,12 @@ final class GraphFileActions {
      *  the export intent). */
     private java.util.Set<Integer> pendingExportIds = null;
 
-    /** 打开导出对话框：有选中 → 冻结选中集；否则冻结整图（当前作用域）。
-     *  Opens the export dialog: with a selection the selected set freezes; otherwise the
-     *  whole graph (current scope) does. */
-    void export() {
+    /** 进入导出视图（侧栏导航调用）：冻结导出节点集（对话框存续期间选择变化不影响
+     *  导出意图），返回预填默认名——单封装选中取其显示文本，否则图名，兜底 export。
+     *  Enters the export view (sidebar navigation): freezes the export node set (later
+     *  selection changes don't alter the intent) and returns the prefilled default name —
+     *  a lone selected encapsulation's display text, else the graph name, else "export". */
+    String beginExport() {
         var g = ed.getGraph();
         var ids = new java.util.HashSet<Integer>();
         if (!ed.selectedNodes.isEmpty()) {
@@ -100,9 +95,6 @@ final class GraphFileActions {
             for (var n : g.nodes) ids.add(n.id);
         }
         pendingExportIds = ids;
-        // 默认名：单封装选中取其显示文本，否则图名，兜底 export。
-        // Default name: a lone selected encapsulation's display text, else the graph name,
-        // else "export".
         String def = "export";
         if (ed.selectedNodes.size() == 1 && ed.selectedNode != null
             && ed.selectedNode.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION
@@ -111,13 +103,7 @@ final class GraphFileActions {
         } else if (!g.customName.isEmpty()) {
             def = g.customName;
         }
-        var mc = Minecraft.getInstance();
-        ed.popups.showExportDialog = true;
-        ed.popups.exportNameEdit = new net.minecraft.client.gui.components.EditBox(
-            mc.font, ed.host.asScreen().width / 2 - 80, ed.host.asScreen().height / 2 - 10, 160, 20,
-            net.minecraft.network.chat.Component.literal(def));
-        ed.popups.exportNameEdit.setValue(def);
-        ed.popups.exportNameEdit.setFocused(true);
+        return def;
     }
 
     /** 执行导出（对话框 Save/Enter）：片段构建（调试节点剔除）→ {@code <类型>+<名>.nbt} 落盘。
@@ -208,18 +194,12 @@ final class GraphFileActions {
             .shortBlockType(ed.customRosterHost == null ? "" : ed.customRosterHost);
     }
 
-    /** 打开导入对话框：列表 = graphs/ 与旧 exports/ 的合并扫描，按严格同型过滤
-     *  （新格式件只留同类型；前缀不认识的按兼容件全宿主可见）。
-     *  Opens the import dialog: a merged scan of graphs/ and the legacy exports/, filtered
-     *  by strict same-type (new-format files keep only the matching type; unrecognized
-     *  prefixes are legacy and visible everywhere). */
-    void openImportDialog() {
-        ed.popups.showImportDialog = true;
-        ed.popups.importScrollOff = 0;
-        ed.popups.importFiles = listImportableFiles();
-    }
-
-    private java.util.List<Path> listImportableFiles() {
+    /** 可导入文件列表（侧栏导入视图用）：graphs/ 与旧 exports/ 的合并扫描，按严格同型
+     *  过滤（新格式件只留同类型；前缀不认识的按兼容件全宿主可见）。
+     *  The importable-file list (the sidebar's import view): a merged scan of graphs/ and
+     *  the legacy exports/, filtered by strict same-type (new-format files keep only the
+     *  matching type; unrecognized prefixes are legacy and visible everywhere). */
+    java.util.List<Path> listImportableFiles() {
         String hostType = hostShortType();
         var known = knownShortTypes();
         var out = new java.util.ArrayList<Path>();

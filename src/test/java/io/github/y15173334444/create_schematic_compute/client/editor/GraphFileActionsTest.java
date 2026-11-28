@@ -13,18 +13,20 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 「文件」面板动作面的行为锚（无头，沿 GraphActionExecutorTest 的 Stub 范式）：
- * 新建图 = 确认弹窗 → 当前作用域全选 → 既有删除管线（图清空 + 连线剪除 + 一个批量撤销组）；
- * 确认弹窗键盘 Enter=确认 / Esc=取消、点击确认钮 / 点外取消的矩形单源命中。
+ * confirmNewGraph = 当前作用域全选 → 既有删除管线（图清空 + 连线剪除 + 一个批量撤销组）；
+ * 撤销/重做空栈安全。子视图导航（主视图/导入/导出/新建确认）住 GraphSidebar（渲染期才碰
+ * Minecraft），本面不覆盖——面板点击/键盘的矩形单源由编译与实机回归兜底。
  * 撤销恢复本身（REMOVE_NODE 快照重建）由 UndoRestoreNodeDataTest 面覆盖——无头环境下
  * {@code saveNodeNbt} 拿不到 level，快照为空，恢复断言不在本面重复。
  *
- * <p>Behavioral anchors for the Files-panel action face (headless, the GraphActionExecutorTest
- * stub shape): new graph = confirm popup → select all in scope → the existing delete
- * pipeline (graph emptied + wires pruned + one undo batch); confirm-popup keys (Enter =
- * confirm / Esc = cancel) and the single-source rect hits (confirm button / outside
- * cancel). Undo restoration itself (REMOVE_NODE snapshot rebuild) is covered by
- * UndoRestoreNodeDataTest — headless {@code saveNodeNbt} has no level and empty snapshots,
- * so restoration is not re-asserted here.
+ * <p>Behavioral anchors for the Files-panel action face (headless, the
+ * GraphActionExecutorTest stub shape): confirmNewGraph = select all in scope → the
+ * existing delete pipeline (graph emptied + wires pruned + one undo batch); undo/redo are
+ * safe on empty stacks. The sub-view navigation (main/import/export/new-graph confirm)
+ * lives in GraphSidebar (which touches Minecraft at render time) and is not covered here —
+ * the panel's click/key single-source rects are backed by compilation and the in-game
+ * regression pass. Undo restoration itself is covered by UndoRestoreNodeDataTest —
+ * headless {@code saveNodeNbt} has no level and empty snapshots, so it is not re-asserted.
  */
 @DisplayName("GraphFileActions：文件面板动作面 / GraphFileActions: the Files-panel action face")
 class GraphFileActionsTest {
@@ -60,16 +62,12 @@ class GraphFileActionsTest {
     }
 
     @Test
-    @DisplayName("newGraph 只开确认弹窗；confirmNewGraph 清空当前作用域并入一个撤销批 / newGraph opens the popup; confirmNewGraph wipes the scope into one undo batch")
-    void newGraphOpensConfirmAndConfirmWipes() {
+    @DisplayName("confirmNewGraph：当前作用域清空入一个撤销批 / confirmNewGraph wipes the scope into one undo batch")
+    void confirmWipesScopeIntoOneBatch() {
         var ed = editor();
         seed(ed.getGraph());
-        ed.files.newGraph();
-        assertTrue(ed.popups.showNewGraphConfirm, "newGraph opens the confirm popup");
-
         ed.selectedNodes.addAll(ed.getGraph().nodes);
         ed.files.confirmNewGraph();
-        assertFalse(ed.popups.showNewGraphConfirm, "confirm closes the popup");
         assertTrue(ed.getGraph().nodes.isEmpty(), "all nodes removed via the delete pipeline");
         assertTrue(ed.getGraph().connections.isEmpty(), "wires pruned with their nodes");
         assertTrue(ed.selectedNodes.isEmpty());
@@ -77,41 +75,17 @@ class GraphFileActionsTest {
     }
 
     @Test
-    @DisplayName("确认弹窗键盘：Enter 确认执行、Esc 仅关闭 / popup keys: Enter executes, Esc closes only")
-    void confirmPopupKeys() {
+    @DisplayName("空作用域确认不炸、不产撤销批 / confirming an empty scope is a no-op with no batch")
+    void confirmEmptyScopeNoop() {
         var ed = editor();
-        seed(ed.getGraph());
-        ed.files.newGraph();
-        assertTrue(ed.popups.newGraphConfirmKey(256), "Esc consumed");
-        assertFalse(ed.popups.showNewGraphConfirm);
-        assertFalse(ed.getGraph().nodes.isEmpty(), "Esc does not wipe");
-
-        ed.popups.showNewGraphConfirm = true;
-        assertTrue(ed.popups.newGraphConfirmKey(257), "Enter consumed");
-        assertTrue(ed.getGraph().nodes.isEmpty(), "Enter wipes via confirmNewGraph");
+        ed.selectedNodes.addAll(ed.getGraph().nodes);
+        ed.files.confirmNewGraph();
+        assertTrue(ed.getGraph().nodes.isEmpty());
+        assertEquals(0, ed.history.undoDepth(), "nothing to delete, nothing recorded");
     }
 
     @Test
-    @DisplayName("确认弹窗点击：确认钮执行、点外取消（矩形单源命中）/ popup clicks: confirm button executes, outside cancels (single-source rect)")
-    void confirmPopupClicks() {
-        var ed = editor();
-        seed(ed.getGraph());
-        ed.files.newGraph();
-        // 800×600 弹窗 w=240 h=92 → cx=280 cy=254；确认钮 cx+8..cx+68 × cy+66..cy+84。
-        // 800×600 popup w=240 h=92 → cx=280 cy=254; confirm button cx+8..cx+68 × cy+66..cy+84.
-        assertTrue(ed.popups.tryNewGraphConfirmClick(300, 254 + 92 - 26 + 8, 0), "confirm hit consumed");
-        assertTrue(ed.getGraph().nodes.isEmpty(), "confirm button wipes");
-        assertFalse(ed.popups.showNewGraphConfirm);
-
-        seed(ed.getGraph());
-        ed.files.newGraph();
-        assertTrue(ed.popups.tryNewGraphConfirmClick(100, 100, 0), "outside click consumed");
-        assertFalse(ed.popups.showNewGraphConfirm, "outside click cancels");
-        assertFalse(ed.getGraph().nodes.isEmpty(), "outside click does not wipe");
-    }
-
-    @Test
-    @DisplayName("撤销/重做按钮：空栈安全、与执行器同口径提交焦点草稿 / undo/redo buttons: safe on empty stacks")
+    @DisplayName("撤销/重做：空栈安全、与执行器同口径提交焦点草稿 / undo/redo: safe on empty stacks")
     void undoRedoSafeOnEmptyStacks() {
         var ed = editor();
         assertDoesNotThrow(() -> ed.files.undo());

@@ -32,6 +32,7 @@
 - 新建图 = **全选 + 既有删除管线**（逐 `REMOVE_NODE` op、批量撤销组），可撤销、服务端权威、带确认弹窗。
 - 目录：新格式放 `<gameDir>/create_schematic_compute/graphs/`；导入列表同时扫旧 `exports/`（兼容件）。目录集（根 / nbs / graphs）随客户端启动幂等创建（`ModFolders` 单源，IO 失败不崩启动；exports 退役为兼容扫描目录不再新建）——历史遗留「首次导出前玩家找不到导入落点」随批修复。
 - 能力缝改名 `supportsEncapImportExport` → `supportsFileSystem`（语义随面走；仍仅蓝图机开启）。
+- **二轮改版（2026-11-28，用户拍板「面板分视图」）**：新建图/导入/导出改为面板内子视图 + 滚动条，居中弹窗全部退役（详见 §6）。
 
 ## 3. 文件格式
 
@@ -59,7 +60,7 @@
 
 ## 4. 导出语义（纯客户端）
 
-- **节点集**：当前作用域图（`ed.getGraph()`）——有选中 → 选中节点集；无选中 → 全部节点。**剔除调试节点**（`type.isDebug()`，沿旧封装导出口径），端点出集的连线自然剪除。
+- **节点集**：进入导出视图时冻结（`beginExport()`）——当前作用域图（`ed.getGraph()`）有选中 → 选中节点集；无选中 → 全部节点；视图存续期间选择变化不影响导出意图。**剔除调试节点**（`type.isDebug()`，沿旧封装导出口径），端点出集的连线自然剪除。
 - **片段构建**：新建临时 `NodeGraph`，逐节点 `adoptNode` 原样收编（保真：`subGraph`/`song`/`itemParams`/`cid`/`ctp`/`sig` 全随 `GraphNode.save` 走），连线按「两端都在集内」复制（带稳定 pinId，无 pinId 旧线按索引）。
 - **封装与书签**：片段文件携带片段图的 `customName`/`bookmarks`（round-trip 完整），但**导入只物化节点与连线**（见 §5）。
 - 写 `graphs/<type>+<name>.nbt`；成功反馈带文件名（动作栏，沿 `saveFeedbackText` 机制）。
@@ -85,16 +86,20 @@
 
 **导入不做撤销**：批量新增不进 op 流（无逐节点 op、无 undo 栈记账）；导入后 Ctrl+Z 不可撤销导入本身，删除管线照常可用。旧系统同样无撤销，非行为回退。
 
-## 6. 面板五按钮
+## 6. 面板分视图（2026-11-28 二轮改版：居中弹窗退役）
 
-| 按钮 | 行为 |
+「文件」面板 = **主视图 + 三个子视图**（状态机 `GraphSidebar.FilesView`：MAIN/IMPORT/EXPORT/NEW_GRAPH；离开面板复位主视图），全部交互面板内完成，**居中弹窗全部退役**（GraphPopups 的导入/导出/新建确认三弹窗与三口调用位删除，相关模态门禁同步收窄）。
+
+| 视图 | 内容与行为 |
 |---|---|
-| 新建图 | 确认弹窗（GraphPopups 新增，防误触）→ 当前作用域全选 → 既有删除管线（`deleteSelectedNodes`）：逐 `REMOVE_NODE` op、占用封装/软锁守卫照常、`beginUndoBatch` 批量组 → **Ctrl+Z 可整批恢复** |
-| 导入 | 导入对话框（复用旧导入对话框骨架：文件列表 + 滚动条 + Esc/点外关；列表 = §3.3 分类结果）→ 点行 → §5.1 管线 |
-| 导出 | 导出对话框（复用旧导出对话框骨架：名字 EditBox + Save/Cancel；预填 = 单封装选中取 `displayText`、否则图名、兜底 "export"）→ §4 管线 |
-| 撤销 / 重做 | `ed.history.opUndo()` / `opRedo()`（与 `GraphActionExecutor` UNDO/REDO case 同口径，先 `commitFocusedEditBox()`） |
+| 主视图 | 四行动作项：新建图 / 导入 / 导出（自绘像素图标行，`mainRowRect` 单源）+ 撤销 / 重做（沉底并排窄钮，与 UNDO/REDO 动作同口径，先 `commitFocusedEditBox()`） |
+| 导入视图 | 「◀ 返回」行 + **全高文件列表**（§3.3 分类结果：同类型新格式件 + 兼容件；滚轮翻页 + 右缘滚动条拖拽，`importListRect`/`importMaxScroll` 单源）；点文件行 → §5.1 管线，发包即回主视图（反馈走动作栏） |
+| 导出视图 | 名字 EditBox（预填 = `beginExport()` 冻结节点集并返回默认名：单封装选中取 `displayText`、否则图名、兜底 "export"）+ 确定 / 返回半宽行；Enter = 确定、Esc = 返回 |
+| 新建确认视图 | 警示两行 + 确认清空 / 返回；确认 = 当前作用域全选 → 既有删除管线（`deleteSelectedNodes`）：逐 `REMOVE_NODE` op、占用封装/软锁守卫照常、`beginUndoBatch` 批量组 → **Ctrl+Z 可整批恢复** |
 
-功能落点守则：对话框与确认弹窗住 `GraphPopups`；文件动作（列举/导出/导入/新建图）住新卫星类 `GraphFileActions`（构造收 `GraphEditor`，包级 final）；`GraphSidebar` 只做按钮接线；`GraphEditor` 不再长功能面。
+键盘（沿终端输入行先例，`GraphKeyRouter` 紧随终端聚焦检查之后）：EXPORT 改名框聚焦时按键全归框（Esc=返回、Enter=确定）；子视图 Esc 回主视图；NEW_GRAPH 的 Enter = 确认清空；主视图放行（Esc 走常规面板关闭路径）。
+
+功能落点守则：文件动作（列举/`beginExport`/`performExport`/`importFile`/`confirmNewGraph`/撤销重做）住 `GraphFileActions`（构造收 `GraphEditor`，包级 final）；子视图状态机与全部几何住 `GraphSidebar`（渲染与命中同一套 row 单源）；`GraphEditor` 不再长功能面。
 
 ## 7. 旧封装保存系统退役清单
 
@@ -102,7 +107,7 @@
 |---|---|
 | `GraphPopups.exportEncapNode` / `importEncapNode` / `getExportPath` | 删除（能力由 `GraphFileActions` 承接） |
 | `GraphEditor.openEncapImportExport`（孤儿方法） | 删除 |
-| 导入/导出对话框字段与三口入口 | **骨架保留复用**（标题、语义、动作换新；`GraphEditor` 现有模态调用位不动） |
+| 导入/导出/新建确认三弹窗（字段 + render/click/key/scroll 口 + 模态门禁） | **随面板分视图整体退役**（能力由 `GraphSidebar.FilesView` 承接；二轮改版批删除） |
 | `GraphEditor.Host.supportsEncapImportExport` | 改名 `supportsFileSystem`（`BlueprintScreen` 覆写点同步） |
 | lang `encap_export`/`encap_import`/`encap_exported`/`encap_import_failed`/`encap_import_failed`/`encap_export_failed` | 删除，换 `files_*` 新键（双语） |
 

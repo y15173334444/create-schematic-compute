@@ -763,7 +763,6 @@ public class GraphEditor {
     // shared by the comment/import/bookmark scrollbars; package level: written by GraphViewBookmarks' bookmark scrollbar）
     float scrollDragStartY = 0;
     int scrollDragStartOff = 0;
-    boolean scrollingImport = false;
     private boolean scrollingMenu = false;        // 菜单滚动条拖拽 / menu scrollbar drag
     private float menuScrollDragStartY = 0;
     private int menuScrollDragStartOff = 0;
@@ -1521,14 +1520,8 @@ public class GraphEditor {
             // (renderGraphPanelBody's sub-graph branch).
             // 导入/导出反馈文字 (Import/export feedback text)
             popups.renderImportFeedback(g);
-            // 导出封装节点对话框 (Export encapsulation node dialog)
-            popups.renderExportDialog(g);
             // 书签列表面板 + 命名对话框（已拆至 GraphViewBookmarks，逐字搬迁 / split into GraphViewBookmarks, bodies moved verbatim）
             viewBookmarks.render(g, mx, my);
-            // 导入封装节点对话框 (Import encapsulation node dialog)
-            popups.renderImportDialog(g, mx, my);
-            // 「新建图」确认弹窗（Files 面板动作面） / the "New Graph" confirm popup (Files action face)
-            popups.renderNewGraphConfirm(g);
             // 热栏弹出（点击频率槽后在节点下方显示） (Hotbar popup, shown below node after clicking frequency slot)
             popups.renderHotbarPopup(g);
         } finally {
@@ -1727,9 +1720,6 @@ public class GraphEditor {
         if (viewBookmarks.handlePanelClick(mx, my, btn)) return true;
         if (chart.tryDebugChartClick(mx, my, btn, graph)) return true;
         if (popups.tryCommentColorPopupClick(mx, my, btn)) return true;
-        if (popups.tryExportDialogClick(mx, my, btn)) return true;
-        if (popups.tryImportDialogClick(mx, my, btn)) return true;
-        if (popups.tryNewGraphConfirmClick(mx, my, btn)) return true;
         commitFocusedEnterActions();
         if (tryChromeClick(mx, my, btn, graph)) return true;
         if (tryAddMenuClick(mx, my, btn, graph)) return true;
@@ -2195,11 +2185,14 @@ public class GraphEditor {
         // Scrollbar drag release
         if (scrollingMenu) { scrollingMenu = false; return; }
         if (viewBookmarks.handleRelease(my)) return;
-        if (commentOps.scrollingComment != null || scrollingImport) {
+        if (commentOps.scrollingComment != null) {
             commentOps.scrollingComment = null;
-            scrollingImport = false;
             return;
         }
+        // 「文件」面板滚动条拖拽收尾（拖拽中吞本次释放，沿旧导入滚动条口径）。
+        // The Files-panel scrollbar drag finish (a dragging release is consumed, the old
+        // import-scrollbar discipline).
+        if (sidebar.filesDragEnd()) return;
         if (finishMultiDrag(btn)) return;
         if (finishBoxSelect(btn, graph)) return;
         finishWireDrop(mx, my, btn);
@@ -2478,7 +2471,7 @@ public class GraphEditor {
         if (viewBookmarks.handleScrollbarDrag(my)) return;
         if (commentOps.handleCommentScrollbarDrag(my)) return;
         // Import dialog scrollbar drag
-        if (popups.handleImportScrollbarDrag(my)) return;
+        if (sidebar.filesDragTo(my)) return;
         // Comment parent-move
         if (commentOps.handleCommentParentMove(mx, my)) return;
         // Drag-select in expanded FORMULA/COMMENT EditBox
@@ -2656,8 +2649,6 @@ public class GraphEditor {
         if (colorPicker.isVisible() && colorPicker.mouseScrolled(mx, my, sy)) return true;
         if (showMenu) { renderer.scrollMenu((float)(-sy * 14)); return true; }
         if (sidebar.mouseScrolled(mx, my, sy)) return true;
-        if (popups.showImportDialog) { popups.importScrollOff += (sy > 0) ? -1 : 1; if (popups.importScrollOff < 0) popups.importScrollOff = 0; return true; }
-        if (popups.showExportDialog) return true;
         // 书签面板滚动 / bookmark panel scroll（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
         if (viewBookmarks.handleScroll(mx, sy)) return true;
         // Ctrl+scroll → comment text scroll; normal scroll → zoom
