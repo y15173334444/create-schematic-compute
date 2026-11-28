@@ -459,6 +459,9 @@ public class GraphEditor {
     final GraphActionExecutor actions = new GraphActionExecutor(this);
     final GraphKeyRouter keys = new GraphKeyRouter(this);
     final GraphPopups popups = new GraphPopups(this);
+    /** 「文件」面板动作面（新建图/导入/导出/撤销/重做的真正行为）。
+     *  The Files-panel action face (real behavior of new-graph/import/export/undo/redo). */
+    final GraphFileActions files = new GraphFileActions(this);
     final GraphChartEditor chart = new GraphChartEditor(this);
     final GraphCommentOps commentOps = new GraphCommentOps(this);
     final GraphEditAreaClicks editArea = new GraphEditAreaClicks(this);
@@ -1519,6 +1522,8 @@ public class GraphEditor {
             viewBookmarks.render(g, mx, my);
             // 导入封装节点对话框 (Import encapsulation node dialog)
             popups.renderImportDialog(g, mx, my);
+            // 「新建图」确认弹窗（Files 面板动作面） / the "New Graph" confirm popup (Files action face)
+            popups.renderNewGraphConfirm(g);
             // 热栏弹出（点击频率槽后在节点下方显示） (Hotbar popup, shown below node after clicking frequency slot)
             popups.renderHotbarPopup(g);
         } finally {
@@ -1719,6 +1724,7 @@ public class GraphEditor {
         if (popups.tryCommentColorPopupClick(mx, my, btn)) return true;
         if (popups.tryExportDialogClick(mx, my, btn)) return true;
         if (popups.tryImportDialogClick(mx, my, btn)) return true;
+        if (popups.tryNewGraphConfirmClick(mx, my, btn)) return true;
         commitFocusedEnterActions();
         if (tryChromeClick(mx, my, btn, graph)) return true;
         if (tryAddMenuClick(mx, my, btn, graph)) return true;

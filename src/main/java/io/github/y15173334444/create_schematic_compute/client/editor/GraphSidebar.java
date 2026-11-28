@@ -939,9 +939,27 @@ final class GraphSidebar {
             }
         }
         if (open == Section.FILES) {
-            // 占位面板：只吞点击，按钮暂不接行为。/ Placeholder: swallow clicks; buttons inert.
             int[] p = panelRect();
-            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) return true;
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                // 五按钮接线（0 新建图 / 1 导入 / 2 导出 / 3 撤销 / 4 重做）；导入导出随
+                // 文件系统批接入，未接入前维持吞点击（占位口径）。
+                // Five buttons wired (0 new graph / 1 import / 2 export / 3 undo / 4 redo);
+                // import & export land with the file-system batches — until then they keep
+                // swallowing clicks (the placeholder discipline).
+                for (int i = 0; i < 5; i++) {
+                    int[] r = fileBtnRect(i);
+                    if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) {
+                        switch (i) {
+                            case 0 -> ed.files.newGraph();
+                            case 3 -> ed.files.undo();
+                            case 4 -> ed.files.redo();
+                            default -> { }
+                        }
+                        return true;
+                    }
+                }
+                return true;
+            }
         }
         if (open == Section.MONITOR) {
             // 只读面板：吞掉面板上的点击（防穿透画布）。/ Read-only panel: swallow clicks

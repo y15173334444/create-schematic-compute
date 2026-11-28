@@ -113,6 +113,8 @@ void pollGamepadBindings() {
         if (ed.popups.showExportDialog) return ed.popups.exportDialogKey(key, sc, mod);
         // 导入对话框键盘 (Import dialog keyboard)
         if (ed.popups.tryImportDialogKey(key)) return true;
+        // 「新建图」确认弹窗键盘 / new-graph confirm popup keyboard
+        if (ed.popups.newGraphConfirmKey(key)) return true;
         // Color picker keyboard delegation (close callback handles panel cleanup)
         if (ed.colorPicker.isVisible()) return ed.popups.colorPickerKey(key, sc, mod);
         // ESC closes open panels first, then falls through to close UI
@@ -305,7 +307,7 @@ void clearEditBoxFocusForConsole() {
         for (var st : ed.nodeEditStatesById.values())
             for (var f : st.fields) if (f.isFocused()) { anyFocused = true; break; }
         if (anyFocused) return false;
-        if (ed.popups.showExportDialog || ed.popups.showImportDialog) return false;
+        if (ed.popups.showExportDialog || ed.popups.showImportDialog || ed.popups.showNewGraphConfirm) return false;
         ed.beginUndoBatch();
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;

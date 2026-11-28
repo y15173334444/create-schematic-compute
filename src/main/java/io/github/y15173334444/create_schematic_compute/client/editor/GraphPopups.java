@@ -41,6 +41,10 @@ final class GraphPopups {
     public boolean showExportDialog = false;
     /** 导入对话框是否可见 / whether the import dialog is visible */
     public boolean showImportDialog = false;
+    /** 「新建图」确认弹窗是否可见（Files 面板动作面，防误触清空整图）。
+     *  Whether the new-graph confirm popup is visible (Files action face; guards against
+     *  accidentally wiping the graph). */
+    public boolean showNewGraphConfirm = false;
     /** 导出名称编辑框 / export name EditBox */
     public EditBox exportNameEdit = null;
     /** 可导入的文件列表 / list of importable files */
@@ -392,6 +396,61 @@ final class GraphPopups {
             showExportDialog = false; exportNameEdit = null; return true;
         }
         if (exportNameEdit != null) return exportNameEdit.keyPressed(key, sc, mod);
+        return true;
+    }
+
+    /** 「新建图」确认弹窗矩形单源（渲染与命中同用）：{cx, cy, w, h}。
+     *  The new-graph confirm popup rect single source (render + hit): {cx, cy, w, h}. */
+    private int[] newGraphConfirmRect() {
+        int w = 240, h = 92;
+        return new int[]{(ed.host.asScreen().width - w) / 2, (ed.host.asScreen().height - h) / 2, w, h};
+    }
+
+    /** 「新建图」确认弹窗：防误触清空整图；确认走 {@link GraphFileActions#confirmNewGraph}
+     *  （全选删除、批量撤销组可整批恢复）。
+     *  The "New Graph" confirm popup; confirm goes through
+     *  {@link GraphFileActions#confirmNewGraph} (select-all delete in one undo batch,
+     *  restorable). */
+    void renderNewGraphConfirm(GuiGraphics g) {
+        if (!showNewGraphConfirm) return;
+        var mc = Minecraft.getInstance();
+        int[] r = newGraphConfirmRect();
+        int cx = r[0], cy = r[1], w = r[2], h = r[3];
+        g.fill(cx, cy, cx + w, cy + h, NodeRenderer.withAlpha(EditorTheme.get().panelBg(), 0xEE));
+        g.renderOutline(cx, cy, w, h, EditorTheme.get().sysBorder());
+        g.drawString(mc.font, "§l" + I18n.get("gui.create_schematic_compute.sidebar.new_graph"), cx + 8, cy + 8, 0xFFFFCC88, false);
+        g.drawString(mc.font, I18n.get("gui.create_schematic_compute.files_new_graph_confirm"), cx + 8, cy + 26, 0xFFCCCCCC, false);
+        // 确认 / confirm（矩形与命中同源推导 / rect derived from the same source as hit-testing）
+        int by = cy + h - 26;
+        g.fill(cx + 8, by, cx + 68, by + 18, 0xFF3A5A2A);
+        g.renderOutline(cx + 8, by, 60, 18, 0xFF6A8A4A);
+        g.drawString(mc.font, "§a" + I18n.get("gui.create_schematic_compute.confirm"), cx + 18, by + 4, 0xFFFFFFFF, false);
+        // 取消 / cancel
+        g.fill(cx + w - 68, by, cx + w - 8, by + 18, 0xFF4A3030);
+        g.renderOutline(cx + w - 68, by, 60, 18, 0xFF8B5333);
+        g.drawString(mc.font, "§c" + I18n.get("gui.create_schematic_compute.cancel"), cx + w - 58, by + 4, 0xFFFFFFFF, false);
+    }
+
+    /** 「新建图」确认弹窗点击：确认 / 取消 / 点外取消（模态：面板内其余点击也吞）。
+     *  New-graph confirm clicks: confirm / cancel / outside-cancel (modal: in-popup clicks
+     *  are consumed too). */
+    boolean tryNewGraphConfirmClick(double mx, double my, int btn) {
+        if (!showNewGraphConfirm || btn != 0) return false;
+        int[] r = newGraphConfirmRect();
+        int cx = r[0], cy = r[1], w = r[2], h = r[3];
+        int by = cy + h - 26;
+        if (mx >= cx + 8 && mx <= cx + 68 && my >= by && my <= by + 18) { ed.files.confirmNewGraph(); return true; }
+        if (mx >= cx + w - 68 && mx <= cx + w - 8 && my >= by && my <= by + 18) { showNewGraphConfirm = false; return true; }
+        if (mx < cx || mx > cx + w || my < cy || my > cy + h) { showNewGraphConfirm = false; return true; }
+        return true;
+    }
+
+    /** 「新建图」确认弹窗键盘：Enter 确认、Esc 取消、其余键模态吞掉。
+     *  New-graph confirm keys: Enter confirms, Esc cancels, the rest swallowed (modal). */
+    boolean newGraphConfirmKey(int key) {
+        if (!showNewGraphConfirm) return false;
+        if (key == 257) { ed.files.confirmNewGraph(); return true; } // Enter 确认 / Enter confirms
+        if (key == 256) { showNewGraphConfirm = false; return true; } // Esc 取消 / Esc cancels
         return true;
     }
 
