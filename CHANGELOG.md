@@ -35,6 +35,14 @@
 > batches follow the three review documents; the plan and deferral rationale live in
 > `docs/1.3.0-debt-cleanup-plan.md`.
 
+### ✨ 图编辑器待机 / Graph Editor Idle Showcase
+
+- 节点图连续两分钟无输入后，用低亮度 3D 示例图取代静止的编辑界面，以降低烧屏风险。镜头巡游、信号沿连线流动，节点介绍随画面移动并淡入淡出。移动鼠标、滚轮、点击或按键即可唤醒；唤醒操作不会编辑图或改变视角。 / After two minutes without input, a dim 3D demo graph replaces the static editor to reduce burn-in risk. The camera tours the nodes, signals travel along the wires, and short captions drift and fade. Move the mouse, scroll, click, or press a key to wake without editing the graph or moving the editor camera.
+
+- 待机轮播加入原生调色板的 3D 演示：色相、饱和度、明度与透明度缓慢变化，背景以较低亮度同步跟色，不读取或改写玩家的收藏色、最近使用或主题设置。节点图与调色板之间平滑淡出、淡入；长字幕在窄窗口中自动换行。 / The idle loop adds a 3D tour of the native color picker. Hue, saturation, brightness, and opacity vary slowly, tinting the dim backdrop without reading or changing saved swatches, recent colors, or theme settings. The two scenes fade smoothly between one another, and long captions wrap in narrow windows.
+
+- 可在「选项 → 控制 → 键位绑定」设置「切换图编辑器待机演示」（默认未绑定），无需等待即可在节点图中手动播放或退出。 / Bind “Toggle Graph Editor Idle Showcase” under Options → Controls → Key Binds (unbound by default) to start or stop the showcase in a node graph without waiting.
+
 ### 🧹 1.3.0 WIP：全量技术债清理 / Full Tech-Debt Cleanup
 
 | Change / 变更 | Description / 说明 |

@@ -421,7 +421,10 @@ joiners have no pending ops and always load the authoritative graph.
 - `tick()` 通过子类 `isBlockEntityValid()` 检查 BE，失效自动 `onClose()` / Auto-close on BE invalidation
 - `render()` 契约：`renderBackground` → `renderGraphCanvas()` 钩子（默认 `editor.renderBg`，Radar 叠加工具栏、Monitor 切换显示模式画布）→ `renderables` widget → tooltip 由编辑器自绘 / Canvas hook for per-screen overlays
 - `sendOp()` 自增 `pendingLocalOps` 后发送 `GraphEditOpPacket` / pending-op guard on send
-- 输入事件（mouse/key/char）统一委托 `GraphEditor` / Unified input delegation
+- 基类的最终输入入口先经 `GraphIdleSession`，再调用 `handle*` 钩子（默认委托 `GraphEditor`）；唤醒点击的拖动与释放、唤醒按键的字符与重复也不能落入宿主控件。 / Final input entry points run through `GraphIdleSession` before calling the `handle*` hooks (which default to `GraphEditor`); follow-up drag/release and typed characters/key repeats from the wake gesture do not reach host controls.
+- 节点图无输入两分钟后，`render()` 改画独立的 `GraphIdleShowcase`，不走背景、画布和控件路径，不改图或编辑视角，也不改变协作 tick。显示布局模式不触发。 / After two minutes without input in node-graph mode, `render()` draws the independent `GraphIdleShowcase` instead of the background, canvas, and widgets, leaving graph data, editor camera, and collaboration ticks alone. Display layout mode is excluded.
+- `ClientSetup` 注册默认未绑定的待机切换键，由节点图屏幕在宿主输入处理前匹配；按住快捷键产生的重复事件不会反复切换。 / `ClientSetup` registers the default-unbound idle toggle; the node-graph screen matches it before host input so holding the binding does not repeatedly toggle.
+- `GraphIdleDemo` 用独立、无宿主的示例图复用 `NodeRenderer` 绘制节点与连线，并用 `NodeEditStateFactory` 的只读字段展开当前展示节点；`GraphIdleShowcase` 仅在演示绘制期间设置透视投影，绘制字幕前恢复 GUI 投影。 / `GraphIdleDemo` draws a separate, hostless graph through `NodeRenderer`, expanding the featured node with read-only fields from `NodeEditStateFactory`; `GraphIdleShowcase` scopes the perspective projection to the demo pass and restores the GUI projection before drawing captions.
 
 **不再存在的部分 / Removed**：7 个 `XxxMenu` 类、`SchematicCompute.MENUS` DeferredRegister（7 个 MenuType 注册项）、`ClientSetup.registerScreens`、`SyncedGraphBlockEntity implements MenuProvider` 及 7 个 BE 的 `getDisplayName`/`createMenu`。
 / The 7 menu classes, MENUS registry, registerScreens, MenuProvider and per-BE getDisplayName/createMenu are all deleted.
