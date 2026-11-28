@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerWidget;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -17,21 +18,46 @@ final class GraphIdleShowcase {
     private static final double GRAPH_SECONDS = 22;
     private static final double LOOP_SECONDS = GRAPH_SECONDS + GraphIdlePalette.SECONDS;
     private static final double TRANSITION_SECONDS = 1.35;
+    // ── 跟拍窗（第 6 拍：镜头贴住信号脉冲穿过两段连线）──
+    // Follow window (beat 6: the camera hugs the signal pulse across both wires).
+    private static final NodeGraph PULSE_GRAPH = GraphIdleDemo.createGraph();
+    private static final double PULSE_LAUNCH = 5 * GraphIdleDemo.PULSE_PERIOD;
+    private static final double FOLLOW_START = PULSE_LAUNCH - 0.15;
+    private static final double WIRE1_END = PULSE_LAUNCH + GraphIdleDemo.WIRE_SECONDS;
+    private static final double WIRE2_START = PULSE_LAUNCH + GraphIdleDemo.WIRE_GAP;
+    private static final double WIRE2_END = WIRE2_START + GraphIdleDemo.WIRE_SECONDS;
+    private static final double FOLLOW_END = WIRE2_END + 0.27;
+    private static final float FOLLOW_SCALE = 1.45f, FOLLOW_PITCH = 0.13f;
     private static final Caption PALETTE_CAPTION = new Caption(0, GraphIdlePalette.SECONDS, "intro.palette", null);
     private static final Shot[] SHOTS = {
             new Shot(0, -0.24f, 0.17f, 0.82f, 0),
             new Shot(6.2, -0.35f, 0.16f, 1.01f, -100),
-            new Shot(10.5, -0.08f, 0.11f, 1.12f, 0),
-            new Shot(14.8, 0.30f, 0.19f, 1.01f, 100),
-            new Shot(18.5, 0.32f, 0.22f, 0.88f, 44),
+            // 特写巡礼：字幕介绍的节点，镜头随之俯身。 / Close-up tour: the camera leans into each captioned node.
+            new Shot(7.4, -0.22f, 0.14f, 1.72f, -218),
+            new Shot(9.4, -0.06f, 0.12f, 1.55f, 0),
+            new Shot(11.6, -0.02f, 0.12f, 1.55f, 0),
+            new Shot(14.0, 0.24f, 0.15f, 1.72f, 268),
+            new Shot(16.2, 0.10f, 0.14f, 1.10f, 130),
+            // 跟拍窗两端锚在脉冲起止上，窗内由 follow() 逐帧跟踪。 / The window's ends anchor to the pulse's ends; follow() tracks frame by frame inside.
+            followPark(),
+            followLand(),
             new Shot(GRAPH_SECONDS, -0.24f, 0.17f, 0.82f, 0)
     };
     private static final Caption[] CAPTIONS = {
             new Caption(0, 4.1, "intro", null),
             new Caption(4.5, 8.2, "intro.input", NodeType.CONST),
             new Caption(8.7, 12.4, "intro.formula", NodeType.FORMULA),
-            new Caption(12.9, 16.6, "intro.output", NodeType.DEBUG_PROBE)
+            new Caption(12.9, 16.6, "intro.output", NodeType.DEBUG_PROBE),
+            new Caption(17.9, 20.3, "intro.journey", null)
     };
+
+    private static Shot followPark() {
+        return new Shot(FOLLOW_START, 0f, FOLLOW_PITCH, FOLLOW_SCALE, (float) GraphIdleDemo.launchX(PULSE_GRAPH));
+    }
+
+    private static Shot followLand() {
+        return new Shot(FOLLOW_END, 0f, FOLLOW_PITCH, FOLLOW_SCALE, (float) GraphIdleDemo.landX(PULSE_GRAPH));
+    }
 
     private final GraphIdleDemo demo;
     private final ColorPickerWidget picker = new ColorPickerWidget();
@@ -218,7 +244,7 @@ final class GraphIdleShowcase {
         }
     }
 
-    private record Shot(double time, float yaw, float pitch, float scale, float targetX) {
+    record Shot(double time, float yaw, float pitch, float scale, float targetX) {
         static Shot palette(double time) {
             double angle = time / GraphIdlePalette.SECONDS * Math.PI * 2;
             return new Shot(time, (float) (0.41 * Math.sin(angle - 0.65)),
@@ -227,6 +253,7 @@ final class GraphIdleShowcase {
         }
 
         static Shot at(double time) {
+            if (time >= FOLLOW_START && time <= FOLLOW_END) return follow(time);
             int i = 1;
             while (time >= SHOTS[i].time) i++;
             Shot a = SHOTS[i - 1], b = SHOTS[i];
@@ -235,6 +262,33 @@ final class GraphIdleShowcase {
                     lerp(a.scale, b.scale, p), lerp(a.targetX, b.targetX, p));
         }
     }
+
+    /** 跟拍窗内镜头：预备 → 贴住 wire1 脉冲 → 甩镜穿过公式体 → 贴住 wire2 脉冲 → 落地驻留。
+     *  Inside the follow window: park, hug the wire-1 pulse, flick through the formula body,
+     *  hug the wire-2 pulse, hold at the landing. */
+    static Shot follow(double time) {
+        return new Shot(time, 0f, FOLLOW_PITCH, FOLLOW_SCALE, (float) followTargetX(time));
+    }
+
+    static double followTargetX(double time) {
+        if (time < PULSE_LAUNCH) return GraphIdleDemo.launchX(PULSE_GRAPH);
+        if (time < WIRE1_END || (time >= WIRE2_START && time < WIRE2_END)) {
+            return GraphIdleDemo.pulseAt(PULSE_GRAPH, time).x();
+        }
+        if (time < WIRE2_START) {
+            // 间隙里脉冲藏进公式体，镜头沿同一水平线甩过节点，与脉冲出点无缝衔接。
+            // In the gap the pulse hides inside the formula; the camera flicks across the
+            // node on the same line, seamless with the pulse's exit point.
+            var fm = PULSE_GRAPH.nodes.get(1);
+            float left = WireGeometry.toAnchor(fm, 0, 1f).x(), right = WireGeometry.fromAnchor(fm, 0, 1f).x();
+            return lerp(left, right, (float) smooth((time - WIRE1_END) / (WIRE2_START - WIRE1_END)));
+        }
+        return GraphIdleDemo.landX(PULSE_GRAPH);
+    }
+
+    static double followStart() { return FOLLOW_START; }
+
+    static double followEnd() { return FOLLOW_END; }
 
     private static float lerp(float a, float b, float t) { return a + (b - a) * t; }
 
