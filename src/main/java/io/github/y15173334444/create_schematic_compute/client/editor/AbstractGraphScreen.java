@@ -76,14 +76,28 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     @Override
     public void added() {
         super.added();
+        // 加入多人协作编辑会话：放在 added()（Minecraft.setScreen 上屏时恰好一次）而不放
+        // init()——窗口 resize 会重跑 init（Screen.resize → repositionElements →
+        // rebuildWidgets → init），拖拽窗口边缘的连续 resize 事件把 JOIN 灌成洪水：JOIN
+        // 预算是限流预算表最低档（突发 6 / 回填 0.5/s），持续被拒约 1 秒即触发服务端限流
+        // 断开（C2SPacketRateGuard），且每次重 join 服务端都 flagFullSync 重发整图快照。
+        // Join the collaborative editing session in added() — it runs exactly once per
+        // display (Minecraft.setScreen, before init()). Not in init(): a window resize
+        // re-runs init (Screen.resize → repositionElements → rebuildWidgets → init), so the
+        // continuous resize events of dragging the window edge flood JOIN — the lowest budget
+        // tier in the rate table (burst 6 / refill 0.5/s) trips the server's sustained
+        // rejection disconnect (C2SPacketRateGuard) within about a second, and every re-join
+        // also re-sends the whole-graph snapshot server-side via flagFullSync.
+        PacketDistributor.sendToServer(new GraphJoinPacket(blockPos));
         idle.reset(System.nanoTime());
     }
 
     @Override
     protected void init() {
         super.init();
-        // 加入多人协作编辑会话 / join collaborative editing session
-        PacketDistributor.sendToServer(new GraphJoinPacket(blockPos));
+        // JOIN 不在这里：init() 会被窗口 resize 重跑，会话加入已上移至 added()（见其注）。
+        // No JOIN here: init() re-runs on window resize; the session join moved up to
+        // added() (see its comment).
     }
 
     @Override

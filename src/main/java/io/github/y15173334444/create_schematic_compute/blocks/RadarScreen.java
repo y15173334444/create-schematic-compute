@@ -73,7 +73,7 @@ public class RadarScreen extends AbstractGraphScreen {
     }
 
     @Override protected void init() {
-        super.init(); // Screen.init 清空 widget + 发送 GraphJoinPacket / clears widgets + sends GraphJoinPacket
+        super.init(); // Screen.init 清空 widget（JOIN 在 added() 上屏一次，resize 不重发）/ clears widgets (JOIN rides added(), once per display — resize doesn't re-send)
         int sy = toolbarRowY() + 22;
         rangeInput   = new EditBox(font, 0, sy, 36, 14, Component.literal("R"));
         scaleInput   = new EditBox(font, 0, sy, 36, 14, Component.literal("S"));

@@ -23,10 +23,13 @@ import java.util.Map;
  * (the suite adapter), naming no concrete host type and never reaching into blocks (the
  * client/editor package-edge rule); this mod's own hosts keep their dedicated screens.
  *
- * <p>与 {@code BlueprintScreen} 等既有屏同款接线：init 发 {@code GraphJoinPacket}，
- * 关闭走 leave，运行切换 = 本地乐观写 + {@link BlueprintTogglePacket}（服务端权威）。
- * 第三方子编辑器（像素/谱面族）不在本波范围 —— 泛用屏只服务图编辑主面。</p>
- * <p>The wiring matches the existing screens: init joins the edit session, close leaves
+ * <p>与 {@code BlueprintScreen} 等既有屏同款接线：added() 上屏时发 {@code GraphJoinPacket}
+ * （恰好一次，窗口 resize 重跑 init 也不重发），关闭走 leave，运行切换 = 本地乐观写 +
+ * {@link BlueprintTogglePacket}（服务端权威）。第三方子编辑器（像素/谱面族）不在本波
+ * 范围 —— 泛用屏只服务图编辑主面。</p>
+ * <p>The wiring matches the existing screens: the session join ({@code GraphJoinPacket})
+ * rides {@code added()} — exactly once per display, never re-sent by resize-rerun inits —
+ * close leaves
  * it, the running toggle = optimistic local write + {@link BlueprintTogglePacket} (the
  * server stays authoritative). Third-party sub-editors (the pixel/note-roll family) are
  * out of this wave's scope — the generic screen serves the main graph-editing face
