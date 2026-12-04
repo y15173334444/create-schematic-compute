@@ -1319,3 +1319,11 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 
 🔶 待办（2026-12-05 canJoin 优化线两轴审查登记；与 transferWiredPins 并案——两个缓存同一
 失效纪律、同一盲区，修法一次覆盖）。
+
+**取证已证实（2026-12-05 无头复现锚）**：复刻 ACK 重映射三步（nodeMap 换键 + `node.id` 改写 +
+连接端点原地改写）与其只补 `rebuildInputCache` 的收尾，三段对照——改号前 topoOrder=[1,2]、
+节点产出 20；改号后 topoOrder 仍 [1,2]（`findNode(死 id)`=null）且该 tick `ctx.outputs` 无落表
+（`getNodeOutput` 读该表，0 = 未产出）；随后一次 `addNode`（封装口 bump）活 id 进序、按新输入
+算出 30。「整拍不求值」与「下次编辑才恢复」两条均坐实。优先级待定：修法 = `connections`
+封装成只读视图 + 变更口（连带灭掉 8 处 `removeIf` 盲区），或最小止血 = 两个直改族各补一次
+版本信号。
