@@ -936,19 +936,19 @@ public class NodeRenderer {
         int cX = 4, cW = 18;
         g.fill(cX, btnY, cX+cW, btnY+btnH, 0xFF4A3028);
         g.renderOutline(cX, btnY, cW, btnH, 0xFF8B5333);
-        g.renderOutline(cX+1, btnY+1, cW-2, btnH-2, 0xFF2A2822);
+        g.renderOutline(cX+1, btnY+1, cW-2, btnH-2, PBG());
         drawStr(g, "§cX", cX+4, btnY+4, CT);
         // Compile 按钮
         int cX2 = 26, cW2 = 52;
         g.fill(cX2, btnY, cX2+cW2, btnY+btnH, fb ? 0xFF3A5A2A : 0xFF3A3832);
         g.renderOutline(cX2, btnY, cW2, btnH, CSB());
-        g.renderOutline(cX2+1, btnY+1, cW2-2, btnH-2, 0xFF2A2822);
+        g.renderOutline(cX2+1, btnY+1, cW2-2, btnH-2, PBG());
         drawStr(g, fb ? "§a" + I18n.get("gui.create_schematic_compute.compiled") : "§e" + I18n.get("gui.create_schematic_compute.compile"), cX2+4, btnY+4, CT);
         // Run/Stop 按钮
         int cX3 = 82, cW3 = 48;
         g.fill(cX3, btnY, cX3+cW3, btnY+btnH, running ? 0xFF3A5A2A : 0xFF3A3832);
         g.renderOutline(cX3, btnY, cW3, btnH, CSB());
-        g.renderOutline(cX3+1, btnY+1, cW3-2, btnH-2, 0xFF2A2822);
+        g.renderOutline(cX3+1, btnY+1, cW3-2, btnH-2, PBG());
         drawStr(g, running ? "§a" + I18n.get("gui.create_schematic_compute.stop") : "§e" + I18n.get("gui.create_schematic_compute.run"), cX3+4, btnY+4, CT);
         // 网格吸附 / 书签 / 工具栏位置 三键已迁往右缘侧边栏（docs/graph-editor-sidebar-plan.md）。
         // Grid-snap / bookmark / toolbar-position moved into the right-edge sidebar
@@ -961,7 +961,7 @@ public class NodeRenderer {
             int cx = width/2;
             g.fill(cx-ww/2, warnY, cx+ww/2, warnY+22, 0xCC4A2820);
             g.renderOutline(cx-ww/2, warnY, ww, 22, 0xFFFF5533);
-            drawStr(g, "§c" + cycleWarning, cx-ww/2+10, warnY+4, 0xFFFFFFFF);
+            drawStr(g, "§c" + cycleWarning, cx-ww/2+10, warnY+4, EditorTheme.get().textBright());
         }
     }
 

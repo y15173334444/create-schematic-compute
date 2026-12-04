@@ -28,27 +28,35 @@ class SystemChromeAdoptionTest {
     private static final String ROOT = "src/main/java/io/github/y15173334444/create_schematic_compute/client/";
 
     /** 文件 → 该文件已退役的框架色字面量。 / File → the chrome literals it retired. */
-    private static final Map<String, List<String>> RETIRED = Map.of(
-        "editor/GraphSidebar.java", List.of(
+    private static final Map<String, List<String>> RETIRED = Map.ofEntries(
+        Map.entry("editor/GraphSidebar.java", List.of(
             "0xF01A1814", // 提示框底 / tooltip background
             "0xFFFFCC66", // 点亮的图标 / lit icons
             "0xFF777777", // 禁用态文字与图标 / disabled text and icons
             "0xFF2A2822", // 文件列表滚动条轨道 / the file list's scroll track
             "0xFF1A1814", // 控制台输入行底 / the console input row background
-            "0xFF5A4D3A"), // 控制台输入行描边 / the console input row outline
-        "PixelEditorScreen.java", List.of(
+            "0xFF5A4D3A")), // 控制台输入行描边 / the console input row outline
+        Map.entry("PixelEditorScreen.java", List.of(
             "0xF02A2822", // 操作指南弹窗的底 / the operation-guide popup background
-            "0xFFD0D0D0"), // 顶栏文字 / the top bar text
-        "PixelEditorToolRail.java", List.of(
+            "0xFFD0D0D0")), // 顶栏文字 / the top bar text
+        Map.entry("PixelEditorToolRail.java", List.of(
             "0xFFD8D8D8", // 工具图标的主体 / the tool icons' body
-            "0xFF8A8A8A"), // 工具图标的描边 / the tool icons' outline
-        "PixelEditorFrameStrip.java", List.of(
-            "0xFF8A7A5A"), // 缩略图条滚动条滑块 / the thumbnail strip's scroll thumb
-        "NbsEditorScreen.java", List.of(
+            "0xFF8A8A8A")), // 工具图标的描边 / the tool icons' outline
+        Map.entry("PixelEditorFrameStrip.java", List.of(
+            "0xFF8A7A5A")), // 缩略图条滚动条滑块 / the thumbnail strip's scroll thumb
+        Map.entry("NbsEditorScreen.java", List.of(
             "0x30FFFFFF", // 框选橡皮筋 / the marquee rubber band
-            "0xF0101010"), // 提示框底 / the tooltip background
-        "NbsLaneGrid.java", List.of(
-            "0x14FFFFFF")); // 当前行高亮 / the current-row highlight
+            "0xF0101010")), // 提示框底 / the tooltip background
+        Map.entry("NbsLaneGrid.java", List.of(
+            "0x14FFFFFF")), // 当前行高亮 / the current-row highlight
+        // 下面五个文件只收编了与角色出厂值完全相等的字面量。
+        // The five files below only adopted literals equal to their role's factory value.
+        Map.entry("editor/EditPanel.java", List.of( // 文字 / 内凹 / 悬停 / text, inset, hover
+            "0xFF888888", "0xFFFFFFFF", "0xFF1A1814", "0xFF3A3428", "0xFFCCCCCC")),
+        Map.entry("editor/GraphViewBookmarks.java", List.of("0xFFCCCCCC", "0xFF888888", "0xFFFFFFFF")),
+        Map.entry("editor/NodeAddMenu.java", List.of("0xFF1A1814", "0xFF5A4D3A", "0xFF777777", "0xFF2A2822")),
+        Map.entry("editor/GraphPopups.java", List.of("0xFFFFFFFF", "0xFF2A2822", "0xFF1A1814", "0xFFCCCCCC")),
+        Map.entry("editor/GraphEditor.java", List.of("0xFFFF4444", "0xFFCCCCCC", "0xFF888888")));
 
     @Test
     @DisplayName("退役的框架色字面量不得回潮 / retired chrome literals must not reappear")
