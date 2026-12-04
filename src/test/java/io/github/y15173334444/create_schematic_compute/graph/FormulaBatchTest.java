@@ -176,6 +176,32 @@ class FormulaBatchTest {
             "exactly one ride-hit: the rider takes the leader's stored result");
     }
 
+    @Test
+    @DisplayName("dedup riding key is script source + whole input array (last-element difference does not ride)")
+    void dedupKeyComparesWholeInputArray() {
+        assumeNative();
+        var graph = new NodeGraph();
+        String script = "y = a + b\n@output y";
+        var f1 = addFormula(graph, 0, 0, script, Map.of("a", 1.0, "b", 2.0));
+        var f2 = addFormula(graph, 300, 0, script, Map.of("a", 1.0, "b", 2.0));
+        var f3 = addFormula(graph, 600, 0, script, Map.of("a", 1.0, "b", 3.0));
+        var ev = new GraphEvaluator(graph);
+        ev.ctx.formulaBatch = new FormulaBatchCoordinator(ev.ctx);
+        var batch = ev.ctx.formulaBatch;
+        for (GraphNode f : List.of(f1, f2, f3)) {
+            f.ensureScriptParsed();
+        }
+        // 同键:内容按位相等、数组实例不同——骑手不入段。
+        // Same key: bitwise-equal contents, distinct array instances — the rider takes no member slot.
+        assertTrue(batch.stage(f1, f1.outputValues, f1.cachedScript, new float[]{1f, 2f}, 1));
+        assertTrue(batch.stage(f2, f2.outputValues, f2.cachedScript, new float[]{1f, 2f}, 1));
+        assertEquals(1, batch.pendingMembers(), "same-key sibling rides the leader");
+        // 末位不同:全数组比较,独立入段。
+        // Differs only in the last element: whole-array comparison, joins as its own member.
+        assertTrue(batch.stage(f3, f3.outputValues, f3.cachedScript, new float[]{1f, 3f}, 1));
+        assertEquals(2, batch.pendingMembers(), "a last-element input difference is a different key");
+    }
+
     // ── 4. 多成员挂起/续算:native 态跨 tick 自持,收敛后与参考链逐位 ──
 
     @Test
@@ -215,5 +241,30 @@ class FormulaBatchTest {
         int want = referenceBits(script, Map.of());
         assertEquals(want, Float.floatToIntBits(ev.getNodeOutput(f1.id, 0)), "f1 converges bit-exact");
         assertEquals(want, Float.floatToIntBits(ev.getNodeOutput(f2.id, 0)), "f2 converges bit-exact");
+    }
+
+    // ── 5. canJoin 的拓扑新鲜性（邻域索引失效口径） ──
+
+    @Test
+    @DisplayName("canJoin tracks topology changes: a mid-pass wire splits the segment")
+    void canJoinTracksTopologyChanges() {
+        assumeNative();
+        var graph = new NodeGraph();
+        String script = "y = a + 1.0\n@output y";
+        var f1 = addFormula(graph, 0, 0, script, Map.of("a", 1.0));
+        // f2 不接输入:引脚 0 留空,便于中途加线 f1→f2。
+        // f2 takes no inputs so pin 0 stays free for the mid-pass wire below.
+        var f2 = addFormula(graph, 300, 0, script, Map.of());
+        var ev = new GraphEvaluator(graph);
+        ev.ctx.formulaBatch = new FormulaBatchCoordinator(ev.ctx);
+        var batch = ev.ctx.formulaBatch;
+        f1.ensureScriptParsed();
+        batch.stage(f1, f1.outputValues, f1.cachedScript, new float[0], 1);
+        assertTrue(batch.canJoin(f2), "unwired candidate joins the segment");
+        // 中途加线:f1↔f2 成为成员内连线,必须断段——canJoin 不得看陈旧快照。
+        // Mid-pass wire: f1↔f2 becomes member-internal wiring and must split —
+        // canJoin must not answer from a stale snapshot.
+        assertTrue(graph.addConnection(f1.id, 0, f2.id, 0), "the rewiring itself must land");
+        assertFalse(batch.canJoin(f2), "canJoin must see the rewiring, not a stale snapshot");
     }
 }

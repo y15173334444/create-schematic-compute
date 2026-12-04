@@ -47,7 +47,7 @@ GitHub Issues，外部 PR 也作为 triage 需求来源。见 `docs/agents/issue
 - 新 worktree 检出后立即 `git config core.autocrlf false` + `git rm -r . && git checkout HEAD -- .` 重检为 LF——否则全树 CRLF 打破多行源码锚测试（`core.autocrlf=true` 环境必踩）。
 
 ### 提交规范 / Commit Convention
-- Conventional Commits 风格，英文 subject：`fix:` / `feat:` / `docs:` / `test:` / `refactor:` / `revert:` / `test+fix:`。
+- Conventional Commits 风格，英文 subject：`fix:` / `feat:` / `perf:` / `docs:` / `test:` / `refactor:` / `revert:` / `test+fix:`。
 - 需要版本标注时可加 `vX.Y.Z: ...` 前缀。
 - 一次提交聚焦一件事；文档与代码改动分开提交。
 - **禁用 `git add -A`**：逐文件 / 逐路径 add——防 CRLF 化混入源码锚文件、防未跟踪下载物误入库（`tools/sable-compat/jars/` 有 .gitignore 挡着，但下载物类目录一律别扫）。

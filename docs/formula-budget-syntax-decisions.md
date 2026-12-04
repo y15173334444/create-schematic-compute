@@ -48,7 +48,10 @@ slice = budgetMs / max(1, N_heavy_prev)        -- N_heavy = 上一 tick 实际 y
 - **溢出治理**:墙钟检查(每 16 迭代,溢出 ≤16×循环体成本)替代文档的 `CHECK_EVERY=128` 迭代计数检查;原子迭代保证节点每 tick 至少完成 1 轮。
 - **统计滞后一 tick**:`N_heavy` 为上一 tick 实测值;粘贴新重图的首 tick 有尖峰——与现状(新图全量求值)相同,非回归。
 - **配置**(`ModConfigSpec`,SERVER 类型):`formulaBudgetMs`(默认 3.0)、slice 下限(可选)。**语义常数硬编码**:`==` 容差 1e-6、MAX_ITER(1M)、角度约定——进配置会破坏跨服蓝图结果确定性。
-- **dedup**:(脚本, 输入)去重,纯函数安全;carrier 在 done 边界冷复位,保持节点纯函数性,dedup 键语义成立。
+- **dedup**:(脚本, 输入)去重,纯函数安全;carrier 在 done 边界冷复位,保持节点纯函数性,dedup 键语义成立。**条目携带 done 位 + done-skip 先于查表**(2026-12-04 修订,详见 §十一):
+  - 条目 done 位 = 存入方本 tick 已算完(成功完成);命中 done 条目除拷值外**在命中方装 done 态**(frozen 记条目键输入)——同键后到者随 leader 同 tick 收敛,不再各自冷启动重跑整段 spread;
+  - **done-skip 检查先于 dedup 查表**:done 且输入未变的节点直接跳过,不查不写——既不被同键挂起条目的冻结值覆盖自己的新鲜输出,也不丢 done 态(丢态即下 tick 冷启动重 spread,恰是预算池给「无需运行节点」分钱的形态);
+  - 挂起来源条目(emit-on-done 冻结值)不带 done,命中只拷值镜像——半程解不冒充终解。
 
 ## 四、carrier 设计(挂起-lite)
 
@@ -146,6 +149,23 @@ slice = budgetMs / max(1, N_heavy_prev)        -- N_heavy = 上一 tick 实际 y
 **验证清单(§八)状态**:条目 1 完成(`./gradlew test` 235 绿 + 联网 `gradle build` 通过)。条目 2–12 中由单元测试覆盖的部分(向后兼容、挂起/续算不丢迭代、emit-on-done、冻结/温启动、done 冷复位、shed 冻结、语法、引脚模型)已通过;需游戏内验证的部分(保底零饿死的真实负载行为、进度条渲染效果、多人联调)按既有工作流由人工在游戏窗口内验证。
 
 **与来源方案差异(§七)全部按决策落地**;来源方案文档未收录进仓库(差异清单 §七即收录依据,实施细节以本账与语法手册为准)。
+
+## 十一、修订记录 / Amendments
+
+**2026-12-04 · dedup 条目携带 done 位 + done-skip 前置(预算浪费修复)**
+
+现象(实测探针):同脚本同输入的重公式兄弟节点不共享 spread——leader 收敛后,骑手(命中过缓存、carrier 被清)下 tick 缓存 miss 冷启动,把整段 spread 从 k=0 重跑一遍;N 个兄弟 = N 次全量 spread(136 tick 收敛的脚本,两兄弟 352 tick、三兄弟 400 tick 内跑不完)。骑手重 spread 期间照常 `reportYield` 进 `N_heavy_prev`,slice 分母被虚增、真在跑的重节点份额被摊薄——即「预算池为本 tick 无需运行的公式节点分配预算」的字面形态(消费侧 + 分摊侧双重浪费)。
+
+根因:去重命中分支只「拷值 + 清 carrier/槽位」,从不置 done;done 态只有节点自己 exec 完成才置。leader 完成后停止写缓存,骑手随即失去镜像来源、退化为全新执行。
+
+修复(§三 dedup 条目已同步):
+
+1. **去重条目携带 done 位**(存入方完成即 true;挂起/冻结/出错照旧不置或不写缓存,K7 可信结果规则不变)。命中 done 条目在命中方装 done 态(两路载体:Java carrier.done / native formulaNativeDone + frozenInputs=条目键输入)——骑手与 leader 同 tick 收敛,后续走 done-skip。
+2. **done-skip 检查前置到 dedup 查表之前**:done 且输入未变的节点不查不写。原序(先查表后 done-skip)还有一处反向污点——done 节点可能命中同键挂起同胞的冻结条目,把新鲜输出覆盖成半程值并顺手清掉 done 态。
+
+语义边界:done 位 =「条目值是条目键输入的完整解」;严格冻结跨输入变更的旧快照解、温启动中途解均不置 done(半程解不冒充终解,骑手照旧镜像)。键仍是按位精确匹配,done-skip 的 1e-3 容差口径不变。**降级形态(深度守卫放弃,输出恒 0)按 done=true 记账**——恒 0 是该形的确定性终解(键无关),同键同胞免算是纯收益;出错/异常路径照旧不进缓存(K7 不变)。
+
+**编辑作废收敛态(同批连带收口)**:公式编辑必须作废收敛态**全集**——刀 5 carrier、渲染态进度、shed 冻结标记、K6 连续超时计数与冻结预算值、R3 native 镜像(done/frozen/status)与槽位挂起态。原缺口只清 Java carrier:done-skip 只看输入是否变,不清 native done 镜像会让**编辑后的公式永不重算**(旧公式的解挡住新公式,直到某输入变化)。三条编辑路径同口径接线 `GraphNode.invalidateConvergence()`:SET_FORMULA op、编辑器直改、ensureScriptParsed 重解析分支——前两者预置 cachedScript 绕过陈旧检测,必须显式失效;防复发锚 = `FormulaEditInvalidationTest`(两路径行为锚 + 三点源码锚穷举)。
 
 ---
 
