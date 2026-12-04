@@ -544,7 +544,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         if (gesture == GESTURE_MARQUEE) {
             int x0 = (int) Math.min(pressX, marqX), x1 = (int) Math.max(pressX, marqX);
             int y0 = (int) Math.min(pressY, marqY), y1 = (int) Math.max(pressY, marqY);
-            g.fill(x0, y0, x1, y1, 0x30FFFFFF);
+            g.fill(x0, y0, x1, y1, EditorTheme.withAlpha(EditorTheme.get().textBright(), 0x30)); // 橡皮筋跟随主题文字色 / the marquee follows the themed text colour
             g.renderOutline(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), NbsPianoRoll.C_SELECTED());
         }
         // 搬移预览（拖动中）：目标格描边 / move preview while dragging: target-cell outlines
@@ -603,7 +603,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         int x = Math.max(1, Math.min(mx + 8, width - w - 2));
         int y = my + 10;
         if (y + h > height - TRANSPORT_H) y = my - 16;
-        g.fill(x, y, x + w, y + h, 0xF0101010);
+        g.fill(x, y, x + w, y + h, EditorTheme.get().tooltipBg()); // 与侧栏同一个提示框角色 / the same tooltip role as the sidebar
         g.renderOutline(x, y, w, h, C_BORDER());
         g.drawString(font, text, x + 4, y + 3, C_TEXT, false);
     }

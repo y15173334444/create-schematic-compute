@@ -43,7 +43,12 @@ class SystemChromeAdoptionTest {
             "0xFFD8D8D8", // 工具图标的主体 / the tool icons' body
             "0xFF8A8A8A"), // 工具图标的描边 / the tool icons' outline
         "PixelEditorFrameStrip.java", List.of(
-            "0xFF8A7A5A")); // 缩略图条滚动条滑块 / the thumbnail strip's scroll thumb
+            "0xFF8A7A5A"), // 缩略图条滚动条滑块 / the thumbnail strip's scroll thumb
+        "NbsEditorScreen.java", List.of(
+            "0x30FFFFFF", // 框选橡皮筋 / the marquee rubber band
+            "0xF0101010"), // 提示框底 / the tooltip background
+        "NbsLaneGrid.java", List.of(
+            "0x14FFFFFF")); // 当前行高亮 / the current-row highlight
 
     @Test
     @DisplayName("退役的框架色字面量不得回潮 / retired chrome literals must not reappear")
