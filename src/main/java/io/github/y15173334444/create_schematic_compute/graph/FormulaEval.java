@@ -56,6 +56,29 @@ public final class FormulaEval {
         }
     }
 
+    /**
+     * 命中 done 去重条目时装 done 态(决策 §十一):两路载体同口径——Java carrier.done +
+     * native formulaNativeDone/frozen 镜像,frozenInputs 记条目键输入(纯函数完整解归属),
+     * 槽位挂起态清空、spread 归零、连续超时清零。同键后到者由此随 leader 同 tick 收敛。
+     * Install done state on a done-entry hit (decision §十一): both carriers alike — the
+     * Java carrier.done and the native formulaNativeDone/frozen mirror; frozenInputs record
+     * the entry key's inputs (the complete pure-function solution's attribution), the slot's
+     * suspend state clears, spread zeroes, and the deadline streak resets. Same-key
+     * latecomers thus converge with the leader in the same tick.
+     */
+    static void installDoneFromDedup(GraphNode node, float[] keyInputs) {
+        var done = new FormulaInterpreter.Carrier();
+        done.done = true;
+        done.frozenInputs = keyInputs.clone();
+        node.formulaCarrier = done;
+        node.formulaNativeDone = true;
+        node.formulaNativeFrozen = keyInputs.clone();
+        node.formulaNativeStatus = 0;
+        node.formulaSpreadProgress = 0f;
+        node.formulaDeadlineStreak = 0;
+        FormulaNativeSession.clearNodeSlot(node);
+    }
+
     /** 包内可见（FormulaNativeSession 的告警同面复用）。 / package-visible (FormulaNativeSession's warnings share this face). */
     static final Logger LOGGER = LoggerFactory.getLogger(FormulaEval.class);
 
@@ -359,20 +382,53 @@ public final class FormulaEval {
                 for (int vi = 0; vi < script.inputVars.size(); vi++) {
                     pinInputs[vi] = graph.getInputValue(node.id, vi, outputs);
                 }
+                // done-skip 先于去重查表(决策 §十一修订):done 且输入未变的节点整节点跳过,
+                // 不查不写——原序(先查表)下 done 节点可能命中同键挂起同胞的半程冻结条目,
+                // 新鲜输出被覆盖、done 态被顺手清掉,下 tick 冷启动整段重 spread。两路载体
+                // (Java carrier / native done 镜像)同口径判定。
+                // Done-skip precedes the dedup lookup (decision §十一): a done node with
+                // unchanged inputs skips outright, neither reading nor writing the cache —
+                // under the old order it could hit a same-key sibling's partial frozen entry,
+                // overwriting its fresh outputs and silently dropping done state, then
+                // cold-restarting a full re-spread next tick. Both state carriers (Java
+                // carrier / native done mirror) are checked alike.
+                if (node.formulaCarrier != null && node.formulaCarrier.done
+                        && EvalContext.inputsUnchanged(node.formulaCarrier.frozenInputs, pinInputs)) {
+                    node.formulaSpreadProgress = 0f;
+                    break;
+                }
+                if (node.formulaNativeDone
+                        && EvalContext.inputsUnchanged(node.formulaNativeFrozen, pinInputs)) {
+                    node.formulaSpreadProgress = 0f;
+                    break;
+                }
                 // 去重:同脚本 + 同输入本 tick 内复用结果(FORMULA 为纯函数,安全)。
                 // Dedup: same script + same inputs reuses this tick's result (FORMULA is a pure function, safe).
-                float[] cached = FormulaCompute.lookupDedup(script.sourceFormula, pinInputs);
+                FormulaCompute.DedupEntry cached = FormulaCompute.lookupDedup(script.sourceFormula, pinInputs);
                 if (cached != null) {
                     // 缓存结果复制出(缓存内部数组只读);长度不匹配的余项归零(legacy dout 差异)
                     // Copy out the cached result (cache array is read-only); zero any remainder on length mismatch (legacy dout)
                     java.util.Arrays.fill(o, 0f);
-                    System.arraycopy(cached, 0, o, 0, Math.min(cached.length, o.length));
-                    // 去重命中:本节点不推进自己的 spread,清 carrier 与渲染态(值由缓存保证一致)
-                    // Dedup hit: this node doesn't advance its own spread — clear carrier + render state (values stay consistent via cache)
-                    node.formulaCarrier = null;
-                    // native 面:槽位挂起态同口径清空(R3b;未分配 = 无操作)。
-                    FormulaNativeSession.clearNodeSlot(node);
-                    node.formulaSpreadProgress = 0f;
+                    System.arraycopy(cached.values(), 0, o, 0, Math.min(cached.values().length, o.length));
+                    if (cached.done()) {
+                        // 命中终解条目(决策 §十一):命中方装 done 态——同键后到者随 leader
+                        // 同 tick 收敛,后续 tick 走 done-skip,不再各自冷启动重 spread
+                        // (重 spread 照常 reportYield,会虚增 N_heavy 摊薄真在跑的重节点)。
+                        // Final-entry hit (decision §十一): install done state on the hitter —
+                        // same-key latecomers converge with the leader in the same tick and
+                        // ride done-skip afterwards instead of re-spreading from k=0 (a
+                        // re-spread reports yields and dilutes the slices of real workers).
+                        installDoneFromDedup(node, pinInputs);
+                    } else {
+                        // 去重命中(半程条目):本节点不推进自己的 spread,清 carrier 与渲染态
+                        // (值由缓存保证一致)。
+                        // Dedup hit (partial entry): this node doesn't advance its own spread —
+                        // clear carrier + render state (values stay consistent via cache).
+                        node.formulaCarrier = null;
+                        // native 面:槽位挂起态同口径清空(R3b;未分配 = 无操作)。
+                        FormulaNativeSession.clearNodeSlot(node);
+                        node.formulaSpreadProgress = 0f;
+                    }
                     break;
                 }
                 // 统一 AST 路径（双前端退役 2026-10-31）：carrier 挂起-lite + emit-on-done；
@@ -436,12 +492,13 @@ public final class FormulaEval {
                     float[] usedFrozen = null;
 
                     if (car != null && car.done) {
-                        if (EvalContext.inputsUnchanged(car.frozenInputs, pinInputs)) {
-                            // done 且输入未变:整节点跳过(输出保持)/ done & inputs unchanged: skip, outputs hold
-                            node.formulaSpreadProgress = 0f;
-                            break;
-                        }
-                        node.formulaCarrier = null; // done 冷复位(决策 §五)/ done → cold reset
+                        // done 且输入未变的跳过已在 dedup 查表前前置(决策 §十一),此处只剩
+                        // 冷复位:done 但输入已变 → 旧解对不上新键,丢态全新重算(决策 §五)。
+                        // The unchanged-inputs skip is hoisted ahead of the dedup lookup
+                        // (decision §十一); only the cold reset remains here: done with
+                        // changed inputs → the old solution no longer matches the new key,
+                        // drop state and recompute fresh (decision §五).
+                        node.formulaCarrier = null;
                         car = null;
                     }
                     if (car != null) {
@@ -568,8 +625,17 @@ public final class FormulaEval {
                         node.formulaSpreadProgress = 0f;
                         dedupCacheable = false; // 异常结果不进缓存 / error results never enter the cache
                     }
-                    if (dedupCacheable)
-                        FormulaCompute.storeDedup(script.sourceFormula, pinInputs, o);
+                    if (dedupCacheable) {
+                        // done 位 =「算完且解对应该键输入」:完成载体的冻结输入与当前键
+                        // 一致才算终解(严格冻结跨变更完成的旧快照解不算,半程解不冒充终解)。
+                        // The done bit = "finished and the solution matches the key's inputs":
+                        // only a completion whose frozen inputs match the current key counts
+                        // (a strict-freeze completion of an old snapshot does not — a partial
+                        // never impersonates the final one).
+                        boolean doneEntry = node.formulaCarrier != null && node.formulaCarrier.done
+                            && EvalContext.inputsUnchanged(node.formulaCarrier.frozenInputs, pinInputs);
+                        FormulaCompute.storeDedup(script.sourceFormula, pinInputs, o, doneEntry);
+                    }
                     break;
                 }
                 // 降级形态（深度守卫放弃）：输出恒 0 + 去重照记（双前端退役后 ast==null
@@ -578,7 +644,10 @@ public final class FormulaEval {
                 // dedup cache still recording (after the dual-frontend retirement ast==null
                 // is only this shape; empty formulas early out above).
                 java.util.Arrays.fill(o, 0f);
-                FormulaCompute.storeDedup(script.sourceFormula, pinInputs, o);
+                // 降级形态的恒 0 是该形的确定性终解(键无关恒 0),done=true 供同键同胞免算。
+                // The degraded shape's pinned 0 is its deterministic final answer (0 for any
+                // key), done=true so same-key siblings may skip recomputing it.
+                FormulaCompute.storeDedup(script.sourceFormula, pinInputs, o, true);
             }
         }
         ctx.o = o;

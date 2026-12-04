@@ -25,7 +25,7 @@ public final class FormulaCompute {
     /** 上一 tick 的 yield 计数 → slice = 预算 / max(1, prev)。 / Last tick's yield count → slice = budget / max(1, prev). */
     private static int heavyYieldCountPrev = 0;
     /** tick 级去重缓存(纯函数安全),beginTick 清空。 / Per-tick dedup cache (safe for pure functions), cleared by beginTick. */
-    private static final Map<DedupKey, float[]> DEDUP_CACHE = new HashMap<>();
+    private static final Map<DedupKey, DedupEntry> DEDUP_CACHE = new HashMap<>();
     /** 本 tick 去重命中/未命中计数(观测/调试面板用)。 / This tick's dedup hit/miss counts (observability / debug panel). */
     private static int dedupHits = 0;
     private static int dedupMisses = 0;
@@ -134,13 +134,27 @@ public final class FormulaCompute {
     // ─────────────────── 去重缓存 / Dedup cache ───────────────────
 
     /**
+     * 去重条目:缓存结果 + done 位(2026-12-04 修订,决策 §十一)。done = 存入方本 tick
+     * 已算完且值是键输入的完整解;命中 done 条目时命中方应装 done 态(见 FormulaEval),
+     * 同键后到者随 leader 同 tick 收敛、不再各自冷启动重 spread。挂起/冻结来源的条目
+     * done=false(半程解不冒充终解,命中只拷值镜像)。
+     * Dedup entry: cached result + a done bit (2026-12-04 amendment, decision §十一).
+     * done = the storing side finished this tick and the value is the complete solution
+     * for the key's inputs; a done hit installs done state on the hitter so same-key
+     * latecomers converge with the leader in the same tick instead of re-spreading from
+     * k=0. Suspend/frozen-sourced entries carry done=false (a partial solution never
+     * impersonates the final one — hits just mirror the values).
+     */
+    public record DedupEntry(float[] values, boolean done) {}
+
+    /**
      * 查去重缓存:同脚本 + 同输入本 tick 内命中返回已算结果。
      * 返回的是缓存内部数组,只读——调用方必须自行复制,不得原地修改。
      * Lookup: same script + same inputs within this tick returns the cached result.
      * The returned array is the cache-internal one and read-only — callers must copy it, never mutate in place.
      */
-    public static float[] lookupDedup(String formula, float[] inputs) {
-        float[] hit = DEDUP_CACHE.get(new DedupKey(formula, inputs));
+    public static DedupEntry lookupDedup(String formula, float[] inputs) {
+        DedupEntry hit = DEDUP_CACHE.get(new DedupKey(formula, inputs));
         if (hit != null) dedupHits++; else dedupMisses++;
         return hit;
     }
@@ -153,10 +167,13 @@ public final class FormulaCompute {
 
     /**
      * 存入去重缓存。缓存内部再克隆一次,与调用方后续的数组修改完全隔离。
-     * Store into the dedup cache. The cache clones internally — fully isolated from later caller-side mutation.
+     * {@code done} = 该结果是键输入的完整解(存入方本 tick 算完);挂起/冻结/中途解传 false。
+     * Store into the dedup cache. The cache clones internally — fully isolated from later
+     * caller-side mutation. {@code done} = the result is the complete solution for the
+     * key's inputs (the storing side finished this tick); suspend/frozen/partial results pass false.
      */
-    public static void storeDedup(String formula, float[] inputs, float[] result) {
-        DEDUP_CACHE.put(new DedupKey(formula, inputs), result.clone());
+    public static void storeDedup(String formula, float[] inputs, float[] result, boolean done) {
+        DEDUP_CACHE.put(new DedupKey(formula, inputs), new DedupEntry(result.clone(), done));
     }
 
     /** 去重键:脚本源码 + 输入值内容(按值比较,非数组引用)。 / Dedup key: script source + input values (by value, not by array identity). */

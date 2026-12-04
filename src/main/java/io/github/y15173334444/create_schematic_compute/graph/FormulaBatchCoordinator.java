@@ -157,14 +157,20 @@ final class FormulaBatchCoordinator {
             executeBatch(batch);
         }
         for (Rider r : batchRiders) {
-            float[] cached = FormulaCompute.lookupDedup(r.script().sourceFormula, r.pinInputs());
+            FormulaCompute.DedupEntry cached = FormulaCompute.lookupDedup(r.script().sourceFormula, r.pinInputs());
             if (cached != null) {
                 // 骑手缓存命中 = FORMULA case 去重命中分支的镜像:输出拷缓存、槽位态清、spread 归零。
-                // Rider cache-hit = the FORMULA case's dedup-hit branch mirrored.
+                // 命中终解条目时同口径装 done 态(决策 §十一)——同键后到者随 leader 同 tick 收敛。
+                // Rider cache-hit = the FORMULA case's dedup-hit branch mirrored. A final-entry
+                // hit installs done state alike (decision §十一) — same-key latecomers converge
+                // with the leader in the same tick.
                 FormulaNativeSession.clearNodeSlot(r.node());
                 Arrays.fill(r.o(), 0f);
-                System.arraycopy(cached, 0, r.o(), 0, Math.min(cached.length, r.o().length));
+                System.arraycopy(cached.values(), 0, r.o(), 0, Math.min(cached.values().length, r.o().length));
                 r.node().formulaSpreadProgress = 0f;
+                if (cached.done()) {
+                    FormulaEval.installDoneFromDedup(r.node(), r.pinInputs());
+                }
                 // 骑手的 outputs 落表也在冲刷侧（eval() 尾部对被段/骑手节点均已跳过）。
                 // The rider's outputs land on the flush side too (both tail puts skipped).
                 ctx.outputs.put(r.node().id, r.o().clone());
@@ -292,7 +298,15 @@ final class FormulaBatchCoordinator {
             }
         }
         if (dedupCacheable) {
-            FormulaCompute.storeDedup(m.script.sourceFormula, m.pinInputs, o);
+            // done 位 =「算完且解对应该键输入」(与 Java 路径同口径,决策 §十一):完成且
+            // 冻结输入与键一致才置 true——严格冻结跨变更完成的旧快照解不算当前键的终解。
+            // The done bit = "finished and the solution matches the key's inputs" (same
+            // rule as the Java path, decision §十一): true only on completion with frozen
+            // inputs matching the key — a strict-freeze completion of an old snapshot is
+            // not the final answer for the current key.
+            boolean doneEntry = rcStatus == 0
+                && EvalContext.inputsUnchanged(m.frozenRef, m.pinInputs);
+            FormulaCompute.storeDedup(m.script.sourceFormula, m.pinInputs, o, doneEntry);
         }
         // 段首统一落表(精确等价证明的写侧;eval() 尾部对被段节点跳过)。
         ctx.outputs.put(node.id, o.clone());
