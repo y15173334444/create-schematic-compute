@@ -55,8 +55,9 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         this(parent, -1);
     }
 
-    /** 带初始选项卡的形态（K6:/cscsettings 直达预算 tab;-1 = 沿用上次位置）。
-     *  The with-initial-tab form (K6: /cscsettings lands on the budget tab; -1 = last position). */
+    /** 带初始选项卡的形态（/cscsettings 传 0，落在首个「界面颜色」tab;-1 = 沿用上次位置）。
+     *  The with-initial-tab form (/cscsettings passes 0 and lands on the first tab, Colors;
+     *  -1 = last position). */
     public EditorSettingsScreen(Screen parent, int openTab) {
         super(Component.translatable("gui.create_schematic_compute.settings.title"));
         this.parent = parent;
