@@ -18,7 +18,7 @@ final class EditorSettingsColorsTab {
     private static final int WARNING = 0xFFFF9290;
     private static final EditorSettingsColorGroup[] GROUPS = EditorSettingsColorGroup.values();
     private static final HexFormat HEX = HexFormat.of().withUpperCase();
-    private EditorSettingsColorGroup group = EditorSettingsColorGroup.INTERFACE;
+    private EditorSettingsColorGroup group = EditorSettingsColorGroup.SYSTEM;
     private boolean showPreview;
     private boolean pickerVisible;
 
@@ -156,7 +156,7 @@ final class EditorSettingsColorsTab {
                     closePicker();
                     group = category;
                     listScroll = 0;
-                    showPreview = category != EditorSettingsColorGroup.INTERFACE;
+                    showPreview = category != EditorSettingsColorGroup.SYSTEM;
                 }
                 return;
             }
@@ -287,7 +287,7 @@ final class EditorSettingsColorsTab {
 
     private EditorSettingsColorsLayout layout(int left, int right, Labels labels) {
         EditorSettingsColorsLayout l = EditorSettingsColorsLayout.compute(left, Math.min(right, h.w()), h.h(),
-            group.size(), picker != null, group != EditorSettingsColorGroup.INTERFACE, showPreview,
+            group.size(), picker != null, group != EditorSettingsColorGroup.SYSTEM, showPreview,
             buttonWidth(labels.defaults()), buttonWidth(labels.revert()), buttonWidth(labels.save()),
             buttonWidth(labels.back()), Math.max(buttonWidth(text("show_preview")), buttonWidth(text("hide_preview"))));
         // 窄版调色板遮住列表时保留列表的滚动位置。 / Preserve the list position while the narrow picker replaces it.
@@ -300,7 +300,7 @@ final class EditorSettingsColorsTab {
 
     void leaveTab() {
         closePicker();
-        showPreview = group != EditorSettingsColorGroup.INTERFACE;
+        showPreview = group != EditorSettingsColorGroup.SYSTEM;
     }
 
     private String previewLabel() { return text(showPreview ? "hide_preview" : "show_preview"); }

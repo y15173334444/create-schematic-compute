@@ -5,7 +5,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EditorSettingsColorsLayoutTest {
-    private static final int PALETTE_SIZE = 31;
+    /** 布局测试用的行数（与色板大小无关）。 / The row count under layout test (unrelated to the palette size). */
+    private static final int ROWS = 31;
 
     @Test
     void nodePickerReclaimsNavigationSpaceForRightDock() {
@@ -16,7 +17,7 @@ class EditorSettingsColorsLayoutTest {
         assertEquals(sidebar, shift);
         int right = screenWidth - EditorSettingsColorsLayout.RIGHT_MARGIN;
         var layout = EditorSettingsColorsLayout.compute(sidebar - shift + EditorSettingsColorsLayout.LEFT_MARGIN,
-            right, 260, PALETTE_SIZE, true, true, true, 98, 86, 68, 92, 82);
+            right, 260, ROWS, true, true, true, 98, 86, 68, 92, 82);
         assertEquals(EditorSettingsColorsLayout.LEFT_MARGIN, layout.preview().x());
         assertTrue(layout.preview().right() < layout.dock().x());
         assertEquals(right, layout.dock().right());
@@ -64,7 +65,7 @@ class EditorSettingsColorsLayoutTest {
     }
 
     @Test
-    void interfaceNeverOffersNodePreview() {
+    void systemGroupNeverOffersNodePreview() {
         var l = layout(470, 440, false, false, true);
         assertEquals(0, l.previewToggle().w());
         assertEquals(0, l.preview().h());
@@ -72,13 +73,25 @@ class EditorSettingsColorsLayoutTest {
     }
 
     @Test
-    void eachPaletteSlotBelongsToExactlyOneGroup() {
-        var slots = new java.util.HashSet<Integer>();
-        for (var group : EditorSettingsColorGroup.values()) {
-            for (int row = 0; row < group.size(); row++) assertTrue(slots.add(group.slot(row)));
-        }
-        assertEquals(io.github.y15173334444.create_schematic_compute.client.EditorTheme.COLOR_KEYS.length, slots.size());
-        for (int i = 0; i < io.github.y15173334444.create_schematic_compute.client.EditorTheme.COLOR_KEYS.length; i++) assertTrue(slots.contains(i));
+    void nodeSlotsAndSeedsAreEachEditableFromExactlyOneGroup() {
+        var covered = new java.util.HashSet<Integer>();
+        for (var group : EditorSettingsColorGroup.values())
+            for (int row = 0; row < group.size(); row++) assertTrue(covered.add(group.slot(row)), "row listed twice");
+        // 节点色槽 + 四个种子各出现一次；系统角色不进任何分组（由种子派生）。
+        // Node slots + the four seeds each appear once; system roles belong to no group (derived).
+        var expected = new java.util.HashSet<Integer>();
+        for (int slot = 0; slot < io.github.y15173334444.create_schematic_compute.client.EditorTheme.NUM_COLORS; slot++)
+            if (!io.github.y15173334444.create_schematic_compute.client.SystemTheme.isSystemRole(slot)) expected.add(slot);
+        for (int s = 0; s < io.github.y15173334444.create_schematic_compute.client.EditorTheme.NUM_SEEDS; s++)
+            expected.add(io.github.y15173334444.create_schematic_compute.client.EditorTheme.SEED_BASE + s);
+        assertEquals(expected, covered);
+        assertEquals(20 + 4, covered.size());
+        // 分组用的名称与状态向量下标对得上（颜色页按 COLOR_KEYS 取 i18n 键）。
+        // Group indexes resolve to real names (the colors page looks its i18n keys up by COLOR_KEYS).
+        var keys = io.github.y15173334444.create_schematic_compute.client.EditorTheme.COLOR_KEYS;
+        assertEquals("seed_base", keys[EditorSettingsColorGroup.SYSTEM.slot(0)]);
+        assertEquals("seed_accent", keys[EditorSettingsColorGroup.SYSTEM.slot(3)]);
+        assertEquals("bg", keys[EditorSettingsColorGroup.NODES.slot(0)]);
     }
 
     @Test
@@ -114,7 +127,7 @@ class EditorSettingsColorsLayoutTest {
         assertEquals(0, l.rowAt(row.x(), row.y()));
         assertEquals(-1, l.rowAt(row.x(), row.bottom()));
         assertEquals(-1, l.rowAt(l.listTrack().x(), l.listTrack().y()));
-        assertEquals(PALETTE_SIZE, l.visibleRows() + l.maxListScroll());
+        assertEquals(ROWS, l.visibleRows() + l.maxListScroll());
         assertEquals(l.listTrack().y(), l.listThumb(0).y());
         assertEquals(l.listTrack().bottom(), l.listThumb(l.maxListScroll()).bottom());
     }
@@ -124,7 +137,7 @@ class EditorSettingsColorsLayoutTest {
     }
 
     private static EditorSettingsColorsLayout layout(int width, int height, boolean open, boolean canPreview, boolean preview) {
-        return EditorSettingsColorsLayout.compute(100, 100 + width, height, PALETTE_SIZE, open, canPreview, preview,
+        return EditorSettingsColorsLayout.compute(100, 100 + width, height, ROWS, open, canPreview, preview,
             98, 86, 68, 92, 82);
     }
 }

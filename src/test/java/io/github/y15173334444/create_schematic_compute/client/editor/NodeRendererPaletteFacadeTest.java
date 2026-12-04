@@ -1,13 +1,13 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
+import io.github.y15173334444.create_schematic_compute.client.SystemTheme;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
-import io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer;
 
 /**
  * NodeRenderer 调色板门面冻结核查：全部 29 个静态色访问器（公共 + 包级）逐槽等于
@@ -22,10 +22,10 @@ class NodeRendererPaletteFacadeTest {
 
     @BeforeEach
     @AfterEach
-    void resetToDefaultPreset() {
+    void resetToFactoryState() {
         // 与 EditorThemeTest 同款复位：测试与真实配置文件状态解耦。
         // Same reset as EditorThemeTest: decouple the tests from the real config file.
-        EditorTheme.get().applyPreset(0);
+        EditorTheme.get().setColors(EditorTheme.DEFAULT_COLORS.clone());
     }
 
     @Test
@@ -69,13 +69,15 @@ class NodeRendererPaletteFacadeTest {
     @DisplayName("运行时换色穿透门面立即生效（P2-23 回归锚）/ a runtime recolour shows through the facade immediately (P2-23 anchor)")
     void facadeTracksRuntimeRecolor() {
         int[] custom = EditorTheme.DEFAULT_COLORS.clone();
-        custom[19] = 0xFF123456; // panel_bg —— Pixel/NBS 屏的底色槽 / the panel-background slot
+        custom[EditorTheme.SEED_BASE + SystemTheme.BASE] = 0xFF123456; // 底色种子：面板底与它恒等 / the base seed; panel-bg is identity with it
         EditorTheme.get().setColors(custom);
         assertEquals(0xFF123456, NodeRenderer.PBG());
         assertEquals(EditorTheme.get().panelBg(), NodeRenderer.PBG());
-        // 预设换装同样穿透 / preset swaps show through too
-        EditorTheme.get().applyPreset(3);
-        assertEquals(EditorTheme.THEMES[3][19], NodeRenderer.PBG());
+        // 换一套预设种子同样穿透 / switching preset seeds shows through too
+        int[] deepSea = EditorTheme.DEFAULT_COLORS.clone();
+        System.arraycopy(SystemTheme.PRESETS[1].seeds(), 0, deepSea, EditorTheme.SEED_BASE, SystemTheme.NUM_SEEDS);
+        EditorTheme.get().setColors(deepSea);
+        assertEquals(0xFF141C2A, NodeRenderer.PBG());
     }
 
     @Test
@@ -89,12 +91,13 @@ class NodeRendererPaletteFacadeTest {
     @DisplayName("当前色板快照与主题隔离 / current palette snapshot is independent of the theme")
     void currentColorsReturnsIndependentSnapshot() {
         int[] custom = EditorTheme.DEFAULT_COLORS.clone();
-        custom[23] = 0xFF00BEEF; // accent
+        custom[EditorTheme.SEED_BASE + SystemTheme.ACCENT] = 0xFF00BEEF; // 强调色种子 / the accent seed
         EditorTheme.get().setColors(custom);
         int[] snapshot = NodeRenderer.currentColors();
-        assertEquals(0xFF00BEEF, snapshot[23]);
-        assertEquals(31, snapshot.length);
-        assertEquals(31, NodeRenderer._NUM_COLORS);
+        assertEquals(0xFF00BEEF, snapshot[EditorTheme.SEED_BASE + SystemTheme.ACCENT]);
+        assertEquals(0xFF00BEEF, snapshot[23]); // 派生出的强调色随快照一起走 / the derived accent rides along
+        assertEquals(EditorTheme.PALETTE_SIZE, snapshot.length);
+        assertEquals(43, NodeRenderer._NUM_COLORS);
         // 改快照不影响主题（隔离不变式）/ mutating the staging copy must not touch the theme
         snapshot[23] = 0xFF010101;
         assertEquals(0xFF00BEEF, EditorTheme.get().accent());

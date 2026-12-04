@@ -117,9 +117,6 @@ public class NodeRenderer {
     /** 当前色板快照（委托）/ snapshot of the live palette (delegates). */
     static int[] currentColors() { return EditorTheme.get().snapshot(); }
 
-    /** 应用预设主题（委托）/ apply a preset theme (delegates). */
-    static void applyTheme(int index) { EditorTheme.get().applyPreset(index); }
-
     /** 从配置文件加载颜色（委托）/ load colours from the config file (delegates). */
     static void loadColorConfig() { EditorTheme.loadColorConfig(); }
 
