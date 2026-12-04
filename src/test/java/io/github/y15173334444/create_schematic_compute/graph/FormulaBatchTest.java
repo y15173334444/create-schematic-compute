@@ -176,6 +176,32 @@ class FormulaBatchTest {
             "exactly one ride-hit: the rider takes the leader's stored result");
     }
 
+    @Test
+    @DisplayName("dedup riding key is script source + whole input array (last-element difference does not ride)")
+    void dedupKeyComparesWholeInputArray() {
+        assumeNative();
+        var graph = new NodeGraph();
+        String script = "y = a + b\n@output y";
+        var f1 = addFormula(graph, 0, 0, script, Map.of("a", 1.0, "b", 2.0));
+        var f2 = addFormula(graph, 300, 0, script, Map.of("a", 1.0, "b", 2.0));
+        var f3 = addFormula(graph, 600, 0, script, Map.of("a", 1.0, "b", 3.0));
+        var ev = new GraphEvaluator(graph);
+        ev.ctx.formulaBatch = new FormulaBatchCoordinator(ev.ctx);
+        var batch = ev.ctx.formulaBatch;
+        for (GraphNode f : List.of(f1, f2, f3)) {
+            f.ensureScriptParsed();
+        }
+        // 同键:内容按位相等、数组实例不同——骑手不入段。
+        // Same key: bitwise-equal contents, distinct array instances — the rider takes no member slot.
+        assertTrue(batch.stage(f1, f1.outputValues, f1.cachedScript, new float[]{1f, 2f}, 1));
+        assertTrue(batch.stage(f2, f2.outputValues, f2.cachedScript, new float[]{1f, 2f}, 1));
+        assertEquals(1, batch.pendingMembers(), "same-key sibling rides the leader");
+        // 末位不同:全数组比较,独立入段。
+        // Differs only in the last element: whole-array comparison, joins as its own member.
+        assertTrue(batch.stage(f3, f3.outputValues, f3.cachedScript, new float[]{1f, 3f}, 1));
+        assertEquals(2, batch.pendingMembers(), "a last-element input difference is a different key");
+    }
+
     // ── 4. 多成员挂起/续算:native 态跨 tick 自持,收敛后与参考链逐位 ──
 
     @Test

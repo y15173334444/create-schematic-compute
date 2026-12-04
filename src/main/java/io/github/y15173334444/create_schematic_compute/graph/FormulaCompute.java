@@ -176,8 +176,15 @@ public final class FormulaCompute {
         DEDUP_CACHE.put(new DedupKey(formula, inputs), new DedupEntry(result.clone(), done));
     }
 
-    /** 去重键:脚本源码 + 输入值内容(按值比较,非数组引用)。 / Dedup key: script source + input values (by value, not by array identity). */
-    private record DedupKey(String formula, float[] inputs) {
+    /** 去重键:脚本源码 + 输入值内容(按值比较,非数组引用)。批量段协调器的骑行判定同用此键
+     *  ——骑行判定键 = 冲刷侧缓存键,单源防漂移。键持输入数组引用、按值比较,与调用方约定
+     *  同全局缓存一致:入段后数组按值不可变(逐节点 gather 数组,只读)。
+     *  Dedup key: script source + input values (by value, not by array identity). The batch
+     *  coordinator's riding test uses the same key — the riding key is the post-flush cache
+     *  key, single-sourced so they cannot drift. Keys hold the input array by reference and
+     *  compare by value; the caller contract matches the global cache: arrays are immutable
+     *  values after staging (per-node gather arrays, read-only). */
+    record DedupKey(String formula, float[] inputs) {
         @Override
         public int hashCode() {
             return 31 * formula.hashCode() + Arrays.hashCode(inputs);

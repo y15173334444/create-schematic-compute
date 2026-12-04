@@ -74,6 +74,11 @@ final class FormulaBatchCoordinator {
     /** 段成员 id：HashSet 查 O(1)——canJoin 的邻域交判定每跳查一次。
      *  Member ids: O(1) contains — canJoin probes once per neighborhood hop. */
     private final Set<Integer> memberIds = new HashSet<>();
+    /** 段成员去重键集：与 {@link FormulaCompute.DedupKey} 单源（骑行判定键 = 冲刷侧缓存键），
+     *  contains O(1) 替代成员表线性扫；随段冲刷清空。
+     *  Member dedup keys: shared with {@link FormulaCompute.DedupKey} (the riding key is the
+     *  post-flush cache key), O(1) contains instead of a linear member scan; cleared on flush. */
+    private final Set<FormulaCompute.DedupKey> memberKeys = new HashSet<>();
     private final ArrayList<Rider> riders = new ArrayList<>();
 
     // ── 入段邻域索引（canJoin 的查询底座）/ join-neighborhood index (canJoin's lookup) ──
@@ -103,17 +108,23 @@ final class FormulaBatchCoordinator {
         if (res == null) {
             return false; // 冻结保持 / done 且输入未变:跳过,中性 / frozen or done-skip: neutral
         }
-        // 去重骑行:批内同脚本 + 同输入(按位)的后到者不进批。
-        // Dedup riding: a later same-key member rides instead of re-evaluating.
-        for (Member m : members) {
-            if (m.script.sourceFormula.equals(script.sourceFormula) && Arrays.equals(m.pinInputs, pinInputs)) {
-                riders.add(new Rider(node, o, script, prog.programId(), pinInputs,
-                    res.execIn(), res.refresh(), res.frozenRef()));
-                return true;
-            }
+        // 去重骑行:批内同脚本 + 同输入(按位)的后到者不进批。键集 O(1) 探测替代成员表线性扫
+        // ——键 = FormulaCompute.DedupKey,与冲刷侧全局去重缓存同源(骑行判定键即缓存键,两处
+        // 不会漂移);骑行命中的是「键已存在的首员」,骑手本身不占键(同键至多一员的不变量)。
+        // Dedup riding: a later same-key member rides instead of re-evaluating. An O(1)
+        // key-set probe replaces the linear member scan — the key is FormulaCompute.DedupKey,
+        // single-sourced with the post-flush global cache (the riding key is the cache key,
+        // so the two cannot drift); a hit means the key's leader already staged, and the
+        // rider takes no key of its own (the one-member-per-key invariant).
+        FormulaCompute.DedupKey key = new FormulaCompute.DedupKey(script.sourceFormula, pinInputs);
+        if (memberKeys.contains(key)) {
+            riders.add(new Rider(node, o, script, prog.programId(), pinInputs,
+                res.execIn(), res.refresh(), res.frozenRef()));
+            return true;
         }
         members.add(new Member(node, o, script, prog.programId(), pinInputs,
             res.execIn(), res.refresh(), res.frozenRef()));
+        memberKeys.add(key);
         memberIds.add(node.id);
         return true;
     }
@@ -195,6 +206,7 @@ final class FormulaBatchCoordinator {
         var batchRiders = new ArrayList<>(riders);
         members.clear();
         memberIds.clear();
+        memberKeys.clear();
         riders.clear();
         if (!batch.isEmpty()) {
             executeBatch(batch);
