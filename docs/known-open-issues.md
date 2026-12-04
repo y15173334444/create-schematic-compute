@@ -59,6 +59,7 @@
 | 42 | 组合线宿主样板收编（宿主套件批 E 退场留档；合并时自 40 改号） | 三宿主（KineticGauge/CncGearbox/ProgrammableTransmission）各手写约 40 行合约转发样板；套件适配器（`HostGraphAdapter`）已把形态通用化，收编属纯去重但要动现役动力宿主的宿主形态 | 随债务清理线择机另批收编（回归面覆盖 K23 tick 编排、Create `sendData` 互作与读数推送链） | 🔶 暂缓（2026-11-21 波 2 批 E 拍板退场留档） |
 | 43 | GraphSidebar 深双向耦合治理（功能面拆分线收账登记） | GraphSidebar 对 GraphEditor 深双向读写（写 gridSnapEnabled、直呼 unfocusNameEdit/renderPinnedNodeMenu/tryAddMenuClick 等），是功能面拆分线之外最后一个深耦合卫星；九个功能面已各有独立落点，但侧栏新板块仍会经旧耦合面把双向状态长回 GraphEditor | 择机按落点守则同款治理：侧栏板块对宿主收窄为能力查询/门面方法的单向依赖，面板状态收进栏自身 | 🔶 暂缓（2026-11-28 功能面拆分线收账登记） |
 | 44 | 连线直改绕过 invalidateTopo（topoVersion 键缓存盲区） | `NodeGraph.connections` 是公开可变表，8 处 `connections.removeIf` + 1 处 ACK 临时 id 重映射直改不走 `invalidateTopo()`——`transferWiredPins` 与批量段邻域索引同按 topoVersion 失效，直改后继续端陈旧数据 | 连线增删全部收进 NodeGraph 变更口（封装表或补 bump），使 topoVersion 成为唯一失效信号 | 🔶 待办（2026-12-05 canJoin 优化线审查登记，与 transferWiredPins 并案） |
+| 45 | 治本批实机破坏多选拖动与读方徽标（已撤下远程） | 连线表封装 + 改号换对象 + 信号统一（`e5a9b76c`）引入两症状：多选拖动失效、读方类型徽标不随发布方刷新；二分=治本批之前（`330e1b46`）两症状皆无 | 逐项拆分重做（先最小形态：in-place 改端点+显式补信号），复制冲刷补 SET_PIN_TYPE 的独立修复单独带上 | 🔶 待办（2026-12-05 撤下远程 `68801dbf...330e1b46` forced update；整栈停 `csc-remap-rework-poc`@`3690da33`） |
 
 ---
 
@@ -1327,3 +1328,46 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 算出 30。「整拍不求值」与「下次编辑才恢复」两条均坐实。优先级待定：修法 = `connections`
 封装成只读视图 + 变更口（连带灭掉 8 处 `removeIf` 盲区），或最小止血 = 两个直改族各补一次
 版本信号。
+
+## 45. 治本批（连线表封装 + 改号换对象 + 信号统一）实机破坏多选拖动与读方徽标——已撤下远程待重做
+
+范围 / Scope：治本批 `e5a9b76c`（`NodeGraph.connections` 只读视图 + `adoptConnection` /
+`removeConnectionsIf` / `remapNodeId` 变更口 + `signalGraphChange()` 统一信号 +
+`NodeConnection.fromId/toId` final + ACK 改号换连接对象）及其上叠的两轮修复尝试。
+
+### 症状 / Symptom
+
+实机两症状：①**多选拖动失效**——多选节点后拖不动（TAB 多选拖与普通拖动都受影响）；
+②**读方类型徽标陈旧**——BUS_IN/PRIVATE_IN 的引脚类型徽标不随发布方声明刷新。
+
+### 机制 / Mechanism
+
+待下一会话诊断。二分已锁定归属：**治本批之前（`330e1b46`）两症状皆无**，治本批与其上
+两轮修复引入。批内三项嫌疑（按可疑度）：
+- `remapNodeId` 换**新连接对象**（`fromId/toId` final 后只能换对象）——持有连接引用的
+  命中测试（`hitConn`）等可能拿到孤儿对象；
+- `connections` 只读视图（`unmodifiableList` 活包装）——某处按结构改写的旧路径改抛异常
+  或静默不生效；
+- `signalGraphChange()` 统一出口（失效/重建频率变化）——命中/渲染缓存的失效时序变了。
+
+### 触发条件 / Trigger
+
+带节点编辑（复制/改号/连线）后做多选拖动或看读方徽标。
+
+### 影响面 / Impact
+
+多选拖动与引脚类型徽标两个编辑器主交互面；求值/连线正确性面未见回归（全量测试绿）。
+
+### 修复方向 / Fix direction
+
+重做时**逐项拆分验证**（一次只带一项、实机过再叠）：先「in-place 改写端点 + 显式补
+信号」的最小形态（无 final、无换对象、无只读视图），确认两症状不复现，再逐项加封装。
+**独立保留**：一轮的「复制冲刷补 `SET_PIN_TYPE`」修的是治本批**之前就存在**的断线缺陷
+（pinId 类型段由声明生成、服务端缺省 FLOAT 解析不到 → ADD_CONN 静默丢线），与治本批
+无关、重做时应单独带上。另注：停住栈里还有一条「复制冲刷不带 signalName」的登记草稿
+（编号 45 与本条撞号，折叠时改号 46）。
+
+### 状态 / Status
+
+🔶 待办（2026-12-05 二分定位后撤下远程：`68801dbf...330e1b46` forced update；整栈停在
+本地分支 `csc-remap-rework-poc`@`3690da33`，含治本批 + 两轮修复尝试 + 该批期间的登记）。
