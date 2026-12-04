@@ -1,0 +1,60 @@
+package io.github.y15173334444.create_schematic_compute.client.editor;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * 系统界面框架色收编的回潮锁（docs/settings-panel-polish-plan.md §3.6）：侧栏等界面里原本写死的框架色
+ * （图标三态、提示框底、各级文字、内凹轨道与描边）改为实时读取系统主题的角色，换种子才跟得上。
+ * 本测试用源码锚钉死两件事：已退役的框架色字面量不再出现在对应文件里；每个文件都经
+ * {@code EditorTheme.get()} 实时取值。内容色与数据可视化色不在收编之列，其字面量不受本测试约束。
+ * Regression lock for the system-chrome adoption (docs/settings-panel-polish-plan.md §3.6): the
+ * chrome colours the sidebar and friends used to hard-code (the three icon states, the tooltip
+ * background, the text tiers, inset tracks and outlines) now read the system theme's roles live, so
+ * they follow a seed change. Two things are pinned with source anchors: the retired chrome literals
+ * do not reappear in the files that dropped them, and every such file fetches live through
+ * {@code EditorTheme.get()}. Content colours and data-visualisation colours are out of scope and
+ * are not constrained here.
+ */
+class SystemChromeAdoptionTest {
+
+    private static final String ROOT = "src/main/java/io/github/y15173334444/create_schematic_compute/client/";
+
+    /** 文件 → 该文件已退役的框架色字面量。 / File → the chrome literals it retired. */
+    private static final Map<String, List<String>> RETIRED = Map.of(
+        "editor/GraphSidebar.java", List.of(
+            "0xF01A1814", // 提示框底 / tooltip background
+            "0xFFFFCC66", // 点亮的图标 / lit icons
+            "0xFF777777", // 禁用态文字与图标 / disabled text and icons
+            "0xFF2A2822", // 文件列表滚动条轨道 / the file list's scroll track
+            "0xFF1A1814", // 控制台输入行底 / the console input row background
+            "0xFF5A4D3A")); // 控制台输入行描边 / the console input row outline
+
+    @Test
+    @DisplayName("退役的框架色字面量不得回潮 / retired chrome literals must not reappear")
+    void retiredLiteralsStayRetired() throws Exception {
+        for (var entry : RETIRED.entrySet()) {
+            String src = Files.readString(Path.of(ROOT + entry.getKey()));
+            for (String literal : entry.getValue()) {
+                assertFalse(src.contains(literal), entry.getKey() + " brought back the retired chrome literal " + literal
+                    + " / 重新出现已退役的框架色——框架色必须读 EditorTheme 的角色，换主题才跟");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("收编过的文件都实时读取主题 / every adopted file fetches the live theme")
+    void adoptedFilesReadTheLiveTheme() throws Exception {
+        for (String file : RETIRED.keySet()) {
+            assertTrue(Files.readString(Path.of(ROOT + file)).contains("EditorTheme.get()"),
+                file + " must fetch its chrome colours through EditorTheme.get() / 必须经 EditorTheme.get() 实时取色");
+        }
+    }
+}

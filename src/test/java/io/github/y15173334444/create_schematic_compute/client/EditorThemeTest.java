@@ -35,7 +35,7 @@ class EditorThemeTest {
     @Test
     @DisplayName("出厂色板锚点与旧 NodeRenderer 出厂值逐槽一致 / factory palette anchors match the original factory values")
     void defaultsMatchTheOriginalPalette() {
-        assertEquals(43, EditorTheme.NUM_COLORS);
+        assertEquals(44, EditorTheme.NUM_COLORS);
         assertEquals(EditorTheme.PALETTE_SIZE, EditorTheme.COLOR_KEYS.length);
         assertEquals(EditorTheme.PALETTE_SIZE, EditorTheme.DEFAULT_COLORS.length);
         assertEquals(4, EditorTheme.NUM_SEEDS);
@@ -71,6 +71,7 @@ class EditorThemeTest {
         assertEquals(0xFFFFCC66, t.iconLit());
         assertEquals(0xFF5A8A3A, t.success());
         assertEquals(0xFFFFB4A9, t.warning());
+        assertEquals(0xFF777777, t.textDisabled());
         // 种子出厂值 / the factory seeds
         assertEquals(0xFF2A2822, t.seed(SystemTheme.BASE));
         assertEquals(0xFF8B7533, t.seed(SystemTheme.PRIMARY));

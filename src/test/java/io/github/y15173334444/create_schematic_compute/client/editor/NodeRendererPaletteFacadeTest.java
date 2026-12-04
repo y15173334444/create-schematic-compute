@@ -97,7 +97,7 @@ class NodeRendererPaletteFacadeTest {
         assertEquals(0xFF00BEEF, snapshot[EditorTheme.SEED_BASE + SystemTheme.ACCENT]);
         assertEquals(0xFF00BEEF, snapshot[23]); // 派生出的强调色随快照一起走 / the derived accent rides along
         assertEquals(EditorTheme.PALETTE_SIZE, snapshot.length);
-        assertEquals(43, NodeRenderer._NUM_COLORS);
+        assertEquals(44, NodeRenderer._NUM_COLORS);
         // 改快照不影响主题（隔离不变式）/ mutating the staging copy must not touch the theme
         snapshot[23] = 0xFF010101;
         assertEquals(0xFF00BEEF, EditorTheme.get().accent());

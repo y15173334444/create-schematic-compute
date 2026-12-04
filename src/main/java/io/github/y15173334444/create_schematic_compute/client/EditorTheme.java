@@ -35,13 +35,13 @@ import org.slf4j.LoggerFactory;
  * directly unit-testable headless.</p>
  *
  * <p><b>状态向量 = 色槽 + 种子</b>：{@link #snapshot()} / {@link #setColors(int[])} 往来的数组长度是
- * {@link #PALETTE_SIZE}——前 {@link #NUM_COLORS} 个是色槽（20 个节点色槽 + 23 个系统角色），尾部
+ * {@link #PALETTE_SIZE}——前 {@link #NUM_COLORS} 个是色槽（20 个节点色槽 + 24 个系统角色），尾部
  * {@link #NUM_SEEDS} 个是系统主题的四个种子。节点色槽逐槽存放、照旧读写；系统角色不存储，每次换装
  * 都由种子重新派生（{@link SystemTheme}），所以传入数组里系统槽的旧值会被覆盖。设置页的草稿因此
  * 只需操作同一个下标空间：改种子 = 改尾部下标，改节点色 = 改前段下标。</p>
  * <p><b>The state vector = slots + seeds</b>: arrays passed to {@link #snapshot()} /
  * {@link #setColors(int[])} are {@link #PALETTE_SIZE} long — the first {@link #NUM_COLORS} entries
- * are slots (20 node colours + 23 system roles), the trailing {@link #NUM_SEEDS} entries are the
+ * are slots (20 node colours + 24 system roles), the trailing {@link #NUM_SEEDS} entries are the
  * system theme's four seeds. Node slots are stored per slot as before; system roles are not
  * stored — every swap re-derives them from the seeds ({@link SystemTheme}), so stale system values
  * in the incoming array are overwritten. The settings draft therefore works in one index space:
@@ -64,11 +64,11 @@ public final class EditorTheme {
      *  plain JUnit too. The log name is this class's FQCN. */
     private static final Logger LOGGER = LoggerFactory.getLogger(EditorTheme.class);
 
-    /** 色槽总数 = 20 个节点色槽 + 23 个系统角色（11 个原有界面槽 + 12 个框架角色）。系统角色由
-     *  {@link SystemTheme} 派生，节点色槽逐槽存储。 / slot count = 20 node colours + 23 system
-     *  roles (the 11 original interface slots + 12 chrome roles). System roles are derived by
+    /** 色槽总数 = 20 个节点色槽 + 24 个系统角色（11 个原有界面槽 + 13 个框架角色）。系统角色由
+     *  {@link SystemTheme} 派生，节点色槽逐槽存储。 / slot count = 20 node colours + 24 system
+     *  roles (the 11 original interface slots + 13 chrome roles). System roles are derived by
      *  {@link SystemTheme}; node colours are stored per slot. */
-    public static final int NUM_COLORS = 43;
+    public static final int NUM_COLORS = 44;
 
     /** 种子数 / seed count. */
     public static final int NUM_SEEDS = SystemTheme.NUM_SEEDS;
@@ -88,7 +88,8 @@ public final class EditorTheme {
         C_WIRE_VEC3=26, C_PIN_VEC3=27, C_PIN_VEC3_BORDER=28,
         C_PIN_EMPTY=29, C_PIN_EMPTY_BORDER=30,
         C_WINDOW_BG=31, C_TOOLTIP_BG=32, C_TEXT_BRIGHT=33, C_TEXT=34, C_TEXT_MUTED=35, C_ICON_IDLE=36,
-        C_SCROLL_THUMB=37, C_HOVER_OUTLINE=38, C_ACCENT_BRIGHT=39, C_ICON_LIT=40, C_SUCCESS=41, C_WARNING=42;
+        C_SCROLL_THUMB=37, C_HOVER_OUTLINE=38, C_ACCENT_BRIGHT=39, C_ICON_LIT=40, C_SUCCESS=41, C_WARNING=42,
+        C_TEXT_DISABLED=43;
 
     /** 节点色槽（逐槽存储、配置里照旧读写）/ node slots (stored per slot, read and written as before). */
     static final int[] NODE_SLOTS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 17, 18, 26, 27, 28, 29, 30};
@@ -102,7 +103,7 @@ public final class EditorTheme {
      *  Semantic names — slot names (config-key suffixes) followed by the seed names, order = index
      *  order. System-role names are identifiers only; they never enter the config file. */
     public static final String[] COLOR_KEYS = {"bg","grid","node","header","border","input","output","wire","wire_audio","pin_audio","pin_audio_border","drag","menu_text","menu_hover","node_title","cat_text","sys_border","input_border","output_border","panel_bg","panel_header","panel_border","inset_bg","accent","error","hover","wire_vec3","pin_vec3","pin_vec3_border","pin_empty","pin_empty_border",
-        "window_bg","tooltip_bg","text_bright","text","text_muted","icon_idle","scroll_thumb","hover_outline","accent_bright","icon_lit","success","warning",
+        "window_bg","tooltip_bg","text_bright","text","text_muted","icon_idle","scroll_thumb","hover_outline","accent_bright","icon_lit","success","warning","text_disabled",
         "seed_base","seed_primary","seed_secondary","seed_accent"};
 
     /** 出厂状态向量：前段是出厂色板（节点色槽 + 系统角色出厂值），尾部是出厂种子。
@@ -110,7 +111,7 @@ public final class EditorTheme {
      *  by the factory seeds. */
     public static final int[] DEFAULT_COLORS = {
         0xFF1F1E1A,0xFF2C2A24,0xFF3A3832,0xFF4A3F28,0xFF5A4D3A,0xFFD4A017,0xFFB87333,0xFFC5962B,0xFF3FB8A8,0xFF5ED0BC,0xFF2E7A6E,0xFFFFDD55,0xFF888888,0xFFFFDD77,0xFFFFAA00,0xFFFFAA00,0xFF8B7533,0xFF8B6914,0xFF8A4A22,0xFF2A2822,0xFF4A3F28,0xFF5A4D3A,0xFF1A1814,0xFFFFAA00,0xFFFF4444,0xFF3A3428,0xFFC85AC8,0xFFE07ADF,0xFF7A2E7A,0xFF808080,0xFF5A5A5A,
-        0xFF1F1E1A,0xF01A1814,0xFFFFFFFF,0xFFDDDDDD,0xFFCCCCCC,0xFFCCCCCC,0xFFAA905B,0xFFE6C47C,0xFFFFC35F,0xFFFFCC66,0xFF5A8A3A,0xFFFFB4A9,
+        0xFF1F1E1A,0xF01A1814,0xFFFFFFFF,0xFFDDDDDD,0xFFCCCCCC,0xFFCCCCCC,0xFFAA905B,0xFFE6C47C,0xFFFFC35F,0xFFFFCC66,0xFF5A8A3A,0xFFFFB4A9,0xFF777777,
         0xFF2A2822,0xFF8B7533,0xFF3A3428,0xFFFFAA00};
 
     /** 活动主题实例：类初始化即建（先出厂状态向量），随后立刻尝试从配置文件加载用户配色。
@@ -239,6 +240,8 @@ public final class EditorTheme {
     public int success() { return colors[C_SUCCESS]; }
     /** 警告 / warning. */
     public int warning() { return colors[C_WARNING]; }
+    /** 禁用态文字（最弱的一层）/ disabled text (the faintest tier). */
+    public int textDisabled() { return colors[C_TEXT_DISABLED]; }
 
     /** 第 i 个系统主题种子的当前值（下标见 {@link SystemTheme#BASE} 等）。
      *  The current value of system-theme seed i (indexes: {@link SystemTheme#BASE} et al). */

@@ -102,6 +102,7 @@ public final class SystemTheme {
         new Role(EditorTheme.C_ERROR, -1, Rule.FIXED, 0xFFFF4444),
         new Role(EditorTheme.C_SUCCESS, -1, Rule.FIXED, 0xFF5A8A3A),
         new Role(EditorTheme.C_WARNING, -1, Rule.FIXED, 0xFFFFB4A9),
+        new Role(EditorTheme.C_TEXT_DISABLED, BASE, Rule.TEXT, 0xFF777777),
     };
 
     /** 与 ROLES 同序：该角色是否与种子恒等（偏移全零）。 / Parallel to ROLES: identity with its seed (all offsets zero). */

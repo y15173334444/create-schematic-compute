@@ -53,16 +53,18 @@ class SystemThemeTest {
     }
 
     @Test
-    @DisplayName("文字层级在深浅两种底下都保持（对比度 亮 > 正文 > 次要 > 菜单）/ the text hierarchy holds on dark and light bases")
+    @DisplayName("文字层级在深浅两种底下都保持（对比度 亮 > 正文 > 次要 > 菜单 > 禁用）/ the five text tiers keep their hierarchy on dark and light bases")
     void textHierarchyHoldsOnBothPolarities() {
         for (int[] seeds : new int[][]{SystemTheme.DEFAULT_SEEDS, preset("moonlight")}) {
             int[] s = derived(false, seeds);
             int bg = s[EditorTheme.C_PANEL_BG];
             double bright = contrast(s[EditorTheme.C_TEXT_BRIGHT], bg), body = contrast(s[EditorTheme.C_TEXT], bg),
-                muted = contrast(s[EditorTheme.C_TEXT_MUTED], bg), menu = contrast(s[EditorTheme.C_MENU_TEXT], bg);
-            String ctx = "base " + Integer.toHexString(seeds[0]) + ": " + bright + " / " + body + " / " + muted + " / " + menu;
+                muted = contrast(s[EditorTheme.C_TEXT_MUTED], bg), menu = contrast(s[EditorTheme.C_MENU_TEXT], bg),
+                disabled = contrast(s[EditorTheme.C_TEXT_DISABLED], bg);
+            String ctx = "base " + Integer.toHexString(seeds[0]) + ": " + bright + " / " + body + " / " + muted + " / " + menu + " / " + disabled;
             assertTrue(bright >= 7.0, ctx);
-            assertTrue(bright > body && body > muted && muted > menu, ctx);
+            // 亮 > 正文 > 次要 > 菜单 > 禁用 / bright > body > muted > menu > disabled
+            assertTrue(bright > body && body > muted && muted > menu && menu > disabled, ctx);
         }
     }
 

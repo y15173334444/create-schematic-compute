@@ -45,8 +45,10 @@ final class EditorSettingsChrome {
     static int text() { return EditorTheme.get().text(); }
     /** 次要文字 / muted text. */
     static int textMuted() { return EditorTheme.get().textMuted(); }
-    /** 最弱的文字（禁用态、未绑定）/ faintest text (disabled, unbound). */
+    /** 菜单文字（较弱的正文）/ the weaker body text tier used by menus. */
     static int textFaint() { return EditorTheme.get().menuText(); }
+    /** 禁用态文字 / disabled text. */
+    static int textDisabled() { return EditorTheme.get().textDisabled(); }
     /** 错误 / error. */
     static int error() { return EditorTheme.get().error(); }
     /** 成功 / success. */
