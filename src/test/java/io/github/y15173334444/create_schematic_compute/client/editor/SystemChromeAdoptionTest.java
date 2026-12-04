@@ -35,7 +35,15 @@ class SystemChromeAdoptionTest {
             "0xFF777777", // 禁用态文字与图标 / disabled text and icons
             "0xFF2A2822", // 文件列表滚动条轨道 / the file list's scroll track
             "0xFF1A1814", // 控制台输入行底 / the console input row background
-            "0xFF5A4D3A")); // 控制台输入行描边 / the console input row outline
+            "0xFF5A4D3A"), // 控制台输入行描边 / the console input row outline
+        "PixelEditorScreen.java", List.of(
+            "0xF02A2822", // 操作指南弹窗的底 / the operation-guide popup background
+            "0xFFD0D0D0"), // 顶栏文字 / the top bar text
+        "PixelEditorToolRail.java", List.of(
+            "0xFFD8D8D8", // 工具图标的主体 / the tool icons' body
+            "0xFF8A8A8A"), // 工具图标的描边 / the tool icons' outline
+        "PixelEditorFrameStrip.java", List.of(
+            "0xFF8A7A5A")); // 缩略图条滚动条滑块 / the thumbnail strip's scroll thumb
 
     @Test
     @DisplayName("退役的框架色字面量不得回潮 / retired chrome literals must not reappear")
