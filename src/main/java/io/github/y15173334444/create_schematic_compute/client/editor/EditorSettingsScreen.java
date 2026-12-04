@@ -453,6 +453,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (confirmColorExit) return true;
         if (tab == 0) { colorsTab.drag(mx, my, btn, dx, dy, colorsLeft(), colorsRight()); return true; }
+        if (tab == TAB_BUDGET) { budgetTab.dragTo(mx); return true; } // 滑杆拖动只暂存 / dragging the slider only stages
         if (keysTab.dragging()) { keysTab.dragTo(my); return true; }
         if (guideTab.dragging()) { guideTab.dragTo(my); return true; }
         return true;
@@ -461,6 +462,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     @Override
     public boolean mouseReleased(double mx, double my, int btn) {
         if (tab == 0) colorsTab.release(mx, my, btn);
+        if (tab == TAB_BUDGET) budgetTab.release();
         keysTab.stopDrag();
         guideTab.stopDrag();
         return true;
