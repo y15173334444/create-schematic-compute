@@ -90,3 +90,5 @@ GitHub Issues，外部 PR 也作为 triage 需求来源。见 `docs/agents/issue
 - "A 还是 B？"
 
 追问引擎会逐个质询设计的每个分支，在写代码之前解决决策依赖。能在代码库里验证的问题先查代码库，剩下的再追问我。
+
+技能本体随仓（`grilling` / `grill-me` / `grill-with-docs` / `domain-modeling`，vendored 自 mattpocock/skills，MIT）——见 `.agents/skills/README.md`；用户全局同名副本须与仓库版保持同版。
