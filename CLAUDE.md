@@ -53,12 +53,12 @@ GitHub Issues，外部 PR 也作为 triage 需求来源。见 `docs/agents/issue
 - **禁用 `git add -A`**：逐文件 / 逐路径 add——防 CRLF 化混入源码锚文件、防未跟踪下载物误入库（`tools/sable-compat/jars/` 有 .gitignore 挡着，但下载物类目录一律别扫）。
 
 ### 文档规范 / Docs Convention
-- `CHANGELOG.md` 是**权威变更日志**：每个版本一个 `<details>` 块，发布前更新；README 的 Changelog 小节只保留链接。
+- `CHANGELOG.md` 是**权威变更日志索引**：每版本一文件在 `changelog/`（WIP = `changelog/unreleased.md`，发版时转正为版本文件、另起新 WIP），发布前更新；README 的 Changelog 小节只保留链接。**已发布版本文件不改写。**
 - `docs/` 规划/分析/计划类文档**中文即可**（2026-11-08 拍板：中文 token 高密度，不写双语正文），带状态横幅（✅ 已解决 / 🔶 待办）与交叉引用；面向用户的文档（README/CONTRIBUTING/runbook）与 API javadoc 保持双语。
 - 架构文档见 `docs/code-architecture.md`；改动架构时同步更新。
 
 ### 版本管理 / Versioning
-- 升版本需同步两处：`gradle.properties` 的 `mod_version`（**单一真相源**；`build.gradle` 的 `version = mod_version` 自动派生，勿再手写双开——历史上双写漂移过）+ `CHANGELOG.md`（README 的 Changelog 版本表在版本标题变化时同步补行）。
+- 升版本需同步两处：`gradle.properties` 的 `mod_version`（**单一真相源**；`build.gradle` 的 `version = mod_version` 自动派生，勿再手写双开——历史上双写漂移过）+ `CHANGELOG.md`（`changelog/` 版本文件与索引行；README 的 Changelog 版本表在版本标题变化时同步补行）。
 - NBT 数据格式变更：提升 `NbtVersions.DATA_VERSION`，在 `GraphMigration` 添加迁移步骤并保持向后兼容。
 
 ### 测试规范 / Testing

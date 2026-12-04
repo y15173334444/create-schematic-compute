@@ -14,8 +14,8 @@
 
 ## 1. 发版前检查 / Pre-flight
 
-1. **版本号两处一致**：`gradle.properties` 的 `mod_version`（单一真相源）+ `CHANGELOG.md` 对应板块；`build.gradle` 的 `version = mod_version` 自动派生无需改。/ **Version in two places agree**: `gradle.properties`' `mod_version` (single source of truth) + the matching `CHANGELOG.md` section; `build.gradle` derives `version = mod_version` automatically.
-2. **CHANGELOG 覆盖完整**：`<上一版本 tag>..HEAD` 的全部提交都被目标版本的 `<details>` 块摘要行覆盖；**已发布版本的 `details` 块不改写**（已发布 bug 的修复记进当前版本板块）。/ **CHANGELOG covers everything**: every commit in `<previous tag>..HEAD` is summarised in the target version's `<details>` block; **released blocks are never rewritten** (fixes for shipped bugs land in the current version's section).
+1. **版本号两处一致**：`gradle.properties` 的 `mod_version`（单一真相源）+ `changelog/<版本>.md` 对应文件；`build.gradle` 的 `version = mod_version` 自动派生无需改。/ **Version in two places agree**: `gradle.properties`' `mod_version` (single source of truth) + the matching `changelog/<version>.md` file; `build.gradle` derives `version = mod_version` automatically.
+2. **CHANGELOG 覆盖完整**：`<上一版本 tag>..HEAD` 的全部提交都被目标版本的 `changelog/<版本>.md` 摘要行覆盖（发版时 `changelog/unreleased.md` 转正为版本文件、另起新 WIP 文件）；**已发布版本文件不改写**（已发布 bug 的修复记进当前 WIP 文件）。/ **CHANGELOG covers everything**: every commit in `<previous tag>..HEAD` is summarised in the target version's `changelog/<version>.md` (at release, `changelog/unreleased.md` becomes the version file and a fresh WIP file starts); **released files are never rewritten** (fixes for shipped bugs land in the current WIP file).
 3. **README 版本表补行**：Changelog 表一行/版本（它同时是 Modrinth 门面）。/ **README version table gains its row** (it doubles as the Modrinth front page).
 4. **lang 键对账**：`zh_cn.json` / `en_us.json` 键数一致、无缺键。/ **lang keys reconcile**: `zh_cn.json` / `en_us.json` have identical key sets.
 5. **测试与回归**：`./gradlew test` 全绿 + 实机回归清单（`docs/1.3.0-game-regression-checklist.md`）跑完勾选。/ **Tests & regression**: `./gradlew test` green + the in-game regression checklist (`docs/1.3.0-game-regression-checklist.md`) checked off.
@@ -62,7 +62,7 @@ gh release create v<X.Y.Z> \
   build/libs/create-schematic-compute-<X.Y.Z>.jar
 ```
 
-- **正文 = 双语五段式摘要**（与 v1.2.6.1/v1.2.6.2 同构）：Fixes 列表 + Behaviour changes（如有）+ Requirements（MC/NeoForge/Create 版本）+ Install + SHA-256。素材取自 CHANGELOG 该版本块的摘要行。/ **Body = the bilingual five-part summary** (same shape as v1.2.6.1/v1.2.6.2): Fixes + Behaviour changes (if any) + Requirements (MC/NeoForge/Create versions) + Install + SHA-256. Source the wording from the CHANGELOG block's summary rows.
+- **正文 = 双语五段式摘要**（与 v1.2.6.1/v1.2.6.2 同构）：Fixes 列表 + Behaviour changes（如有）+ Requirements（MC/NeoForge/Create 版本）+ Install + SHA-256。素材取自 `changelog/<版本>.md` 的摘要行。/ **Body = the bilingual five-part summary** (same shape as v1.2.6.1/v1.2.6.2): Fixes + Behaviour changes (if any) + Requirements (MC/NeoForge/Create versions) + Install + SHA-256. Source the wording from the version file's summary rows.
 
 ## 5. Modrinth（手动）/ Modrinth (manual)
 
