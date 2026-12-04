@@ -257,7 +257,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
             // 详细说明走 guide.* lang 键（悬停/详情面板共用）。
             // Node guide: generated from NodeType metadata — names from the existing lang keys, pins
             // and params from the enum fields; long copy from guide.* keys.
-            guideTab.renderGuideTab(g, pageMx, pageMy, cx, contentBottom);
+            guideTab.render(g, pageMx, pageMy, cx, w - 14, contentBottom);
         } else if (tab == 3) {
             // 公式预算 tab（K6）:服务端权威值 + OP 输入框/步进调整,无滚动/展开区。
             // The formula-budget tab (K6): server-authoritative value + the OP value box/steppers, no scroll or expansion.
@@ -305,36 +305,11 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
             keysTab.click(mx, my, cx, width - 14);
             return true;
         }
-        // ── 指南 tab：详情面板吞掉 / 收起按钮 / 滚动条 / 行选中（收起态点行即展开）──
-        //    Guide tab: pane swallows clicks / collapse button / scrollbar / row select
-        //    (a click expands the detail from the collapsed state).
+        // ── 指南 tab：搜索框、分组列表与详情面板都在页内处理 ──
+        //    Guide tab: the search box, the grouped list and the detail pane live inside the page.
         if (tab == 2) {
             int cx = sidebarWidth() + 12 - shift;
-            int rowRight = guideTab.guideRowRight();
-            int listTop = guideTab.guideListTop(), listBot = guideTab.guideListBot();
-            if (expanded && mx >= guideTab.paneX()) return true; // 详情面板吞掉所有点击 / the detail pane swallows clicks
-            if (expanded) {
-                int clY = guideTab.guideListBot() + 2;
-                if (mx >= cx && mx <= cx + 64 && my >= clY && my <= clY + 16) { guideTab.guideCollapse(); return true; }
-            }
-            if (guideTab.guideMaxScroll() > 0) {
-                int[] sb = guideTab.guideScrollbarThumb(rowRight);
-                if (mx >= sb[0] && mx <= sb[0] + sb[2] && my >= listTop && my <= listBot) {
-                    if (my < sb[1]) { guideTab.setScroll(Math.max(0, guideTab.scroll() - 3)); }
-                    else if (my > sb[1] + sb[3]) { guideTab.setScroll(Math.min(guideTab.guideMaxScroll(), guideTab.scroll() + 3)); }
-                    else { guideTab.setScrollbarDrag(true); guideTab.setScrollbarDragStart((float) my, guideTab.scroll()); }
-                    return true;
-                }
-            }
-            if (my >= listTop && my < listBot && mx >= cx && mx <= rowRight) {
-                int idx = guideTab.scroll() + (int) ((my - listTop) / EditorSettingsGuideTab.GUIDE_ROW_H);
-                if (idx >= 0 && idx < NodeType.values().length) {
-                    guideTab.setTarget(idx);
-                    guideTab.setDetailScroll(0);
-                    expanded = true; // 点击行 = 选中并展开详情 / a row click selects and expands the detail
-                    return true;
-                }
-            }
+            guideTab.click(mx, my, cx, width - 14, height - 8);
             return true;
         }
         // ── 公式预算 tab（K6）:选项卡列 / 输入框与按钮区 ──
@@ -368,7 +343,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         if (tab == 0) colorsTab.leaveTab();
         if (tab == TAB_BUDGET && idx != tab) budgetTab.unfocusBox();
         keysTab.stopDrag();
-        guideTab.setScrollbarDrag(false);
+        guideTab.stopDrag();
         slideFrom = 0f;
         slideTo = 0f;
         slideStartMs = -1;
@@ -388,6 +363,12 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
                 default -> { }
             }
             return true;
+        }
+        // 指南搜索框聚焦时不触发页面快捷键；Esc 清空并失焦。
+        // With the guide's search box focused no page shortcut fires; Esc clears it and drops focus.
+        if (tab == 2 && guideTab.boxFocused()) {
+            if (key == GLFW.GLFW_KEY_ESCAPE) { guideTab.clearSearch(); return true; }
+            return guideTab.boxKeyPressed(key, sc, mod);
         }
         // 键位录入期间页面快捷键全部暂停：Esc 取消并收起，Enter 确定绑定，其余按键都归录入。
         // While a key recording is open every page shortcut is suspended: Esc cancels and collapses,
@@ -447,6 +428,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     public boolean charTyped(char ch, int mod) {
         if (confirmColorExit) return true;
         if (tab == 0) { colorsTab.charTyped(ch, mod); return true; }
+        if (tab == 2 && guideTab.boxFocused()) return guideTab.boxCharTyped(ch, mod); // 指南搜索框 / the guide search box
         // K6:预算 tab 数值框聚焦时转发字符。 / K6: forward chars while the budget value box is focused.
         if (tab == TAB_BUDGET && budgetTab.boxFocused()) return budgetTab.boxCharTyped(ch, mod);
         return true; // 无其他文本输入，消费全部字符 / no other text inputs, consume all chars
@@ -461,23 +443,9 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         if (tab == TAB_BUDGET) { budgetTab.scroll(my, sy); return true; }
         // 键位列表滚轮 / key-list wheel
         if (tab == 1) { keysTab.wheel(sy); return true; }
-        // 指南滚轮：展开态光标在右侧详情面板内 = 滚动说明行；其余一律滚动左侧节点列表
-        // （含展开态左移后的整条列表——旧的 mx >= TAB_W 门槛是收起态列宽留下的判断，
-        // 展开后列表已贴到屏幕左缘，光标停在列表左侧时会被门槛吞掉导致无法滚动）。
-        // Guide wheel: over the right detail pane (expanded) it scrolls the description;
-        // everywhere else it scrolls the node list. The old `mx >= TAB_W` gate is gone —
-        // after the slide the list hugs the screen's left edge, so that gate used to
-        // swallow the wheel over the list's left half.
-        if (tab == 2) {
-            if (expanded && mx >= guideTab.paneX()) {
-                guideTab.setDetailScroll(guideTab.detailScroll() - (int) Math.signum(sy));
-                return true;
-            }
-            guideTab.setScroll(guideTab.scroll() - (int) Math.signum(sy));
-            if (guideTab.scroll() < 0) guideTab.setScroll(0);
-            if (guideTab.scroll() > guideTab.guideMaxScroll()) guideTab.setScroll(guideTab.guideMaxScroll());
-            return true; // 全屏界面消费一切滚轮 / the full-screen GUI consumes all wheels
-        }
+        // 指南滚轮：光标在详情面板内滚动说明，其余滚动列表。
+        // Guide wheel: over the detail pane it scrolls the description, elsewhere the list.
+        if (tab == 2) { guideTab.wheel(mx, my, sy, sidebarWidth() + 12 - slide(), width - 14); return true; }
         return true;
     }
 
@@ -486,7 +454,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         if (confirmColorExit) return true;
         if (tab == 0) { colorsTab.drag(mx, my, btn, dx, dy, colorsLeft(), colorsRight()); return true; }
         if (keysTab.dragging()) { keysTab.dragTo(my); return true; }
-        if (guideTab.scrollbarDrag()) { guideTab.applyGuideScrollbarDrag(my); return true; }
+        if (guideTab.dragging()) { guideTab.dragTo(my); return true; }
         return true;
     }
 
@@ -494,7 +462,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     public boolean mouseReleased(double mx, double my, int btn) {
         if (tab == 0) colorsTab.release(mx, my, btn);
         keysTab.stopDrag();
-        guideTab.setScrollbarDrag(false);
+        guideTab.stopDrag();
         return true;
     }
 
@@ -559,9 +527,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         if (tab == 0) { colorsTab.closePicker(); return; }
         expanded = false;
         keysTab.collapse();
-        guideTab.setTarget(-1);
-        guideTab.setDetailScroll(0);
-        guideTab.setScrollbarDrag(false);
+        guideTab.collapse();
     }
     /** 内容区起始 y（渲染与命中共用）。 / Content top shared by rendering and hit-testing. */
     @Override public int cy() { return 32; }
