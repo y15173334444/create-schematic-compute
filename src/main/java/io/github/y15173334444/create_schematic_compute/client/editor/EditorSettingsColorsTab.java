@@ -15,7 +15,6 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Edit
 final class EditorSettingsColorsTab {
     private static final String PREFIX = "gui.create_schematic_compute.settings.colors.";
     private static final int SCROLL_STEP = 24;
-    private static final int WARNING = 0xFFFF9290;
     private static final EditorSettingsColorGroup[] GROUPS = EditorSettingsColorGroup.values();
     private static final HexFormat HEX = HexFormat.of().withUpperCase();
     private EditorSettingsColorGroup group = EditorSettingsColorGroup.SYSTEM;
@@ -46,8 +45,8 @@ final class EditorSettingsColorsTab {
         Labels labels = Labels.read();
         EditorSettingsColorsLayout l = layout(left, right, labels);
         pickerVisible = placePicker(l);
-        fill(g, new Rect(l.heading().x(), l.heading().y() + 1, Math.min(3, l.heading().w()), 10), BRASS);
-        String tooltip = label(g, insetX(l.heading(), 8, 0), text("heading"), TEXT, mx, my);
+        fill(g, new Rect(l.heading().x(), l.heading().y() + 1, Math.min(3, l.heading().w()), 10), EditorSettingsChrome.accentBright());
+        String tooltip = label(g, insetX(l.heading(), 8, 0), text("heading"), EditorSettingsChrome.textBright(), mx, my);
         tooltip = prefer(tooltip, button(g, l.previewToggle(), previewLabel(), true, showPreview, mx, my));
         for (var category : GROUPS) {
             tooltip = prefer(tooltip, button(g, groupButton(l, category), text(category.key), true,
@@ -57,16 +56,16 @@ final class EditorSettingsColorsTab {
         if (preview.w() > 0 && preview.h() > 0) {
             var viewport = previewViewport(preview);
             Rect canvas = viewport.canvas();
-            fill(g, preview, SURFACE);
+            fill(g, preview, EditorSettingsChrome.panelBg());
             int hoveredSlot = previewSlot(viewport, mx, my);
             EditorSettingsNodePreview.render(g, canvas.x(), canvas.y(), canvas.w(), canvas.h(), viewport.offset(), hoveredSlot, selection);
             scrollbar(g, viewport.track(), viewport.thumb(), mx, my);
             String hint = hoveredSlot >= 0 ? text("click_part", colorName(hoveredSlot))
                 : selection >= 0 ? colorName(selection) : text("pick_part_hint");
             tooltip = prefer(tooltip, label(g, new Rect(preview.x() + 6, preview.y(), Math.max(0, preview.w() - 12),
-                canvas.y() - preview.y()), hint, hoveredSlot >= 0 ? BRASS : MUTED, mx, my));
+                canvas.y() - preview.y()), hint, hoveredSlot >= 0 ? EditorSettingsChrome.accentBright() : EditorSettingsChrome.textMuted(), mx, my));
             if (hoveredSlot >= 0) tooltip = hint;
-            if (canvas.y() > preview.y()) g.fill(preview.x(), preview.y(), preview.right(), preview.y() + 1, LINE);
+            if (canvas.y() > preview.y()) g.fill(preview.x(), preview.y(), preview.right(), preview.y() + 1, EditorSettingsChrome.sysBorder());
         }
 
         for (int i = 0; i < l.visibleRows(); i++) {
@@ -92,26 +91,26 @@ final class EditorSettingsColorsTab {
             if (hex != null) {
                 int hexW = h.font().width(hex);
                 if (nameRight - nameX >= hexW + h.font().width(name) + 12) {
-                    label(g, new Rect(nameRight - hexW, row.y(), hexW, row.h()), hex, MUTED, mx, my);
+                    label(g, new Rect(nameRight - hexW, row.y(), hexW, row.h()), hex, EditorSettingsChrome.textMuted(), mx, my);
                     nameRight -= hexW + 12;
                 }
             }
-            label(g, new Rect(nameX, row.y(), nameRight - nameX, row.h()), name, TEXT, mx, my);
+            label(g, new Rect(nameX, row.y(), nameRight - nameX, row.h()), name, EditorSettingsChrome.textBright(), mx, my);
             if (hovered) tooltip = name + "  ·  " + hex;
         }
         scrollbar(g, l.listTrack(), l.listThumb(listScroll), mx, my);
 
         Rect dock = l.dock();
         if (picker != null && dock.w() > 0 && dock.h() > 0) {
-            fill(g, dock, SURFACE);
-            outline(g, dock, LINE);
+            fill(g, dock, EditorSettingsChrome.panelBg());
+            outline(g, dock, EditorSettingsChrome.sysBorder());
             tooltip = prefer(tooltip, button(g, l.back(), labels.back(), true, false, mx, my));
             Rect selected = l.selection();
             if (selected.w() > 21) {
                 int color = draft.color(selection);
                 String name = colorName(selection);
                 swatch(g, new Rect(selected.x(), selected.y() + 3, 14, 14), color);
-                label(g, insetX(selected, 19, 0), name, TEXT, mx, my);
+                label(g, insetX(selected, 19, 0), name, EditorSettingsChrome.textBright(), mx, my);
                 if (selected.contains(mx, my)) tooltip = name + "  ·  #" + HEX.toHexDigits(color);
             }
             if (pickerVisible) {
@@ -130,11 +129,11 @@ final class EditorSettingsColorsTab {
         boolean dirty = draft.dirty();
         boolean failed = draft.saveFailed();
         String status = text(failed ? "save_failed" : dirty ? "dirty" : "clean");
-        int statusColor = failed ? WARNING : dirty ? BRASS : GOLD;
+        int statusColor = failed ? EditorSettingsChrome.warning() : dirty ? EditorSettingsChrome.accentBright() : EditorSettingsChrome.hoverOutline();
         Rect statusRect = l.status();
         if (statusRect.w() > 8) {
             fill(g, new Rect(statusRect.x(), statusRect.y() + 3, 5, 5), statusColor);
-            tooltip = prefer(tooltip, label(g, insetX(statusRect, 9, 0), status, failed || dirty ? statusColor : MUTED, mx, my));
+            tooltip = prefer(tooltip, label(g, insetX(statusRect, 9, 0), status, failed || dirty ? statusColor : EditorSettingsChrome.textMuted(), mx, my));
         }
         tooltip = prefer(tooltip, button(g, l.defaults(), labels.defaults(), true, false, mx, my));
         tooltip = prefer(tooltip, button(g, l.revert(), labels.revert(), dirty, false, mx, my));
@@ -377,24 +376,24 @@ final class EditorSettingsColorsTab {
         if (r.w() <= 0 || r.h() <= 0) return null;
         boolean hover = r.contains(mx, my);
         if (!enabled) {
-            fill(g, r, BASE);
-            outline(g, r, LINE);
+            fill(g, r, EditorSettingsChrome.insetBg());
+            outline(g, r, EditorSettingsChrome.sysBorder());
         } else {
             panel(g, r.x(), r.y(), r.w(), r.h(), primary, hover);
-            if (primary && hover) outline(g, r, GOLD);
+            if (primary && hover) outline(g, r, EditorSettingsChrome.hoverOutline());
         }
         String visible = fitted(label, r.w() - 6);
         g.drawString(h.font(), visible, r.x() + (r.w() - h.font().width(visible)) / 2,
-            r.y() + (r.h() - h.font().lineHeight) / 2, enabled ? TEXT : MUTED, false);
+            r.y() + (r.h() - h.font().lineHeight) / 2, enabled ? EditorSettingsChrome.textBright() : EditorSettingsChrome.textMuted(), false);
         return hover && !visible.equals(label) ? label : null;
     }
 
     private static void scrollbar(GuiGraphics g, Rect track, Rect thumb, int mx, int my) {
         if (track.h() == 0) return;
-        fill(g, track, BASE);
-        outline(g, track, LINE);
+        fill(g, track, EditorSettingsChrome.insetBg());
+        outline(g, track, EditorSettingsChrome.sysBorder());
         fill(g, new Rect(thumb.x() + 1, thumb.y(), thumb.w() - 2, thumb.h()),
-            thumb.contains(mx, my) ? BRASS : 0xFFAA905B);
+            thumb.contains(mx, my) ? EditorSettingsChrome.accentBright() : EditorSettingsChrome.scrollThumb());
     }
 
     private static void swatch(GuiGraphics g, Rect r, int color) {

@@ -102,7 +102,20 @@ final class EditorSettingsKeysTab {
     };
 
     /** 键位 tab 展开态：动作列表窄列宽 / 鼠标键列宽。 / expanded keys tab: narrow list width / mouse-column width. */
-    int keysListW() { return Math.max(76, Math.min(260, h.w() / 3)); }
+    int keysListW() { return Math.max(76, Math.min(260, usableW() / 3)); }
+
+    /** 仍占着宽度的导航（展开态可能把它滑出去）：布局按去掉它之后的可用宽度算。
+     *  The navigation still taking up width (the expanded state may slide it out); the layout
+     *  works from the usable width left of it. */
+    private int navW() { return EditorSettingsNavigation.sidebarWidth(h.w()) - h.slide(); }
+    private int usableW() { return h.w() - navW(); }
+
+    /** 展开态（虚拟键盘 + 鼠标键）并排、导航仍可见时需要的最小内容宽（键帽单位约 8、窄列列表约 140）。
+     *  窗口去掉导航与左右边距后不到这个宽度，才收起导航。
+     *  Minimum content width for the expanded keyboard layout with the navigation still visible
+     *  (keycap unit about 8, list column about 140); below it the navigation hides. */
+    static final int MIN_EXPANDED_W = 410;
+    int minExpandedWidth() { return MIN_EXPANDED_W; }
 
     // ── 键位列表几何（渲染 / 命中 / 拖拽共用单一来源） ──
     // ── Key-list geometry (single source shared by render, hit-testing and dragging) ──
@@ -118,7 +131,7 @@ final class EditorSettingsKeysTab {
 
     /** 键帽单位尺寸：可用宽度 ÷ 最宽行（≈15.5 单位），钳制 6..24（窄窗口自动缩小）。 / keycap unit: available width ÷ the widest row (~15.5 units), clamped 6..24. */
     float keysUnit() {
-        int avail = h.w() - 14 - keysListW() - 12 - KEYS_CHIPS_W - 12 - 24;
+        int avail = usableW() - 14 - keysListW() - 12 - KEYS_CHIPS_W - 12 - 24;
         return Math.max(6f, Math.min(24f, (avail - 14) / 15.75f));
     }
 
@@ -177,8 +190,8 @@ final class EditorSettingsKeysTab {
         // Scrollbar (draggable thumb) — geometry shared with hit-testing/dragging.
         if (maxScroll > 0) {
             int[] sb = keysScrollbarThumb(listRight);
-            g.fill(sb[0], listTop, sb[0] + sb[2], listBot, EditorSettingsChrome.SURFACE); // 滚动条轨道 = 内凹井 / track = inset well
-            g.fill(sb[0] + 1, sb[1], sb[0] + sb[2] - 1, sb[1] + sb[3], EditorSettingsChrome.LINE);
+            g.fill(sb[0], listTop, sb[0] + sb[2], listBot, EditorSettingsChrome.panelBg()); // 滚动条轨道 = 内凹井 / track = inset well
+            g.fill(sb[0] + 1, sb[1], sb[0] + sb[2] - 1, sb[1] + sb[3], EditorSettingsChrome.sysBorder());
         }
         // 冲突提示：收起态在列表底部；展开态移到操作条下方（contentBottom-12 处会被
         // 「收起」按钮盖住 —— 按钮后画）。
@@ -212,10 +225,10 @@ final class EditorSettingsKeysTab {
                 // click cancels it).
                 boolean bound = EditorKeys.sequence(target).stream().anyMatch(s -> s.key() < 0 && -1 - s.key() == btn)
                     || pendingSeq.stream().anyMatch(s -> s.key() < 0 && -1 - s.key() == btn);
-                g.fill(chipsX, chy, chipsX + KEYS_CHIPS_W, chy + 20, chov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE);
-                g.renderOutline(chipsX, chy, KEYS_CHIPS_W, 20, bound ? 0xFF5A8A3A : EditorSettingsChrome.LINE);
+                g.fill(chipsX, chy, chipsX + KEYS_CHIPS_W, chy + 20, chov ? EditorSettingsChrome.panelHeader() : EditorSettingsChrome.panelBg());
+                g.renderOutline(chipsX, chy, KEYS_CHIPS_W, 20, bound ? 0xFF5A8A3A : EditorSettingsChrome.sysBorder());
                 g.drawString(h.font(), I18n.get("gui.create_schematic_compute.editorkeys.mouse." + m),
-                    chipsX + 8, chy + 6, bound ? 0xFFCCFFCC : EditorSettingsChrome.BRASS, false);
+                    chipsX + 8, chy + 6, bound ? 0xFFCCFFCC : EditorSettingsChrome.accentBright(), false);
             }
         }
 
@@ -236,8 +249,8 @@ final class EditorSettingsKeysTab {
             for (var c : row) {
                 float w = c.w() * u;
                 boolean hov = mx >= kx && mx <= kx + w && my >= ky && my <= ky + u;
-                int bg = hov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE;
-                if (c.modBit() != 0 && (shownMods & c.modBit()) != 0) bg = EditorSettingsChrome.ACTIVE; // 挂起/末步修饰点亮 / latched or last-step mods lit
+                int bg = hov ? EditorSettingsChrome.panelHeader() : EditorSettingsChrome.panelBg();
+                if (c.modBit() != 0 && (shownMods & c.modBit()) != 0) bg = EditorSettingsChrome.panelHeader(); // 挂起/末步修饰点亮 / latched or last-step mods lit
                 g.fill((int) kx, (int) ky, (int) (kx + w), (int) (ky + u), bg);
                 // 录入中序列的键帽绿描边（打开时预填 = 现绑定，录入后 = 已录步骤）。
                 // Caps of the recorded sequence get the green outline (pre-filled with the
@@ -247,7 +260,7 @@ final class EditorSettingsKeysTab {
                     inSeq = false;
                     for (var st : pendingSeq) if (st.key() == c.code()) { inSeq = true; break; }
                 }
-                g.renderOutline((int) kx, (int) ky, (int) w, (int) u, inSeq ? 0xFF5A8A3A : EditorSettingsChrome.LINE);
+                g.renderOutline((int) kx, (int) ky, (int) w, (int) u, inSeq ? 0xFF5A8A3A : EditorSettingsChrome.sysBorder());
                 g.drawString(h.font(), c.label(), (int) (kx + w / 2 - h.font().width(c.label()) / 2), (int) (ky + u / 2 - 4), 0xFFCCCCCC, false);
                 kx += w + gap;
             }
@@ -269,7 +282,7 @@ final class EditorSettingsKeysTab {
             int bx = bar.x(i);
             EditorSettingsChrome.panel(g, bx, bar.y(), bar.width(), 16, i == 3, bar.hit(i, mx, my));
             EditorSettingsChrome.label(g, h.font(), I18n.get("gui.create_schematic_compute.settings." + actionsText[i]),
-                bx + 4, bar.y() + 4, bar.width() - 8, EditorSettingsChrome.TEXT);
+                bx + 4, bar.y() + 4, bar.width() - 8, EditorSettingsChrome.textBright());
         }
         // 展开态冲突提示：紧跟操作条下方（键盘区左缘），不与「收起」按钮同域。
         // Expanded clash message: right below the bar at the keyboard's left edge.
@@ -279,8 +292,8 @@ final class EditorSettingsKeysTab {
         // 收起按钮（列表列底部，与颜色 tab 的收起同款样式） / collapse button (list column bottom)
         int clY = keysListBot() + 4; // 列表下方固定位，不随行数增长 / fixed below the list
         boolean clHov = mx >= cx && mx <= cx + 64 && my >= clY && my <= clY + 16;
-        g.fill(cx, clY, cx + 64, clY + 16, clHov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE);
-        g.renderOutline(cx, clY, 64, 16, EditorSettingsChrome.LINE);
+        g.fill(cx, clY, cx + 64, clY + 16, clHov ? EditorSettingsChrome.panelHeader() : EditorSettingsChrome.panelBg());
+        g.renderOutline(cx, clY, 64, 16, EditorSettingsChrome.sysBorder());
         g.drawString(h.font(), "§f" + I18n.get("gui.create_schematic_compute.settings.collapse"), cx + 16, clY + 4, 0xFFFFFFFF, false);
     }
 

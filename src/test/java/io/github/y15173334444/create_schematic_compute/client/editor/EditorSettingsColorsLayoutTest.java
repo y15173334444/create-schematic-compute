@@ -30,6 +30,17 @@ class EditorSettingsColorsLayoutTest {
     }
 
     @Test
+    void wideScreensKeepTheNavigationBesideTheDockedPicker() {
+        // 导航、列表、取色器三者放得下时导航不再收起 / when the navigation, the list and the picker all fit, the navigation stays
+        assertEquals(0, EditorSettingsColorsLayout.navigationShift(960, true));
+        assertEquals(0, EditorSettingsColorsLayout.navigationShift(600, true));
+        assertEquals(0, EditorSettingsColorsLayout.navigationShift(520, true));
+        // 差一口气的宽度仍然收起 / a screen one notch too narrow still hides it
+        assertTrue(EditorSettingsColorsLayout.navigationShift(500, true) > 0);
+        assertEquals(0, EditorSettingsColorsLayout.navigationShift(500, false));
+    }
+
+    @Test
     void widePreviewAndColorSlotModesKeepSamePickerDock() {
         var idle = layout(470, 440, false, true, true);
         var editing = layout(470, 440, true);

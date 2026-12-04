@@ -65,7 +65,7 @@ final class EditorSettingsPerfTab {
         g.enableScissor(cx, viewportTop, contentRight, viewportBottom);
         int y = viewportTop + 3 - scroll;
         for (var line : intro) {
-            g.drawString(font, line, cx + 3, y, EditorSettingsChrome.MUTED, false);
+            g.drawString(font, line, cx + 3, y, EditorSettingsChrome.textMuted(), false);
             y += 11;
         }
         for (int i = 0; i < ROWS.length; i++) {
@@ -76,15 +76,15 @@ final class EditorSettingsPerfTab {
             String state = get("gui.create_schematic_compute.perf." + (on ? "on" : "off"));
             int switchX = cx + rowW - 32, stateX = switchX - font.width(state) - 5;
             EditorSettingsChrome.label(g, font, get("gui.create_schematic_compute." + ROWS[i].labelKey()),
-                cx + 9, ry + 8, stateX - cx - 13, EditorSettingsChrome.TEXT);
-            g.drawString(font, state, stateX, ry + 8, on ? EditorSettingsChrome.GOLD : EditorSettingsChrome.MUTED, false);
-            g.fill(switchX, ry + 6, switchX + 23, ry + 17, EditorSettingsChrome.BASE);
-            g.renderOutline(switchX, ry + 6, 23, 11, on ? EditorSettingsChrome.GOLD : EditorSettingsChrome.LINE);
+                cx + 9, ry + 8, stateX - cx - 13, EditorSettingsChrome.textBright());
+            g.drawString(font, state, stateX, ry + 8, on ? EditorSettingsChrome.hoverOutline() : EditorSettingsChrome.textMuted(), false);
+            g.fill(switchX, ry + 6, switchX + 23, ry + 17, EditorSettingsChrome.insetBg());
+            g.renderOutline(switchX, ry + 6, 23, 11, on ? EditorSettingsChrome.hoverOutline() : EditorSettingsChrome.sysBorder());
             int knob = switchX + (on ? 14 : 2);
-            g.fill(knob, ry + 8, knob + 7, ry + 15, on ? EditorSettingsChrome.GOLD : EditorSettingsChrome.MUTED);
+            g.fill(knob, ry + 8, knob + 7, ry + 15, on ? EditorSettingsChrome.hoverOutline() : EditorSettingsChrome.textMuted());
             int descY = ry + 23;
             for (var line : descriptions.get(i)) {
-                g.drawString(font, line, cx + 9, descY, EditorSettingsChrome.MUTED, false);
+                g.drawString(font, line, cx + 9, descY, EditorSettingsChrome.textMuted(), false);
                 descY += 11;
             }
         }
@@ -93,8 +93,8 @@ final class EditorSettingsPerfTab {
             int x = contentRight - 2, span = viewportBottom - viewportTop;
             int thumb = Math.min(span, Math.max(8, span * span / total));
             int top = viewportTop + (span - thumb) * scroll / maxScroll;
-            g.fill(x, viewportTop, x + 2, viewportBottom, EditorSettingsChrome.LINE);
-            g.fill(x, top, x + 2, top + thumb, EditorSettingsChrome.GOLD);
+            g.fill(x, viewportTop, x + 2, viewportBottom, EditorSettingsChrome.sysBorder());
+            g.fill(x, top, x + 2, top + thumb, EditorSettingsChrome.hoverOutline());
         }
     }
 

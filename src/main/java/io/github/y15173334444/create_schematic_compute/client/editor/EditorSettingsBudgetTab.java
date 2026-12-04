@@ -145,10 +145,10 @@ final class EditorSettingsBudgetTab {
         scroll = Math.min(scroll, maxScroll);
         g.enableScissor(viewportLeft, viewportTop, viewportRight, viewportBottom);
         int top = cy - scroll;
-        EditorSettingsChrome.label(g, font, I18n.get("gui.create_schematic_compute.budget.title"), cx, top + 2, contentW, EditorSettingsChrome.BRASS);
+        EditorSettingsChrome.label(g, font, I18n.get("gui.create_schematic_compute.budget.title"), cx, top + 2, contentW, EditorSettingsChrome.accentBright());
         int ly = top + 15;
         for (var line : description) {
-            g.drawString(font, line, cx, ly, EditorSettingsChrome.MUTED, false);
+            g.drawString(font, line, cx, ly, EditorSettingsChrome.textMuted(), false);
             ly += 12;
         }
         ly += 6;
@@ -170,7 +170,7 @@ final class EditorSettingsBudgetTab {
         if (!adjustable) {
             unfocusBox();
             EditorSettingsChrome.label(g, font, I18n.get("gui.create_schematic_compute.budget.no_perm"),
-                cx, ly, contentW, EditorSettingsChrome.MUTED);
+                cx, ly, contentW, EditorSettingsChrome.textMuted());
             g.disableScissor();
             return;
         }
@@ -193,8 +193,8 @@ final class EditorSettingsBudgetTab {
         valueBox.setY(boxY + (BTN_H - 8) / 2);
         valueBox.setTextColor(Double.isNaN(pending) ? 0xFFFF6666 : 0xFFEEEEEE);
         g.fill(boxX, boxY, boxX + boxW, boxY + BTN_H,
-            valueBox.isFocused() ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE);
-        g.renderOutline(boxX, boxY, boxW, BTN_H, EditorSettingsChrome.LINE);
+            valueBox.isFocused() ? EditorSettingsChrome.panelHeader() : EditorSettingsChrome.panelBg());
+        g.renderOutline(boxX, boxY, boxW, BTN_H, EditorSettingsChrome.sysBorder());
         valueBox.render(g, mx, my, pt);
         this.stepY = ly;
         int bx = cx + BOX_W + 6 + GAP;

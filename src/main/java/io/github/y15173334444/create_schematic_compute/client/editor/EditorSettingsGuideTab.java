@@ -62,6 +62,10 @@ final class EditorSettingsGuideTab {
     private int guidePaneW() { return Math.min(520, Math.max(h.w() / 2, h.w() - 210)); }
     /** 面板左缘：屏幕右侧锚定（与调色板 / 虚拟键盘停靠同一约定）。 / pane left edge: right-anchored like the palette/keyboard. */
     int paneX() { return h.w() - 14 - guidePaneW(); }
+    /** 展开详情时需要的最小内容宽。详情面板的宽度还没把导航算进去，所以在它重做之前，展开时照旧收起导航。
+     *  Minimum content width for the expanded detail. The pane width does not account for the
+     *  navigation yet, so until that rework the navigation still hides whenever the detail opens. */
+    int minExpandedWidth() { return Integer.MAX_VALUE; }
     /** 面板内说明文本的换行宽度。 / wrapped-text width inside the pane. */
     private int paneTextW() { return guidePaneW() - 30; }
     /** 面板内容顶部 y。 / pane content top y. */
@@ -133,7 +137,7 @@ final class EditorSettingsGuideTab {
         if (scroll < 0) scroll = 0;
         if (scroll > maxScroll) scroll = maxScroll;
         if (rowRight <= cx || listBot <= listTop) { if (h.expanded()) renderGuidePane(g, types); return; }
-        EditorSettingsChrome.label(g, h.font(), I18n.get("gui.create_schematic_compute.settings.guide_hint"), cx, h.cy(), rowRight - cx, EditorSettingsChrome.MUTED);
+        EditorSettingsChrome.label(g, h.font(), I18n.get("gui.create_schematic_compute.settings.guide_hint"), cx, h.cy(), rowRight - cx, EditorSettingsChrome.textMuted());
 
         NodeType hoveredGuide = null;
         g.enableScissor(cx, listTop, rowRight, listBot);
@@ -142,14 +146,14 @@ final class EditorSettingsGuideTab {
             if (ry + rowH2 > listBot) break;
             var t = types[i];
             boolean selected = h.expanded() && target == i;
-            if (selected) g.fill(cx, ry, rowRight, ry + rowH2, EditorSettingsChrome.ACTIVE); // 选中行 = 悬停高亮 / selected row = hover highlight
-            else if (i % 2 == 0) g.fill(cx, ry, rowRight, ry + rowH2, EditorSettingsChrome.SURFACE);
+            if (selected) g.fill(cx, ry, rowRight, ry + rowH2, EditorSettingsChrome.panelHeader()); // 选中行 = 悬停高亮 / selected row = hover highlight
+            else if (i % 2 == 0) g.fill(cx, ry, rowRight, ry + rowH2, EditorSettingsChrome.panelBg());
             if (mx >= cx && mx <= rowRight && my >= ry && my <= ry + rowH2) hoveredGuide = t;
             String name = I18n.get(t.displayName);
             if (h.expanded()) {
                 // 展开态只显示名称（右侧面板承载其余信息），超宽截断。
                 // Expanded rows show only the name, truncated; the pane carries the rest.
-                g.drawString(h.font(), "§e" + name, cx + 4, ry + 4, selected ? EditorSettingsChrome.BRASS : 0xFFCCCCCC, false);
+                g.drawString(h.font(), "§e" + name, cx + 4, ry + 4, selected ? EditorSettingsChrome.accentBright() : 0xFFCCCCCC, false);
                 continue;
             }
             g.drawString(h.font(), "§e" + name, cx + 4, ry + 4, 0xFFCCCCCC, false);
@@ -177,15 +181,15 @@ final class EditorSettingsGuideTab {
         // 滚动条（thumb 可拖拽）/ scrollbar (draggable thumb)
         if (maxScroll > 0) {
             int[] sb = guideScrollbarThumb(rowRight);
-            g.fill(sb[0], listTop, sb[0] + sb[2], listBot, EditorSettingsChrome.SURFACE); // 滚动条轨道 = 内凹井 / track = inset well
-            g.fill(sb[0] + 1, sb[1], sb[0] + sb[2] - 1, sb[1] + sb[3], EditorSettingsChrome.LINE);
+            g.fill(sb[0], listTop, sb[0] + sb[2], listBot, EditorSettingsChrome.panelBg()); // 滚动条轨道 = 内凹井 / track = inset well
+            g.fill(sb[0] + 1, sb[1], sb[0] + sb[2] - 1, sb[1] + sb[3], EditorSettingsChrome.sysBorder());
         }
         // 展开态：列表下方收起按钮 + 右侧详情面板 / expanded: collapse button under the list + the detail pane
         if (h.expanded()) {
             int clY = guideListBot() + 2;
             boolean clHov = mx >= cx && mx <= cx + 64 && my >= clY && my <= clY + 16;
-            g.fill(cx, clY, cx + 64, clY + 16, clHov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE);
-            g.renderOutline(cx, clY, 64, 16, EditorSettingsChrome.LINE);
+            g.fill(cx, clY, cx + 64, clY + 16, clHov ? EditorSettingsChrome.panelHeader() : EditorSettingsChrome.panelBg());
+            g.renderOutline(cx, clY, 64, 16, EditorSettingsChrome.sysBorder());
             g.drawString(h.font(), "§f" + I18n.get("gui.create_schematic_compute.settings.collapse"), cx + 16, clY + 4, 0xFFFFFFFF, false);
             renderGuidePane(g, types);
         }
@@ -198,8 +202,8 @@ final class EditorSettingsGuideTab {
         NodeType t = types[target];
         int px = paneX(), pw = guidePaneW(), pb = paneBot();
         int top = paneTop();
-        g.fill(px, top - 4, px + pw, pb, EditorSettingsChrome.SURFACE); // 详情面板底 = 内凹井 / detail pane bg = inset well
-        g.renderOutline(px, top - 4, pw, pb - (top - 4), EditorSettingsChrome.LINE);
+        g.fill(px, top - 4, px + pw, pb, EditorSettingsChrome.panelBg()); // 详情面板底 = 内凹井 / detail pane bg = inset well
+        g.renderOutline(px, top - 4, pw, pb - (top - 4), EditorSettingsChrome.sysBorder());
         int tx = px + 10;
         g.drawString(h.font(), "§6" + I18n.get(t.displayName), tx, top, 0xFFFFFFFF, false);
         g.drawString(h.font(), "§8" + t.name(), px + pw - 10 - h.font().width(t.name()), top, 0xFF888888, false);
@@ -214,7 +218,7 @@ final class EditorSettingsGuideTab {
             g.drawString(h.font(), "§7" + params, tx, y, 0xFF999999, false);
             y += 12;
         }
-        g.fill(px + 6, y, px + pw - 6, y + 1, EditorSettingsChrome.SURFACE); // 分区细线 = 面板底高光细线 / section rule = panel-bg hairline
+        g.fill(px + 6, y, px + pw - 6, y + 1, EditorSettingsChrome.panelBg()); // 分区细线 = 面板底高光细线 / section rule = panel-bg hairline
         y += 6;
         var lines = guideDescLines(t);
         int innerRight = px + pw - 10;
@@ -237,8 +241,8 @@ final class EditorSettingsGuideTab {
             int trackH = innerBot - y;
             float thumbH = Math.max(10, trackH * (float) visible / lines.size());
             float thumbY = y + (trackH - thumbH) * detailScroll / maxScroll;
-            g.fill(px + pw - 8, y, px + pw - 4, innerBot, EditorSettingsChrome.SURFACE); // 滚动条轨道 = 内凹井 / track = inset well
-            g.fill(px + pw - 7, (int) thumbY, px + pw - 5, (int) (thumbY + thumbH), EditorSettingsChrome.LINE);
+            g.fill(px + pw - 8, y, px + pw - 4, innerBot, EditorSettingsChrome.panelBg()); // 滚动条轨道 = 内凹井 / track = inset well
+            g.fill(px + pw - 7, (int) thumbY, px + pw - 5, (int) (thumbY + thumbH), EditorSettingsChrome.sysBorder());
         }
     }
 }

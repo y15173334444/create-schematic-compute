@@ -1,6 +1,8 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.I18n;
@@ -11,8 +13,13 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Edit
 
 /**
  * 全屏设置控制台；关闭后返回原编辑器，保留既有编辑会话和各页的设置权威。
- * Full-screen settings console; closing returns to the original editor without changing
- * the edit-session lifecycle or the authority of any setting.
+ * 外壳跟随系统主题，并承载五页共用的动效：导航收起 / 展开是同一段滑动，切页时内容轻移淡入，
+ * 导航选中条滑到新页；节奏 170ms ease-out，关窗与收起不动画。
+ * Full-screen settings console; closing returns to the original editor without changing the
+ * edit-session lifecycle or the authority of any setting. The shell follows the system theme and
+ * carries the motion shared by all five pages: one slide for hiding / showing the navigation, a
+ * short slide-and-fade on tab switches and a selection bar that glides to the new tab — 170 ms
+ * ease-out, with no animation on close or collapse.
  */
 public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
@@ -42,14 +49,35 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     /** 选项卡索引:性能 tab。 / tab index: the performance tab. */
     public static final int TAB_PERF = 4;
 
-    // 键位和指南共用滑动状态，节点调色由布局独立判断是否隐藏导航。 / Keys and guide share slide state; node color layout hides navigation independently.
-    private boolean expanded;
-    private float slide;
-    private boolean confirmColorExit;
-    private int exitChoice;
     private static final String SETTINGS = "gui.create_schematic_compute.settings.";
     private static final String[] TABS = {"colors", "keys", "guide", "budget", "perf"};
     private static final String COLORS = "gui.create_schematic_compute.settings.colors.";
+    /** 切页时内容从右侧滑入的距离（像素）。 / how far the page content slides in from the right, in pixels. */
+    private static final int PAGE_SLIDE_PX = 12;
+
+    // 键位和指南共用展开状态；颜色页由布局独立判断是否隐藏导航。
+    // Keys and guide share the expanded state; the colors layout decides navigation hiding on its own.
+    private boolean expanded;
+
+    /** 退出确认（配色有未保存改动时三选）与当前高亮的选项。 / The exit triage (offered when the
+     *  palette draft is dirty) and the highlighted choice. */
+    private boolean confirmColorExit;
+    private int exitChoice;
+
+    // ── 动效时钟（-1 = 没有进行中的过渡）/ motion clocks (-1 = no transition running) ──
+
+    /** 导航收起 / 展开的滑动，在 slideFrom 与 slideTo（0..1）之间。 / The hide / show slide of the
+     *  navigation, between slideFrom and slideTo (0..1). */
+    private float slideFrom, slideTo;
+    private long slideStartMs = -1;
+    /** 导航选中条的起点（动画开始那一刻的 y）；终点始终是当前页签的行。 / Where the selection bar
+     *  started (its y when the glide began); the target is always the active tab's row. */
+    private int highlightFromY;
+    private long highlightStartMs = -1;
+    /** 切页过渡的起点时刻。 / When the current page transition began. */
+    private long pageStartMs = -1;
+    /** 键盘导航光标（-1 = 未聚焦）。 / The keyboard cursor over the tabs (-1 = none). */
+    private int cursor = -1;
 
     public EditorSettingsScreen(Screen parent) {
         this(parent, -1);
@@ -88,16 +116,43 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     @Override public net.minecraft.client.gui.Font font() { return font; }
     @Override public boolean expanded() { return expanded; }
     @Override public void setExpanded(boolean v) { expanded = v; }
-    @Override public int slide() { return Math.round(sidebarWidth() * slide); }
+
+    /** 导航当前左滑出去的像素；渲染与命中共用这一个动画值。 / How far the navigation has slid
+     *  out to the left right now, in pixels; rendering and hit-testing share this animated value. */
+    @Override public int slide() { return Math.round(sidebarWidth() * slideValue(now())); }
+
+    private static long now() { return Util.getMillis(); }
 
     private int sidebarWidth() { return EditorSettingsNavigation.sidebarWidth(width); }
-    private int navigationShift() {
-        return tab == 0 ? EditorSettingsColorsLayout.navigationShift(width, colorsTab.editingNodeColor()) : slide();
-    }
+    private int navigationShift() { return slide(); }
     private int colorsLeft() { return sidebarWidth() + EditorSettingsColorsLayout.LEFT_MARGIN - navigationShift(); }
     private int colorsRight() { return width - EditorSettingsColorsLayout.RIGHT_MARGIN; }
     private int navStep() { return EditorSettingsNavigation.rowStep(height); }
     private int navRowY(int idx) { return EditorSettingsNavigation.rowY(height, idx); }
+
+    /** 展开态的统一规则：页面需要侧面板，且留着导航时并排放不下，才收起导航。颜色页沿用取色器
+     *  停靠判定；键位页与指南页各自给出并排所需的最小内容宽。
+     *  One rule for the expanded state: the navigation hides only when the page needs its side panel
+     *  and the two cannot sit side by side beside it. The colors page keeps the picker's docking
+     *  test; the keys and guide pages each report the minimum content width they need. */
+    private boolean navHidden() {
+        if (tab == 0) return EditorSettingsColorsLayout.navigationShift(width, colorsTab.editingNodeColor()) != 0;
+        if (!expanded) return false;
+        int withNav = width - sidebarWidth() - EditorSettingsColorsLayout.LEFT_MARGIN - EditorSettingsColorsLayout.RIGHT_MARGIN;
+        int needed = tab == 1 ? keysTab.minExpandedWidth() : guideTab.minExpandedWidth();
+        return withNav < needed;
+    }
+
+    private float slideValue(long timeMs) {
+        if (slideStartMs < 0) return slideTo;
+        return EditorSettingsMotion.lerp(slideFrom, slideTo, EditorSettingsMotion.progress(slideStartMs, timeMs));
+    }
+
+    private int highlightY(long timeMs) {
+        int toY = navRowY(tab);
+        return highlightStartMs < 0 ? toY
+            : EditorSettingsMotion.lerp(highlightFromY, toY, EditorSettingsMotion.progress(highlightStartMs, timeMs));
+    }
 
     private String tabLabel(int idx) {
         return I18n.get(idx == TABS.length ? "gui.create_schematic_compute.back" : SETTINGS + "tab." + TABS[idx]);
@@ -107,80 +162,114 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         int right = sidebarWidth() - shift;
         if (right <= 0) return;
         int x = -shift, w = sidebarWidth();
-        g.fillGradient(x, 0, right, height, 0xFF4A3F28, BASE);
-        g.fill(right - 1, 0, right, height, LINE);
-        g.fill(x, 0, right, 2, BRASS);
-        // 黄铜铭牌和接线轨：只作静态装饰，不混入命中区域。 / Static nameplate and wiring, outside hit targets.
-        g.fill(x + 8, 10, x + 16, 12, GOLD);
-        g.fill(x + 11, 12, x + 13, 16, GOLD);
-        label(g, font, "CSC / CTRL", x + 20, 8, w - 27, GOLD);
-        label(g, font, getTitle().getString(), x + 8, 22, w - 16, TEXT);
-        if (navRowY(0) >= 37) g.fill(x + 8, 35, right - 8, 36, LINE);
-        int hoveredTab = confirmColorExit ? -1 : EditorSettingsNavigation.hit(width, height, shift, mx, my);
-        for (int i = 0; i <= TABS.length; i++) {
-            int y = navRowY(i), rowH = navStep() - EditorSettingsNavigation.ROW_GAP;
-            boolean hover = hoveredTab == i;
-            boolean active = i == tab;
-            panel(g, x + EditorSettingsNavigation.ROW_INSET, y, w - 2 * EditorSettingsNavigation.ROW_INSET, rowH, active, hover);
-            int ty = y + (rowH - font.lineHeight + 1) / 2;
-            if (w >= 96) {
-                label(g, font, i == TABS.length ? "<" : "0" + (i + 1), x + 13, ty, 15, active ? BRASS : GOLD);
-                label(g, font, tabLabel(i), x + 32, ty, w - 42, active || hover ? TEXT : MUTED);
-            } else label(g, font, tabLabel(i), x + 13, ty, w - 23, active || hover ? TEXT : MUTED);
+        long time = now();
+        g.fillGradient(x, 0, right, height, panelHeader(), windowBg());
+        g.fill(right - 1, 0, right, height, sysBorder());
+        g.fill(x, 0, right, 2, accent());
+        // 铭牌和接线轨：只作静态装饰，不混入命中区域。 / Nameplate and wiring: static decoration, outside hit targets.
+        g.fill(x + 8, 10, x + 16, 12, iconLit());
+        g.fill(x + 11, 12, x + 13, 16, iconLit());
+        label(g, font, "CSC / CTRL", x + 20, 8, w - 27, iconLit());
+        label(g, font, getTitle().getString(), x + 8, 22, w - 16, textBright());
+        if (navRowY(0) >= 37) rule(g, x + 8, 35, right - 8);
+
+        int inset = EditorSettingsNavigation.ROW_INSET, rowW = w - 2 * inset;
+        int rowH = navStep() - EditorSettingsNavigation.ROW_GAP;
+        // 行太矮（极小的窗口）放不下图标时退回纯文字行。 / Rows too short for an icon (tiny windows) fall back to text only.
+        boolean icons = rowH >= EditorSettingsIcons.SIZE;
+        boolean iconsOnly = icons && EditorSettingsNavigation.iconOnly(width);
+        int hovered = confirmColorExit ? -1 : EditorSettingsNavigation.hit(width, height, shift, mx, my);
+        boolean pointerOnTab = hovered >= 0 && hovered < TABS.length;
+
+        // 先画普通行，再把选中条盖在上面滑动（画在下面会被行底色遮住），最后画图标与文字。
+        // Plain rows first, then the selection bar gliding on top (under them it would be hidden by
+        // the row fills), and the icons and text last.
+        for (int i = 0; i < TABS.length; i++) {
+            boolean hover = hovered == i;
+            boolean focus = !pointerOnTab && cursor == i && i != tab;
+            if (i != tab) panel(g, x + inset, navRowY(i), rowW, rowH, false, hover || focus);
         }
-        int footer = navRowY(TABS.length) + navStep() + 4;
-        if (height >= footer + 23) {
-            g.fill(x + 8, footer, right - 8, footer + 1, LINE);
-            label(g, font, "Ctrl + PgUp / PgDn", x + 8, footer + 6, w - 16, MUTED);
+        panel(g, x + inset, highlightY(time), rowW, rowH, true, false);
+        for (int i = 0; i < TABS.length; i++) {
+            int y = navRowY(i);
+            boolean hover = hovered == i;
+            boolean focus = !pointerOnTab && cursor == i && i != tab;
+            if (icons) {
+                EditorSettingsIcons.draw(g, iconsOnly ? x + (w - EditorSettingsIcons.SIZE) / 2 : x + 13,
+                    y + (rowH - EditorSettingsIcons.SIZE) / 2, EditorSettingsIcons.TABS[i],
+                    i == tab ? iconLit() : hover || focus ? textBright() : iconIdle());
+            }
+            if (!iconsOnly) {
+                int textX = icons ? x + 35 : x + 13;
+                label(g, font, tabLabel(i), textX, y + (rowH - font.lineHeight + 1) / 2, x + w - 8 - textX,
+                    i == tab ? textBright() : hover || focus ? text() : textMuted());
+            }
+        }
+        if (pointerOnTab && iconsOnly) g.renderTooltip(font, Component.literal(tabLabel(hovered)), mx, my);
+
+        // 返回：侧栏底部固定的真按钮。 / Back: a real button docked at the sidebar bottom.
+        boolean backHover = hovered == TABS.length;
+        button(g, font, x + inset, EditorSettingsNavigation.backY(height), rowW, EditorSettingsNavigation.backHeight(height),
+            tabLabel(TABS.length), ButtonState.NORMAL, backHover);
+        // 底栏提示：放得下才画。 / Footer hint: only when it fits.
+        int hintY = navRowY(TABS.length) + 4;
+        if (EditorSettingsNavigation.backY(height) - hintY >= 12) {
+            label(g, font, I18n.get(SETTINGS + "nav_hint"), x + 8, hintY, w - 16, textMuted());
         }
     }
 
     @Override
     public void render(GuiGraphics g, int mx, int my, float pt) {
         int w = this.width, h = this.height, pointerX = mx, pointerY = my;
+        long time = now();
 
-        // 键位和指南展开时保留原有左滑动画。 / Retain the existing slide animation for expanded keys and guide.
-        float slideTarget = expanded ? 1f : 0f;
-        slide += (slideTarget - slide) * 0.25f;
-        if (Math.abs(slideTarget - slide) < 0.01f) slide = slideTarget;
-        int shift = navigationShift();
+        // 导航收起 / 展开：一律走同一段滑动（颜色页不再瞬间跳变）。 / Hide / show: always the same slide (no more instant jump on the colors page).
+        float target = navHidden() ? 1f : 0f;
+        if (target != slideTo) { slideFrom = slideValue(time); slideTo = target; slideStartMs = time; }
+        int shift = Math.round(sidebarWidth() * slideValue(time));
 
         blueprint(g, 0, 0, w, h);
+        // 切页过渡：内容右移 PAGE_SLIDE_PX → 0，并从窗口底色淡入。淡入靠收尾时盖一层窗口底色实现，
+        // 各页的画法不用改。 / Tab transition: the content slides in from PAGE_SLIDE_PX and fades up
+        // from the window colour — the fade is a window-colour overlay at the end, so no page had to change.
+        float page = pageStartMs < 0 ? 1f : EditorSettingsMotion.progress(pageStartMs, time);
         int cx = sidebarWidth() + 12 - shift, cy = cy();
         int contentRight = w - 14 - shift, contentBottom = h - 8;
+        g.pose().pushPose();
+        g.pose().translate(PAGE_SLIDE_PX * (1f - page), 0f, 0f);
         if (tab != 0) {
-            int headingRight = w - 14;
-            panel(g, cx, 7, headingRight - cx, cy - 12, true, false);
-            label(g, font, "0" + (tab + 1) + "  /  " + tabLabel(tab), cx + 9, 12, headingRight - cx - 18, TEXT);
+            // 页头：标题 + 一行说明（颜色页有自己的标题区）。 / Page header: title plus one line of description (the colors page has its own heading).
+            label(g, font, tabLabel(tab), cx, 8, w - 14 - cx, textBright());
+            label(g, font, I18n.get(SETTINGS + "page." + TABS[tab] + ".desc"), cx, 20, w - 14 - cx, textMuted());
         }
-        if (confirmColorExit || mx < sidebarWidth() - shift) { mx = -1; my = -1; }
+        int pageMx = confirmColorExit || mx < sidebarWidth() - shift ? -1 : mx, pageMy = pageMx < 0 ? -1 : my;
         if (tab == 0) {
-            colorsTab.render(g, mx, my, colorsLeft(), colorsRight());
+            colorsTab.render(g, pageMx, pageMy, colorsLeft(), colorsRight());
         } else if (tab == 1) {
-            keysTab.renderKeysTab(g, mx, my, cx, cy, contentRight, contentBottom);
+            keysTab.renderKeysTab(g, pageMx, pageMy, cx, cy, contentRight, contentBottom);
         } else if (tab == 2) {
-            // 节点指南：从 NodeType 元数据自动生成 —— 名称走既有 lang 键，引脚与参数
-            // 来自枚举字段；详细说明走 guide.* lang 键（悬停/详情面板共用）。
-            // Node guide: generated from NodeType metadata — names from the existing
-            // lang keys, pins/params from the enum fields; long copy from guide.* keys.
-            guideTab.renderGuideTab(g, mx, my, cx, contentBottom);
+            // 节点指南：从 NodeType 元数据自动生成 —— 名称走既有 lang 键，引脚与参数来自枚举字段；
+            // 详细说明走 guide.* lang 键（悬停/详情面板共用）。
+            // Node guide: generated from NodeType metadata — names from the existing lang keys, pins
+            // and params from the enum fields; long copy from guide.* keys.
+            guideTab.renderGuideTab(g, pageMx, pageMy, cx, contentBottom);
         } else if (tab == 3) {
             // 公式预算 tab（K6）:服务端权威值 + OP 输入框/步进调整,无滚动/展开区。
             // The formula-budget tab (K6): server-authoritative value + the OP value box/steppers, no scroll or expansion.
-            budgetTab.renderBudgetTab(g, mx, my, cx, cy, contentRight, pt);
+            budgetTab.renderBudgetTab(g, pageMx, pageMy, cx, cy, contentRight, pt);
         } else {
             // 性能 tab：三项开关行（文字 LOD / 剔除世界 / 剔除第一人称），点击即切换落盘。
-            // The performance tab: three switch rows (text LOD / cull world / cull first-person);
-            // a click toggles and persists instantly.
-            perfTab.renderPerfTab(g, mx, my, cx, cy, contentRight, contentBottom);
+            // The performance tab: three switch rows (text LOD / cull world / cull first-person); a click toggles and persists instantly.
+            perfTab.renderPerfTab(g, pageMx, pageMy, cx, cy, contentRight, contentBottom);
         }
+        g.pose().popPose();
+        if (page < 1f) g.fill(sidebarWidth() - shift, 0, w, h, EditorTheme.withAlpha(windowBg(), Math.round(255 * (1f - page))));
         renderNavigation(g, pointerX, pointerY, shift);
         if (confirmColorExit) renderColorExit(g, pointerX, pointerY);
     }
 
     // ── 输入（全屏界面消费一切；重绑监听与 ESC 优先）──
-    //    Input (the full-screen GUI consumes everything; rebind listening and ESC
-    //    take priority).
+    //    Input (the full-screen GUI consumes everything; rebind listening and ESC take priority).
 
     @Override
     public boolean mouseClicked(double mx, double my, int btn) {
@@ -320,12 +409,25 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     }
 
     private void selectTab(int idx) {
+        if (idx < 0 || idx >= TABS.length) return;
+        long time = now();
+        // 换页时选中条从当前位置滑向新页的行，切页过渡重新计时；点的是当前页则不动。
+        // On a real change the bar glides to the new tab's row and the page transition restarts;
+        // re-selecting the active tab animates nothing.
+        if (idx != tab) {
+            highlightFromY = highlightY(time);
+            highlightStartMs = time;
+            pageStartMs = time;
+        }
+        cursor = idx;
         if (expanded) collapseExpanded();
         if (tab == 0) colorsTab.leaveTab();
         if (tab == TAB_BUDGET && idx != tab) budgetTab.unfocusBox();
         keysTab.setKeysScrollbarDrag(false);
         guideTab.setScrollbarDrag(false);
-        if (idx != tab) slide = 0f;
+        slideFrom = 0f;
+        slideTo = 0f;
+        slideStartMs = -1;
         tab = idx;
         lastTab = idx;
     }
@@ -343,21 +445,38 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
             }
             return true;
         }
-        if (hasControlDown() && (key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN)) {
-            selectTab(EditorSettingsNavigation.cycle(tab, key == GLFW.GLFW_KEY_PAGE_UP ? -1 : 1));
-            return true;
+        if (hasControlDown()) {
+            // Ctrl+1..5 直达；Ctrl+PgUp/PgDn 循环切页。 / Ctrl+1..5 jump straight to a tab; Ctrl+PgUp/PgDn cycle.
+            int digit = EditorSettingsNavigation.digitTab(key);
+            if (digit >= 0) { selectTab(digit); return true; }
+            if (key == GLFW.GLFW_KEY_PAGE_UP || key == GLFW.GLFW_KEY_PAGE_DOWN) {
+                selectTab(EditorSettingsNavigation.cycle(tab, key == GLFW.GLFW_KEY_PAGE_UP ? -1 : 1));
+                return true;
+            }
         }
         if (tab == 0 && colorsTab.keyPressed(key, sc, mod)) return true;
         // K6:预算 tab 的数值输入框聚焦时转发按键——Enter 应用、ESC 先失焦(不关界面)。
         // K6: while the budget tab's value box is focused, forward keys — Enter applies,
         // ESC unfocuses first (never closes the screen).
-        if (tab == 3 && budgetTab.boxFocused()) {
-            if (key == 256) { budgetTab.unfocusBox(); return true; }
+        if (tab == TAB_BUDGET && budgetTab.boxFocused()) {
+            if (key == GLFW.GLFW_KEY_ESCAPE) { budgetTab.unfocusBox(); return true; }
             return budgetTab.boxKeyPressed(key, sc, mod);
         }
-        if (key == 256) {
+        if (key == GLFW.GLFW_KEY_ESCAPE) {
             if (expanded) { collapseExpanded(); return true; } // ESC 先收起展开区（调色板/键盘） / ESC collapses the open palette or keyboard first
             onClose(); return true;
+        }
+        // 键盘导航：没有展开区、没有输入框聚焦时，↑/↓ 移动光标、Enter 选中。
+        // Keyboard navigation: with nothing expanded and no text field focused, Up/Down move the cursor and Enter selects.
+        if (!expanded && (tab != TAB_BUDGET || !budgetTab.boxFocused())) {
+            if (key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_DOWN) {
+                cursor = EditorSettingsNavigation.moveCursor(cursor, key == GLFW.GLFW_KEY_UP ? -1 : 1);
+                return true;
+            }
+            if ((key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) && cursor >= 0 && cursor != tab) {
+                selectTab(cursor);
+                return true;
+            }
         }
         // 物理键盘一律忽略 —— 键位绑定是纯屏幕操作（点键帽选择 + 确定落绑定）；
         // 无其他文本输入，其余按键全部消费（不落到背后世界）。
@@ -371,7 +490,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         if (confirmColorExit) return true;
         if (tab == 0) { colorsTab.charTyped(ch, mod); return true; }
         // K6:预算 tab 数值框聚焦时转发字符。 / K6: forward chars while the budget value box is focused.
-        if (tab == 3 && budgetTab.boxFocused()) return budgetTab.boxCharTyped(ch, mod);
+        if (tab == TAB_BUDGET && budgetTab.boxFocused()) return budgetTab.boxCharTyped(ch, mod);
         return true; // 无其他文本输入，消费全部字符 / no other text inputs, consume all chars
     }
 
@@ -467,19 +586,17 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     private void renderColorExit(GuiGraphics g, int mx, int my) {
         int x = exitX(), y = exitY(), w = exitWidth();
-        // 固定深底保证确认弹窗不会因正在预览的透明度/颜色而不可读。 / Opaque contrast keeps this dialog readable under any preview.
-        g.fill(0, 0, width, height, 0x99000000);
+        // 固定深色遮罩：确认弹窗在任何主题下都可读。 / A fixed dark scrim keeps this dialog readable under any theme.
+        g.fill(0, 0, width, height, scrim());
         panel(g, x, y, w, exitHeight(), true, false);
-        label(g, font, I18n.get(COLORS + "exit_title"), x + 12, y + 10, w - 24, BRASS);
-        label(g, font, I18n.get(COLORS + (colorDraft.saveFailed() ? "save_failed" : "exit_hint")),
-            x + 12, y + 25, w - 24, colorDraft.saveFailed() ? 0xFFFFB4A9 : MUTED);
+        label(g, font, I18n.get(COLORS + "exit_title"), x + 12, y + 10, w - 24, accentBright());
+        label(g, font, I18n.get(COLORS + (colorDraft.saveFailed() ? "save_failed" : "exit_hint")), x + 12, y + 25, w - 24,
+            colorDraft.saveFailed() ? warning() : textMuted());
         String[] actions = {"save_exit", "discard_exit", "keep_editing"};
         for (int i = 0; i < actions.length; i++) {
-            int by = exitButtonY(i);
-            boolean highlighted = exitChoice == i || exitButtonContains(i, mx, my);
-            panel(g, x + 12, by, w - 24, exitButtonHeight(), exitChoice == i, highlighted);
-            String action = font.plainSubstrByWidth(I18n.get(COLORS + actions[i]), Math.max(0, w - 36));
-            g.drawCenteredString(font, action, width / 2, by + (exitButtonHeight() - 8) / 2, TEXT);
+            boolean chosen = exitChoice == i;
+            button(g, font, x + 12, exitButtonY(i), w - 24, exitButtonHeight(), I18n.get(COLORS + actions[i]),
+                chosen ? ButtonState.PRIMARY : ButtonState.NORMAL, chosen || exitButtonContains(i, mx, my));
         }
     }
 

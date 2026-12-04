@@ -24,9 +24,13 @@ record EditorSettingsColorsLayout(Rect heading, Rect previewToggle, Rect groups,
 
     private static boolean canDockPicker(int contentWidth) { return contentWidth >= MIN_DOCKED_LIST_W + GAP + DOCK_W; }
 
-    /** 只有收起导航后能并排时才进入专注布局。 / Focus only when hiding navigation allows side-by-side docking. */
+    /** 统一规则：编辑节点配色、且留着导航时「列表 + 取色器」并排放不下、收起导航放得下，才收起导航。
+     *  One rule: the navigation hides only when it stands between the list and the picker fitting side
+     *  by side - not enough room beside the navigation, enough without it. */
     static int navigationShift(int screenWidth, boolean editingNodeColor) {
-        return editingNodeColor && canDockPicker(screenWidth - LEFT_MARGIN - RIGHT_MARGIN)
+        if (!editingNodeColor) return 0;
+        int full = screenWidth - LEFT_MARGIN - RIGHT_MARGIN;
+        return !canDockPicker(full - EditorSettingsNavigation.sidebarWidth(screenWidth)) && canDockPicker(full)
             ? EditorSettingsNavigation.sidebarWidth(screenWidth) : 0;
     }
 
