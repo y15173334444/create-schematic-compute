@@ -216,4 +216,29 @@ class FormulaBatchTest {
         assertEquals(want, Float.floatToIntBits(ev.getNodeOutput(f1.id, 0)), "f1 converges bit-exact");
         assertEquals(want, Float.floatToIntBits(ev.getNodeOutput(f2.id, 0)), "f2 converges bit-exact");
     }
+
+    // ── 5. canJoin 的拓扑新鲜性（邻域索引失效口径） ──
+
+    @Test
+    @DisplayName("canJoin tracks topology changes: a mid-pass wire splits the segment")
+    void canJoinTracksTopologyChanges() {
+        assumeNative();
+        var graph = new NodeGraph();
+        String script = "y = a + 1.0\n@output y";
+        var f1 = addFormula(graph, 0, 0, script, Map.of("a", 1.0));
+        // f2 不接输入:引脚 0 留空,便于中途加线 f1→f2。
+        // f2 takes no inputs so pin 0 stays free for the mid-pass wire below.
+        var f2 = addFormula(graph, 300, 0, script, Map.of());
+        var ev = new GraphEvaluator(graph);
+        ev.ctx.formulaBatch = new FormulaBatchCoordinator(ev.ctx);
+        var batch = ev.ctx.formulaBatch;
+        f1.ensureScriptParsed();
+        batch.stage(f1, f1.outputValues, f1.cachedScript, new float[0], 1);
+        assertTrue(batch.canJoin(f2), "unwired candidate joins the segment");
+        // 中途加线:f1↔f2 成为成员内连线,必须断段——canJoin 不得看陈旧快照。
+        // Mid-pass wire: f1↔f2 becomes member-internal wiring and must split —
+        // canJoin must not answer from a stale snapshot.
+        assertTrue(graph.addConnection(f1.id, 0, f2.id, 0), "the rewiring itself must land");
+        assertFalse(batch.canJoin(f2), "canJoin must see the rewiring, not a stale snapshot");
+    }
 }

@@ -2,7 +2,11 @@ package io.github.y15173334444.create_schematic_compute.graph;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 批量段协调器（R3b，§4.7-6）——把 FORMULA 节点的逐节点 exec 收敛为「每连续段一次
@@ -67,8 +71,14 @@ final class FormulaBatchCoordinator {
     private final EvalContext ctx;
     private final NodeGraph graph;
     private final ArrayList<Member> members = new ArrayList<>();
-    private final ArrayList<Integer> memberIds = new ArrayList<>();
+    /** 段成员 id：HashSet 查 O(1)——canJoin 的邻域交判定每跳查一次。
+     *  Member ids: O(1) contains — canJoin probes once per neighborhood hop. */
+    private final Set<Integer> memberIds = new HashSet<>();
     private final ArrayList<Rider> riders = new ArrayList<>();
+
+    // ── 入段邻域索引（canJoin 的查询底座）/ join-neighborhood index (canJoin's lookup) ──
+    private final Map<Integer, List<Integer>> adjacency = new HashMap<>();
+    private int adjacencyVersion = -1;
 
     FormulaBatchCoordinator(EvalContext ctx) {
         this.ctx = ctx;
@@ -117,13 +127,46 @@ final class FormulaBatchCoordinator {
         if (next.type != NodeType.FORMULA) {
             return false;
         }
-        for (NodeConnection c : graph.connections) {
-            if ((c.fromId == next.id && memberIds.contains(c.toId))
-                || (c.toId == next.id && memberIds.contains(c.fromId))) {
+        List<Integer> neighbors = adjacencyIndex().get(next.id);
+        if (neighbors == null) {
+            return true; // 无任何连线的节点必可入 / a node with no wiring always joins
+        }
+        for (int neighborId : neighbors) {
+            if (memberIds.contains(neighborId)) {
                 return false;
             }
         }
         return true;
+    }
+
+    /** 邻接索引：nodeId → 相邻 nodeId 表（无向：连线两端互为邻居）。canJoin 的语义是
+     *  「next 与任一成员之间有无连线（双向皆查）」——只用 next 的一跳邻域即可裁决，
+     *  不必扫全连接表：单次判定 O(deg(next))，替代 O(E) 全扫 + 成员表线性查。
+     * <p><b>失效口径（机制级）</b>：索引键 = {@link NodeGraph#topoVersion()}。加/删节点、
+     *  加/删连线都经 {@code invalidateTopo()} 递增该版本号；查询时版本失配即整表重建
+     *  （O(E) 摊到变更后首个 canJoin）。单次 {@code evaluate()} 内拓扑稳定（求值只读
+     *  连接表），正常路径一个协调器只建一次；版本门同时兜住中途改图的防御面。
+     * <p>Adjacency index: nodeId → neighbor ids (undirected — each connection's two
+     * endpoints are mutual neighbors). The join test asks "is next wired to any pending
+     * member, either direction", so next's one-hop neighborhood decides it — O(deg(next))
+     * per call instead of an O(E) full scan plus a linear member lookup.
+     * <p><b>Invalidation (mechanism)</b>: keyed on {@link NodeGraph#topoVersion()}. Every
+     * node/connection add or remove bumps it through {@code invalidateTopo()}; a version
+     * mismatch rebuilds the whole table (the O(E) rebuild amortises into the first canJoin
+     * after a change). Topology is stable within one {@code evaluate()} (the pass only reads
+     * the connection list), so a coordinator builds at most once on the normal path; the
+     * version gate is also the defensive face against mid-pass graph edits. */
+    private Map<Integer, List<Integer>> adjacencyIndex() {
+        if (adjacencyVersion != graph.topoVersion()) {
+            adjacency.clear();
+            for (NodeConnection c : graph.connections) {
+                // 无向：两端互为邻居 / undirected: both ends are mutual neighbors
+                adjacency.computeIfAbsent(c.fromId, k -> new ArrayList<>()).add(c.toId);
+                adjacency.computeIfAbsent(c.toId, k -> new ArrayList<>()).add(c.fromId);
+            }
+            adjacencyVersion = graph.topoVersion();
+        }
+        return adjacency;
     }
 
     /** 当前段成员数（测试/观测视图）。 / pending member count (test/observability view). */
