@@ -183,4 +183,32 @@ final class EditorSettingsChrome {
                 on ? textBright() : hover ? text() : textMuted(), false);
         }
     }
+
+    // ── 键帽 / keycaps ──
+
+    /** 列表里一枚键帽的高度。 / Height of one keycap in a list row. */
+    static final int KEYCAP_H = 14;
+
+    /** 键帽宽 = 文字宽 + 内边距。 / Keycap width = text width + padding. */
+    static int keycapWidth(Font font, String label) { return font.width(label) + 8; }
+
+    /** 画一枚随文字定宽的键帽并返回宽度。pressed = 录入中的键或挂起的修饰键。
+     *  Draw a content-sized keycap and return its width; pressed = a key in the recorded sequence or a latched modifier. */
+    static int keycap(GuiGraphics g, Font font, int x, int y, String label, boolean pressed, boolean hover) {
+        int w = keycapWidth(font, label);
+        keycap(g, font, x, y, w, KEYCAP_H, label, pressed, hover);
+        return w;
+    }
+
+    /** 画一枚定尺寸的键帽（屏幕键盘的键帽按配列定宽）。 / Draw a fixed-size keycap (the on-screen
+     *  keyboard sizes its caps by layout). */
+    static void keycap(GuiGraphics g, Font font, int x, int y, int w, int h, String label, boolean pressed, boolean hover) {
+        if (w <= 0 || h <= 0) return;
+        g.fill(x, y, x + w, y + h, pressed ? panelHeader() : hover ? hover() : insetBg());
+        g.renderOutline(x, y, w, h, pressed ? success() : sysBorder());
+        if (h >= 8) {
+            String visible = fit(font, label, w - 4);
+            g.drawString(font, visible, x + (w - font.width(visible)) / 2, y + (h - 8) / 2, pressed ? textBright() : text(), false);
+        }
+    }
 }

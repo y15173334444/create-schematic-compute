@@ -123,6 +123,13 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     private static long now() { return Util.getMillis(); }
 
+    /** 当前按着的修饰位（物理状态）。 / The modifier bits currently held (physical state). */
+    private int modifiers() {
+        return (hasControlDown() ? EditorKeys.MOD_CTRL : 0)
+            | (hasShiftDown() ? EditorKeys.MOD_SHIFT : 0)
+            | (hasAltDown() ? EditorKeys.MOD_ALT : 0);
+    }
+
     private int sidebarWidth() { return EditorSettingsNavigation.sidebarWidth(width); }
     private int navigationShift() { return slide(); }
     private int colorsLeft() { return sidebarWidth() + EditorSettingsColorsLayout.LEFT_MARGIN - navigationShift(); }
@@ -244,7 +251,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         if (tab == 0) {
             colorsTab.render(g, pageMx, pageMy, colorsLeft(), colorsRight());
         } else if (tab == 1) {
-            keysTab.renderKeysTab(g, pageMx, pageMy, cx, cy, contentRight, contentBottom);
+            keysTab.render(g, pageMx, pageMy, cx, w - 14, contentBottom);
         } else if (tab == 2) {
             // 节点指南：从 NodeType 元数据自动生成 —— 名称走既有 lang 键，引脚与参数来自枚举字段；
             // 详细说明走 guide.* lang 键（悬停/详情面板共用）。
@@ -291,72 +298,11 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
             return true;
         }
         if (btn != GLFW.GLFW_MOUSE_BUTTON_LEFT) return true;
-        // ── 键位 tab：选项卡列 / 动作行 / 键帽 / 鼠标键 / 清除·确定 ──
-        //    Keys tab: tab column / action rows / keycaps / mouse buttons / clear·bind.
+        // ── 键位 tab：点击与录入都在页内处理（物理按键见 keyPressed）──
+        //    Keys tab: clicks and recording live inside the page (physical keys in keyPressed).
         if (tab == 1) {
-            var actions = EditorKeys.Action.values();
             int cx = sidebarWidth() + 12 - shift;
-            int listRight = expanded ? cx + keysTab.keysListW() : width - 14 - shift;
-            int listTop = keysTab.keysListTop(), listBot = keysTab.keysListBot();
-            if (expanded && keysTab.keybindTarget() >= 0) {
-                // 展开态：先键盘区（键帽 / 鼠标键 / 清除·确定），后动作行。
-                // Expanded: keyboard region first (caps / mouse buttons / clear·bind), then rows.
-                float u = keysTab.keysUnit();
-                int chipsX = width - 14 - EditorSettingsKeysTab.KEYS_CHIPS_W;
-                for (int m = 0; m < 3; m++) {
-                    int chy = cy() + 2 + m * 24;
-                    if (mx >= chipsX && mx <= chipsX + EditorSettingsKeysTab.KEYS_CHIPS_W && my >= chy && my <= chy + 20) {
-                        keysTab.handleChipClick(actions[keysTab.keybindTarget()], m); return true;
-                    }
-                }
-                float kx0 = chipsX - 12 - keysTab.keysGridW(u);
-                float ky = cy() + 2;
-                float gap = keysTab.keysGap(u);
-                for (var row : EditorSettingsKeysTab.KEY_ROWS) {
-                    float kx = kx0;
-                    for (var c : row) {
-                        float w = c.w() * u;
-                        if (mx >= kx && mx <= kx + w && my >= ky && my <= ky + u) { keysTab.handleKeycapClick(c); return true; }
-                        kx += w + gap;
-                    }
-                    ky += u + 3;
-                }
-                var bar = keysTab.keysBarGeometry(ky, cx, listRight);
-                if (bar.hit(0, mx, my)) {
-                    if (!keysTab.pendingSeq().isEmpty()) keysTab.pendingSeq().removeLast();
-                    keysTab.setRebindConflict(null); return true;
-                }
-                if (bar.hit(1, mx, my)) {
-                    EditorKeys.resetToDefault(actions[keysTab.keybindTarget()]);
-                    keysTab.selectKeybindRow(keysTab.keybindTarget()); return true;
-                }
-                if (bar.hit(2, mx, my)) {
-                    keysTab.pendingSeq().clear(); keysTab.setLatchedMods(0); keysTab.setRebindConflict(null); return true;
-                }
-                if (bar.hit(3, mx, my)) { keysTab.confirmKeybind(); return true; }
-            }
-            // 滚动条：thumb 上按下 = 拖拽；thumb 上下轨道 = 翻 3 行（颜色列表同款）。
-            // Scrollbar: press on the thumb = drag; track above/below = page by 3 rows.
-            if (keysTab.keysMaxScroll() > 0) {
-                int[] sb = keysTab.keysScrollbarThumb(listRight);
-                if (mx >= sb[0] && mx <= sb[0] + sb[2] && my >= listTop && my <= listBot) {
-                    if (my < sb[1]) { keysTab.setKeysScroll(Math.max(0, keysTab.keysScroll() - 3)); }
-                    else if (my > sb[1] + sb[3]) { keysTab.setKeysScroll(Math.min(keysTab.keysMaxScroll(), keysTab.keysScroll() + 3)); }
-                    else { keysTab.setKeysScrollbarDrag(true); keysTab.setKeysScrollbarDragStart((float) my, keysTab.keysScroll()); }
-                    return true;
-                }
-            }
-            // 动作行（滚动窗口内）：行 = 选中并展开键盘（渲染与命中共用同一行几何与滚动偏移）。
-            for (int i = keysTab.keysScroll(); i < actions.length; i++) {
-                int ry = listTop + (i - keysTab.keysScroll()) * EditorSettingsKeysTab.KEY_ROW_H;
-                if (ry + EditorSettingsKeysTab.KEY_ROW_H > listBot) break;
-                if (mx >= cx && mx <= listRight - 10 && my >= ry && my <= ry + EditorSettingsKeysTab.KEY_ROW_H - 2) {
-                    keysTab.selectKeybindRow(i); return true;
-                }
-            }
-            // 收起按钮（列表下方固定位）/ collapse button (fixed below the list)
-            int clY = listBot + 4;
-            if (expanded && mx >= cx && mx <= cx + 64 && my >= clY && my <= clY + 16) { collapseExpanded(); return true; }
+            keysTab.click(mx, my, cx, width - 14);
             return true;
         }
         // ── 指南 tab：详情面板吞掉 / 收起按钮 / 滚动条 / 行选中（收起态点行即展开）──
@@ -421,7 +367,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         if (expanded) collapseExpanded();
         if (tab == 0) colorsTab.leaveTab();
         if (tab == TAB_BUDGET && idx != tab) budgetTab.unfocusBox();
-        keysTab.setKeysScrollbarDrag(false);
+        keysTab.stopDrag();
         guideTab.setScrollbarDrag(false);
         slideFrom = 0f;
         slideTo = 0f;
@@ -441,6 +387,15 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
                 case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER, GLFW.GLFW_KEY_SPACE -> chooseColorExit(exitChoice);
                 default -> { }
             }
+            return true;
+        }
+        // 键位录入期间页面快捷键全部暂停：Esc 取消并收起，Enter 确定绑定，其余按键都归录入。
+        // While a key recording is open every page shortcut is suspended: Esc cancels and collapses,
+        // Enter binds, and every other key goes to the recording.
+        if (tab == 1 && keysTab.recording()) {
+            if (key == GLFW.GLFW_KEY_ESCAPE) { collapseExpanded(); return true; }
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) { keysTab.confirm(); return true; }
+            keysTab.recordKey(key, modifiers());
             return true;
         }
         if (hasControlDown()) {
@@ -476,11 +431,16 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
                 return true;
             }
         }
-        // 物理键盘一律忽略 —— 键位绑定是纯屏幕操作（点键帽选择 + 确定落绑定）；
-        // 无其他文本输入，其余按键全部消费（不落到背后世界）。
-        // Physical keys are ignored — rebinding is a pure on-screen flow (pick caps,
-        // then Bind). No other text inputs: consume everything else (nothing leaks).
+        // 没有其他文本输入：其余按键全部消费，不落到背后的世界。
+        // No other text inputs: everything else is consumed and never reaches the world behind.
         return true;
+    }
+
+    @Override
+    public boolean keyReleased(int key, int sc, int mod) {
+        // 键位录入：松开的键之后再次按下才算新的一步。 / Key recording: the next press of a released key is a new step.
+        keysTab.releaseKey(key);
+        return super.keyReleased(key, sc, mod);
     }
 
     @Override
@@ -500,12 +460,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         if (tab == TAB_PERF) { perfTab.scroll(my, sy); return true; }
         if (tab == TAB_BUDGET) { budgetTab.scroll(my, sy); return true; }
         // 键位列表滚轮 / key-list wheel
-        if (tab == 1) {
-            keysTab.setKeysScroll(keysTab.keysScroll() - (int) Math.signum(sy));
-            if (keysTab.keysScroll() < 0) keysTab.setKeysScroll(0);
-            if (keysTab.keysScroll() > keysTab.keysMaxScroll()) keysTab.setKeysScroll(keysTab.keysMaxScroll());
-            return true;
-        }
+        if (tab == 1) { keysTab.wheel(sy); return true; }
         // 指南滚轮：展开态光标在右侧详情面板内 = 滚动说明行；其余一律滚动左侧节点列表
         // （含展开态左移后的整条列表——旧的 mx >= TAB_W 门槛是收起态列宽留下的判断，
         // 展开后列表已贴到屏幕左缘，光标停在列表左侧时会被门槛吞掉导致无法滚动）。
@@ -530,7 +485,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (confirmColorExit) return true;
         if (tab == 0) { colorsTab.drag(mx, my, btn, dx, dy, colorsLeft(), colorsRight()); return true; }
-        if (keysTab.keysScrollbarDrag()) { keysTab.applyKeysScrollbarDrag(my); return true; }
+        if (keysTab.dragging()) { keysTab.dragTo(my); return true; }
         if (guideTab.scrollbarDrag()) { guideTab.applyGuideScrollbarDrag(my); return true; }
         return true;
     }
@@ -538,7 +493,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     @Override
     public boolean mouseReleased(double mx, double my, int btn) {
         if (tab == 0) colorsTab.release(mx, my, btn);
-        keysTab.setKeysScrollbarDrag(false);
+        keysTab.stopDrag();
         guideTab.setScrollbarDrag(false);
         return true;
     }
@@ -603,7 +558,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     @Override public void collapseExpanded() {
         if (tab == 0) { colorsTab.closePicker(); return; }
         expanded = false;
-        keysTab.collapseRebind();
+        keysTab.collapse();
         guideTab.setTarget(-1);
         guideTab.setDetailScroll(0);
         guideTab.setScrollbarDrag(false);
