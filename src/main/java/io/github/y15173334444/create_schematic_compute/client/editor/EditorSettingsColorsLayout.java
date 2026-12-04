@@ -1,15 +1,29 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.SystemTheme;
+
 import static io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerWidget.EMBEDDED_HEIGHT;
 import static io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerWidget.WIDTH;
 
-/** 颜色区渲染和输入共用的几何。 / Shared geometry for drawing and interacting with the colors workspace. */
-record EditorSettingsColorsLayout(Rect heading, Rect previewToggle, Rect groups, Rect list, Rect dock, Rect preview, Rect back, Rect selection,
+/**
+ * 颜色区渲染和输入共用的几何。界面段：分段开关、预设行、左侧种子列、右侧小窗预览区、取色器停靠位
+ * （空间不足时先让预览、再让种子列，取色器优先）。节点配色段：分段开关加预览开关、节点预览或色槽列表、
+ * 取色器停靠位（窄屏够高时预览在上、取色器在下）。
+ * Shared geometry for drawing and interacting with the colors workspace. System segment: the
+ * segmented switch, the preset row, the seed column on the left, the preview area on the right and
+ * the picker dock (when space runs out the previews go first, then the seed column; the picker
+ * wins). Node segment: the switch plus the preview toggle, the node preview or the slot list, and
+ * the picker dock (preview above the picker on tall narrow screens).
+ */
+record EditorSettingsColorsLayout(Rect segments, Rect previewToggle, Rect presets, Rect list, Rect dock, Rect preview, Rect back, Rect selection,
                                   Rect pickerViewport, Rect pickerTrack, float pickerScale, int pickerHeight,
                                   Rect status, Rect defaults, Rect revert, Rect save, int colorCount) {
-    private static final int INSET = 8, GAP = 6, ACTION_H = 20;
+
+    private static final int GAP = 6, ACTION_H = EditorSettingsChrome.BUTTON_H, SEGMENT_H = EditorSettingsSegments.HEIGHT;
     private static final int DOCK_W = WIDTH + 20, MIN_DOCKED_LIST_W = 168;
-    private static final int TRACK_W = 6, ROW_H = 22;
+    private static final int TRACK_W = EditorSettingsScroll.WIDTH, ROW_H = 22;
+    /** 界面段：种子列宽、小窗预览区的最小宽高。 / System segment: the seed column width and the preview area's minimum size. */
+    private static final int SEED_LIST_W = 176, MIN_PREVIEW_W = 96, MIN_PREVIEW_H = 60;
     private static final Rect EMPTY = new Rect(0, 0, 0, 0);
 
     record Rect(int x, int y, int w, int h) {
@@ -21,6 +35,9 @@ record EditorSettingsColorsLayout(Rect heading, Rect previewToggle, Rect groups,
     }
 
     static final int LEFT_MARGIN = 12, RIGHT_MARGIN = 14;
+
+    /** 预设套数（预设行按它等分）。 / Preset count (the preset row is split evenly by it). */
+    static final int PRESET_COUNT = SystemTheme.PRESETS.length;
 
     private static boolean canDockPicker(int contentWidth) { return contentWidth >= MIN_DOCKED_LIST_W + GAP + DOCK_W; }
 
@@ -34,57 +51,74 @@ record EditorSettingsColorsLayout(Rect heading, Rect previewToggle, Rect groups,
             ? EditorSettingsNavigation.sidebarWidth(screenWidth) : 0;
     }
 
-    static EditorSettingsColorsLayout compute(int left, int right, int height, int colorCount, boolean open,
-                                              boolean canPreview, boolean showPreview, int defaultsW, int revertW,
-                                              int saveW, int backW, int previewW) {
+    /**
+     * @param system 界面段（true）还是节点配色段（false）/ the system segment (true) or the node segment
+     * @param open 取色器是否打开 / whether the picker is open
+     * @param canPreview 节点配色段是否提供预览开关（界面段不提供）/ whether the node preview toggle exists
+     * @param showPreview 节点配色段当前是否显示预览 / whether the node preview is shown
+     */
+    static EditorSettingsColorsLayout compute(int left, int top, int right, int bottom, boolean system, int colorCount,
+                                              boolean open, boolean canPreview, boolean showPreview, int defaultsW,
+                                              int revertW, int saveW, int backW, int toggleW) {
         int width = Math.max(0, right - left);
         boolean wide = canDockPicker(width);
         boolean stacked = width < defaultsW + revertW + saveW + GAP * 2;
-        int footerBottom = Math.max(INSET, height - INSET);
-        int actionY = Math.max(INSET, footerBottom - ACTION_H);
-        int defaultsY = stacked ? Math.max(INSET, actionY - ACTION_H - GAP / 2) : actionY;
+        int actionY = Math.max(top, bottom - ACTION_H);
+        int defaultsY = stacked ? Math.max(top, actionY - ACTION_H - GAP / 2) : actionY;
         Rect save = new Rect(left + Math.max(0, width - saveW), actionY, Math.min(saveW, width), ACTION_H);
-        Rect revert = new Rect(left + Math.max(0, save.x - GAP - revertW - left), actionY,
-            Math.max(0, Math.min(revertW, save.x - GAP - left)), ACTION_H);
+        Rect revert = new Rect(left + Math.max(0, save.x() - GAP - revertW - left), actionY,
+            Math.max(0, Math.min(revertW, save.x() - GAP - left)), ACTION_H);
         Rect defaults = new Rect(left, defaultsY, Math.min(defaultsW, width), ACTION_H);
-        Rect status = new Rect(left, Math.max(INSET, defaultsY - 15), width, 11);
-        int bodyBottom = Math.max(INSET, status.y - GAP);
+        Rect status = new Rect(left, Math.max(top, defaultsY - 15), width, 11);
+        int bodyBottom = Math.max(top, status.y() - GAP);
 
-        int toggleW = canPreview ? Math.min(previewW, width / 2) : 0;
-        Rect heading = new Rect(left, INSET, Math.max(0, width - (toggleW > 0 ? toggleW + GAP : 0)), 16);
-        Rect previewToggle = toggleW > 0 ? new Rect(right - toggleW, INSET, toggleW, 16) : EMPTY;
-        Rect groups = new Rect(left, heading.bottom() + 4, width, 17);
-        int bodyTop = Math.min(bodyBottom, groups.bottom() + 4);
+        int toggle = canPreview ? Math.min(toggleW, width / 2) : 0;
+        Rect previewToggle = toggle > 0 ? new Rect(right - toggle, top, toggle, SEGMENT_H) : EMPTY;
+        Rect segments = new Rect(left, top, Math.max(0, width - (toggle > 0 ? toggle + GAP : 0)), SEGMENT_H);
+        Rect presets = system ? new Rect(left, segments.bottom() + GAP, width, SEGMENT_H) : EMPTY;
+        int bodyTop = Math.min(bodyBottom, (system ? presets.bottom() : segments.bottom()) + GAP + 2);
         int bodyH = bodyBottom - bodyTop;
-        boolean previewing = canPreview && showPreview;
+
+        // 节点配色段：窄屏够高时预览在上、取色器在下。 / Node segment on tall narrow screens: preview above, picker below.
+        boolean previewing = !system && canPreview && showPreview;
+        int upperH = previewing && open && !wide && bodyH >= 146 ? Math.min(100, Math.max(56, bodyH / 3)) : 0;
+        int dockY = bodyTop + (upperH > 0 ? upperH + GAP : 0);
         boolean docked = wide && open;
-        // 宽屏并排；窄屏够高则上下排列，否则先保留取色器空间。
-        // Dock side by side, stack on tall narrow screens, otherwise prioritize the picker.
-        int upperH = previewing && open && !docked && bodyH >= 146 ? Math.min(100, Math.max(56, bodyH / 3)) : 0;
-        int dockY = bodyTop + (upperH == 0 ? 0 : upperH + GAP);
         Rect dock = open ? new Rect(docked ? right - DOCK_W : left, dockY, docked ? DOCK_W : width, bodyBottom - dockY) : EMPTY;
-        int listW = docked ? width - DOCK_W - GAP : open ? 0 : width;
-        Rect preview = !previewing ? EMPTY : upperH > 0 ? new Rect(left, bodyTop, width, upperH)
-            : listW > 0 ? new Rect(left, bodyTop, listW, bodyH) : EMPTY;
-        Rect list = preview.w == 0 && listW > 0 ? new Rect(left, bodyTop, listW, bodyH) : EMPTY;
+
+        Rect list, preview;
+        if (system) {
+            // 界面段：种子列 + 小窗预览区；取色器停靠时三者并排，放不下先让预览。
+            // System segment: seed column + previews; with the picker docked all three sit side by side,
+            // and the previews are the first to go when it gets tight.
+            int mainW = docked ? width - DOCK_W - GAP : open ? 0 : width;
+            int listW = Math.min(SEED_LIST_W, mainW);
+            list = listW > 0 ? new Rect(left, bodyTop, listW, bodyH) : EMPTY;
+            int previewW = mainW - listW - GAP;
+            preview = previewW >= MIN_PREVIEW_W && bodyH >= MIN_PREVIEW_H
+                ? new Rect(list.right() + GAP, bodyTop, previewW, bodyH) : EMPTY;
+        } else {
+            int listW = docked ? width - DOCK_W - GAP : open ? 0 : width;
+            preview = !previewing ? EMPTY : upperH > 0 ? new Rect(left, bodyTop, width, upperH)
+                : listW > 0 ? new Rect(left, bodyTop, listW, bodyH) : EMPTY;
+            list = preview.w == 0 && listW > 0 ? new Rect(left, bodyTop, listW, bodyH) : EMPTY;
+        }
+
         int pad = Math.min(GAP, dock.w / 4);
         int innerW = Math.max(0, dock.w - 2 * pad);
-        int backWidth = Math.min(backW, innerW / 2);
         boolean hasDockHeader = open && dock.h >= ACTION_H + pad;
-        Rect back = hasDockHeader ? new Rect(dock.x + pad, dock.y + pad, backWidth, ACTION_H) : EMPTY;
+        Rect back = hasDockHeader ? new Rect(dock.x() + pad, dock.y() + pad, Math.min(backW, innerW / 2), ACTION_H) : EMPTY;
         int labelX = back.right() + GAP;
-        Rect selection = hasDockHeader
-            ? new Rect(labelX, back.y, Math.max(0, dock.right() - pad - labelX), ACTION_H) : EMPTY;
+        Rect selection = hasDockHeader ? new Rect(labelX, back.y(), Math.max(0, dock.right() - pad - labelX), ACTION_H) : EMPTY;
         int pickerY = hasDockHeader ? back.bottom() : dock.bottom();
         int viewportH = Math.max(0, dock.bottom() - pad - pickerY);
         int viewportW = Math.max(0, innerW - TRACK_W - 2);
         float scale = Math.min(1f, viewportW / (float) WIDTH);
         int pickerW = Math.min(viewportW, (int) Math.ceil(WIDTH * scale));
         int pickerH = (int) Math.ceil(EMBEDDED_HEIGHT * scale);
-        Rect viewport = new Rect(dock.x + pad + (viewportW - pickerW) / 2, pickerY, pickerW, viewportH);
-        Rect pickerTrack = pickerH > viewportH && viewportH > 0
-            ? new Rect(dock.right() - pad - TRACK_W, pickerY, TRACK_W, viewportH) : EMPTY;
-        return new EditorSettingsColorsLayout(heading, previewToggle, groups, list, dock, preview, back, selection, viewport, pickerTrack,
+        Rect viewport = new Rect(dock.x() + pad + (viewportW - pickerW) / 2, pickerY, pickerW, viewportH);
+        Rect pickerTrack = pickerH > viewportH && viewportH > 0 ? new Rect(dock.right() - pad - TRACK_W, pickerY, TRACK_W, viewportH) : EMPTY;
+        return new EditorSettingsColorsLayout(segments, previewToggle, presets, list, dock, preview, back, selection, viewport, pickerTrack,
             scale, pickerH, status, defaults, revert, save, colorCount);
     }
 

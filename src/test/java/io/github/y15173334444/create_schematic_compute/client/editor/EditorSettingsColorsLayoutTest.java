@@ -5,8 +5,10 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EditorSettingsColorsLayoutTest {
-    /** 布局测试用的行数（与色板大小无关）。 / The row count under layout test (unrelated to the palette size). */
+    /** 节点配色段的行数（色槽数）。 / Row count of the node segment (the slot count). */
     private static final int ROWS = 31;
+    /** 界面段的行数（种子数）。 / Row count of the system segment (the seed count). */
+    private static final int SEEDS = 4;
 
     @Test
     void nodePickerReclaimsNavigationSpaceForRightDock() {
@@ -16,8 +18,8 @@ class EditorSettingsColorsLayoutTest {
         int shift = EditorSettingsColorsLayout.navigationShift(screenWidth, true);
         assertEquals(sidebar, shift);
         int right = screenWidth - EditorSettingsColorsLayout.RIGHT_MARGIN;
-        var layout = EditorSettingsColorsLayout.compute(sidebar - shift + EditorSettingsColorsLayout.LEFT_MARGIN,
-            right, 260, ROWS, true, true, true, 98, 86, 68, 92, 82);
+        var layout = EditorSettingsColorsLayout.compute(sidebar - shift + EditorSettingsColorsLayout.LEFT_MARGIN, 32,
+            right, 260, false, ROWS, true, true, true, 98, 86, 68, 92, 82);
         assertEquals(EditorSettingsColorsLayout.LEFT_MARGIN, layout.preview().x());
         assertTrue(layout.preview().right() < layout.dock().x());
         assertEquals(right, layout.dock().right());
@@ -42,9 +44,9 @@ class EditorSettingsColorsLayoutTest {
 
     @Test
     void widePreviewAndColorSlotModesKeepSamePickerDock() {
-        var idle = layout(470, 440, false, true, true);
-        var editing = layout(470, 440, true);
-        var preview = layout(470, 440, true, true, true);
+        var idle = node(470, 440, false, true, true);
+        var editing = node(470, 440, true);
+        var preview = node(470, 440, true, true, true);
 
         assertTrue(idle.preview().h() > 0);
         assertEquals(0, editing.preview().h());
@@ -58,9 +60,9 @@ class EditorSettingsColorsLayoutTest {
 
     @Test
     void narrowPreviewStacksOverPickerWhenTallButFallsBackToPickerWhenShort() {
-        var idle = layout(154, 240, false, true, true);
-        var shortEdit = layout(154, 240, true, true, true);
-        var tallEdit = layout(154, 380, true, true, true);
+        var idle = node(154, 240, false, true, true);
+        var shortEdit = node(154, 240, true, true, true);
+        var tallEdit = node(154, 380, true, true, true);
 
         assertEquals(154, idle.preview().w());
         assertEquals(0, idle.visibleRows());
@@ -70,17 +72,19 @@ class EditorSettingsColorsLayoutTest {
         assertTrue(tallEdit.preview().h() > 0);
         assertTrue(tallEdit.preview().bottom() < tallEdit.dock().y());
         assertEquals(idle.save(), shortEdit.save());
-        assertEquals(idle.groups(), shortEdit.groups());
+        assertEquals(idle.segments(), shortEdit.segments());
         assertTrue(shortEdit.back().h() > 0);
         assertTrue(shortEdit.pickerViewport().right() <= shortEdit.pickerTrack().x());
     }
 
     @Test
-    void systemGroupNeverOffersNodePreview() {
-        var l = layout(470, 440, false, false, true);
+    void onlyTheNodeSegmentOffersThePreviewToggle() {
+        var l = node(470, 440, false, false, true);
         assertEquals(0, l.previewToggle().w());
         assertEquals(0, l.preview().h());
         assertTrue(l.visibleRows() > 0);
+        assertEquals(0, system(470, 440, false).previewToggle().w());
+        assertTrue(node(470, 440, false, true, false).previewToggle().w() > 0);
     }
 
     @Test
@@ -97,7 +101,7 @@ class EditorSettingsColorsLayoutTest {
             expected.add(io.github.y15173334444.create_schematic_compute.client.EditorTheme.SEED_BASE + s);
         assertEquals(expected, covered);
         assertEquals(20 + 4, covered.size());
-        // 分组用的名称与状态向量下标对得上（颜色页按 COLOR_KEYS 取 i18n 键）。
+        // 分组用的下标与状态向量里的名称对得上（颜色页按 COLOR_KEYS 取 i18n 键）。
         // Group indexes resolve to real names (the colors page looks its i18n keys up by COLOR_KEYS).
         var keys = io.github.y15173334444.create_schematic_compute.client.EditorTheme.COLOR_KEYS;
         assertEquals("seed_base", keys[EditorSettingsColorGroup.SYSTEM.slot(0)]);
@@ -107,8 +111,8 @@ class EditorSettingsColorsLayoutTest {
 
     @Test
     void shortPickerScrollsWithoutShrinkingToFitHeight() {
-        var tall = layout(470, 440, true);
-        var shortWindow = layout(470, 190, true);
+        var tall = node(470, 440, true);
+        var shortWindow = node(470, 190, true);
 
         assertEquals(tall.pickerScale(), shortWindow.pickerScale());
         assertEquals(0, shortWindow.preview().h());
@@ -121,7 +125,7 @@ class EditorSettingsColorsLayoutTest {
 
     @Test
     void narrowFooterStacksDefaultsWithoutOverlappingOtherActions() {
-        var l = layout(154, 240, false);
+        var l = node(154, 240, false);
 
         assertTrue(l.defaults().bottom() < l.revert().y());
         assertTrue(l.revert().right() < l.save().x());
@@ -132,7 +136,7 @@ class EditorSettingsColorsLayoutTest {
 
     @Test
     void listDrawingAndHitTestingShareRowsAndScrollbar() {
-        var l = layout(154, 240, false);
+        var l = node(154, 240, false);
         var row = l.row(0);
 
         assertEquals(0, l.rowAt(row.x(), row.y()));
@@ -143,12 +147,82 @@ class EditorSettingsColorsLayoutTest {
         assertEquals(l.listTrack().bottom(), l.listThumb(l.maxListScroll()).bottom());
     }
 
-    private static EditorSettingsColorsLayout layout(int width, int height, boolean open) {
-        return layout(width, height, open, true, false);
+    // ── 界面段 / the system segment ──
+
+    @Test
+    void systemSegmentLaysOutPresetsSeedColumnAndPreviews() {
+        var l = system(470, 440, false);
+        assertTrue(l.presets().h() > 0);
+        assertTrue(l.presets().y() >= l.segments().bottom());
+        assertEquals(l.segments().x(), l.presets().x());
+        assertEquals(l.segments().right(), l.presets().right());
+        // 左侧种子列、右侧预览区 / the seed column on the left, the previews on the right
+        assertEquals(176, l.list().w());
+        assertEquals(l.list().right() + 6, l.preview().x());
+        assertEquals(l.segments().right(), l.preview().right());
+        assertTrue(l.preview().h() > 0);
+        assertTrue(l.preview().y() >= l.presets().bottom());
+        assertEquals(4, l.visibleRows());
+        assertEquals(0, l.listTrack().h()); // 四行放得下，不出滚动条 / four rows fit, no scrollbar
+        assertEquals(0, l.previewToggle().w());
     }
 
-    private static EditorSettingsColorsLayout layout(int width, int height, boolean open, boolean canPreview, boolean preview) {
-        return EditorSettingsColorsLayout.compute(100, 100 + width, height, ROWS, open, canPreview, preview,
+    @Test
+    void systemSegmentKeepsPreviewsBesideTheDockedPicker() {
+        var l = system(470, 440, true);
+        assertEquals(l.segments().right(), l.dock().right());
+        assertEquals(176, l.list().w());
+        assertTrue(l.preview().w() >= 96);
+        assertTrue(l.preview().right() < l.dock().x());
+        assertTrue(l.back().h() > 0);
+        assertEquals(l.list().y(), l.dock().y());
+    }
+
+    @Test
+    void systemSegmentYieldsThePreviewsFirstAndThenTheSeedColumn() {
+        // 取色器停靠后中间只放得下种子列：预览先让位 / docked, the middle only fits the seed column: previews go first
+        var tight = system(420, 440, true);
+        assertEquals(176, tight.list().w());
+        assertEquals(0, tight.preview().w());
+        // 窄屏取色器占满：种子列也让位 / on a narrow screen the picker takes everything
+        var narrow = system(154, 240, true);
+        assertEquals(154, narrow.dock().w());
+        assertEquals(0, narrow.list().w());
+        assertEquals(0, narrow.preview().w());
+        // 没开取色器时窄屏先保种子列 / with the picker closed a narrow screen keeps the seed column
+        var idle = system(154, 240, false);
+        assertEquals(154, idle.list().w());
+        assertEquals(0, idle.preview().w());
+        assertTrue(system(300, 240, false).preview().w() >= 96);
+    }
+
+    @Test
+    void bothSegmentsShareTheFooter() {
+        var node = node(470, 440, false);
+        var system = system(470, 440, false);
+        assertEquals(node.save(), system.save());
+        assertEquals(node.status(), system.status());
+        // 两段的分段开关同一起点；节点配色段要给右边的预览开关让位，所以更窄。
+        // Both segmented switches start at the same spot; the node one is narrower because it makes
+        // room for the preview toggle on its right.
+        assertEquals(node.segments().x(), system.segments().x());
+        assertEquals(node.segments().y(), system.segments().y());
+        assertTrue(system.segments().right() > node.segments().right());
+        // 界面段多一行预设，正文从更靠下的位置开始 / the system segment has the preset row, so its body starts lower
+        assertTrue(system.list().y() > node.list().y());
+    }
+
+    private static EditorSettingsColorsLayout node(int width, int height, boolean open) {
+        return node(width, height, open, true, false);
+    }
+
+    private static EditorSettingsColorsLayout node(int width, int height, boolean open, boolean canPreview, boolean preview) {
+        return EditorSettingsColorsLayout.compute(100, 8, 100 + width, height - 8, false, ROWS, open, canPreview, preview,
+            98, 86, 68, 92, 82);
+    }
+
+    private static EditorSettingsColorsLayout system(int width, int height, boolean open) {
+        return EditorSettingsColorsLayout.compute(100, 8, 100 + width, height - 8, true, SEEDS, open, false, false,
             98, 86, 68, 92, 82);
     }
 }

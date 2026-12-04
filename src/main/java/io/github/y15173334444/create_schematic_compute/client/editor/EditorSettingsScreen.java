@@ -237,11 +237,9 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         int contentRight = w - 14 - shift, contentBottom = h - 8;
         g.pose().pushPose();
         g.pose().translate(PAGE_SLIDE_PX * (1f - page), 0f, 0f);
-        if (tab != 0) {
-            // 页头：标题 + 一行说明（颜色页有自己的标题区）。 / Page header: title plus one line of description (the colors page has its own heading).
-            label(g, font, tabLabel(tab), cx, 8, w - 14 - cx, textBright());
-            label(g, font, I18n.get(SETTINGS + "page." + TABS[tab] + ".desc"), cx, 20, w - 14 - cx, textMuted());
-        }
+        // 页头：标题 + 一行说明，五页统一。 / Page header: title plus one line of description, the same on all five pages.
+        label(g, font, tabLabel(tab), cx, 8, w - 14 - cx, textBright());
+        label(g, font, I18n.get(SETTINGS + "page." + TABS[tab] + ".desc"), cx, 20, w - 14 - cx, textMuted());
         int pageMx = confirmColorExit || mx < sidebarWidth() - shift ? -1 : mx, pageMy = pageMx < 0 ? -1 : my;
         if (tab == 0) {
             colorsTab.render(g, pageMx, pageMy, colorsLeft(), colorsRight());
