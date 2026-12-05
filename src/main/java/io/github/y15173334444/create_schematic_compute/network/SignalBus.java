@@ -740,6 +740,18 @@ public class SignalBus {
             @Override public void setBandTypes(String busName, java.util.Map<String, io.github.y15173334444.create_schematic_compute.graph.PinType> bandTypes) { SignalBus.setBandTypes(busName, bandTypes); }
             @Override public void registerBands(String busName, java.util.List<String> bands) { SignalBus.registerBands(busName, bands); }
             @Override public java.util.List<String> getBands(String busName) { return SignalBus.getBands(busName); }
+            // 声明读口（SignalBusPort 的 EMPTY-when-undeclared 契约）：私有直查 PRIVATE_TYPES
+            // （缺席 = EMPTY）；频段只认显式条目——SignalBus.bandType 的 FLOAT 缺省是读取侧
+            // 降级，不得冒充声明（暗源拒接定案）。
+            // Declaration reads (the SignalBusPort EMPTY-when-undeclared contract): private
+            // queries PRIVATE_TYPES directly (absent = EMPTY); bands take explicit entries only
+            // — SignalBus.bandType's FLOAT default is a read-side degradation and must never
+            // pose as a declaration (the dark-source ruling).
+            @Override public io.github.y15173334444.create_schematic_compute.graph.PinType privateType(String channel) { return SignalBus.privateType(channel); }
+            @Override public io.github.y15173334444.create_schematic_compute.graph.PinType bandType(String busName, String bandName) {
+                return SignalBus.getBandTypes(busName).getOrDefault(bandName,
+                    io.github.y15173334444.create_schematic_compute.graph.PinType.EMPTY);
+            }
             @Override public java.util.Map<String, Float> channelMap(String channel) {
                 ChannelEntry e = SignalBus.getChannel(channel);
                 return e != null ? e.internalMap : null;

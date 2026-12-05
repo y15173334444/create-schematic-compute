@@ -126,12 +126,31 @@ public class NodeGraph {
         for (var n : nodes) nodeMap.put(n.id, n);
     }
 
+    // ── 读方上游点亮的频道定义读口（接口下沉同款：graph 不直连 network.SignalBus）──
+    // The channel-definition read face for the reader-side "upstream lights up"
+    // (interface sinking as usual: the graph package never touches network.SignalBus).
+
+    /** 频道定义读口（{@link SignalBusPort}；null = 无跨图定义源，仅同图发布方点亮）。
+     *  生产由根包在模组构造时接 {@code SignalBus.PORT}（{@code SchematicCompute} 同款
+     *  「graph 侧不直连、根包接线」纪律）；headless 测试可留空或接桩。
+     *  The channel-definition read face ({@link SignalBusPort}; null = no cross-graph
+     *  definition source — only the same-graph publisher lights). Production wires
+     *  {@code SignalBus.PORT} at mod construction (the same "graph stays decoupled, the
+     *  root wires it" discipline as {@code SchematicCompute}); headless tests may leave it
+     *  unwired or inject a stub. */
+    private static SignalBusPort signalBus;
+
+    /** 接线频道定义读口（null = 拆线复位）。 / Wire the channel-definition read face
+     *  (null = unwire and reset). */
+    public static void setSignalBus(SignalBusPort port) { signalBus = port; }
+
     public boolean addConnection(int fromId, int fromPin, int toId, int toPin) {
         if (inputCache.containsKey(key(toId, toPin))) return false;
         if (fromId == toId) return false;
         // Resolve pinIds from nodes
         GraphNode fromNode = nodeMap.get(fromId);
         GraphNode toNode = nodeMap.get(toId);
+        lightReaderFromUpstream(fromNode, fromPin);
         autoDeclareChannelSlot(fromNode, fromPin, toNode, toPin);
         if (fromNode != null && toNode != null && !pinDomainsMatch(fromNode, fromPin, toNode, toPin)) return false;
         String fPid = fromNode != null ? fromNode.outputPinId(fromPin) : null;
@@ -162,6 +181,53 @@ public class NodeGraph {
                 : (toNode.signalBands != null ? toNode.signalBands.size() : 0))) return;
         PinType declared = PinType.autoDeclareFrom(toNode.bandType(toPin), fromNode.outputType(fromPin));
         if (declared != null) toNode.bandTypes.set(toPin, declared);
+    }
+
+    /** 读方灰槽的「上游点亮」（落线触发、与展示面同源）：BUS_IN/PRIVATE_IN 动态出脚未声明时，
+     *  从上游声明点亮本地槽——① 频道定义（{@link SignalBusPort#privateType} /
+     *  {@link SignalBusPort#bandType}，徽标 {@code PinType.effective} 合并的同源），② 同图
+     *  发布方（BUS_OUT/PRIVATE_OUT 同名同频段/频道）的声明表（定义未回灌窗口的补充）。
+     *  上游两源皆空保持灰：暗源拒接是定案（BandAutoDeclareTest）。「标签 ⟺ 可连接」由此
+     *  成立——展示面与连接门读同一份声明。
+     *  "Upstream lights up" for a grey reader pin (landed at connect, one source with the
+     *  display face): an undeclared BUS_IN/PRIVATE_IN dynamic output fills its local slot
+     *  from the upstream declaration — (1) the channel definition ({@link SignalBusPort#privateType}
+     *  / {@link SignalBusPort#bandType}, the same source the badge's {@code PinType.effective}
+     *  merges), (2) the same-graph publisher's declaration table (the not-yet-propagated
+     *  window). With no upstream on either source the pin stays grey — a dark source refuses
+     *  wires by ruling (BandAutoDeclareTest). "Label ⟺ connectable" follows: the display face
+     *  and the connect gate read one declaration. */
+    private void lightReaderFromUpstream(GraphNode fromNode, int fromPin) {
+        if (fromNode == null || (fromNode.type != NodeType.BUS_IN && fromNode.type != NodeType.PRIVATE_IN)
+            || fromNode.bandTypes == null || fromPin < 0 || fromPin >= fromNode.bandTypes.size()
+            || fromNode.bandType(fromPin) != PinType.EMPTY
+            || fromNode.signalName == null || fromNode.signalName.isEmpty()) return;
+        String band = fromNode.type == NodeType.PRIVATE_IN ? null
+            : (fromNode.signalBands != null && fromPin < fromNode.signalBands.size()
+                ? fromNode.signalBands.get(fromPin) : null);
+        // ① 频道定义（徽标同源）/ the channel definition (the badge's source)
+        PinType t = signalBus == null ? null
+            : (fromNode.type == NodeType.PRIVATE_IN
+                ? signalBus.privateType(fromNode.signalName)
+                : signalBus.bandType(fromNode.signalName, band));
+        // ② 同图发布方声明（定义未回灌窗口）/ the same-graph publisher's declaration
+        //   (the not-yet-propagated window)
+        if (t == null || t == PinType.EMPTY) {
+            for (GraphNode pub : nodes) {
+                if ((pub.type != NodeType.BUS_OUT && pub.type != NodeType.PRIVATE_OUT)
+                    || !fromNode.signalName.equals(pub.signalName) || pub.bandTypes == null) continue;
+                int slot = pub.type == NodeType.PRIVATE_OUT ? 0
+                    : (band != null && pub.signalBands != null ? pub.signalBands.indexOf(band) : -1);
+                if (slot < 0 || slot >= pub.bandTypes.size()) continue;
+                PinType pt = pub.bandType(slot);
+                if (pt != PinType.EMPTY) { t = pt; break; }
+            }
+        }
+        if (t != null && t != PinType.EMPTY) {
+            fromNode.bandTypes.set(fromPin, t);
+            invalidateTopo();
+            bumpGeneration();
+        }
     }
 
     /** 上游断开自动回灰（一律回灰：无线即空）：被摘线的目标是 BUS_OUT 频段脚 / PRIVATE_OUT
@@ -216,6 +282,7 @@ public class NodeGraph {
         // cause only follows wires that actually land.
         if (inputCache.containsKey(key(toId, toPin))) return false;
         if (fromId == toId) return false;
+        lightReaderFromUpstream(fromNode, fromPin);
         autoDeclareChannelSlot(fromNode, fromPin, toNode, toPin);
         if (!pinDomainsMatch(fromNode, fromPin, toNode, toPin)) return false;
         // pinId 归一：声明可能刚切换过类型段，以节点当前真相源生成的新形态存储（给定

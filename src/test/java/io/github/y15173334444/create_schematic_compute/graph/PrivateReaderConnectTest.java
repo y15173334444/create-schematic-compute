@@ -1,0 +1,162 @@
+package io.github.y15173334444.create_schematic_compute.graph;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 读方「上游点亮」的连接门回归锚（2026-12-05 实机缺陷：私有信号输入取到上游标签但
+ * 无法连接）：展示面（徽标/引脚文本/线色/编辑面板）取 {@code effective(本地声明,
+ * 频道定义)}——上游发布方声明后读方标签已亮；连接门 {@code pinDomainsMatch} 却只看
+ * 本地声明表，读方灰槽恒 EMPTY 被拒。修法 = 落线时把「上游点亮」落到本地槽，点亮源
+ * 与展示面同源（同图发布方声明 ∨ 频道定义，经 {@link SignalBusPort} 读口）；上游
+ * 两源皆空保持灰——暗源拒接是定案（{@code BandAutoDeclareTest}）。
+ *
+ * <p>Connect-gate regression anchors for the reader-side "upstream lights up"
+ * (the 2026-12-05 in-game defect: a private signal input showed the upstream type
+ * label yet could not connect out). The display face (badge / pin text / wire tint /
+ * edit panel) merges {@code effective(local declaration, channel definition)} — the
+ * reader's label lights once the upstream publisher declares; the connect gate
+ * {@code pinDomainsMatch} however reads only the local declaration table, so a grey
+ * reader slot stayed EMPTY and the wire was refused. The fix lands "upstream lights
+ * up" into the local slot at connect time, lit from the same sources the label merges
+ * (the same-graph publisher's declaration ∨ the channel definition via the
+ * {@link SignalBusPort} read face); with no upstream on either source the pin stays
+ * grey — a dark source refuses wires by ruling ({@code BandAutoDeclareTest}).</p>
+ */
+class PrivateReaderConnectTest {
+
+    /** 全局静态态用完即清（CONTRIBUTING 硬要求）：端口接线与 SignalBus 定义表都复位。
+     *  Global static state is cleaned up after use (CONTRIBUTING's hard rule): both the
+     *  port wiring and the SignalBus definition table are reset. */
+    @AfterEach
+    void resetStatics() {
+        NodeGraph.setSignalBus(null);
+        io.github.y15173334444.create_schematic_compute.network.SignalBus
+            .setPrivateType("prc-def-chan", PinType.EMPTY);
+        io.github.y15173334444.create_schematic_compute.network.SignalBus
+            .setBandTypes("prc-def-bus", java.util.Map.of());
+        FormulaCompute.beginTick();
+    }
+
+    private static GraphNode formulaSink(NodeGraph g) {
+        var f = g.addNode(NodeType.FORMULA, 200, 0);
+        f.formula = "y = a * 2.0\n@output y";
+        f.ensureScriptParsed();
+        return f;
+    }
+
+    @Test
+    @DisplayName("a dark (grey) PRIVATE_IN refuses — the downstream gate is a ruling")
+    void darkReaderRefuses() {
+        var g = new NodeGraph();
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-dark";
+        var f = formulaSink(g);
+        assertEquals(PinType.EMPTY, privIn.bandType(0), "a fresh reader is dark");
+        assertFalse(g.addConnection(privIn.id, 0, f.id, 0),
+            "a dark source refuses wires until the upstream lights it up (BandAutoDeclareTest ruling)");
+        assertTrue(g.connections.isEmpty());
+    }
+
+    @Test
+    @DisplayName("a locally declared PRIVATE_IN connects out")
+    void declaredReaderConnects() {
+        var g = new NodeGraph();
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-declared";
+        privIn.bandTypes = new java.util.ArrayList<>(List.of(PinType.FLOAT));
+        var f = formulaSink(g);
+        assertTrue(g.addConnection(privIn.id, 0, f.id, 0), "a declared reader connects out");
+    }
+
+    @Test
+    @DisplayName("a PRIVATE_IN whose channel definition is published lights up and connects out")
+    void readerLightsFromChannelDefinitionAndConnects() {
+        // 「获取了上游标签但无法连接」的实机状态：发布方声明已进频道定义（徽标亮），
+        // 读方本地槽仍灰——连接必须点亮并放行。
+        // The in-game state of "label acquired but cannot connect": the publisher's
+        // declaration has landed in the channel definition (the badge shows it) while the
+        // reader's local slot is still grey — the connect must light the slot and admit.
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        assertTrue(io.github.y15173334444.create_schematic_compute.network.SignalBus
+            .setPrivateType("prc-def-chan", PinType.AUDIO), "the upstream declaration lands");
+
+        var g = new NodeGraph();
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-def-chan";
+        var sink = g.addNode(NodeType.AUDIO_OUT, 200, 0);
+        assertEquals(PinType.EMPTY, privIn.bandType(0), "the reader's local slot starts grey");
+        assertTrue(g.addConnection(privIn.id, 0, sink.id, 0),
+            "a definition-lit reader connects out (the label and the gate share one source)");
+        assertEquals(PinType.AUDIO, privIn.bandType(0), "the reader's slot lights from the definition");
+    }
+
+    @Test
+    @DisplayName("a PRIVATE_IN lights up from its same-graph publisher and connects out")
+    void readerLightsFromSameGraphPublisherAndConnects() {
+        var g = new NodeGraph();
+        var src = g.addNode(NodeType.CONST, -200, 0);
+        src.params[0] = 5f;
+        var privOut = g.addNode(NodeType.PRIVATE_OUT, 0, 100);
+        privOut.signalName = "prc-same-graph";
+        privOut.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        assertTrue(g.addConnection(src.id, 0, privOut.id, 0), "publisher wire lands (auto-declares)");
+        assertEquals(PinType.FLOAT, privOut.bandType(0), "the publisher's slot declares from the wire");
+
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-same-graph";
+        var f = formulaSink(g);
+        assertTrue(g.addConnection(privIn.id, 0, f.id, 0),
+            "the reader lights up from its same-graph publisher and connects out");
+        assertEquals(PinType.FLOAT, privIn.bandType(0), "the reader's slot follows the publisher");
+    }
+
+    @Test
+    @DisplayName("a BUS_IN band with an explicit definition entry lights up and connects out")
+    void busBandLightsFromExplicitDefinitionAndConnects() {
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        assertTrue(io.github.y15173334444.create_schematic_compute.network.SignalBus
+            .setBandTypes("prc-def-bus", java.util.Map.of("ba", PinType.VEC3)),
+            "the upstream band declaration lands");
+
+        var g = new NodeGraph();
+        var busIn = g.addNode(NodeType.BUS_IN, 0, 0);
+        busIn.signalName = "prc-def-bus";
+        busIn.signalBands = new java.util.ArrayList<>(List.of("ba"));
+        busIn.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        var sink = g.addNode(NodeType.VEC3_SPLIT, 200, 0);
+        assertTrue(g.addConnection(busIn.id, 0, sink.id, 0),
+            "a definition-lit band pin connects out");
+        assertEquals(PinType.VEC3, busIn.bandType(0), "the band slot lights from the definition");
+    }
+
+    @Test
+    @DisplayName("an undeclared BUS band stays dark — the FLOAT default is not a declaration")
+    void busBandWithoutDeclarationStaysDark() {
+        // 频段无声明条目（bandType 的 FLOAT 缺省）不许点亮——「暗源拒接」定案的 BUS 面：
+        // 缺省值是读取侧的降级，不是声明。
+        // A band with no declaration entry (bandType's FLOAT default) must not light — the
+        // BUS face of the dark-source ruling: the read-side default is no declaration.
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+
+        var g = new NodeGraph();
+        var busIn = g.addNode(NodeType.BUS_IN, 0, 0);
+        busIn.signalName = "prc-dark-bus";
+        busIn.signalBands = new java.util.ArrayList<>(List.of("ba"));
+        busIn.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        var f = formulaSink(g);
+        assertFalse(g.addConnection(busIn.id, 0, f.id, 0),
+            "no declaration anywhere = dark source (BandAutoDeclareTest ruling)");
+        assertEquals(PinType.EMPTY, busIn.bandType(0), "the slot stays grey");
+    }
+}
