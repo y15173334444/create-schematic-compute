@@ -1,10 +1,12 @@
-# 设置面板视觉与操作打磨计划 / Settings Panel Polish Plan — 🔶 设计已拍板，待过目
+# 设置面板视觉与操作抛光计划 / Settings Panel Polish Plan — ✅ 已落地
 
-> **状态**：🔶 **进行中——设计经三轮追问拍板（2026-12-04 ~ 12-05），本文待维护者过目后开工**。
-> 施工分支 `ui/settings-polish`，基线 main `c588459f`（全量测试 1594 绿）。
-> 只做机制级记录，行号不作锚点；拍板以 §二 为准，落地后在此回写状态。
-> **Status**: 🔶 in progress — the design was settled through three grilling rounds; implementation
-> starts after the maintainer reviews this note. Mechanism-level only; line numbers are never anchors.
+> **状态**：✅ **已落地（2026-12-05）**——三轮追问拍板的设计全部实施，分支 `ui/settings-polish`
+> （基线 main `c588459f`），全量测试 **1664 绿**；提交链见 §七。实机验收由维护者自查（尚未做）。
+> 只做机制级记录，行号不作锚点；拍板以 §二 为准，落地形态在 §三 ~ §五回写。
+> **Status**: ✅ landed (2026-12-05) — every ruling from the three grilling rounds is implemented on
+> `ui/settings-polish` (base main `c588459f`), full suite 1664 green; commit chain in §七. In-game
+> acceptance is the maintainer's own pass (not done yet). Mechanism-level only; line numbers are
+> never anchors.
 
 ---
 
@@ -85,35 +87,48 @@
 
 种子（ARGB）：`base` 底色、`primary` 主色、`secondary` 次色、`accent` 强调色。
 
-每个系统角色声明两件事：跟哪个种子、它的默认值。派生有三条规则：
+每个系统角色声明两件事：跟哪个种子、它的默认值（= 现状的槽值，或被替换的写死值）。派生按四种规则
+（`SystemTheme.Rule`）：
 
-- **平移**（面板、边框、高亮类）：角色的色相 / 饱和度 / 明度 = 种子的对应分量 + 偏移量。偏移量由「角色默认值 − 默认种子」在 HSL 空间算出，运行时没有手写常数。
-- **靠拢**（文字类）：从底色的明度向另一极按固定比例靠近，比例同样由默认值校准。深底出浅字、浅底出深字；亮 / 正文 / 次要三层文字的层级在两种底下都保持。文字可读性由构造保证，不需要事后校正。
-- **透明度**取自角色默认值（如提示框底的半透明），不随种子变。
+- **SHIFT 平移**（面板、边框、填充类）：色相 / 饱和度 / 明度 = 种子的对应分量 + 偏移量。
+- **TOWARD 靠拢**（亮强调、悬停描边一类的提亮变体）：色相 / 饱和度同 SHIFT，明度向极性端按固定比例
+  靠近——深底提亮、浅底压暗（极性由底色明度决定，浅色主题下「提亮」角色自动改为压暗）。
+- **TEXT 文字**（亮 / 正文 / 次要 / 菜单文字、图标常态、禁用态）：明度同 TOWARD 的极性靠拢，饱和度
+  不跟种子、固定在校准值——文字可读性由构造保证，不需要事后校正。
+- **FIXED 固定**（成功 / 警告 / 错误）：语义色不随种子变。
 
-**默认快路径**：种子等于默认种子时直接返回出厂色板，所以默认外观逐槽逐字节不变。HSL 路径对默认种子的结果与出厂值相差不超过每通道 2/255（测试钉住），保证第一次拖动种子时不会整体跳变。
+偏移量由「角色默认值 − 默认种子」在 HSL 空间校准，运行时没有手写常数；接近灰的种子（饱和度低于阈值）
+派生饱和度按比例收敛，避免灰底出脏色。零偏移的恒等角色（如 `accent` 自身）直接取种子 RGB 与角色
+默认值的透明度。
 
-语义色（成功 / 警告 / 错误）是固定槽，不随种子变。
+**默认快路径**：种子等于默认种子时直接返回出厂色板，所以默认外观逐槽逐字节不变。HSL 路径对默认种子
+的结果与出厂值相差不超过每通道 2/255（测试钉住），保证第一次拖动种子时不会整体跳变。
+
+透明度取自角色默认值（如提示框底的半透明），不随种子变。
 
 ### 3.3 角色词汇表
 
-角色即色板里的槽；默认值 = 现状（现有的槽值，或被替换的写死值）。
+角色即色板里的槽（`EditorTheme` 的语义访问器）；默认值 = 现状（现有的槽值，或被替换的写死值）。
+下表与 `SystemTheme.ROLES` 逐行对齐；`textDisabled` 是批 8 侧栏收编时新增的槽（禁用态文字与图标），
+此前的禁用色是写死的 `0xFF777777`。四个种子的默认值：底色 `FF2A2822`、主色 `FF8B7533`、
+次色 `FF3A3428`、强调色 `FFFFAA00`。
 
 | 角色 | 来源 | 默认值 | 现在用在哪 |
 |---|---|---|---|
 | `windowBg` 窗口底 | base | `FF1F1E1A` | 设置面板底 |
 | `panelBg` 面板底（现有） | base | `FF2A2822` | 各界面面板 |
 | `insetBg` 内凹井（现有） | base | `FF1A1814` | 滚动条轨道、列表行 |
-| `tooltipBg` 提示框底 | base | `F01A1814` | 侧栏提示框 |
+| `tooltipBg` 提示框底 | base | `F01A1814` | 侧栏与 NBS 提示框 |
 | `textBright` 亮文字 | base | `FFFFFFFF` | 侧栏悬停文字、像素编辑器亮字 |
-| `text` 正文文字 | base | `FFDDDDDD` | 侧栏正文 |
+| `text` 正文文字 | base | `FFDDDDDD` | 侧栏正文、像素编辑器顶栏 |
 | `textMuted` 次要文字 | base | `FFCCCCCC` | 像素编辑器暗字、侧栏控制台 |
-| `menuText` 菜单文字（现有） | base | `FF888888` | 菜单文字 |
-| `iconIdle` 图标常态 | base | `FFCCCCCC` | 侧栏图标 |
+| `textDisabled` 禁用态 | base | `FF777777` | 侧栏禁用文字与图标（批 8 新增槽） |
+| `menuText` 菜单文字（现有） | base | `FF888888` | 菜单文字、像素工具图标描边 |
+| `iconIdle` 图标常态 | base | `FFCCCCCC` | 侧栏图标、像素工具图标体 |
 | `panelHeader` 面板标题带（现有） | primary | `FF4A3F28` | 标题带、激活态填充 |
 | `panelBorder` 面板内线（现有） | primary | `FF5A4D3A` | 面板内分隔线 |
 | `sysBorder` 系统边框（现有） | primary | `FF8B7533` | 按钮描边 |
-| `scrollThumb` 滚动条滑块 | primary | `FFAA905B` | 设置面板滚动条 |
+| `scrollThumb` 滚动条滑块 | primary | `FFAA905B` | 设置面板与像素帧条滚动条 |
 | `hover` 悬停填充（现有） | secondary | `FF3A3428` | 行悬停 |
 | `hoverOutline` 悬停描边 | secondary | `FFE6C47C` | 设置面板悬停描边 |
 | `accent` 强调色（现有） | accent | `FFFFAA00` | 选中、强调 |
@@ -125,13 +140,15 @@
 | `success` 成功 | 固定 | `FF5A8A3A` | 已绑定描边 |
 | `warning` 警告 | 固定 | `FFFFB4A9` | 保存失败提示文字 |
 
-四个种子的默认值：底色 `FF2A2822`、主色 `FF8B7533`、次色 `FF3A3428`、强调色 `FFFFAA00`。
+**明列的例外**（默认值与被替换值不同，是有意统一；收编批文档必列）：
 
-**明列的例外**（默认值与被替换值不同，是有意统一）：
-
-- 设置面板自己的暖白 / 米黄文字（`FFF2D8`、`D0BF9D`）改用 `textBright` / `textMuted`。面板本轮重画，不走「不变」承诺。
-- NBS 提示框底 `#101010` 并入 `tooltipBg`（`#1A1814`），与侧栏同一个角色。
-- 除此之外，收编批里每个被替换的写死值必须等于对应角色的默认值。
+- 设置面板自己的暖白 / 米黄文字（`FFF2D8`、`D0BF9D`）改用 `textBright` / `textMuted`。面板本轮重画，
+  不走「不变」承诺。
+- NBS 提示框底 `#101010`（`F0101010`）并入 `tooltipBg`（`F01A1814`），与侧栏同一个角色。
+- 像素编辑器四处：工具图标体 `#D8D8D8` → `iconIdle`、描边 `#8A8A8A` → `menuText`、
+  帧条滑块 `#8A7A5A` → `scrollThumb`、顶栏文字 `#D0D0D0` → `text`。
+- 除此之外，收编批里每个被替换的写死值必须等于对应角色的默认值——批 11 图编辑器其余界面只替换与
+  出厂值完全相等的字面量（85 处），因此可整笔撤回而无视觉差异。
 
 ### 3.4 预设
 
@@ -172,19 +189,22 @@
 现在的 31 槽格式本身没发布过。没自定义过配色的玩家，迁移结果就是默认种子，外观不变；自定义过界面色的
 玩家得到的是近似还原，CHANGELOG 里明示。
 
-### 3.6 收编清单
+### 3.6 收编清单（落地形态）
 
-| 界面 | 收编（框架色） | 不收编（内容色） |
+收编分四批（§七 的 8–11）落地，回潮锁 = `SystemChromeAdoptionTest`（源码锚：退役字面量不得回潮，
+且收编过的文件必须经 `EditorTheme.get()` 实时取色）。原则不变：**框架色收，内容色不收**（内容色
+口径见拍板 19）。
+
+| 界面 | 已收编（框架色） | 不收编（内容色） |
 |---|---|---|
-| 设置面板 | 全部常量与行内色：底、面板、线、文字、滚动条、退出确认遮罩 | — |
-| 侧栏 | 图标常态 / 悬停 / 点亮色、提示框底与文字、正文与次要文字、控制台文字 | 性能监视器的柱条与帧率阶梯色 |
-| 像素编辑器 | 亮 / 暗文字、工具条图标体与描边、帧条滚动条滑块 | 画布底 `FF14120E`、格子描边、透明度滑杆填充、棋盘格、笔刷预览 |
-| NBS 编辑器 | 提示框底、框选橡皮筋 | 乐器 16 色、钢琴键黑白、窗口外指示、卷帘格线、琴键条 |
-| 图编辑器其余界面（排在最后） | 工具栏填充与描边、弹窗 / 提示 / 快捷栏、节点编辑面板与书签面板的框架色、节点添加菜单框架 | 图表曲线、注释内容色、节点与连线的一切颜色 |
+| 设置面板（批 3） | 全部常量与行内色：底、面板、线、文字、滚动条、退出确认遮罩 | — |
+| 侧栏（批 8） | 图标常态 / 悬停 / 点亮、禁用态（新增 `textDisabled`）、提示框底、正文与次要文字、控制台输入行、文件列表滚动条 | 性能监视器的柱条与帧率阶梯色 |
+| 像素编辑器（批 9） | 亮 / 暗文字、工具图标体与描边、帧条滚动条滑块、操作指南弹窗底、顶栏文字（四处例外见 §3.3） | 画布底 `FF14120E`、格子描边、透明度滑杆填充、棋盘格、笔刷预览 |
+| NBS 编辑器（批 10） | 提示框底、框选橡皮筋、当前行高亮 | 乐器 16 色、钢琴键黑白、窗口外指示、卷帘格线、琴键条 |
+| 图编辑器其余界面（批 11，可整笔撤回） | 只换与角色出厂值完全相等的字面量：`EditPanel`、`GraphViewBookmarks`、`NodeAddMenu`、`GraphPopups`、`GraphEditor` 五文件的框架色 | 图表曲线、注释内容色、节点与连线的一切颜色 |
 
-显示器编辑器与方块界面读界面色槽的部分自动跟随；它们写死的部分登记后续（§九）。
-
-做法同 `PixelEditorThemeAdoptionTest` 的先例：替换后用源码锚测试钉住「退役字面量不得回潮」。
+显示器编辑器与方块界面读界面色槽的部分自动跟随主题；它们写死的框架色登记后续（§九），
+不在本轮收编面内。
 
 ## 四、外壳 / Shell
 
@@ -297,24 +317,24 @@
 
 ## 七、提交切分 / Commit plan
 
-| # | 类型 | 内容 |
-|---|---|---|
-| 0 | `docs:` | 本文 |
-| 1 | `docs:` | 过期 javadoc：`OpenSettingsPacket`、`EditorSettingsScreen` 还写着 OP / 预算页 |
-| 2 | `feat:` | 系统主题模型：种子、派生、角色词汇、预设、配置读写与迁移、旧 31 槽预设表退役 |
-| 3 | `feat:` | 控件套件 + 外壳跟随主题 + 导航 + 动效 + 展开态规则 |
-| 4 | `feat:` | 颜色页：界面段（种子 / 预设 / 小窗预览），节点配色段换皮肤 |
-| 5 | `feat:` | 键位页 |
-| 6 | `feat:` | 指南页 |
-| 7 | `feat:` | 预算页 + 性能页 |
-| 8 | `feat:` | 侧栏框架色收编 |
-| 9 | `feat:` | 像素编辑器框架色收编 |
-| 10 | `feat:` | NBS 编辑器框架色收编 |
-| 11 | `feat:` | 图编辑器其余界面框架色收编（可整笔撤回） |
-| 12 | `docs:` | `code-architecture.md` 同步、`changelog/unreleased.md`、known-open-issues 登记 |
+实际提交链（分支 `ui/settings-polish`，基于 main `c588459f`，本地提交、未推送；每批提交前
+`cleanTest test` 全量重跑，`:test` 的 up-to-date 缓存是已知陷阱）：
 
-顺序：2 → 3 → 4 → 5 / 6 / 7 → 8 / 9 / 10 → 11 → 12。每批提交前全量 `cleanTest test` 重跑（`:test` 命中
-up-to-date 会跳过测试，是已知陷阱）。
+| # | 提交 | 内容 | 全量 |
+|---|---|---|---|
+| 0 | `bcce6f02` docs: | 本文（设计与三轮拍板） | — |
+| 1 | `774c6103` docs: | 过期 javadoc：`OpenSettingsPacket`、`EditorSettingsScreen` 还写着 OP / 预算页 | — |
+| 2 | `dcda0748` feat: | 系统主题模型：`SystemTheme`（派生 / 预设 / 旧配置换算）、`EditorTheme` 槽位扩容 + 4 种子、`color.format=2` + `theme.*` | 1609 |
+| 3 | `88eaa0ea` feat: | 外壳与控件套件：`EditorSettingsChrome` 全主题取色、按钮 / 滚动条 / 开关 / 分段开关；`EditorSettingsNavigation`（返回按钮、↑↓/Enter、Ctrl+1..5）；`EditorSettingsMotion` 170ms ease-out；`EditorSettingsIcons` 五枚 16×16；展开态一段滑动 | 1625 |
+| 4 | `1086fb92` feat: | 颜色页：界面段 = 预设行 + 种子列 + `EditorSettingsThemePreviews` 三块小窗 + 取色器停靠；节点配色段换套件画法 | 1634 |
+| 5 | `df12d3f5` feat: | 键位页：作用域分段（图 12 / 像素 10 / NBS 21）、行说明 43 句、键帽、物理录入状态机、冲突点名；`EditorKeys.validate` / `defaultSequence` 公开 | 1649 |
+| 6 | `9c16859e` feat: | 指南页：`EditorSettingsGuideIndex` 纯逻辑（NodeCategory 分组 / 搜索 / 可见行）、详情面板顶部 `renderPreviewNodes` 节点样例 | 1656 |
+| 7 | `2de4a77a` feat: | 预算页大字读数 + `EditorSettingsSlider`（40 档）+ 长按连发；性能页开关放大与滑块缓动 | 1662 |
+| 8 | `70085a6a` feat: | 侧栏框架色收编；`textDisabled` 第 44 槽（状态向量 48 长） | 1664 |
+| 9 | `4f9883de` feat: | 像素编辑器框架色收编 | 1664 |
+| 10 | `404a67a3` feat: | NBS 编辑器框架色收编 | 1664 |
+| 11 | `3a08ad3d` feat: | 图编辑器其余界面框架色收编（85 处等值替换，可整笔撤回） | 1664 |
+| 12 | （本提交）docs: | 本文回写、`code-architecture.md`、`changelog/unreleased.md`、known-open-issues 登记 | 1664 |
 
 ## 八、风险与回退 / Risks
 
@@ -327,8 +347,17 @@ up-to-date 会跳过测试，是已知陷阱）。
 ## 九、后续登记 / Follow-ups
 
 1. 方块界面（雷达 / 便携终端 / 音响 / 功放）与显示器编辑器写死颜色的收编。
-2. 侧栏的动效助手与设置套件的动效助手合并为一份。
-3. `MultiLineEditBox`、`ColorPickerWidget` 自带的写死颜色。
+2. 侧栏的动效助手与设置套件的动效助手合并为一份（两份 170ms ease-out 时钟助手）。
+3. `EditBox`、`ColorPickerWidget`、`MultiLineEditBox` 自带的写死颜色。
+4. `NodeRenderer.CT/CD` 常量与 `§e` / `§7` 等格式码文字（侧栏文件名、像素编辑器、书签面板、
+   GraphEditor）的收编或语义化。
+5. 性能监视器数据可视化色（柱条、帧率阶梯）保持内容色，只登记显式定调需求。
+6. 指南页「把节点添加到编辑器」（拍板 13 明确不做；后续若做需另立设计）。
+7. `./gradlew javadoc` 任务在 main 上原有 5 处错误（`FormulaAst` / `FormulaParser` record 缺
+   `@param`、`AbstractGraphScreen` HTML），与本线无关，只登记不顺手修。
+8. lang 里 `gui.create_schematic_compute.back` 键在两份 lang 各重复定义两次（原有问题）。
+
+机制与暂缓理由的详细版见 known-open-issues 登记册对应条目（**按标题引用**，不用 `#N`）。
 
 ## 附录 A：文案 / Copy
 
