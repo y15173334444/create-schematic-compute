@@ -1378,9 +1378,10 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 🔶 待办（2026-12-05 二分定位后撤下远程：`68801dbf...330e1b46` forced update；整栈停在
 本地分支 `csc-remap-rework-poc`@`3690da33`，含治本批 + 两轮修复尝试 + 该批期间的登记。
 重做施工面 = worktree `create-schematic-compute-remap-redo` 分支 `csc-remap-redo`——
-独立保留两项已落（`f6d9eb4d` 读方点亮 + `e618d80c` 复制冲刷），拆分项 1（最小形态）
-已落（`bddb1497`，锚 `GraphChangeSignalTest`）；**拆分项 2 起停在实机验证闸**——每项
-实机过（多选拖动 + 读方徽标）再叠下一项）。
+独立保留两项已落（`f6d9eb4d` 读方点亮 + `e618d80c` 复制冲刷），拆分项 1（最小形态，
+`bddb1497`）与拆分项 2（只读视图 + 变更口，`2b4cf3e3`）已落；拆分项 2 的实机验证
+（多选拖动 + 读方徽标两症状）过后再叠拆分项 3（final+换对象）→ 4（信号统一），每项
+单独实机）。
 
 ## 46. 复制冲刷不带频道名（复制件服务端无频道）
 
