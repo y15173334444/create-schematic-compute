@@ -454,8 +454,12 @@ public final class BusChannelHelper {
                     // releaseOldBusName and convergeBusInBands.
                     final int keptCount = n.signalBands.size();
                     graph.connections.removeIf(c -> c.toId == n.id && c.toPin >= keptCount);
-                    graph.rebuildNodeMap(); // invalidate inputCache / 刷新 inputCache
-                    graph.rebuildInputCache();
+                    graph.rebuildNodeMap();
+                    // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号（内含输入缓存重建）。
+                    // Direct-write family tail (registry entry 44): the version signal follows
+                    // removeIf (it rebuilds the input cache on the way).
+                    graph.invalidateTopo();
+                    graph.bumpGeneration();
                 }
             }
         }
@@ -634,8 +638,12 @@ public final class BusChannelHelper {
             changed.put(n.signalName, new ArrayList<>(want));
         }
         if (!changed.isEmpty()) {
-            graph.rebuildNodeMap();     // invalidate inputCache / 刷新 inputCache
-            graph.rebuildInputCache();
+            graph.rebuildNodeMap();
+            // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号（内含输入缓存重建）。
+            // Direct-write family tail (registry entry 44): the version signal follows
+            // removeIf (it rebuilds the input cache on the way).
+            graph.invalidateTopo();
+            graph.bumpGeneration();
         }
         return changed;
     }

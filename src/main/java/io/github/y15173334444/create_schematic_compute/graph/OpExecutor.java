@@ -415,7 +415,10 @@ public final class OpExecutor {
                         return false;
                     });
                     graph.rebuildNodeMap();
-                    graph.rebuildInputCache();
+                    // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号（内含输入缓存重建）。
+                    // Direct-write family tail (registry entry 44): the version signal follows
+                    // removeIf (it rebuilds the input cache on the way).
+                    graph.invalidateTopo();
                     graph.bumpGeneration();
                 } else if (n != null && n.type == NodeType.DEBUG_SIGNAL_GEN) {
                     // DEBUG_SIGNAL_GEN 自定义公式（单行表达式，用 FormulaParser.compile）

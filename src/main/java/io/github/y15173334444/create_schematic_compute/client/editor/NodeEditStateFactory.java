@@ -558,7 +558,11 @@ final class NodeEditStateFactory {
                     }
                     return false;
                 });
-                liveGraph.rebuildInputCache();
+                // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号（内含输入缓存重建）。
+                // Direct-write family tail (registry entry 44): the version signal follows
+                // removeIf (it rebuilds the input cache on the way).
+                liveGraph.invalidateTopo();
+                liveGraph.bumpGeneration();
 
                 // ── Real-time validation (client-side only) ──
                 // §13 去重：校验复用第 478 行刚产出的解析产物——每次击键由两次完整解析降为一次。

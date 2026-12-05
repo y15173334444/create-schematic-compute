@@ -399,7 +399,19 @@ public class NodeGraph {
         return ((long) nodeId << 20) | ((output ? 1L : 0L) << 19) | (pin & 0xFFFFF);
     }
 
-    private void invalidateTopo() {
+    /** 版本信号（拓扑半边）：清拓扑序缓存 + 递增 topoVersion（transferWiredPins 等按它
+     *  失效）+ 重建输入占用缓存。**直改连线表的收尾纪律**（登记册条目 44）：域外
+     *  {@code connections.removeIf} / ACK 改号原地改端点之后必须显式补
+     *  {@code invalidateTopo() + bumpGeneration()}——只补 rebuildInputCache 会让 topoOrder
+     *  持死 id、求值遍跳拍。与 {@link #bumpGeneration}（渲染半边）成对使用。
+     *  Version signal (the topology half): clears the topo-order cache, bumps topoVersion
+     *  (the invalidation key for transferWiredPins and friends) and rebuilds the input
+     *  occupancy cache. <b>The direct-write tail discipline</b> (registry entry 44): after
+     *  an out-of-class {@code connections.removeIf} or the ACK renumber's in-place endpoint
+     *  rewrite the site must explicitly emit {@code invalidateTopo() + bumpGeneration()}
+     *  — a bare rebuildInputCache leaves the topo order holding dead ids and the evaluation
+     *  walk skips beats. Pairs with {@link #bumpGeneration} (the render half). */
+    public void invalidateTopo() {
         topoOrder = null;
         topoVersion++;
         rebuildInputCache();

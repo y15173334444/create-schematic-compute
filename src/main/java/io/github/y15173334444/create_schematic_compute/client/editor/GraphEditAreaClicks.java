@@ -449,7 +449,11 @@ final class GraphEditAreaClicks {
                         (c.fromId == en.id && c.fromPin == removedPin && c.fromPinId == null)
                         || (c.toId == en.id && c.toPin == removedPin && c.toPinId == null));
                     graph.rebuildNodeMap();
-                    graph.rebuildInputCache();
+                    // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号（内含输入缓存重建）。
+                    // Direct-write family tail (registry entry 44): the version signal follows
+                    // removeIf (it rebuilds the input cache on the way).
+                    graph.invalidateTopo();
+                    graph.bumpGeneration();
                     en.signalBands.remove(removedPin);
                     if (removedPin < en.bandTypes.size()) en.bandTypes.remove(removedPin);
                     en.bandsDirty = true;

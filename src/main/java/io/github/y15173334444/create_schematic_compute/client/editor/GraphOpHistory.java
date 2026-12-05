@@ -367,7 +367,12 @@ final class GraphOpHistory {
         if (ed.wireFromNode == tid) ed.wireFromNode = rid;
         if (ed.encapsulationParent != null && ed.encapsulationParent.id == tid) ed.encapsulationParent = node;
         if (ed.resizingComment != null && ed.resizingComment.id == tid) ed.resizingComment = node;
-        graph.rebuildInputCache();
+        // 改号直改族收尾（登记册条目 44）：原地改端点后必须显式补版本信号——只补
+        // rebuildInputCache 会让 topoOrder 持死 id、求值遍跳拍。
+        // Direct-write family tail (registry entry 44): after in-place endpoint rewrites the
+        // version signal must follow explicitly — a bare rebuildInputCache leaves the topo
+        // order holding dead ids and the evaluation walk skips beats.
+        graph.invalidateTopo();
         graph.bumpGeneration();
     }
 

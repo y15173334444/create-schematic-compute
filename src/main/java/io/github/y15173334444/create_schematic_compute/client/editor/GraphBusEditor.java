@@ -262,6 +262,10 @@ final class GraphBusEditor {
                 (c.fromId == n.id && c.fromPin == p && c.fromPinId == null)
                 || (c.toId == n.id && c.toPin == p && c.fromPinId == null));
         }
+        // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号。
+        // Direct-write family tail (registry entry 44): the version signal follows removeIf.
+        g.invalidateTopo();
+        g.bumpGeneration();
     }
 
     /** 清除 BUS 节点的频段、连线，并折叠编辑区 (Clear BUS node bands and connections, then collapse edit panel).
