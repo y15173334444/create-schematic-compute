@@ -94,6 +94,21 @@ public class NodeGraph {
     }
 
     public void removeNode(int id) {
+        // 发布方离场 = 声明变空（「离场 ⟺ 暗」）：私有面即刻清定义 + 同图读方回灰——本口的
+        // 直剪线不走 disconnectChannelSlot，同款纪律在此收口（BUS 面的频道生死由宿主 tick
+        // 的注册快照/retireBands 语义管，不在此碰）。
+        // A publisher leaving = its declaration goes empty ("departure ⟺ dark"): the private
+        // face clears the definition and greys same-graph readers at once — this entry's
+        // direct wire prune bypasses disconnectChannelSlot, so the same discipline closes
+        // here (the BUS face's channel life-cycle stays with the host tick's registration
+        // snapshot / retireBands semantics — untouched here).
+        GraphNode gone = nodeMap.get(id);
+        if (gone != null && gone.type == NodeType.PRIVATE_OUT && !gone.busConflict
+            && gone.signalName != null && !gone.signalName.isEmpty()
+            && gone.bandTypes != null && !gone.bandTypes.isEmpty()) {
+            gone.bandTypes.set(0, PinType.EMPTY);
+            publishChannelDefinition(gone);
+        }
         nodes.removeIf(n -> n.id == id);
         connections.removeIf(c -> c.fromId == id || c.toId == id);
         nodeMap.remove(id);
@@ -199,11 +214,47 @@ public class NodeGraph {
      *  eval-time write — the reader badge stayed grey while editing (in-game 2026-12-05).
      *  This converges the publisher-declaration publish into one write. */
     private void publishChannelDefinition(GraphNode pub) {
-        if (signalBus == null || pub == null || pub.busConflict
-            || pub.signalName == null || pub.signalName.isEmpty()
+        if (pub == null || pub.busConflict || pub.signalName == null || pub.signalName.isEmpty()
             || pub.bandTypes == null) return;
-        if (pub.type == NodeType.PRIVATE_OUT) signalBus.setPrivateType(pub.signalName, pub.bandType(0));
-        else if (pub.type == NodeType.BUS_OUT) signalBus.setBandTypes(pub.signalName, pub.bandTypeMap());
+        if (signalBus != null) {
+            if (pub.type == NodeType.PRIVATE_OUT) signalBus.setPrivateType(pub.signalName, pub.bandType(0));
+            else if (pub.type == NodeType.BUS_OUT) signalBus.setBandTypes(pub.signalName, pub.bandTypeMap());
+        }
+        mirrorReadersOf(pub);
+    }
+
+    /** 同图读方随上游镜像（声明亮 / 断开灰）：「上游断开一律回灰（手动声明同样清）」的读方
+     *  延伸——读方槽位是上游声明的本地缓存，徽标（{@code effective}）与连接门
+     *  （{@code outputType}）都读它，上游变空后槽位不回灰就会「徽标停在旧型、还能连出」
+     *  （2026-12-05 实机）。跨图读方不在此扫：定义经包面同步，连接时点亮兜底。
+     *  Same-graph readers mirror the upstream (light on declare / grey on dark): the reader
+     *  extension of "upstream disconnect always greys (manual declarations clear alike)" —
+     *  the reader's slot is the upstream declaration's local cache, read by the badge
+     *  ({@code effective}) and the connect gate ({@code outputType}); a slot that fails to
+     *  grey leaves "badge stuck on the old type, still connectable" (in-game 2026-12-05).
+     *  Cross-graph readers are not swept here: their definition rides the packet sync and
+     *  the connect-time lighting backstops. */
+    private void mirrorReadersOf(GraphNode pub) {
+        if (pub == null || pub.signalName == null || pub.signalName.isEmpty()) return;
+        for (GraphNode r : nodes) {
+            if ((r.type != NodeType.BUS_IN && r.type != NodeType.PRIVATE_IN)
+                || r.bandTypes == null || r.signalName == null
+                || !r.signalName.equals(pub.signalName)) continue;
+            if (pub.type == NodeType.PRIVATE_OUT && r.type == NodeType.PRIVATE_IN
+                && !r.bandTypes.isEmpty()) {
+                PinType t = pub.bandType(0);
+                if (r.bandType(0) != t) r.bandTypes.set(0, t);
+            } else if (pub.type == NodeType.BUS_OUT && r.type == NodeType.BUS_IN
+                && r.signalBands != null && pub.signalBands != null && pub.bandTypes != null) {
+                for (int pi = 0; pi < pub.signalBands.size() && pi < pub.bandTypes.size(); pi++) {
+                    int slot = r.signalBands.indexOf(pub.signalBands.get(pi));
+                    if (slot >= 0 && slot < r.bandTypes.size()) {
+                        PinType t = pub.bandType(pi);
+                        if (r.bandType(slot) != t) r.bandTypes.set(slot, t);
+                    }
+                }
+            }
+        }
     }
 
     /** 读方灰槽的「上游点亮」（落线触发、与展示面同源）：BUS_IN/PRIVATE_IN 动态出脚未声明时，

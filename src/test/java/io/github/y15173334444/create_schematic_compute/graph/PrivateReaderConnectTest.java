@@ -260,4 +260,81 @@ class PrivateReaderConnectTest {
             io.github.y15173334444.create_schematic_compute.network.SignalBus.privateType("prc-pub-conflict"),
             "a conflicted node writes nothing and defines nothing");
     }
+
+    // ── 读方槽位随上游镜像（声明亮 / 断开灰，「手动声明同样清」同款纪律）──
+    // The reader's slot mirrors the upstream (lights on declare / greys on dark — the
+    // same "manual declarations clear too" discipline as the publisher side).
+
+    @Test
+    @DisplayName("the reader's slot mirrors the publisher's declaration at once (no connect needed)")
+    void publisherDeclareMirrorsToSameGraphReader() {
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        var g = new NodeGraph();
+        var src = g.addNode(NodeType.CONST, -200, 0);
+        src.params[0] = 5f;
+        var privOut = g.addNode(NodeType.PRIVATE_OUT, 0, 100);
+        privOut.signalName = "prc-pub-now";
+        privOut.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-pub-now";
+
+        assertTrue(g.addConnection(src.id, 0, privOut.id, 0), "publisher wire lands");
+        assertEquals(PinType.FLOAT, privIn.bandType(0),
+            "the reader's slot mirrors the declaration at once (the badge needs no connect)");
+    }
+
+    @Test
+    @DisplayName("a publisher disconnect greys the same-graph readers too (manual declarations clear alike)")
+    void publisherDisconnectGreysSameGraphReaders() {
+        // 实机缺陷（2026-12-05）：PRIVATE_OUT 声明改空后 PRIVATE_IN 徽标停在 f32 且还能
+        // 连出——读方槽位不随上游回灰。「上游断开一律回灰（手动声明同样清）」延伸到读方。
+        // In-game defect (2026-12-05): after the PRIVATE_OUT declaration went empty the
+        // PRIVATE_IN badge stayed f32 and still connected out — the reader's slot did not
+        // follow the upstream back to grey. "Upstream disconnect always greys (manual
+        // declarations clear alike)" extends to readers.
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        var g = new NodeGraph();
+        var src = g.addNode(NodeType.CONST, -200, 0);
+        src.params[0] = 5f;
+        var privOut = g.addNode(NodeType.PRIVATE_OUT, 0, 100);
+        privOut.signalName = "prc-pub-now";
+        privOut.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-pub-now";
+        var f = formulaSink(g);
+        assertTrue(g.addConnection(src.id, 0, privOut.id, 0), "publisher wire lands");
+        assertEquals(PinType.FLOAT, privIn.bandType(0), "the reader mirrors the declaration");
+
+        g.removeConnection(src.id, 0, privOut.id, 0);
+        assertEquals(PinType.EMPTY, privIn.bandType(0),
+            "the reader greys with its upstream (manual declarations clear alike)");
+        assertEquals(PinType.EMPTY, badgeTypeOf(privIn), "the badge falls back to grey, not f32");
+        assertFalse(g.addConnection(privIn.id, 0, f.id, 0),
+            "a reader whose upstream went dark refuses wires (the dark-source ruling)");
+    }
+
+    @Test
+    @DisplayName("removing the publisher node greys the same-graph readers too")
+    void publisherRemovalGreysSameGraphReaders() {
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        var g = new NodeGraph();
+        var src = g.addNode(NodeType.CONST, -200, 0);
+        src.params[0] = 5f;
+        var privOut = g.addNode(NodeType.PRIVATE_OUT, 0, 100);
+        privOut.signalName = "prc-pub-now";
+        privOut.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-pub-now";
+        var f = formulaSink(g);
+        assertTrue(g.addConnection(src.id, 0, privOut.id, 0));
+        assertEquals(PinType.FLOAT, privIn.bandType(0));
+
+        g.removeNode(privOut.id);
+        assertEquals(PinType.EMPTY, privIn.bandType(0),
+            "deleting the publisher greys its readers (departure ⟺ dark)");
+        assertFalse(g.addConnection(privIn.id, 0, f.id, 0), "and the reader refuses wires");
+    }
 }
