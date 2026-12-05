@@ -477,4 +477,36 @@ class PrivateReaderConnectTest {
         assertTrue(kept != null && kept.x() == 1f && kept.y() == 2f && kept.z() == 3f,
             "the current carrier's value survives the retype");
     }
+
+    @Test
+    @DisplayName("the eval write side clears the stale carrier (the in-scope face)")
+    void evalWriteClearsStaleCarriers() {
+        // 实机二进（2026-12-05）：事件面清值落在**无作用域**键空间，求值读写走维度作用域
+        // 键空间——清值够不着读的那一份，残值依旧。清值随求值写侧每拍幂等落地。
+        // Second in-game round (2026-12-05): the event-face clear landed in the
+        // **unscoped** keyspace while the eval reads and writes the dimension-scoped one —
+        // the clear never reached the keyspace being read and the residue stayed. The clear
+        // now lands idempotently with the eval's write side every tick.
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        var g = new NodeGraph();
+        var src = g.addNode(NodeType.CONST, -200, 0);
+        src.params[0] = 5f;
+        var privOut = g.addNode(NodeType.PRIVATE_OUT, 0, 100);
+        privOut.signalName = "prc-pub-now";
+        privOut.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        assertTrue(g.addConnection(src.id, 0, privOut.id, 0), "declares FLOAT");
+        io.github.y15173334444.create_schematic_compute.network.SignalBus
+            .putVec3("prc-pub-now", new io.github.y15173334444.create_schematic_compute.graph.Vec3f(0f, 32f, 0f));
+
+        var ev = new GraphEvaluator(g);
+        ev.setSignalBus(sb); // 求值器端口也要接线（EvalContext 缺省 NOOP）/ wire the evaluator's port too
+        FormulaCompute.beginTick();
+        ev.evaluate(List.of(), java.util.Map.of(), 0.05f, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
+        var v = io.github.y15173334444.create_schematic_compute.network.SignalBus.getVec3("prc-pub-now");
+        assertTrue(v == null || (v.x() == 0f && v.y() == 0f && v.z() == 0f),
+            "the eval's write side zeroes the carrier the type left");
+        assertEquals(5f, io.github.y15173334444.create_schematic_compute.network.SignalBus.get("prc-pub-now"),
+            "the current carrier carries the evaluated value");
+    }
 }
