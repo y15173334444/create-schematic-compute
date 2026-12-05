@@ -63,7 +63,7 @@
 | 46 | 复制冲刷不带频道名（复制件服务端无频道） | Ctrl+D 复制的「裸 ADD_NODE_REQUEST + 数据 op 逐项补」没有一项携带 `signalName`、协议面也无 SET_SIGNAL_NAME——副本频道名只活在客户端，服务端为空、下次全量同步再抹回 | 复制改走 ADD_NODE 快照形（零协议面、随件带 signalName/bandTypes 全量）或补 SET_SIGNAL_NAME op | 🔶 待办（2026-12-05 停住栈草稿收编改号） |
 | 47 | 私有读方取到上游标签却连不上（展示面与连接门两源分叉） | 展示面 `effective(本地声明, 频道定义)` 已亮上游标签，连接门只看本地声明表——PRIVATE_IN 无定义收敛，新读方灰槽恒被拒 | 落线时「上游点亮」进本地槽：频道定义（`SignalBusPort` 声明读口，与徽标同源）∨ 同图发布方声明；两源皆空保持灰；发布方声明即刻发布定义；同图读方随上游镜像；跨图改型落线全跟随 + 类型包落地镜像 | ✅ 已修（2026-12-05 五笔 `f6d9eb4d`/`aceb6940`/`716794b2`/`3933fa08`/`e433ba3d`，19 锚；实机复验同图与跨图改型面全过） |
 | 48 | 信号探针无变化时显示「---」（展示困惑，不影响求值） | 探针读数断粮三窗叠加：快照广播「内容变化才发」（`sameContent` 差分门，最小数据面纪律）+ 缓存 EMPTY 采样早退（ChunkWatch 兜底只补运行中宿主）+ `probeHistory` 是 transient 随 2.0s 全量同步清零 | 探针区分「无数据/值 0」或采样改「最后已知值 + 陈旧度标注」，或编辑器打开时补发一次快照（不动差分门） | 🔶 待办（2026-12-05 治本批重做线实机登记；展示面治理批次择机收） |
-| 49 | 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族） | 种子主题只收编了设置面板、侧栏、像素、NBS 与图编辑器等值替换；方块界面（雷达 / 便携终端 / 音响 / 功放）与显示器编辑器的写死框架色、`NodeRenderer.CT/CD` 常量、`§e`/`§7` 等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）、性能监视器数据可视化色、`EditBox`/`ColorPickerWidget`/`MultiLineEditBox` 自带色仍不随种子 | 按「框架色收，内容色不收」逐面收编；格式码文字要语义化不是换色；数据可视化色显式定调为内容色 | 🔶 暂缓（2026-12-05 抛光线登记） |
+| 49 | 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族） | 种子主题只收编了设置面板、侧栏、像素、NBS 与图编辑器等值替换；方块界面（便携终端 / 音响 / 功放；雷达已随 2026-12-05 block-visual-settings 线改走主题角色）与显示器编辑器的写死框架色、`NodeRenderer.CT/CD` 常量、`§e`/`§7` 等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）、性能监视器数据可视化色、`EditBox`/`ColorPickerWidget`/`MultiLineEditBox` 自带色仍不随种子 | 按「框架色收，内容色不收」逐面收编；格式码文字要语义化不是换色；数据可视化色显式定调为内容色 | 🔶 暂缓（2026-12-05 抛光线登记） |
 | 50 | 侧栏与设置套件两份动效助手 | 170ms ease-out 时钟曲线两处实现：`GraphSidebar.slideProgress`（私有方法）与设置套件的 `EditorSettingsMotion`；曲线参数手抄两份，改动要同步 | 合并为一份公共助手（当初不合是因为侧栏线有并行未提交改动，现已无阻） | 🔶 暂缓（2026-12-05 抛光线登记） |
 | 51 | lang 里 `gui.create_schematic_compute.back` 键重复定义 | 两份 lang（en_us 与 zh_cn）各把 `back` 键定义两次，后值覆盖前值；JSON 合法但键重复是隐患，排查文案时会误判「没生效」 | 每份 lang 去重留一份 | 🔶 待办（小项，原有问题非本线引入） |
 | 52 | `javadoc` 任务在 main 基线上原有 5 处错误 | `FormulaAst` / `FormulaParser` 的 record 组件缺 `@param`、`AbstractGraphScreen` 的 HTML 标签问题——main 就红，不是本线引入；本线自查口径 = 只看自己改的类诊断数是否为 0 | 择机修 5 处（每 `<p>` 只闭合一次、record 组件补 `@param`） | 🔶 暂缓（2026-12-05 抛光线登记，与本线无关） |
@@ -1576,7 +1576,7 @@ SET_PIN_TYPE 也收编进快照一体，推荐。
 ## 49. 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族）
 
 - 机制：2026-12-05 抛光线的收编批（侧栏 / 像素 / NBS / 图编辑器其余界面）按「框架色收，内容色不收」
-  落地，未动的面有五族：① 方块界面（雷达 / 便携终端 / 音响 / 功放）与显示器编辑器的写死框架色
+  落地，未动的面有五族：① 方块界面（便携终端 / 音响 / 功放）与显示器编辑器的写死框架色（雷达已随 2026-12-05 block-visual-settings 线收编：新面板全走 `EditorTheme` 角色，旧画布工具栏同时退役；其世界渲染色属内容色）
   （它们读界面色槽的部分已自动跟种子，写死的部分不跟）；② `NodeRenderer.CT/CD` 常量；③ `§e` / `§7`
   等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）——这是文字语义不是配色，收编要换成
   语义化标记而非调色；④ 性能监视器数据可视化色（柱条、帧率阶梯）——按内容色口径不随种子，缺的是显式
@@ -1584,7 +1584,7 @@ SET_PIN_TYPE 也收编进快照一体，推荐。
 - 修复方向：逐面按同款回潮锁收编（退役字面量 + 实时取色源码锚）；格式码文字单独一批做语义化；
   数据可视化色只补「显式内容色」声明，不进种子派生。
 - 状态：🔶 暂缓（2026-12-05 抛光线登记；默认外观不受影响，换种子时这些面保持原色）。
-/ Deferred: five families stay outside the seed theme — block screens & the monitor editor's
+/ Deferred: five families stay outside the seed theme — block screens (radar chrome now uses theme roles since 2026-12-05) & the monitor editor's
   hard-coded chrome, NodeRenderer's CT/CD constants, format-code text (a semantics problem, not a
   palette one), the perf monitor's data-visualisation colours (content by the established rule), and
   the EditBox / ColorPickerWidget / MultiLineEditBox built-ins.

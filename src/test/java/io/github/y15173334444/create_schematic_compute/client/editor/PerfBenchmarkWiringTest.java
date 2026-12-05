@@ -363,18 +363,27 @@ class PerfBenchmarkWiringTest {
             for (Path p : paths.filter(x -> x.toString().endsWith(".java")).toList()) {
                 String body = Files.readString(p);
                 if (!body.contains("extends AbstractGraphScreen")) continue;
-                boolean overridesInput = body.contains("mouseClicked(") || body.contains("keyPressed(")
-                    || body.contains("mouseMoved(") || body.contains("mouseDragged(")
-                    || body.contains("mouseReleased(") || body.contains("mouseScrolled(")
-                    || body.contains("charTyped(") || body.contains("keyReleased(");
+                // 覆写面含基类窄钩子（handle*）与公开输入方法：雷达屏只覆写
+                // handleMouseClicked，旧词表会漏扫。
+                // The override surface includes the base-class narrow hooks (handle*) as well
+                // as the public input methods; the radar screen overrides only
+                // handleMouseClicked, which the old vocabulary missed.
+                boolean overridesInput = body.contains("mouseClicked(") || body.contains("handleMouseClicked(")
+                    || body.contains("keyPressed(") || body.contains("handleKeyPressed(")
+                    || body.contains("mouseMoved(") || body.contains("handleMouseMoved(")
+                    || body.contains("mouseDragged(") || body.contains("handleMouseDragged(")
+                    || body.contains("mouseReleased(") || body.contains("handleMouseReleased(")
+                    || body.contains("mouseScrolled(") || body.contains("handleMouseScrolled(")
+                    || body.contains("charTyped(") || body.contains("handleCharTyped(")
+                    || body.contains("keyReleased(") || body.contains("handleKeyReleased(");
                 if (!overridesInput) continue;
                 overriders++;
                 assertTrue(body.contains("isPerfTestRunning()"),
                     p.getFileName() + " overrides input handlers but never asks the base-class perf lock");
             }
         }
-        assertTrue(overriders >= 4,
-            "the four known input-overriding host screens are still found by the scan");
+        assertTrue(overriders >= 3,
+            "the three known input-overriding host screens are still found by the scan");
         String driver = read(DRIVER);
         assertFalse(driver.contains("public final class PerfBenchDriver"),
             "the runner stays package-private; cross-package screens use the screen's narrow face");
@@ -426,11 +435,14 @@ class PerfBenchmarkWiringTest {
         assertTrue(t.contains("!isInSubGraph() && !perfBench.isRunning()"),
             "the [X]/compile/run trio is hidden while the cinematic test runs");
         // 宿主屏自带工具行/设置面板也要让位：否则录屏画面不干净，且宿主 UI 会计入 canvas 样本。
+        // 雷达的工具行已整体收进侧栏「方块」页（上面那条侧栏门控覆盖），画布不再有宿主 UI。
         // Host-screen toolbars/settings panels must yield too: otherwise the recording is not
-        // clean and the host UI would enter the canvas samples.
+        // clean and the host UI would enter the canvas samples. The radar's toolbar moved into
+        // the sidebar's Block page (covered by the sidebar gate above), so its canvas has no
+        // host chrome left.
         String blocks = "src/main/java/io/github/y15173334444/create_schematic_compute/blocks/";
         for (String f : new String[]{"AmplifierComputerScreen.java", "MonitorScreen.java",
-            "RadarScreen.java", "SpeakerScreen.java"}) {
+            "SpeakerScreen.java"}) {
             String body = read(blocks + f);
             assertTrue(body.contains("renderGraphCanvas") && body.contains("isPerfTestRunning()"),
                 f + " must gate its renderGraphCanvas chrome on the perf lock");

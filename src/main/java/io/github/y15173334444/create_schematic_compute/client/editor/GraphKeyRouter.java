@@ -106,6 +106,9 @@ void pollGamepadBindings() {
         // EXPORT box focused every key belongs to the box — the terminal-row precedent:
         // a focused input beats the guard chain).
         if (ed.sidebar.filesKey(key, sc, mod)) return true;
+        // 雷达设置页键盘（Esc/Enter 由页层处理，其余归聚焦控件）。
+        // Radar-page keyboard (Esc/Enter handled by the page; the rest belongs to the focus).
+        if (ed.sidebar.radarKey(key, sc, mod)) return true;
         var graph = ed.getGraph();
         // 键位绑定查表用的修饰键快照 / modifier snapshot for the binding lookups
         boolean modC = net.minecraft.client.gui.screens.Screen.hasControlDown();
@@ -384,6 +387,8 @@ void clearEditBoxFocusForConsole() {
         // 「文件」面板 EXPORT 改名框聚焦时字符全归框。/ The focused EXPORT name box takes
         // every character.
         if (ed.sidebar.filesChar(ch, mod)) return true;
+        // 雷达设置页输入框聚焦时字符全归框。/ The focused radar-page field takes every character.
+        if (ed.sidebar.radarChar(ch, mod)) return true;
         // 键序刚打开的菜单吞掉开菜单键的字符（防搜索框吃到一部分输入）。标志只在
         // 紧随其后的本次 charTyped 有效——keyPressed 入口已先行作废旧标志，开菜单
         // 键不产生字符（如 Home）也不会滞留误吞下一个输入。

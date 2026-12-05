@@ -125,6 +125,16 @@ public class SablePacketHelper {
         return null;
     }
 
+    /** Sable 子层级的追踪者；null 表示应走原版区块追踪。 / Sable sub-level watchers; null means use vanilla chunk tracking. */
+    @org.jetbrains.annotations.Nullable
+    static Collection<java.util.UUID> findTrackingPlayers(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null || !sableAvailable()) return null;
+        if (SablePoseHelper.resolveSubLevel(level, pos) instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel subLevel) {
+            return subLevel.getTrackingPlayers();
+        }
+        return null;
+    }
+
     /**
      * A lightweight record holding metadata for a discovered graph-block-entity device
      * inside a Sable sub-level.

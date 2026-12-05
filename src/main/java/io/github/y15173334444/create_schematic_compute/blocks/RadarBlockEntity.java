@@ -189,6 +189,7 @@ public class RadarBlockEntity extends SyncedGraphBlockEntity implements GraphHos
         this.showPlayers = r.showPlayers; this.showMobs = r.showMobs; this.showSable = r.showSable;
         this.excludeHost = r.excludeHost;
         this.displayStyle = r.displayStyle;
+        this.displayScale = r.displayScale;
         this.lockDistance = r.lockDistance;
         this.displayX = r.displayX; this.displayY = r.displayY; this.displayZ = r.displayZ;
     }
@@ -728,13 +729,12 @@ public class RadarBlockEntity extends SyncedGraphBlockEntity implements GraphHos
         }
     }
 
-    /** 设置指纹（同步门控语义段的一部分）：任一显示/扫描设置变化都必须触发推送。
-     *  Settings fingerprint — part of the gate's semantic section: any display/scan
-     *  setting change must trigger a push. */
+    /** 扫描设置参与全量同步门控；显示配置走独立增量，不能触发整图推送。
+     *  Scan settings participate in the full-sync gate; the visual delta has its own
+     *  channel and must not trigger a whole-graph push. */
     private String settingsSyncKey() {
-        return scanRange + "|" + scanMode + "|" + displayScale + "|" + showPlayers + "|" + showMobs
-            + "|" + showSable + "|" + lockMode + "|" + displayStyle + "|" + lockDistance + "|"
-            + excludeHost + "|" + displayX + "|" + displayY + "|" + displayZ;
+        return scanRange + "|" + scanMode + "|" + showPlayers + "|" + showMobs
+            + "|" + showSable + "|" + lockMode + "|" + lockDistance + "|" + excludeHost;
     }
 
     // ── Sable 访问已迁移到 SablePoseHelper 编译期 API（专用服务器安全） ──
