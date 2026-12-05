@@ -178,8 +178,9 @@ class EditorSettingsColorsLayoutTest {
         assertEquals(280, l.preview().w());
         assertTrue(l.preview().right() < l.dock().x());
         assertTrue(l.back().h() > 0);
-        // 面板比取色器矮时按高度收，整体进视口 / a short sheet shrinks the picker to fit
-        assertTrue(l.pickerScale() <= 1f);
+        // 原尺寸 + 滚动条（同节点调色），不再按高度缩小 / natural size plus a scrollbar (like the
+        // node segment), never shrunk to fit
+        assertEquals(1f, l.pickerScale());
         assertTrue(l.pickerHeight() <= l.pickerViewport().h());
         assertEquals(0, l.maxPickerScroll());
     }
@@ -191,6 +192,8 @@ class EditorSettingsColorsLayoutTest {
         assertTrue(tight.preview().w() >= 96);
         assertEquals(184, tight.dock().w());
         assertTrue(tight.preview().right() < tight.dock().x());
+        // 面板比取色器矮：原尺寸出滚动条 / a shorter sheet scrolls the natural-size picker
+        assertTrue(tight.maxPickerScroll() > 0);
         // 窄窗（4:3 / 方窗）放不下小窗：取色器整占 / a narrow (4:3 / square) window takes the body
         var narrow = system(154, 240, true);
         assertEquals(154, narrow.dock().w());

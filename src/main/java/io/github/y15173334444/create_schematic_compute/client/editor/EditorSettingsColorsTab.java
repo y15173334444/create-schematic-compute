@@ -35,6 +35,8 @@ final class EditorSettingsColorsTab {
     private EditorSettingsColorGroup group = EditorSettingsColorGroup.SYSTEM;
     private boolean showPreview;
     private boolean pickerVisible;
+    /** 选中行的种子下拉（界面段）。 / The selection label seed dropdown (system segment). */
+    private boolean seedMenu;
     /** 小窗预览点中的种子行：只高亮，不开取色器。 / The seed row picked from a preview: highlighted, picker closed. */
     private int focus = -1;
 
@@ -156,8 +158,30 @@ final class EditorSettingsColorsTab {
                 int color = draft.color(selection);
                 String name = colorName(selection);
                 swatch(g, new Rect(selected.x(), selected.y() + 3, 14, 14), color);
-                tooltip = prefer(tooltip, label(g, insetX(selected, 19, 0), name, textBright(), mx, my));
+                tooltip = prefer(tooltip, label(g, insetX(selected, 19, 12), name, textBright(), mx, my));
                 if (selected.contains(mx, my)) tooltip = name + "  ·  #" + HEX.toHexDigits(color);
+                // 界面段：类型标识右侧的展开箭头，点开种子选择。 / System segment: an expander arrow on
+                // the type label; click it to pick another seed.
+                if (group == EditorSettingsColorGroup.SYSTEM) {
+                    boolean arrowHover = mx >= selected.right() - 12 && mx < selected.right()
+                        && my >= selected.y() && my < selected.bottom();
+                    EditorSettingsChrome.label(g, font, "▼", selected.right() - 11, selected.y() + 3, 11,
+                        seedMenu ? accent() : arrowHover ? textBright() : textMuted());
+                }
+            }
+            if (seedMenu && group == EditorSettingsColorGroup.SYSTEM) {
+                Rect sel = l.selection();
+                int menuX = l.back().x(), menuW = Math.max(sel.right() - menuX, 96);
+                g.fill(menuX, sel.bottom() + 1, menuX + menuW, sel.bottom() + 1 + 4 * SEED_MENU_ROW_H, panelBg());
+                g.renderOutline(menuX, sel.bottom() + 1, menuW, 1 + 4 * SEED_MENU_ROW_H, sysBorder());
+                for (int i = 0; i < EditorTheme.NUM_SEEDS; i++) {
+                    Rect row = seedMenuRow(l, i);
+                    boolean hover = row.contains(mx, my);
+                    if (hover) g.fill(row.x() + 1, row.y(), row.right() - 1, row.bottom(), hover());
+                    swatch(g, new Rect(row.x() + 3, row.y() + 1, 12, 12), draft.color(seedIndex(i)));
+                    EditorSettingsChrome.label(g, font, seedName(i), row.x() + 19, row.y() + 3, row.w() - 24,
+                        i == selection - EditorTheme.SEED_BASE ? accentBright() : EditorSettingsChrome.text());
+                }
             }
             if (pickerVisible) {
                 Rect view = l.pickerViewport();
@@ -220,6 +244,21 @@ final class EditorSettingsColorsTab {
         }
         if (l.back().contains(mx, my)) {
             closePicker();
+            return;
+        }
+        if (system && l.selection().contains(mx, my) && l.selection().w() > 21) {
+            seedMenu = !seedMenu;
+            return;
+        }
+        if (seedMenu) {
+            for (int i = 0; i < EditorTheme.NUM_SEEDS; i++) {
+                if (seedMenuRow(l, i).contains(mx, my)) {
+                    seedMenu = false;
+                    openPicker(seedIndex(i));
+                    return;
+                }
+            }
+            seedMenu = false;
             return;
         }
         Rect preview = l.preview();
@@ -331,6 +370,7 @@ final class EditorSettingsColorsTab {
     }
 
     void closePicker() {
+        seedMenu = false;
         drag = null;
         pickerVisible = false;
         pickerScroll = 0;
@@ -339,6 +379,15 @@ final class EditorSettingsColorsTab {
             picker.close();
             picker = null;
         }
+    }
+
+    private static final int SEED_MENU_ROW_H = 16;
+
+    private static Rect seedMenuRow(EditorSettingsColorsLayout l, int i) {
+        Rect sel = l.selection();
+        int menuX = l.back().x();
+        return new Rect(menuX, sel.bottom() + 2 + i * SEED_MENU_ROW_H,
+            Math.max(sel.right() - menuX, 96), SEED_MENU_ROW_H);
     }
 
     private void openPicker(int index) {

@@ -132,9 +132,6 @@ record EditorSettingsColorsLayout(Rect segments, Rect previewToggle, Rect preset
         int viewportH = Math.max(0, dock.bottom() - pad - pickerY);
         int viewportW = Math.max(0, innerW - TRACK_W - 2);
         float scale = Math.min(1f, viewportW / (float) WIDTH);
-        // 界面段的面板按高度再收一档：面板比取色器矮时整体缩放进视口（不留滚动）。
-        // The system sheet shrinks by height too: a shorter sheet fits the whole picker inside.
-        if (system && open && viewportH > 0) scale = Math.min(scale, viewportH / (float) EMBEDDED_HEIGHT);
         int pickerW = Math.min(viewportW, (int) Math.ceil(WIDTH * scale));
         int pickerH = (int) Math.ceil(EMBEDDED_HEIGHT * scale);
         Rect viewport = new Rect(dock.x() + pad + (viewportW - pickerW) / 2, pickerY, pickerW, viewportH);
