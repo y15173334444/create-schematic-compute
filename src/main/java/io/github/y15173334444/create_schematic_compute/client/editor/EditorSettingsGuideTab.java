@@ -43,7 +43,7 @@ final class EditorSettingsGuideTab {
     /** 行高、搜索框的高与宽、搜索框下方留白、底部提示行高、收起按钮高度、滚动条条带。
      *  Row height, the search box's height and width, the gap under it, the bottom hint height, the
      *  collapse button height and the scrollbar strip. */
-    static final int ROW_H = 16, SEARCH_H = 18, SEARCH_W = 180, SEARCH_GAP = 8, HINT_H = 18, COLLAPSE_H = 16;
+    static final int ROW_H = 16, SEARCH_H = 18, SEARCH_W = 180, SEARCH_GAP = 8, HINT_H = 18, COLLAPSE_H = 16, SAMPLE_TOGGLE_H = 12;
     private static final int SCROLL_STRIP = 10;
     /** 列表最小宽、详情面板最大宽、面板两侧留白与列表间隔之和、面板最窄时的宽度。
      *  The list floor, the pane's maximum width, the pane padding plus the list gap, and the pane's narrowest width. */
@@ -62,6 +62,8 @@ final class EditorSettingsGuideTab {
     private final Set<NodeType> undrawable = EnumSet.noneOf(NodeType.class);
     /** 选中的节点（null = 未展开）。 / The selected node (null = not expanded). */
     private NodeType target;
+    /** 节点样例的展开/收起（本次访问期间记住）。 / The node sample expand/collapse state (kept for this visit). */
+    private boolean sampleExpanded = true;
     private int scroll, detailScroll;
     private boolean dragging;
     private float dragY;
@@ -143,7 +145,16 @@ final class EditorSettingsGuideTab {
             return;
         }
         search.setFocused(false);
-        if (open && mx >= paneX) return; // 详情面板吞掉点击 / the detail pane swallows clicks
+        if (open && mx >= paneX) {
+            // 样例行点击 = 展开/收起；其余点击归详情面板吞掉。 / A sample-row click toggles it;
+            // the pane swallows every other click.
+            if (target != null && !undrawable.contains(target)
+                && my >= h.cy() + 6 && my < h.cy() + 6 + SAMPLE_TOGGLE_H) {
+                sampleExpanded = !sampleExpanded;
+                detailScroll = 0;
+            }
+            return;
+        }
         int listTop = listTop(), listBot = listBottom(bottom);
         var rows = visibleRows(search.getValue());
         int max = Math.max(0, rows.size() - visibleCount(listBot - listTop));
@@ -180,7 +191,7 @@ final class EditorSettingsGuideTab {
      *  Wheel: over the detail pane (expanded) it scrolls the description; everywhere else the list. */
     void wheel(double mx, double my, double sy, int left, int right) {
         int direction = (int) Math.signum(sy);
-        if (target != null && mx >= paneX(left, right)) detailScroll -= direction; // 渲染时钳制 / clamped when drawn
+        if (target != null && mx >= paneX(left, right)) detailScroll -= direction * 12; // 像素步进，渲染时钳制 / pixel steps, clamped when drawn
         else scroll = EditorSettingsScroll.clamp(scroll - direction, maxScroll());
     }
 
@@ -299,62 +310,80 @@ final class EditorSettingsGuideTab {
         } else {
             boolean collapseHover = mx >= left && mx < left + 64 && my >= listBot + 2 && my < listBot + 2 + COLLAPSE_H;
             button(g, font, left, listBot + 2, 64, COLLAPSE_H, I18n.get(S + "collapse"), ButtonState.NORMAL, collapseHover);
-            drawPane(g, paneX, paneWidth(usable(left, right)), bottom);
+            drawPane(g, paneX, paneWidth(usable(left, right)), bottom, mx, my);
         }
     }
 
-    /** 右侧详情面板：节点样例 + 名称 / 枚举名 / 入出 / 参数 + 换行说明（超长可滚）。
-     *  The detail pane: the node sample, then name / enum id / pins / parameters and the wrapped
-     *  description (scrollable when long). */
-    private void drawPane(GuiGraphics g, int paneX, int paneW, int bottom) {
+    /** 详情面板：可折叠的节点样例 + 名称 / 枚举名 / 入出 / 参数 + 换行说明，样例与文字共用一个
+     *  滚动区（高样例不再挤掉文字）。 / The detail pane: a collapsible node sample plus name /
+     *  enum id / pins / parameters and the wrapped description, all in one scroll area (a tall
+     *  sample no longer squeezes the text out). */
+    private void drawPane(GuiGraphics g, int paneX, int paneW, int bottom, int mx, int my) {
         Font font = h.font();
         int top = h.cy(), tx = paneX + 10, innerRight = paneX + paneW - 10;
         g.fill(paneX, top, paneX + paneW, bottom, insetBg());
         g.renderOutline(paneX, top, paneW, bottom - top, sysBorder());
-        int y = top + 8;
+        int innerBot = bottom - 8;
+        // 样例：本次访问里画不出的类型退回纯文字、不再重试。 / The sample: a type that cannot be
+        // drawn falls back to text only and is not retried during this visit.
+        GraphNode sample = null;
+        float zoom = 1f;
+        int sampleH = 0;
         if (!undrawable.contains(target)) {
             try {
-                GraphNode sample = new GraphNode(1, target, 0, 0);
-                float zoom = Math.min(1f, (paneW - 20f) / Math.max(1, NodeRenderer.nw(sample)));
-                float originY = y;
-                NodeRenderer.renderPreviewNodes(g, v -> tx + v * zoom, v -> originY + v * zoom, zoom, List.of(sample), null);
-                y += Math.round(NodeRenderer.nh(sample) * zoom) + 8;
+                sample = new GraphNode(1, target, 0, 0);
+                if (target == NodeType.COMMENT) sample.displayText = name(target);
+                zoom = Math.min(1f, (paneW - 20f) / Math.max(1, NodeRenderer.nw(sample)));
+                sampleH = sampleExpanded ? Math.round(NodeRenderer.nh(sample) * zoom) + 8 : 0;
             } catch (RuntimeException | LinkageError e) {
-                // 这一类画不出来：退回纯文字，本次打开期间不再重试。
-                // This type cannot be drawn: fall back to text and do not retry during this visit.
                 undrawable.add(target);
+                sample = null;
             }
         }
-        g.drawString(font, name(target), tx, y, accentBright(), false);
-        String id = target.name();
-        g.drawString(font, id, innerRight - font.width(id), y, textFaint(), false);
-        y += 12;
-        String meta = I18n.get(P + "guide.inputs") + " " + target.inputs + "    " + I18n.get(P + "guide.outputs") + " " + target.outputs;
-        g.drawString(font, meta, tx, y, textMuted(), false);
-        y += 12;
-        if (target.paramNames.length > 0) {
-            String params = I18n.get(S + "guide_params") + " " + String.join(", ", target.paramNames);
-            g.drawString(font, font.plainSubstrByWidth(params, paneW - 36), tx, y, textFaint(), false);
-            y += 12;
+        int y = top + 6;
+        if (sample != null) {
+            boolean hover = mx >= paneX && mx < paneX + paneW && my >= y && my < y + SAMPLE_TOGGLE_H;
+            triangle(g, paneX + 8, y + 3, !sampleExpanded, hover ? text() : textMuted());
+            label(g, font, I18n.get(S + "guide.sample"), paneX + 16, y + 2, paneW - 30, hover ? text() : textMuted());
+            y += SAMPLE_TOGGLE_H + 2;
         }
-        rule(g, paneX + 6, y, paneX + paneW - 6);
-        y += 6;
         var lines = guideDescLines(target, paneW - 30);
-        int innerBot = bottom - 8;
-        if (innerBot <= y || innerRight <= tx) return;
-        int visible = Math.max(1, (innerBot - y) / 11), max = Math.max(0, lines.size() - visible);
+        int textH = 12 + 12 + (target.paramNames.length > 0 ? 12 : 0) + 6 + lines.size() * 11 + 4;
+        int contentH = sampleH + textH;
+        int viewH = innerBot - y;
+        int max = Math.max(0, contentH - viewH);
         if (detailScroll < 0) detailScroll = 0;
         if (detailScroll > max) detailScroll = max;
-        g.enableScissor(tx, y, innerRight, innerBot);
-        int ly = y - detailScroll * 11;
+
+        g.enableScissor(paneX + 1, y, paneX + paneW - 1, innerBot);
+        int cy = y - detailScroll;
+        if (sample != null && sampleExpanded) {
+            int originY = cy + 2;
+            float sampleZoom = zoom; // lambda 要求实际上的最终 / the lambda needs an effectively-final capture
+            NodeRenderer.renderPreviewNodes(g, v -> tx + v * sampleZoom, v -> originY + v * sampleZoom, sampleZoom, List.of(sample), null);
+            cy += sampleH;
+        }
+        g.drawString(font, name(target), tx, cy, accentBright(), false);
+        String id = target.name();
+        g.drawString(font, id, innerRight - font.width(id), cy, textFaint(), false);
+        cy += 12;
+        String meta = I18n.get(P + "guide.inputs") + " " + target.inputs + "    " + I18n.get(P + "guide.outputs") + " " + target.outputs;
+        g.drawString(font, meta, tx, cy, textMuted(), false);
+        cy += 12;
+        if (target.paramNames.length > 0) {
+            String params = I18n.get(S + "guide_params") + " " + String.join(", ", target.paramNames);
+            g.drawString(font, font.plainSubstrByWidth(params, paneW - 36), tx, cy, textFaint(), false);
+            cy += 12;
+        }
+        rule(g, paneX + 6, cy, paneX + paneW - 6);
+        cy += 6;
         for (String line : lines) {
-            g.drawString(font, line, tx, ly, text(), false);
-            ly += 11;
-            if (ly > innerBot + 11) break;
+            g.drawString(font, line, tx, cy, text(), false);
+            cy += 11;
         }
         g.disableScissor();
         if (max > 0) {
-            int track = innerBot - y, thumbH = Math.max(10, track * visible / lines.size());
+            int track = viewH, thumbH = Math.max(10, track * viewH / Math.max(1, contentH));
             int thumbY = y + (track - thumbH) * detailScroll / max;
             g.fill(innerRight + 3, y, innerRight + 5, innerBot, insetBg());
             g.fill(innerRight + 3, thumbY, innerRight + 5, thumbY + thumbH, scrollThumb());

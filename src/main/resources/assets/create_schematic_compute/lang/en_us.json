@@ -338,6 +338,7 @@
   "gui.create_schematic_compute.settings.guide.search_hint": "Search nodes by name, ID or description",
   "gui.create_schematic_compute.settings.guide.no_results": "No matching nodes",
   "gui.create_schematic_compute.settings.guide.group_other": "Other",
+  "gui.create_schematic_compute.settings.guide.sample": "Node sample",
   "gui.create_schematic_compute.guide.inputs": "in:",
   "gui.create_schematic_compute.guide.outputs": "out:",
   "gui.create_schematic_compute.guide.WSHAPE": "Wave shaper: appends this node's curve (control-point pairs) to the audio source's shaping chain in application order; the chain rides the audio reference, band table and note packet to the client, which bakes the sign-preserving shape into the sample at voice start (before resampling interpolation, zero extra cost in the mix inner loop); control points are delivered raw, so there is no bake-quantization distortion. Add points by double-clicking the node's XY chart; the curve is always editable (no manual mode needed) and its y range is fixed at 0..2 (overdrive allowed). An identity curve is a true bypass: it never enters the chain or the wire and is bit-identical to no shaping. Note events and scalars pass untouched; the server does no sample-level processing. Works in amplifier and speaker graphs alike.",

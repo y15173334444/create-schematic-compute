@@ -383,6 +383,15 @@ public class NodeRenderer {
         // Call only drawNode; screen dimensions and interactive components belong to the editor entry points.
         var renderer = new NodeRenderer(c2sX, c2sY, null);
         for (var node : nodes) {
+            if (node.type == NodeType.COMMENT) {
+                // COMMENT 在 drawNode 里整体早退（编辑器走 A=1 的注释门面）；预览必须走同一门面。
+                // COMMENT returns early from drawNode (the editor draws it at A=1 via the comment
+                // facade); previews must ride the same facade to show at all.
+                renderer.renderCommentNodes(g, List.of(node), java.util.Set.of(), null,
+                    java.util.Set.of(), java.util.Map.of(), 0, 0, zoom,
+                    Integer.MIN_VALUE, Integer.MIN_VALUE, Map.of(), Map.of());
+                continue;
+            }
             renderer.drawNode(g, node, null, node == selected, node == selected, false,
                 0, 0, zoom, Integer.MIN_VALUE, Integer.MIN_VALUE, Map.of(), Map.of());
         }
