@@ -58,7 +58,7 @@
 | 41 | 全量同步图实例替换后 stale EditState 绑定（改名回车提交回弹 + 双端输入框不一致） | 同 id 签名恒等 → 旧 EditState 被保留，输入框/响应器/busNode 挂在旧图老节点对象上——编辑落死对象、提交撞 issue #10 守卫回弹；**批 7 补层：#10 dirty 门不追踪权威名挪动，过期草稿跨端提交乒乓** | busNode 提交判定按 id 重取活节点（`liveBusNode` 五路 + commitBusBox）；整图替换保持静默；**busBox 草稿基线门（`draftBaseMoved`）——权威名挪动即静默重载、绝不提交** | ✅ 已实施（2026-11-21，`dd2b9deb`→`85c71210`→`1fe9dd7c` 三层；GraphReplacementQuietTest + GraphBusNameDraftGuardTest，1395 绿；双人实机验证通过） |
 | 42 | 组合线宿主样板收编（宿主套件批 E 退场留档；合并时自 40 改号） | 三宿主（KineticGauge/CncGearbox/ProgrammableTransmission）各手写约 40 行合约转发样板；套件适配器（`HostGraphAdapter`）已把形态通用化，收编属纯去重但要动现役动力宿主的宿主形态 | 随债务清理线择机另批收编（回归面覆盖 K23 tick 编排、Create `sendData` 互作与读数推送链） | 🔶 暂缓（2026-11-21 波 2 批 E 拍板退场留档） |
 | 43 | GraphSidebar 深双向耦合治理（功能面拆分线收账登记） | GraphSidebar 对 GraphEditor 深双向读写（写 gridSnapEnabled、直呼 unfocusNameEdit/renderPinnedNodeMenu/tryAddMenuClick 等），是功能面拆分线之外最后一个深耦合卫星；九个功能面已各有独立落点，但侧栏新板块仍会经旧耦合面把双向状态长回 GraphEditor | 择机按落点守则同款治理：侧栏板块对宿主收窄为能力查询/门面方法的单向依赖，面板状态收进栏自身 | 🔶 暂缓（2026-11-28 功能面拆分线收账登记） |
-| 44 | 连线直改绕过 invalidateTopo（topoVersion 键缓存盲区） | `NodeGraph.connections` 是公开可变表，8 处 `connections.removeIf` + 1 处 ACK 临时 id 重映射直改不走 `invalidateTopo()`——`transferWiredPins` 与批量段邻域索引同按 topoVersion 失效，直改后继续端陈旧数据 | 连线增删全部收进 NodeGraph 变更口（封装表或补 bump），使 topoVersion 成为唯一失效信号 | 🔶 待办（2026-12-05 canJoin 优化线审查登记，与 transferWiredPins 并案） |
+| 44 | 连线直改绕过 invalidateTopo（topoVersion 键缓存盲区） | `NodeGraph.connections` 是公开可变表，8 处 `connections.removeIf` + 1 处 ACK 临时 id 重映射直改不走 `invalidateTopo()`——`transferWiredPins` 与批量段邻域索引同按 topoVersion 失效，直改后继续端陈旧数据 | 连线增删全部收进 NodeGraph 变更口（封装表或补 bump），使 topoVersion 成为唯一失效信号 | ✅ 已实施（2026-12-05 `bddb1497` 最小形态=直改族补版本信号；封装形态随条目 45 拆分项 2–4 推进） |
 | 45 | 治本批实机破坏多选拖动与读方徽标（已撤下远程） | 连线表封装 + 改号换对象 + 信号统一（`e5a9b76c`）引入两症状：多选拖动失效、读方类型徽标不随发布方刷新；二分=治本批之前（`330e1b46`）两症状皆无 | 逐项拆分重做（先最小形态：in-place 改端点+显式补信号），复制冲刷补 SET_PIN_TYPE 的独立修复单独带上 | 🔶 待办（2026-12-05 撤下远程 `68801dbf...330e1b46` forced update；整栈停 `csc-remap-rework-poc`@`3690da33`） |
 | 46 | 复制冲刷不带频道名（复制件服务端无频道） | Ctrl+D 复制的「裸 ADD_NODE_REQUEST + 数据 op 逐项补」没有一项携带 `signalName`、协议面也无 SET_SIGNAL_NAME——副本频道名只活在客户端，服务端为空、下次全量同步再抹回 | 复制改走 ADD_NODE 快照形（零协议面、随件带 signalName/bandTypes 全量）或补 SET_SIGNAL_NAME op | 🔶 待办（2026-12-05 停住栈草稿收编改号） |
 | 47 | 私有读方取到上游标签却连不上（展示面与连接门两源分叉） | 展示面 `effective(本地声明, 频道定义)` 已亮上游标签，连接门只看本地声明表——PRIVATE_IN 无定义收敛，新读方灰槽恒被拒 | 落线时「上游点亮」进本地槽：频道定义（`SignalBusPort` 声明读口，与徽标同源）∨ 同图发布方声明；两源皆空保持灰 | ✅ 已修（2026-12-05 `f6d9eb4d`，PrivateReaderConnectTest 6 锚；实机验证待做） |
@@ -1320,16 +1320,18 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 
 ### 状态 / Status
 
-🔶 待办（2026-12-05 canJoin 优化线两轴审查登记；与 transferWiredPins 并案——两个缓存同一
-失效纪律、同一盲区，修法一次覆盖）。
+✅ 已实施（2026-12-05 `bddb1497`，**最小形态**=两个直改族收尾显式补
+`invalidateTopo() + bumpGeneration()`——ACK 改号 1 处 + 域外 `connections.removeIf` 7 处；
+`invalidateTopo` 公开为版本信号拓扑半边，内含输入缓存重建）。回归锚
+`GraphChangeSignalTest` 4 例（改号复现正/负对照 + 直改族与改号两把源码锁）。
+封装形态（只读视图 + 变更口，连带把直改面收成编译期封死）随条目 45 的拆分项 2–4
+推进，每项实机过再叠。
 
 **取证已证实（2026-12-05 无头复现锚）**：复刻 ACK 重映射三步（nodeMap 换键 + `node.id` 改写 +
 连接端点原地改写）与其只补 `rebuildInputCache` 的收尾，三段对照——改号前 topoOrder=[1,2]、
 节点产出 20；改号后 topoOrder 仍 [1,2]（`findNode(死 id)`=null）且该 tick `ctx.outputs` 无落表
 （`getNodeOutput` 读该表，0 = 未产出）；随后一次 `addNode`（封装口 bump）活 id 进序、按新输入
-算出 30。「整拍不求值」与「下次编辑才恢复」两条均坐实。优先级待定：修法 = `connections`
-封装成只读视图 + 变更口（连带灭掉 8 处 `removeIf` 盲区），或最小止血 = 两个直改族各补一次
-版本信号。
+算出 30。「整拍不求值」与「下次编辑才恢复」两条均坐实。
 
 ## 45. 治本批（连线表封装 + 改号换对象 + 信号统一）实机破坏多选拖动与读方徽标——已撤下远程待重做
 
@@ -1376,7 +1378,9 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 🔶 待办（2026-12-05 二分定位后撤下远程：`68801dbf...330e1b46` forced update；整栈停在
 本地分支 `csc-remap-rework-poc`@`3690da33`，含治本批 + 两轮修复尝试 + 该批期间的登记。
 重做施工面 = worktree `create-schematic-compute-remap-redo` 分支 `csc-remap-redo`——
-独立保留项已先行落地，拆分项 1（最小形态）待动）。
+独立保留两项已落（`f6d9eb4d` 读方点亮 + `e618d80c` 复制冲刷），拆分项 1（最小形态）
+已落（`bddb1497`，锚 `GraphChangeSignalTest`）；**拆分项 2 起停在实机验证闸**——每项
+实机过（多选拖动 + 读方徽标）再叠下一项）。
 
 ## 46. 复制冲刷不带频道名（复制件服务端无频道）
 
