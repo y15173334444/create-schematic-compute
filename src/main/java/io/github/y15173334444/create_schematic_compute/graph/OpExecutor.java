@@ -387,6 +387,15 @@ public final class OpExecutor {
                     n.formula = op.stringValue() != null ? op.stringValue() : "";
                     var res = FormulaParser.parseScript(n.formula);
                     n.cachedScript = res; // must set BEFORE rebuildInputCache — inputPinIndex depends on it
+                    // 编辑即作废收敛态(含 native done 镜像):本路径预置 cachedScript,
+                    // ensureScriptParsed 的陈旧检测不触发,必须显式失效——否则 done-skip
+                    // 拿旧公式的解挡住新公式(编辑不重算,直到输入变化)。
+                    // An edit invalidates the convergence state (native done mirror included):
+                    // this path pre-populates cachedScript so ensureScriptParsed's staleness
+                    // detection never fires — explicit invalidation is required, else done-skip
+                    // hides the new formula behind the old one's answer (an edit that never
+                    // recomputes until some input changes).
+                    n.invalidateConvergence();
                     n.dynamicInputCount = res.inputVars.size();
                     n.dynamicOutputCount = Math.max(1, res.outputLabels.size());
                     n.outputLabels = res.outputLabels;

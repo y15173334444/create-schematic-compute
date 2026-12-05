@@ -53,7 +53,7 @@
 
 ## 提交规范 / Commit Convention
 
-- Conventional Commits 风格，**英文 subject**：`fix:` / `feat:` / `docs:` / `test:` / `refactor:` / `revert:` / `test+fix:`；需要时可加 `vX.Y.Z: ...` 前缀。/ Conventional Commits with **English subjects**: `fix:` / `feat:` / `docs:` / `test:` / `refactor:` / `revert:` / `test+fix:`; an optional `vX.Y.Z: ...` prefix.
+- Conventional Commits 风格，**英文 subject**：`fix:` / `feat:` / `perf:` / `docs:` / `test:` / `refactor:` / `revert:` / `test+fix:`；需要时可加 `vX.Y.Z: ...` 前缀。/ Conventional Commits with **English subjects**: `fix:` / `feat:` / `perf:` / `docs:` / `test:` / `refactor:` / `revert:` / `test+fix:`; an optional `vX.Y.Z: ...` prefix.
 - 一次提交聚焦一件事；**文档与代码改动分开提交**。/ One concern per commit; **docs and code changes go in separate commits**.
 - **禁用 `git add -A`**：逐文件 / 逐路径 add——防 CRLF 化混入源码锚文件、防未跟踪下载物误入库（`tools/sable-compat/jars/` 有 .gitignore 挡着，但下载物类目录一律别扫）。/ **Never `git add -A`**: add file by file / path by path — keeps CRLF conversions out of source-anchor files and untracked downloads (`tools/sable-compat/jars/` is gitignored, but never sweep download directories) out of the repo.
 

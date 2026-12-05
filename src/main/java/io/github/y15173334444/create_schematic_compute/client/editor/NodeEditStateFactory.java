@@ -529,6 +529,13 @@ final class NodeEditStateFactory {
                 cur.formula = sanitized;
                 var res = io.github.y15173334444.create_schematic_compute.graph.FormulaParser.parseScript(sanitized);
                 cur.cachedScript = res; // cache for ensureScriptParsed() — avoids double-parse
+                // 预置 cachedScript 绕过 ensureScriptParsed 陈旧检测——显式作废收敛态,
+                // 否则 done-skip 拿旧公式的解挡住新公式(与 OpExecutor SET_FORMULA 同款)。
+                // Pre-populating cachedScript bypasses ensureScriptParsed's staleness
+                // detection — explicitly invalidate the convergence state, else done-skip
+                // hides the new formula behind the old one's answer (same as OpExecutor
+                // SET_FORMULA).
+                cur.invalidateConvergence();
                 int newIn = res.inputVars.size();
                 int newOut = Math.max(1, res.outputLabels.size());
                 cur.dynamicInputCount = newIn;

@@ -27,16 +27,17 @@ class FormulaComputeTest {
     @DisplayName("Dedup: miss → store → hit with same script + inputs")
     void testDedupHitAfterStore() {
         assertNull(FormulaCompute.lookupDedup("A*2", new float[]{5f}));
-        FormulaCompute.storeDedup("A*2", new float[]{5f}, new float[]{10f});
-        float[] cached = FormulaCompute.lookupDedup("A*2", new float[]{5f});
+        FormulaCompute.storeDedup("A*2", new float[]{5f}, new float[]{10f}, true);
+        FormulaCompute.DedupEntry cached = FormulaCompute.lookupDedup("A*2", new float[]{5f});
         assertNotNull(cached);
-        assertArrayEquals(new float[]{10f}, cached);
+        assertArrayEquals(new float[]{10f}, cached.values());
+        assertTrue(cached.done(), "done bit round-trips");
     }
 
     @Test
     @DisplayName("Dedup: different inputs or different script do not hit")
     void testDedupKeyMismatch() {
-        FormulaCompute.storeDedup("A*2", new float[]{5f}, new float[]{10f});
+        FormulaCompute.storeDedup("A*2", new float[]{5f}, new float[]{10f}, true);
         assertNull(FormulaCompute.lookupDedup("A*2", new float[]{6f}));
         assertNull(FormulaCompute.lookupDedup("A*3", new float[]{5f}));
     }
@@ -45,16 +46,17 @@ class FormulaComputeTest {
     @DisplayName("Dedup: cache clones internally — caller-side mutation does not leak")
     void testDedupArrayIsolation() {
         float[] result = new float[]{10f, 20f};
-        FormulaCompute.storeDedup("f", new float[]{1f}, result);
+        FormulaCompute.storeDedup("f", new float[]{1f}, result, false);
         result[0] = 999f; // mutate caller-side array after store
-        float[] cached = FormulaCompute.lookupDedup("f", new float[]{1f});
-        assertArrayEquals(new float[]{10f, 20f}, cached);
+        FormulaCompute.DedupEntry cached = FormulaCompute.lookupDedup("f", new float[]{1f});
+        assertArrayEquals(new float[]{10f, 20f}, cached.values());
+        assertFalse(cached.done(), "partial (done=false) round-trips");
     }
 
     @Test
     @DisplayName("Dedup: beginTick clears the cache")
     void testDedupClearedByBeginTick() {
-        FormulaCompute.storeDedup("f", new float[]{1f}, new float[]{2f});
+        FormulaCompute.storeDedup("f", new float[]{1f}, new float[]{2f}, true);
         FormulaCompute.beginTick();
         assertNull(FormulaCompute.lookupDedup("f", new float[]{1f}));
     }
@@ -90,7 +92,7 @@ class FormulaComputeTest {
     @DisplayName("clearAll resets counters and cache")
     void testClearAll() {
         FormulaCompute.reportYield();
-        FormulaCompute.storeDedup("f", new float[]{1f}, new float[]{2f});
+        FormulaCompute.storeDedup("f", new float[]{1f}, new float[]{2f}, true);
         FormulaCompute.clearAll();
         assertNull(FormulaCompute.lookupDedup("f", new float[]{1f}));
         FormulaCompute.beginTick();
