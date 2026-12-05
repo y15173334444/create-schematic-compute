@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -201,16 +202,36 @@ final class EditorSettingsChrome {
         keycap(g, font, x, y, w, KEYCAP_H, label, pressed, hover);
         return w;
     }
+    /** 键帽标签缩放系数（纯函数）：宽高都放得下 = 1，否则按较紧的一维收，帽子太小或文字为空 = 0（不画）。
+     *  定尺寸键帽不再截断标签——截断正是窄屏下字母整排消失的根因（6px 字塞进帽宽只剩「…」或空串）。
+     *  Label scale for a fixed-size keycap (pure): 1 when the text fits both the width and the height,
+     *  the tighter dimension otherwise, 0 when nothing can be drawn. Fixed-size keycaps no longer
+     *  truncate labels — truncation blanked whole rows of letters on narrow windows. */
+    static float keycapLabelScale(int textWidth, int w, int h) {
+        if (textWidth <= 0 || w <= 2 || h <= 2) return 0f;
+        return Math.min(1f, Math.min((w - 2) / (float) textWidth, (h - 2) / 8f));
+    }
 
-    /** 画一枚定尺寸的键帽（屏幕键盘的键帽按配列定宽）。 / Draw a fixed-size keycap (the on-screen
-     *  keyboard sizes its caps by layout). */
+    /** 画一枚定尺寸的键帽（屏幕键盘的键帽按配列定宽），标签按帽宽/帽高缩放绘制。
+     *  Draw a fixed-size keycap (the on-screen keyboard sizes its caps by layout); the label scales
+     *  to the cap instead of being cut. */
     static void keycap(GuiGraphics g, Font font, int x, int y, int w, int h, String label, boolean pressed, boolean hover) {
         if (w <= 0 || h <= 0) return;
         g.fill(x, y, x + w, y + h, pressed ? panelHeader() : hover ? hover() : insetBg());
         g.renderOutline(x, y, w, h, pressed ? success() : sysBorder());
-        if (h >= 8) {
-            String visible = fit(font, label, w - 4);
-            g.drawString(font, visible, x + (w - font.width(visible)) / 2, y + (h - 8) / 2, pressed ? textBright() : text(), false);
+        if (label.isEmpty()) return;
+        float scale = keycapLabelScale(font.width(label), w, h);
+        if (scale <= 0f) return;
+        int color = pressed ? textBright() : text();
+        if (scale >= 1f) {
+            g.drawString(font, label, x + (w - font.width(label)) / 2, y + (h - 8) / 2, color, false);
+        } else {
+            PoseStack pose = g.pose();
+            pose.pushPose();
+            pose.translate(x + w / 2f, y + h / 2f, 0f);
+            pose.scale(scale, scale, 1f);
+            g.drawString(font, label, -font.width(label) / 2, -4, color, false);
+            pose.popPose();
         }
     }
 }
