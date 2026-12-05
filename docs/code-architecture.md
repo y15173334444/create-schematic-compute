@@ -455,7 +455,7 @@ joiners have no pending ops and always load the authoritative graph.
 
 ### 网络包分类 / Packet Catalog
 
-**注册中枢 / Registration hub**：`AllPackets`（`@EventBusSubscriber`）注册 **15 个 C→S + 12 个 S→C = 27 个**包。
+**注册中枢 / Registration hub**：`AllPackets`（`@EventBusSubscriber`）注册 **20 个 C→S + 19 个 S→C = 39 个**包。
 
 | 方向 / Dir | 包 / Packet | 用途 / Purpose |
 |------|-----|------|
@@ -467,7 +467,8 @@ joiners have no pending ops and always load the authoritative graph.
 | C→S | `BusBandUploadPacket` | BUS 频段上传 / BUS band upload |
 | C→S | `BlobDataPacket` | 分片大数据上传（≤30KB/片）/ Chunked bulk data upload |
 | C→S | `ControlSeatInputPacket` | 座椅输入 / Seat input |
-| C→S | `RadarSettingsPacket` / `RadarLockPacket` | 雷达设置/锁定 / Radar settings/lock |
+| C→S | `RadarSettingsPacket` / `RadarLockPacket` | 雷达扫描/锁定配置（显示字段已拆出）/ Radar scan & lock settings (visual fields split out) |
+| C→S | `RadarVisualSettingsPacket` | 雷达显示增量（只带改动字段，mask 位）/ Radar visual delta (changed fields only, mask bits) |
 | C→S | `MonitorSettingsPacket` | 屏幕参数 / Monitor screen params |
 | C→S | `SpeakerSettingsPacket` | 音响播放设置（gain/radius/mute 等，reach 校验）/ Speaker playback settings with reach validation |
 | C→S | `ScanSablePacket` | 便携终端扫描请求 / Portable terminal scan request |
@@ -476,6 +477,7 @@ joiners have no pending ops and always load the authoritative graph.
 | S→C | `GraphPresenceSyncPacket` | 远程光标同步 / Remote cursor sync |
 | S→C | `ClientboundGraphEvalPacket` | 求值结果快照 / Eval result snapshot |
 | S→C | `BusBandSyncPacket` | BUS 频段同步 / BUS band sync |
+| S→C | `RadarVisualSyncPacket` | 雷达显示增量回显（编辑会话 + 跟踪客户端）/ Radar visual delta echo (editors + tracking clients) |
 | S→C | `RuntimeStateSyncPacket` | 时序组件状态同步（含子图 flipflop）/ Sequential state sync (incl. sub-graph flipflop) |
 | S→C | `BlobDataSyncPacket` | Blob 数据转发 / Blob data relay |
 | S→C | `MonitorRedstoneSyncPacket` | Monitor 红石输入同步 / Monitor redstone input sync |
@@ -676,6 +678,12 @@ v1.2.5.1 将原有三个 tab 从 `EditorSettingsScreen` 拆出（[GUI 拆分计�
 - `EditorSettingsGuideIndex` / `EditorSettingsGuideTab` — 按 `NodeCategory` 分组（组头可折叠、带数量；落不进分类的进「其他」）+ 搜索（名称 / 枚举名 / 说明，多词全命中，边输边筛；有搜索词时全展开、空组隐藏）。详情面板顶部是可折叠的节点样例（`renderPreviewNodes`，默认参数；样例与文字共用一个滚动区，高样例不挤文字；COMMENT 走注释门面渲染；样例节点自带 ▶/▼ 按钮展开/收起编辑区（只读 EditState 经 `NodeEditStateFactory.createIdlePreview` 构造，不接输入/提交/网络），下面保留名称、枚举名、入 / 出 / 参数、说明。不做「添加到编辑器」。 / Grouped by `NodeCategory` (collapsible headers with counts; unclassified types land in Other) with search (name / enum / description, all terms must hit, filtering as you type; a search expands all and hides empty groups). The details pane tops out with a real node sample via `renderPreviewNodes` (default parameters; unrenderable types fall back to plain text), then name, enum name, pins / params and description. No "add to editor".
 - `EditorSettingsBudgetTab` / `EditorSettingsSlider` — 当前值大字读数（有待应用值时并排显示）；滑杆（0.5–20，40 档，带默认值刻度）与输入框双向同步，拖动 / 点击 / 长按步进 / 输入框聚焦 ↑/↓ 都只是暂存，「应用」或 Enter 才提交；非 OP 只读。 / The current value in a large readout (pending value beside it); a slider (0.5–20, 40 detents, default tick) two-way synced with the input box — drag / click / long-press / arrows while focused only stage, Apply or Enter commits; read-only for non-OPs.
 - `EditorSettingsPerfTab` — 文字 LOD、世界剔除、第一人称显示剔除三项客户端开关（放大 + 滑块缓动）；点击即通过 `EditorPerfSettings` 生效并落盘。 / Three client toggles (text LOD, world culling, first-person display culling) enlarged with eased sliders; clicking applies and persists through `EditorPerfSettings`.
+
+### 雷达设置与预览 / Radar settings and previews
+
+- 右侧栏原「图」格在所有宿主统一更名为「方块」（玩家读图名即方块名），并换成线框立方体图标；面板上半仍是图名编辑（子图为模式标识 + 返回）。雷达原画布工具栏（单/多目标、自动/手动锁定、玩家/生物/结构过滤）也收进「方块」格、排在名称下方两行直控（点击立即发包，带点击音与 140ms 提亮按压反馈；过滤开关开/关用填充与文字区分）；其后再接「视觉效果」「扫描设置」两行入口，不再各占一格。两页直接作为侧栏板块打开（`Section.RADAR_VISUAL/RADAR_SCAN`，沿用板块窄宽，返回键与 Esc 回「方块」页），不再是居中模态。3D 预览钉在页顶，其余控件在下方自然高度排布并于超出时滚动（滚轮/拖拽，几何共用 `EditorSettingsScroll`），操作按钮钉在页底；页对象经 `RadarSettingsSource` 读数与提交，共用编辑器实时主题控件。`RadarVisualPanel` 独立保存草稿，和世界渲染器共享全息几何，以示例目标预览；预览取景只随缩放与 8 格台阶的偏移量跳档，可拖预览转视角，并画方块底面参考网格与原点→全息中心引导线；预览不扫描、不求值、不修改客户端方块实体。 / The sidebar's former Graph slot is renamed Block on every host (players read the graph name as the block's name) and wears a wireframe-cube icon; the upper panel keeps the graph-name edit (mode indicator + Back inside sub-graphs). The radar's former canvas toolbar (single/multi target, auto/manual lock, players/mobs/Sable filters) also moves into the Block slot as two direct-toggle rows under the name (applied immediately, with a click sound and a 140ms press brighten; filter switches separate on/off by fill and label colour), followed by the Visual Effects and Scan Settings rows instead of their own rail rows. Both pages open as sidebar sections (`Section.RADAR_VISUAL/RADAR_SCAN`, the normal section width; Back and Esc return to the Block page) rather than centered modals. The 3D preview is pinned at the page top while the remaining controls lay out at their natural height below and scroll (wheel or drag, geometry from `EditorSettingsScroll`) when taller than the viewport, with the action buttons pinned to the page foot. Page objects read and submit through `RadarSettingsSource` and share the live editor-themed controls. `RadarVisualPanel` holds a local draft and shares the world renderer's hologram geometry, using sample targets without scanning, evaluating a graph, or mutating the client block entity; its framing follows the scale and offset in 8-block buckets only, the preview can be orbited by dragging, and a bottom-face reference grid plus an origin→hologram guide line make the offset readable.
+- 扫描设置的范围与最小锁定距离都是紧凑行内的「滑块 + 同行右侧输入框」双向同步，草稿即时驱动预览：世界轴向扫描立方体、最小锁定距离球与固定示例目标（示例只按几何判资格）。输入途中无效时保留最近一次有效预览，不发包。 / Scan range and minimum lock distance are slider + same-row text field (compact row) in two-way sync; the draft drives the preview immediately — the world-aligned scan cube, minimum lock-distance sphere and fixed sample targets (eligibility is geometric only). Invalid text keeps the last valid preview and sends no packet.
+- 「应用/保存」分别只提交改动过的视觉字段或扫描字段；服务端校验会话与距离后向跟踪客户端同步，不触发整图重发。返回键、Esc 与取消直接丢弃草稿。 / Apply/Save submit only changed visual or scan fields; after checking the edit session and reach, the server syncs to tracking clients without resending the graph. Back, Escape and Cancel discard the draft.
 
 ### 显示器显示编辑器 / Monitor display-layout editor (v1.2.5.1, docs/gui-decomposition-plan.md 步骤 2)
 
