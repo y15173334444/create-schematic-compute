@@ -219,7 +219,7 @@ public final class GraphFileFormat {
             if (n.sortB > 0) target.nextSortB = Math.max(target.nextSortB, n.sortB + 1);
             if (n.layerIndex > 0) target.nextLayerIndex = Math.max(target.nextLayerIndex, n.layerIndex + 1);
         }
-        target.rebuildInputCache();
+        target.invalidateTopo(); // 落定：换段重绑后补拓扑半边（内含输入缓存重建）/ settle: the topology half after the segment rebinds (input cache included)
         return null;
     }
 

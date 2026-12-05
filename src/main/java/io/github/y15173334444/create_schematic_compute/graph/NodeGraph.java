@@ -73,14 +73,40 @@ public class NodeGraph {
     public int graphGeneration = 0;
     public void bumpGeneration() { graphGeneration++; }
 
+    /** 图变更信号（**唯一致效出口**，治本批拆分项 4）：清拓扑序 + 递增 {@code topoVersion}
+     *  + 重建 inputCache + 递增 {@code graphGeneration}——拓扑半边与渲染半边一次发齐。一切
+     *  改变节点/连线集、连接端点身份或引脚身份绑定的路径都从本口发信号：结构变更口收尾、
+     *  直改族收尾（登记册条目 44 的「元素字段直改尾纪律」）、频段/公式形状变更、引脚集合
+     *  整体替换。「只刷一半」（裸 {@code rebuildInputCache} 或裸 {@code bumpGeneration} 顶
+     *  图变更信号）会让 topoVersion 键缓存（{@code transferWiredPins}、批量段邻域索引）端
+     *  陈旧、求值遍持死 id。纯重绘（参数/位置/显示态变更）只走 {@link #bumpGeneration}；
+     *  缓存修复/载入落定不发图变更信号（要补拓扑半边时用 {@link #invalidateTopo}，渲染
+     *  半边由调用方自理——那是「图变更」之外的另一种话）。
+     *  The one graph-change signal (the <b>single effective exit</b>, 治本批 split item 4):
+     *  clears the topo order, bumps {@code topoVersion}, rebuilds the input cache and bumps
+     *  {@code graphGeneration} — both halves at once. Every path that changes the node /
+     *  connection set, a connection's endpoint identity or a pin-identity binding leaves
+     *  through this exit: change-method tails, direct-write family tails (registry entry 44's
+     *  element-field tail discipline), band / formula shape changes, wholesale pin-set
+     *  replacements. Half-refreshing (a bare {@code rebuildInputCache} or bare
+     *  {@code bumpGeneration} standing in for the signal) leaves the topoVersion-keyed caches
+     *  stale and the evaluation walk holding dead ids. A plain redraw (param / position /
+     *  display change) takes {@link #bumpGeneration} only; cache repairs and load settles send
+     *  no graph-change signal (call {@link #invalidateTopo} when the topology half is due and
+     *  manage the redraw half yourself — that is a different sentence from "the graph
+     *  changed"). */
+    public void signalGraphChange() {
+        invalidateTopo();
+        bumpGeneration();
+    }
+
     public GraphNode addNode(NodeType type, float x, float y) {
         GraphNode node = new GraphNode(nextNodeId++, type, x, y);
         node.layerIndex = nextLayerIndex++;
         node.sortB = nextSortB++;
         nodes.add(node);
         nodeMap.put(node.id, node);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
         return node;
     }
 
@@ -94,8 +120,7 @@ public class NodeGraph {
         node.sortB = nextSortB++;
         nodes.add(node);
         nodeMap.put(node.id, node);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
         return node;
     }
 
@@ -103,8 +128,7 @@ public class NodeGraph {
     public void adoptNode(GraphNode node) {
         nodes.add(node);
         nodeMap.put(node.id, node);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
     }
 
     public void removeNode(int id) {
@@ -126,8 +150,7 @@ public class NodeGraph {
         nodes.removeIf(n -> n.id == id);
         connectionList.removeIf(c -> c.fromId == id || c.toId == id);
         nodeMap.remove(id);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
     }
 
     public GraphNode findNode(int id) {
@@ -185,8 +208,7 @@ public class NodeGraph {
         String fPid = fromNode != null ? fromNode.outputPinId(fromPin) : null;
         String tPid = toNode != null ? toNode.inputPinId(toPin) : null;
         connectionList.add(new NodeConnection(fromId, fPid, fromPin, toId, tPid, toPin));
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
         return true;
     }
 
@@ -198,8 +220,7 @@ public class NodeGraph {
     public boolean removeConnectionsIf(java.util.function.Predicate<NodeConnection> filter) {
         boolean removed = connectionList.removeIf(filter);
         if (removed) {
-            invalidateTopo();
-            bumpGeneration();
+            signalGraphChange();
         }
         return removed;
     }
@@ -211,8 +232,7 @@ public class NodeGraph {
      *  Production wire landings go through {@code addConnection*}. */
     public void adoptConnection(NodeConnection c) {
         connectionList.add(c);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
     }
 
     /** ACK 改号（变更口，治本批拆分项 3）：节点改号 + 连接**换新对象**——{@code fromId/toId}
@@ -241,8 +261,7 @@ public class NodeGraph {
                     c.toId == oldId ? newId : c.toId));
             }
         }
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
     }
 
     /** 连接即声明（全切换模型不变量，一处写清、全路径生效）：落线时目标是 BUS_OUT 频段脚 /
@@ -386,8 +405,7 @@ public class NodeGraph {
         // upstream leaves the slot alone (the dark-source + manual-declaration semantics;
         // greying rides the mirror / definition-event face).
         if (t != null && t != PinType.EMPTY && applyReaderSlotType(fromNode, fromPin, t)) {
-            invalidateTopo();
-            bumpGeneration();
+            signalGraphChange();
         }
     }
 
@@ -433,8 +451,7 @@ public class NodeGraph {
             changed |= applyReaderSlotType(r, 0, t);
         }
         if (changed) {
-            invalidateTopo();
-            bumpGeneration();
+            signalGraphChange();
         }
         return changed;
     }
@@ -500,8 +517,7 @@ public class NodeGraph {
         //  the fresh form from the node's current truth (the given pinIds only resolve pins).
         connectionList.add(new NodeConnection(fromId, fromNode.outputPinId(fromPin), fromPin,
             toId, toNode.inputPinId(toPin), toPin));
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
         return true;
     }
 
@@ -531,8 +547,7 @@ public class NodeGraph {
         // The grey-out only follows an actual removal: a late/duplicate REMOVE_CONN (that
         // removed nothing) must not clear the declaration of a newer wire.
         if (removed) disconnectChannelSlot(toId, toPin);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
     }
 
     /** 按稳定 pinId 删除连线（撤销恢复 / REMOVE_CONN 携带 pinId 时用）。两端 pinId 都须非空。
@@ -546,8 +561,7 @@ public class NodeGraph {
         if (removed) {
             GraphNode to = nodeMap.get(toId);
             disconnectChannelSlot(toId, to != null ? to.inputPinIndex(toPinId) : -1);
-            invalidateTopo();
-            bumpGeneration();
+            signalGraphChange();
         }
         return removed;
     }
@@ -609,21 +623,19 @@ public class NodeGraph {
         return ((long) nodeId << 20) | ((output ? 1L : 0L) << 19) | (pin & 0xFFFFF);
     }
 
-    /** 版本信号（拓扑半边）：清拓扑序缓存 + 递增 topoVersion（transferWiredPins 等按它
-     *  失效）+ 重建输入占用缓存。结构增删的信号由变更口（{@code addConnection*} /
-     *  {@code removeConnectionsIf} / {@code adoptConnection}）收口；**元素字段直改的收尾
-     *  纪律**（登记册条目 44，如 ACK 改号的原地端点改写）：改完必须显式补
-     *  {@code invalidateTopo() + bumpGeneration()}——只补 rebuildInputCache 会让 topoOrder
-     *  持死 id、求值遍跳拍。与 {@link #bumpGeneration}（渲染半边）成对使用。
-     *  Version signal (the topology half): clears the topo-order cache, bumps topoVersion
+    /** 版本信号（**拓扑半边**）：清拓扑序缓存 + 递增 topoVersion（transferWiredPins 等按它
+     *  失效）+ 重建输入占用缓存。图变更信号的完整形态是 {@link #signalGraphChange()}（本半边
+     *  + 渲染半边，唯一致效出口）；本口只在「调用方自理渲染半边」的场景单独出现（频段同步
+     *  等显式重建编辑态的路径）。裸 rebuildInputCache 会让 topoOrder 持死 id、求值遍跳拍——
+     *  收尾纪律一律走 {@code signalGraphChange()}（登记册条目 44）。
+     *  Version signal (the <b>topology half</b>): clears the topo-order cache, bumps topoVersion
      *  (the invalidation key for transferWiredPins and friends) and rebuilds the input
-     *  occupancy cache. Structural add/remove signals are carried by the change methods
-     *  ({@code addConnection*} / {@code removeConnectionsIf} / {@code adoptConnection}); the
-     *  <b>element-field direct-write tail discipline</b> (registry entry 44 — e.g. the ACK
-     *  renumber's in-place endpoint rewrite) must follow with
-     *  {@code invalidateTopo() + bumpGeneration()} — a bare rebuildInputCache leaves the topo
-     *  order holding dead ids and the evaluation walk skips beats. Pairs with
-     *  {@link #bumpGeneration} (the render half). */
+     *  occupancy cache. The full graph-change signal is {@link #signalGraphChange()} (this
+     *  half plus the render half — the single effective exit); this method appears alone only
+     *  where the caller manages the redraw half itself (band-sync paths that rebuild edit
+     *  states explicitly). A bare rebuildInputCache leaves the topo order holding dead ids and
+     *  the evaluation walk skips beats — tails close through {@code signalGraphChange()}
+     *  (registry entry 44). */
     public void invalidateTopo() {
         topoOrder = null;
         topoVersion++;

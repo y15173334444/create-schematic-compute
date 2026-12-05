@@ -344,8 +344,15 @@ final class GraphBusEditor {
                 var newTypes = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.graph.PinType>();
                 for (int i = 0; i < newBands.size(); i++) newTypes.add(src.bandType(i));
                 g.reconcileBands(n, newBands, newTypes);
-                g.rebuildNodeMap(); // invalidate inputCache / 刷新 inputCache
-                g.rebuildInputCache();
+                // 对齐收尾只补拓扑半边（invalidateTopo 内含输入缓存重建——旧注记说
+                // rebuildNodeMap 刷 inputCache 是错的，它不碰 inputCache）：渲染半边不发，
+                // 本路径随后显式重建编辑态，代际递增会再触发一次编辑态整批重建、叠闪。
+                // The alignment tail carries the topology half only (invalidateTopo includes
+                // the input-cache rebuild — the old "rebuildNodeMap refreshes inputCache" note
+                // was wrong; it never touches inputCache): no redraw half — this path rebuilds
+                // edit states explicitly right after, and a generation bump would stack a
+                // wholesale edit-state rebuild on top (double flash).
+                g.invalidateTopo();
                 var st = ed.nodeEditStatesById.get(n.id);
                 if (st != null) ed.nodeEditStatesById.put(n.id, NodeEditStateFactory.create(ed, n));
             }

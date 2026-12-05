@@ -14,20 +14,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 连线表变更纪律锚（登记册条目 44 的回归口；治本批拆分项 1 = 最小形态补信号、拆分项 2 =
- * 只读视图 + 变更口）：结构增删只走变更口（{@code addConnection*} / {@code removeConnectionsIf}
- * / {@code adoptConnection}），口内发版本信号（{@code invalidateTopo() + bumpGeneration()}
- * 一半拓扑一半重绘）；只读视图拒结构直改；ACK 改号的原地端点改写在拆分项 3（final）前仍
- * 经视图可达，其收尾必须显式补信号——否则 topoOrder 持死 id、求值遍跳拍。
+ * 只读视图 + 变更口、拆分项 3 = final + 换对象、拆分项 4 = 信号统一）：结构增删只走变更口
+ * （{@code addConnection*} / {@code removeConnectionsIf} / {@code adoptConnection}），口内发
+ * 图变更信号（{@code signalGraphChange()} = 拓扑失效 + 版本递增 + 输入缓存重建 + 渲染代际，
+ * 唯一致效出口）；只读视图拒结构直改；ACK 改号换新连接对象；「只刷一半」的裸
+ * {@code rebuildInputCache} 半补不得在 NodeGraph 外复活。
  *
  * <p>Regression anchors for the connection-table change discipline (registry entry 44; the
- * 治本批 redo's split item 1 = the minimal-form signals, split item 2 = the read-only view +
- * change methods): structural changes go through the change methods ({@code addConnection*} /
- * {@code removeConnectionsIf} / {@code adoptConnection}), which carry the version signal
- * (the {@code invalidateTopo() + bumpGeneration()} pair — topology half + redraw half); the
- * read-only view refuses structural direct writes; and the ACK renumber's in-place endpoint
- * rewrite (still reachable through the view until split item 3's final) must explicitly
- * follow with the signal — otherwise the topo order holds dead ids and the evaluation walk
- * skips beats.</p>
+ * 治本批 redo's split items 1–4): structural changes go through the change methods
+ * ({@code addConnection*} / {@code removeConnectionsIf} / {@code adoptConnection}), which
+ * carry the one graph-change signal ({@code signalGraphChange()} = topology invalidation +
+ * version bump + input-cache rebuild + render generation — the single effective exit); the
+ * read-only view refuses structural direct writes; the ACK renumber swaps in fresh
+ * connection objects; and the "refresh only half" bare {@code rebuildInputCache} half-patch
+ * must not reappear outside NodeGraph.</p>
  */
 class GraphChangeSignalTest {
 
@@ -177,5 +177,62 @@ class GraphChangeSignalTest {
             "the ACK renumber's graph surgery must go through the NodeGraph change method (split item 3)");
         assertFalse(window.contains("c.fromId =") || window.contains("c.toId ="),
             "in-place endpoint rewrites must not reappear (fromId/toId are final — object swaps only)");
+    }
+
+    // ── 信号统一（拆分项 4）：图变更信号收成单一出口，「只刷一半」不得复活 ──
+    // Signal unification (split item 4): the graph-change signal converges into one exit;
+    // the "refresh only half" shape must not come back.
+
+    @Test
+    @DisplayName("signalGraphChange emits the full signal (topology half + redraw half)")
+    void signalGraphChangeEmitsTheFullSignal() throws Exception {
+        var g = new NodeGraph();
+        chain(g, 1f, 1f);
+        g.getTopoOrder(); // 先把拓扑序缓存建起来 / force the topo-order cache to build
+        var topoOrderField = NodeGraph.class.getDeclaredField("topoOrder");
+        topoOrderField.setAccessible(true);
+
+        int v0 = g.topoVersion();
+        int gen0 = g.graphGeneration;
+        g.signalGraphChange();
+
+        assertTrue(g.topoVersion() > v0, "the exit bumps topoVersion (the transferWiredPins invalidation key)");
+        assertTrue(g.graphGeneration > gen0, "the exit bumps the graph generation (the redraw half)");
+        assertEquals(null, topoOrderField.get(g), "the exit clears the topo-order cache");
+    }
+
+    @Test
+    @DisplayName("signalGraphChange is the only graph-change exit (source lock)")
+    void graphChangeSignalIsTheSingleExit() throws Exception {
+        var root = java.nio.file.Path.of("src", "main", "java");
+        var offenders = new java.util.ArrayList<String>();
+        try (var walk = java.nio.file.Files.walk(root)) {
+            for (var p : walk.filter(f -> f.toString().endsWith(".java")).toList()) {
+                String text = java.nio.file.Files.readString(p);
+                boolean inNodeGraph = p.getFileName().toString().equals("NodeGraph.java");
+                if (!inNodeGraph && text.contains(".rebuildInputCache()")) {
+                    offenders.add(p + " -> bare rebuildInputCache (the half-patch must converge into the exit)");
+                }
+                // 手搓「对」= 相邻两行 invalidateTopo(); 后跟 bumpGeneration();——收口后只许
+                // 存在于 signalGraphChange 的方法体里（NodeGraph 内恰好一处）。
+                // A hand-rolled pair = adjacent lines invalidateTopo(); then bumpGeneration();
+                // — after the convergence it may only live inside signalGraphChange's body
+                // (exactly one spot in NodeGraph).
+                String[] lines = text.split("\\R");
+                int pairs = 0;
+                for (int i = 0; i + 1 < lines.length; i++) {
+                    String a = lines[i].trim(), b = lines[i + 1].trim();
+                    if (a.endsWith("invalidateTopo();") && b.endsWith("bumpGeneration();")) {
+                        pairs++;
+                        if (!inNodeGraph) offenders.add(p + " -> hand-rolled pair at line " + (i + 1));
+                    }
+                }
+                if (inNodeGraph && pairs != 1) {
+                    offenders.add(p + " -> expected exactly one pair (inside signalGraphChange), found " + pairs);
+                }
+            }
+        }
+        assertTrue(offenders.isEmpty(),
+            "the graph-change signal must leave through signalGraphChange alone (split item 4): " + offenders);
     }
 }

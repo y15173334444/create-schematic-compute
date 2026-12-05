@@ -1191,12 +1191,13 @@ public class GraphEditor {
      *  Any change that should trigger a re-render calls this. / 任何应触发重渲染的变更都调用此方法。 */
     void markDirty() { getGraph().bumpGeneration(); }
 
-    /** 子图结构变更后，重建父图的输入缓存，使封装节点的外部连线引脚位置跟随子节点变化。
-     *  Rebuild parent graph input cache after sub-graph structural changes,
-     *  so that external connection pin positions on ENCAPSULATION follow sub-node changes. */
+    /** 子图结构变更后，补父图的拓扑半边（内含输入缓存重建），使封装节点的外部连线引脚
+     *  位置跟随子节点变化。 / Refresh the parent graph's topology half (input cache included)
+     *  after sub-graph structural changes, so that external connection pin positions on
+     *  ENCAPSULATION follow sub-node changes. */
     void rebuildParentCacheIfInSubGraph() {
         if (isInSubGraph() && host.getGraph() != null) {
-            host.getGraph().rebuildInputCache();
+            host.getGraph().invalidateTopo();
         }
     }
 

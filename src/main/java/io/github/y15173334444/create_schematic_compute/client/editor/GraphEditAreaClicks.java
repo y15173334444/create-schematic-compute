@@ -319,7 +319,7 @@ final class GraphEditAreaClicks {
                         // wipes ("wires revert"), and wires drawn afterwards can carry stale
                         // channel names the server silently skips.
                         en.ensureChannelBands();
-                        ed.getGraph().rebuildInputCache();
+                        ed.getGraph().invalidateTopo();
                     }
                     return true;
                 }
@@ -448,14 +448,16 @@ final class GraphEditAreaClicks {
                     graph.removeConnectionsIf(c ->
                         (c.fromId == en.id && c.fromPin == removedPin && c.fromPinId == null)
                         || (c.toId == en.id && c.toPin == removedPin && c.toPinId == null));
-                    graph.rebuildNodeMap();
-                    // 频段形状变更（引脚增删）的重绘信号；连线摘除的版本信号由变更口收口。
-                    // The redraw signal for the band-shape change (pin add/remove); the wire
-                    // removal's version signal is carried by the change method.
-                    graph.bumpGeneration();
                     en.signalBands.remove(removedPin);
                     if (removedPin < en.bandTypes.size()) en.bandTypes.remove(removedPin);
                     en.bandsDirty = true;
+                    // 频段形状变更（引脚增删）的图变更信号——收尾在形状改完后发（原先只有
+                    // 重绘半边：换段剪线/索引回落不重推，条目 44 同族）；连线摘除的信号由
+                    // 变更口收口。 / The band-shape change's graph-change signal — the tail
+                    // fires once the shape is rewritten (it used to carry the redraw half only:
+                    // the segment prune / index fall-back never re-derived, entry 44's family);
+                    // the wire removals carry their signal in the change method.
+                    graph.signalGraphChange();
                     ed.bus.syncBusBands(en);
                     // 结构上传不因冲突跳过（服务端按结构/定义两层仲裁）/ server arbitrates
                     net.neoforged.neoforge.network.PacketDistributor.sendToServer(

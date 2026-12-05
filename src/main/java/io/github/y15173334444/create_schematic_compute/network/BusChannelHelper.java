@@ -463,13 +463,12 @@ public final class BusChannelHelper {
                     // releaseOldBusName and convergeBusInBands.
                     final int keptCount = n.signalBands.size();
                     graph.removeConnectionsIf(c -> c.toId == n.id && c.toPin >= keptCount);
-                    graph.rebuildNodeMap();
-                    // 频段对齐的版本信号（换段重绑要重推输入占用索引——invalidateTopo 内含；
-                    // 摘除的版本信号由变更口收口）。 / The realignment's version signal (the
-                    // segment rebind must re-derive input occupancy indices — invalidateTopo
-                    // rebuilds them; the removals carry their signal in the change method).
-                    graph.invalidateTopo();
-                    graph.bumpGeneration();
+                    // 频段对齐的图变更信号（换段重绑要重推输入占用索引——统一出口内含拓扑失效 +
+                    // 输入缓存重建；摘除的信号由变更口收口）。 / The realignment's graph-change
+                    // signal (the segment rebind must re-derive input occupancy indices — the
+                    // unified exit carries the topology invalidation + input-cache rebuild; the
+                    // removals carry their signal in the change method).
+                    graph.signalGraphChange();
                 }
             }
         }
@@ -502,8 +501,7 @@ public final class BusChannelHelper {
             // 结构归节点：目标节点的频段（= 引脚结构）**总是**落盘，冲突者也不例外
             // Structure to the node: the target's bands (= its pin structure) always land, conflict or not
             graph.reconcileBands(target, newBands);
-            graph.rebuildInputCache();
-            graph.bumpGeneration();
+            graph.signalGraphChange();
             if (target.busConflict) return true; // 冲突者只更新自己的结构：不算定义、不对齐、不广播 / structure only
             // 定义归 owner：同名对齐（冲突的 BUS_OUT 目标仍不参与）+ BAND_REGISTRY + 广播
             // Definition to the owner: same-name alignment (conflicted BUS_OUT targets still skip) +
@@ -514,7 +512,7 @@ public final class BusChannelHelper {
                     && n.signalName.equals(busName)) {
                     if (n.type == NodeType.BUS_OUT && n.busConflict) continue;
                     graph.reconcileBands(n, newBands);
-                    graph.rebuildInputCache();
+                    graph.invalidateTopo(); // 同名对齐的拓扑半边（渲染半边随上传主路径发）/ the same-name alignment's topology half (the redraw half rides the upload's main path)
                 }
             }
             if (!newBands.isEmpty()) {
@@ -648,13 +646,12 @@ public final class BusChannelHelper {
             changed.put(n.signalName, new ArrayList<>(want));
         }
         if (!changed.isEmpty()) {
-            graph.rebuildNodeMap();
-            // 频段对齐的版本信号（换段重绑要重推输入占用索引——invalidateTopo 内含；
-            // 摘除的版本信号由变更口收口）。 / The realignment's version signal (the
-            // segment rebind must re-derive input occupancy indices — invalidateTopo
-            // rebuilds them; the removals carry their signal in the change method).
-            graph.invalidateTopo();
-            graph.bumpGeneration();
+            // 频段对齐的图变更信号（换段重绑要重推输入占用索引——统一出口内含拓扑失效 +
+            // 输入缓存重建；摘除的信号由变更口收口）。 / The realignment's graph-change
+            // signal (the segment rebind must re-derive input occupancy indices — the
+            // unified exit carries the topology invalidation + input-cache rebuild; the
+            // removals carry their signal in the change method).
+            graph.signalGraphChange();
         }
         return changed;
     }
