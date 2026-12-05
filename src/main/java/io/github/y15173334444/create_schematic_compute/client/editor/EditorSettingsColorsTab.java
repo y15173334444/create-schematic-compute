@@ -169,6 +169,18 @@ final class EditorSettingsColorsTab {
                         seedMenu ? accent() : arrowHover ? textBright() : textMuted());
                 }
             }
+            if (pickerVisible) {
+                Rect view = l.pickerViewport();
+                g.enableScissor(view.x(), view.y(), view.right(), view.bottom());
+                try {
+                    boolean over = view.contains(mx, my);
+                    picker.render(g, over ? mx : view.x() - 1, over ? my : view.y() - 1);
+                } finally {
+                    g.disableScissor();
+                }
+                Rect track = l.pickerTrack(), thumb = l.pickerThumb(pickerScroll);
+                scrollbar(g, track.x(), track.y(), track.h(), thumb.y(), thumb.h(), thumb.contains(mx, my));
+            }
             if (seedMenu && group == EditorSettingsColorGroup.SYSTEM) {
                 Rect sel = l.selection();
                 int menuX = l.back().x(), menuW = Math.max(sel.right() - menuX, 96);
@@ -182,18 +194,6 @@ final class EditorSettingsColorsTab {
                     EditorSettingsChrome.label(g, font, seedName(i), row.x() + 19, row.y() + 3, row.w() - 24,
                         i == selection - EditorTheme.SEED_BASE ? accentBright() : EditorSettingsChrome.text());
                 }
-            }
-            if (pickerVisible) {
-                Rect view = l.pickerViewport();
-                g.enableScissor(view.x(), view.y(), view.right(), view.bottom());
-                try {
-                    boolean over = view.contains(mx, my);
-                    picker.render(g, over ? mx : view.x() - 1, over ? my : view.y() - 1);
-                } finally {
-                    g.disableScissor();
-                }
-                Rect track = l.pickerTrack(), thumb = l.pickerThumb(pickerScroll);
-                scrollbar(g, track.x(), track.y(), track.h(), thumb.y(), thumb.h(), thumb.contains(mx, my));
             }
         }
 
