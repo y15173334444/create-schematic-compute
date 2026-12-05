@@ -33,6 +33,10 @@ class GraphReplacementQuietTest {
         "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphEditor.java";
     private static final String BUS_EDITOR =
         "src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphBusEditor.java";
+    private static final String BLOCK_ENTITY =
+        "src/main/java/io/github/y15173334444/create_schematic_compute/blocks/GraphBlockEntity.java";
+    private static final String GRAPH_HOST =
+        "src/main/java/io/github/y15173334444/create_schematic_compute/blocks/GraphHost.java";
 
     @Test
     @DisplayName("替换分支不清指纹不清 state：内容相同的全量同步零重建")
@@ -67,6 +71,42 @@ class GraphReplacementQuietTest {
             "commitBusBox re-fetches the live node before comparing/writing signalName");
         assertTrue(b.contains("var node = (g != null) ? g.findNode(st.busNode.id) : null;"),
             "commitBusBox guards the graph being present");
+    }
+
+    @Test
+    @DisplayName("替换后选中/拖动对象态按 id 续命，节点拖拽并入替换守卫（实机：含 BUS_IN 复制后拖不动）")
+    void selectionAndDragRebindAfterReplacement() throws Exception {
+        // 同一 2.0s 一轮的整图替换还会孤儿化**选中表/拖动起点表**（HashSet/HashMap 身份键
+        // 挂着旧对象）——`selectedNodes.contains(hit)` 失配即拖不动（实机 2026-12-05：
+        // 含 BUS_IN 的多选复制冲刷触发 requestFullSync，替换落地后副本拖不动；直选拖动
+        // 无此 op 流所以正常）。修 = 替换后按 id 续命 + 节点拖拽并入 isGraphReplaceBlocked
+        // 守卫（显示区拖拽先例同款）。
+        // The same 2.0s-cadence replacement also orphans the selection / drag-origin maps
+        // (identity-keyed HashSets/HashMaps holding dead objects) — `selectedNodes.contains(hit)`
+        // misses and dragging dies (in-game 2026-12-05: a BUS_IN-containing selection's copy
+        // flush fired requestFullSync and the copies became undraggable once the replacement
+        // landed; plain selection+drag has no such op stream). Fix = rebind by id after the
+        // replacement + fold node drags into the isGraphReplaceBlocked guard (the display-drag
+        // precedent).
+        String t = Files.readString(Path.of(EDITOR));
+        assertTrue(t.contains("void rebindUiAfterGraphReplace()"),
+            "the rebind helper exists on the editor");
+        assertTrue(t.contains("g.findNode(n.id)"),
+            "the selection re-fetches live objects by id");
+        assertTrue(t.contains("g.findNode(e.getKey().id)"),
+            "the drag-origin map rekeys by id");
+        assertTrue(t.contains("default void onGraphReplaced()"),
+            "the Host notification delegates to the rebind");
+        assertTrue(t.contains("boolean isNodeDragInProgress() { return draggingNode != null || multiDragging; }"),
+            "the node-drag query exists for the replace guard");
+        String be = Files.readString(Path.of(BLOCK_ENTITY));
+        assertTrue(be.contains("host.isNodeDragInProgress()"),
+            "the replace guard covers node drags (the display-drag precedent)");
+        assertTrue(be.contains("default void notifyGraphReplaced()"),
+            "the replace notifies the open editor");
+        String gh = Files.readString(Path.of(GRAPH_HOST));
+        assertTrue(gh.contains("owner.notifyGraphReplaced();"),
+            "loadHostNBT calls the rebind notification on the client replace branch");
     }
 
     private static int count(String hay, String needle) {

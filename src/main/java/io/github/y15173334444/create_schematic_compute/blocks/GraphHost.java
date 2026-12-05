@@ -1221,6 +1221,12 @@ public class GraphHost {
                 var client = lvl();
                 if (client != null && client.isClientSide()) {
                     graph.bumpGeneration();
+                    // 整图替换后续命开着编辑器的客户端 UI 对象态（选中表/拖动起点按 id
+                    // 重取活对象——替换会孤儿化它们，拖不动/点选即丢；条目 41 口径）。
+                    // Rebind the open editor's UI object state after the replacement (the
+                    // selection / drag origins re-fetch live objects by id — a replacement
+                    // orphans them; entry 41's discipline).
+                    owner.notifyGraphReplaced();
                 } else {
                     // 服务端路径（NBT 加载 / /data merge）：新实例 gen 与上次重编译记录
                     // 可能同为 0，graphChanged() 将永远为假、求值器冻死在旧图上 ——

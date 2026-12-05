@@ -225,9 +225,27 @@ public interface GraphBlockEntity
         // 编辑器打开且有未 ACK 的本地改动 → 保住本地编辑
         // Editor open with un-ACKed local edits → protect them.
         if (pendingLocalOps > 0) return true;
-        // 这两项不逐笔发 op，pendingLocalOps 覆盖不到，需要独立的实时查询
-        // These two send no per-op ACK, so the pendingLocalOps guard can't cover them.
-        return host.isPixelEditorOpen() || host.isDisplayDragInProgress()
+        // 这三项不逐笔发 op，pendingLocalOps 覆盖不到，需要独立的实时查询；节点拖拽与
+        // 显示区拖拽同款「替换孤儿化拖拽对象 → 不跟手」（实机：含 BUS_IN 的多选复制后
+        // 副本拖不动）。
+        // These three send no per-op ACK, so the pendingLocalOps guard can't cover them;
+        // the node drag shares the display drag's "replacement orphans the dragged objects
+        // → stops following" shape (in-game: copies of a BUS_IN-containing selection could
+        // not be dragged).
+        return host.isPixelEditorOpen() || host.isDisplayDragInProgress() || host.isNodeDragInProgress()
             || isPixelEditorOpen() || isDisplayDragInProgress();
+    }
+
+    /** 本地图被替换后的客户端续命通知（只对开着本方块编辑器的客户端生效）：
+     *  {@code GraphEditor.Host.onGraphReplaced} → 选中/拖动对象态按 id 重取（条目 41 口径）。
+     *  Client-side rebind notification after the local graph was replaced (only for a
+     *  client with this block's editor open): {@code GraphEditor.Host.onGraphReplaced} →
+     *  the selection/drag object state re-fetches by id (entry 41's discipline). */
+    default void notifyGraphReplaced() {
+        var lvl = getLevel();
+        if (lvl == null || !lvl.isClientSide()) return;
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.screen instanceof GraphEditor.Host host && host.getBlockPos().equals(getBlockPos()))
+            host.onGraphReplaced();
     }
 }

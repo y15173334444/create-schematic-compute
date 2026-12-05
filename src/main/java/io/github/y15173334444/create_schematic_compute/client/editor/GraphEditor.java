@@ -117,6 +117,22 @@ public class GraphEditor {
          *  graph mid-drag orphans draggedDisplayNode, so live updates go nowhere and the
          *  element jumps on release). */
         default boolean isDisplayDragInProgress() { return false; }
+        /** 节点拖拽是否进行中（整图同步守卫：拖拽中替换本地图会孤儿化 draggingNode /
+         *  multiDragOrigins，与显示区拖拽同款「拖拽不跟手」根因）。
+         *  Whether a node drag is in progress (full-sync guard: replacing the local graph
+         *  mid-drag orphans draggingNode / multiDragOrigins — the same "drag stops
+         *  following" root cause as the display-area drag). */
+        default boolean isNodeDragInProgress() {
+            GraphEditor ed = getEditor();
+            return ed != null && ed.isNodeDragInProgress();
+        }
+        /** 本地图被整图替换后的 UI 续命通知（条目 41「按 id 重取活节点」的选中/拖动面）。
+         *  UI rebind notification after the local graph was replaced (entry 41's
+         *  "re-fetch the live node by id" discipline applied to the selection/drag face). */
+        default void onGraphReplaced() {
+            GraphEditor ed = getEditor();
+            if (ed != null) ed.rebindUiAfterGraphReplace();
+        }
         /** 存在包编辑模式：0=节点图编辑器，1=显示器布局编辑器。
          *  Presence editing mode: 0 = node graph editor, 1 = monitor display layout editor. */
         default int getPresenceMode() { return 0; }
@@ -888,6 +904,56 @@ public class GraphEditor {
      *  PerfBenchDriver</b>: during a test every render / edit path sees it through
      *  {@link #getGraph()}; the user graph and the server-authoritative graph stay untouched. */
     void setPerfTestGraph(NodeGraph g) { this.perfTestGraph = g; }
+
+    /** 节点拖拽是否进行中（整图同步守卫用）。 / Whether a node drag is in progress (for the
+     *  full-sync guard). */
+    boolean isNodeDragInProgress() { return draggingNode != null || multiDragging; }
+
+    /** 整图替换后的 UI 对象态续命（条目 41「按 id 重取活节点」的选中/拖动面）：选中表 /
+     *  拖动起点表 / 拖拽中的节点全部按 id 重取活对象——替换会把它们孤儿化成「不在图里
+     *  的旧对象」，{@code selectedNodes.contains(hit)} 失配即拖不动、点选即丢（实机：
+     *  含 BUS_IN 的多选复制后副本拖不动）。消失的 id 从选中中剔除、其拖拽随之结束。
+     *  Rebind the object-held UI state after a whole-graph replacement (entry 41's
+     *  "re-fetch the live node by id" discipline on the selection/drag face): the selection,
+     *  the drag-origin map and the dragged node all re-fetch live objects by id — a
+     *  replacement orphans them ("objects no longer in the graph"), so
+     *  {@code selectedNodes.contains(hit)} misses and dragging dies (in-game: copies of a
+     *  BUS_IN-containing selection could not be dragged). Vanished ids drop out of the
+     *  selection and their drag ends. */
+    void rebindUiAfterGraphReplace() {
+        var g = userGraph();
+        var fresh = new java.util.LinkedHashSet<GraphNode>();
+        for (var n : selectedNodes) {
+            var f = g.findNode(n.id);
+            if (f != null) fresh.add(f);
+        }
+        selectedNodes.clear();
+        selectedNodes.addAll(fresh);
+        selectedNode = selectedNode != null ? g.findNode(selectedNode.id) : null;
+        if (multiClickedNode != null) multiClickedNode = g.findNode(multiClickedNode.id);
+        if (draggingNode != null) {
+            draggingNode = g.findNode(draggingNode.id);
+            if (draggingNode == null) preDragPositions.clear();
+        }
+        if (resizingComment != null) resizingComment = g.findNode(resizingComment.id);
+        // 对象键表按 id 重挂（身份键不变量：键必须是图里的活对象）。
+        // Rekey the object-keyed maps by id (identity-key invariant: keys must be live
+        // graph objects).
+        var origins = new java.util.HashMap<GraphNode, float[]>();
+        for (var e : multiDragOrigins.entrySet()) {
+            var f = g.findNode(e.getKey().id);
+            if (f != null) origins.put(f, e.getValue());
+        }
+        multiDragOrigins.clear();
+        multiDragOrigins.putAll(origins);
+        var pushed = new java.util.HashSet<GraphNode>();
+        for (var n : pushedDragNodes) {
+            var f = g.findNode(n.id);
+            if (f != null) pushed.add(f);
+        }
+        pushedDragNodes.clear();
+        pushedDragNodes.addAll(pushed);
+    }
 
     /** 委托到宿主屏保存当前图。 / Delegate to host screen to save the current graph. */
     public void saveGraph() {
