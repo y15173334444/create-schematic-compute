@@ -124,6 +124,15 @@ public final class BusChannelHelper {
                 boolean ok = SignalBus.registerPrivateChannel(n.signalName, new ChannelOwner(pos, ownerNodeId, n.id));
                 if (n.busConflict != !ok) anyConflict = true;
                 n.busConflict = !ok;
+                // 注册即定义（私有面，与上方 BUS 的 setBandTypes 同款）：声明类型随注册一并
+                // 发布——此前私有定义只挂 BusEval 求值写，重载/编辑期（未求值）读方徽标恒灰。
+                // 冲突节点不算定义（上一行已置旗标）。
+                // Register-time definition (the private face, mirroring the BUS setBandTypes
+                // above): the declared type publishes with the registration — the private
+                // definition used to hang only on BusEval's eval write, leaving the reader
+                // badge grey through reloads and edit-only sessions. A conflicted node
+                // defines nothing (the flag is set on the line above).
+                if (ok) SignalBus.setPrivateType(n.signalName, n.bandType(0));
             }
         }
         return new ChannelRegistration(anyConflict, broadcasts);

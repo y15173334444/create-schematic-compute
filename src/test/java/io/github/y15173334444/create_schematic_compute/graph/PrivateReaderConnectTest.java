@@ -38,8 +38,9 @@ class PrivateReaderConnectTest {
     @AfterEach
     void resetStatics() {
         NodeGraph.setSignalBus(null);
-        io.github.y15173334444.create_schematic_compute.network.SignalBus
-            .setPrivateType("prc-def-chan", PinType.EMPTY);
+        for (String ch : new String[]{"prc-def-chan", "prc-pub-now", "prc-pub-chip", "prc-pub-conflict"})
+            io.github.y15173334444.create_schematic_compute.network.SignalBus
+                .setPrivateType(ch, PinType.EMPTY);
         io.github.y15173334444.create_schematic_compute.network.SignalBus
             .setBandTypes("prc-def-bus", java.util.Map.of());
         FormulaCompute.beginTick();
@@ -158,5 +159,105 @@ class PrivateReaderConnectTest {
         assertFalse(g.addConnection(busIn.id, 0, f.id, 0),
             "no declaration anywhere = dark source (BandAutoDeclareTest ruling)");
         assertEquals(PinType.EMPTY, busIn.bandType(0), "the slot stays grey");
+    }
+
+    // ── 发布方声明即刻发布频道定义（徽标不等首次连线）──
+    // The publisher's declaration publishes the channel definition at once (the badge
+    // never waits for a first connect).
+
+    /** 徽标合并面（NodeRenderer/NodeWireRenderer/EditPanel 同源）：effective(本地声明, 频道定义)。
+     *  The badge merge face (one source with NodeRenderer/NodeWireRenderer/EditPanel):
+     *  effective(local declaration, channel definition). */
+    private static PinType badgeTypeOf(GraphNode reader) {
+        return PinType.effective(reader.bandType(0),
+            io.github.y15173334444.create_schematic_compute.network.SignalBus
+                .privateType(reader.signalName));
+    }
+
+    @Test
+    @DisplayName("a publisher declaration publishes the channel definition immediately (no eval needed)")
+    void publisherDeclarationPublishesTheChannelDefinition() {
+        // 实机缺陷（2026-12-05 复验）：PRIVATE_IN 徽标要等首次连线判定才变——声明只落在
+        // 发布方槽位与求值时的 BusEval 写入，编辑期（未求值）徽标恒灰；BUS 面没这问题，
+        // 因为手势层的 syncBusBands 会乐观写 setBandTypes。
+        // In-game defect (2026-12-05 re-verification): the PRIVATE_IN badge waited for the
+        // first connect — the declaration only landed in the publisher's slot and in
+        // BusEval's eval-time write, so the badge stayed grey while editing (no eval);
+        // the BUS face never had this problem because syncBusBands optimistically writes
+        // setBandTypes at gesture time.
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        var g = new NodeGraph();
+        var src = g.addNode(NodeType.CONST, -200, 0);
+        src.params[0] = 5f;
+        var privOut = g.addNode(NodeType.PRIVATE_OUT, 0, 100);
+        privOut.signalName = "prc-pub-now";
+        privOut.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-pub-now";
+
+        assertTrue(g.addConnection(src.id, 0, privOut.id, 0), "publisher wire lands (auto-declares)");
+        assertEquals(PinType.FLOAT, privOut.bandType(0), "the publisher's slot declares from the wire");
+        assertEquals(PinType.FLOAT,
+            io.github.y15173334444.create_schematic_compute.network.SignalBus.privateType("prc-pub-now"),
+            "the declaration publishes the channel definition at once");
+        assertEquals(PinType.FLOAT, badgeTypeOf(privIn),
+            "the reader's badge lights from the definition without any connect");
+    }
+
+    @Test
+    @DisplayName("a publisher disconnect greys the channel definition (unconnected ⟺ grey)")
+    void publisherDisconnectClearsTheChannelDefinition() {
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        var g = new NodeGraph();
+        var src = g.addNode(NodeType.CONST, -200, 0);
+        src.params[0] = 5f;
+        var privOut = g.addNode(NodeType.PRIVATE_OUT, 0, 100);
+        privOut.signalName = "prc-pub-now";
+        privOut.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        assertTrue(g.addConnection(src.id, 0, privOut.id, 0));
+        assertEquals(PinType.FLOAT,
+            io.github.y15173334444.create_schematic_compute.network.SignalBus.privateType("prc-pub-now"));
+
+        g.removeConnection(src.id, 0, privOut.id, 0);
+        assertEquals(PinType.EMPTY,
+            io.github.y15173334444.create_schematic_compute.network.SignalBus.privateType("prc-pub-now"),
+            "the disconnect greys the definition too (upstream unconnected ⟺ grey)");
+    }
+
+    @Test
+    @DisplayName("a manual chip declaration on a publisher publishes the definition too")
+    void chipDeclarationPublishesTheDefinition() {
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        var g = new NodeGraph();
+        var privOut = g.addNode(NodeType.PRIVATE_OUT, 0, 100);
+        privOut.signalName = "prc-pub-chip";
+        privOut.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+
+        g.setPrivatePinType(privOut, PinType.AUDIO);
+        assertEquals(PinType.AUDIO,
+            io.github.y15173334444.create_schematic_compute.network.SignalBus.privateType("prc-pub-chip"),
+            "the chip declaration is the channel definition — published at once");
+    }
+
+    @Test
+    @DisplayName("a conflicted publisher defines nothing")
+    void conflictedPublisherDefinesNothing() {
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        var g = new NodeGraph();
+        var src = g.addNode(NodeType.CONST, -200, 0);
+        src.params[0] = 5f;
+        var privOut = g.addNode(NodeType.PRIVATE_OUT, 0, 100);
+        privOut.signalName = "prc-pub-conflict";
+        privOut.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        privOut.busConflict = true;
+
+        assertTrue(g.addConnection(src.id, 0, privOut.id, 0), "the wire lands on the conflicted node's own slot");
+        assertEquals(PinType.EMPTY,
+            io.github.y15173334444.create_schematic_compute.network.SignalBus.privateType("prc-pub-conflict"),
+            "a conflicted node writes nothing and defines nothing");
     }
 }

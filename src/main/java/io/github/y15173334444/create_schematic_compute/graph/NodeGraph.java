@@ -173,7 +173,7 @@ public class NodeGraph {
      *  ADD_CONNs and pastes all decide through {@link PinType#autoDeclareFrom}, so "a wired
      *  slot's declaration equals the wire's type" holds everywhere (the gesture-level
      *  SET_PIN_TYPE fast path reaches the same result earlier and carries the sync). */
-    private static void autoDeclareChannelSlot(GraphNode fromNode, int fromPin, GraphNode toNode, int toPin) {
+    private void autoDeclareChannelSlot(GraphNode fromNode, int fromPin, GraphNode toNode, int toPin) {
         if (fromNode == null || toNode == null
             || (toNode.type != NodeType.BUS_OUT && toNode.type != NodeType.PRIVATE_OUT)
             || toNode.bandTypes == null || toPin < 0 || toPin >= toNode.bandTypes.size()
@@ -181,6 +181,29 @@ public class NodeGraph {
                 : (toNode.signalBands != null ? toNode.signalBands.size() : 0))) return;
         PinType declared = PinType.autoDeclareFrom(toNode.bandType(toPin), fromNode.outputType(fromPin));
         if (declared != null) toNode.bandTypes.set(toPin, declared);
+        publishChannelDefinition(toNode);
+    }
+
+    /** 发布方声明 → 频道定义的**即刻发布面**（「本端声明就是频道定义」）：冲突节点不算定义。
+     *  客户端本地镜像落客户端键空间（徽标 {@code effective(本地声明, 定义)} 即刻亮，不等
+     *  首次连线、不等求值回灌），服务端落权威键空间（随版本戳广播订阅方）。BUS 面此前由
+     *  手势层 {@code syncBusBands} 乐观写承担，私有面只挂 {@code BusEval} 求值写——编辑期
+     *  （未求值）读方徽标恒灰（2026-12-05 实机）。此处收成发布方声明的一处写清。
+     *  The <b>immediate publish face</b> of publisher declaration → channel definition
+     *  ("the local declaration IS the channel definition"); a conflicted node defines
+     *  nothing. The client's local mirror lands in the client keyspace (the badge's
+     *  {@code effective(local, definition)} lights at once — no first-connect wait, no
+     *  eval-round-trip wait), the server writes the authoritative keyspace (broadcast to
+     *  subscribers with the version stamp). The BUS face used to rely on the gesture layer's
+     *  optimistic {@code syncBusBands} write while the private face hung only on BusEval's
+     *  eval-time write — the reader badge stayed grey while editing (in-game 2026-12-05).
+     *  This converges the publisher-declaration publish into one write. */
+    private void publishChannelDefinition(GraphNode pub) {
+        if (signalBus == null || pub == null || pub.busConflict
+            || pub.signalName == null || pub.signalName.isEmpty()
+            || pub.bandTypes == null) return;
+        if (pub.type == NodeType.PRIVATE_OUT) signalBus.setPrivateType(pub.signalName, pub.bandType(0));
+        else if (pub.type == NodeType.BUS_OUT) signalBus.setBandTypes(pub.signalName, pub.bandTypeMap());
     }
 
     /** 读方灰槽的「上游点亮」（落线触发、与展示面同源）：BUS_IN/PRIVATE_IN 动态出脚未声明时，
@@ -247,6 +270,7 @@ public class NodeGraph {
             && toPin < (to.type == NodeType.PRIVATE_OUT ? 1
                 : (to.signalBands != null ? to.signalBands.size() : 0))) {
             to.bandTypes.set(toPin, PinType.EMPTY);
+            publishChannelDefinition(to);
         }
     }
 
@@ -633,6 +657,7 @@ public class NodeGraph {
         n.bandTypes = new java.util.ArrayList<>(java.util.List.of(newType));
         n.bandsDirty = true;
         connections.removeAll(stale);
+        publishChannelDefinition(n);
     }
 
     /** 把挂在 {@code oldPid} 上的连线改绑到 {@code newPid}；{@code peerCheck} 时对端声明类型
