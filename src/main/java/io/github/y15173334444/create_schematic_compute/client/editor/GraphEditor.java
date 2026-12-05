@@ -1314,6 +1314,10 @@ public class GraphEditor {
         // Must sit before the snap null-check early return: bus names must sync even
         // when the graph isn't running (empty snapshot).
         tickDebouncedBusEdits();
+        // 读方上游跟随同样不受 snap 判空约束（跑不跑图都要跟类型）。
+        // The reader upstream follow is likewise outside the snap early-return (types
+        // follow whether or not the graph runs).
+        followUpstreamTypeChanges();
         // 拖动保活（批 1.2）：流只由 mouseMoved 驱动——按住不动时发包静默，旁观端覆盖层
         // 500ms 过期、节点回落图真值（用户实测：拖动中停住未松手即「回原位」）。拖拽进行中
         // 按同节拍补发当前几何；tracker 的 100ms 节流统一管速（≤10/s，DRAG_STREAM 桶恒满），
@@ -1359,6 +1363,42 @@ public class GraphEditor {
             if (n.probeCount < n.probeHistory.length) n.probeCount++;
         }
     }
+
+    /** 读方上游跟随（跨图连续入口）：频道定义**版本戳变化**即把定义镜像进本图读方槽
+     *  （改型改写、变空回灰）。按戳增量判定——无事件不动（暗源的手动声明不被每 tick
+     *  清洗），开编辑器首见（戳 &gt; 0）即对齐（编辑器未开窗口的自愈）。
+     *  实机（2026-12-05）：跨方块读方「连过线的不随上游改型」——类型包镜像只扫当时
+     *  开着的编辑器，改 A 型时 B 的图没被扫；戳跟随落在 clientTick，与开哪个编辑器解耦。
+     *  Reader upstream follow (the cross-graph continuous entry): a channel-definition
+     *  <b>version-stamp change</b> mirrors the definition into this graph's reader slots
+     *  (a retype rewrites, an empty greys). Stamp-delta gated — no event, no write (a
+     *  dark channel's manual declarations never get washed), and the first sighting of a
+     *  non-zero stamp aligns at editor open (self-healing for the not-open window).
+     *  In-game (2026-12-05): cross-block readers "connected ones don't follow retypes" —
+     *  the type-packet mirror only swept the then-open editor, so retyping A left B's
+     *  graph unswept; the stamp follow lives in clientTick, decoupled from which editor
+     *  is open. */
+    private void followUpstreamTypeChanges() {
+        var graph = getGraph();
+        if (graph == null) return;
+        for (GraphNode n : graph.nodes) {
+            if (n.type != NodeType.PRIVATE_IN || n.signalName == null || n.signalName.isEmpty()
+                || n.bandTypes == null || n.bandTypes.isEmpty()) continue;
+            int stamp = io.github.y15173334444.create_schematic_compute.network.SignalBus
+                .privateTypeStamp(n.signalName);
+            Integer seen = seenPrivateTypeStamps.get(n.signalName);
+            boolean changed = (seen == null && stamp > 0) || (seen != null && seen != stamp);
+            if (!changed) continue;
+            seenPrivateTypeStamps.put(n.signalName, stamp);
+            lightReadersOfChannel(n.signalName,
+                io.github.y15173334444.create_schematic_compute.network.SignalBus
+                    .privateType(n.signalName));
+        }
+    }
+
+    /** 已观察的私有频道定义版本戳（读方跟随的增量判定）。 / The observed private-channel
+     *  definition stamps (the reader follow's delta gate). */
+    private final java.util.Map<String, Integer> seenPrivateTypeStamps = new java.util.HashMap<>();
 
     /** 当前活动拖拽的临场条目（无拖拽为 null）——实例包装，与四条 mouseMoved 路径读同一份
      *  拖拽状态源。 / Entries of the currently active drag (null when idle) — instance

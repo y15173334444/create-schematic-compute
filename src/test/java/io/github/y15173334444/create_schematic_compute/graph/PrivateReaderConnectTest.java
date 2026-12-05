@@ -386,4 +386,22 @@ class PrivateReaderConnectTest {
         g.lightReadersOfChannel("prc-pub-now", PinType.EMPTY);
         assertEquals(PinType.EMPTY, privIn.bandType(0), "an empty definition greys the reader");
     }
+
+    @Test
+    @DisplayName("clientTick follows definition stamps into the current graph (source lock)")
+    void clientTickFollowsDefinitionStamps() throws Exception {
+        // 实机（2026-12-05）：跨方块「连过线的不随上游改型」——类型包镜像只扫当时开着的
+        // 编辑器；戳跟随落在 clientTick（与开哪个编辑器解耦、无事件不动手动声明）。
+        // In-game (2026-12-05): cross-block "connected ones don't follow retypes" — the
+        // type-packet mirror only swept the then-open editor; the stamp follow lives in
+        // clientTick (decoupled from the open editor; no event never touches manual chips).
+        var src = java.nio.file.Path.of(
+            "src", "main", "java", "io", "github", "y15173334444", "create_schematic_compute",
+            "client", "editor", "GraphEditor.java");
+        String t = java.nio.file.Files.readString(src);
+        assertTrue(t.contains("followUpstreamTypeChanges();"),
+            "clientTick drives the upstream follow");
+        assertTrue(t.contains("privateTypeStamp(n.signalName)"),
+            "the follow is stamp-delta gated");
+    }
 }
