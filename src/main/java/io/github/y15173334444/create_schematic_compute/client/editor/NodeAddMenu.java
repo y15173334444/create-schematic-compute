@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.graph.NodeCategory;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
@@ -210,30 +211,30 @@ final class NodeAddMenu {
         menuRX += visualDx;
 
         // 面板框（固定 maxH 高）/ panel frame (fixed maxH height)
-        g.fill((int)menuRX, (int)menuRY, (int)(menuRX + menuW), (int)(menuRY + maxH), 0xFF2A2822);
+        g.fill((int)menuRX, (int)menuRY, (int)(menuRX + menuW), (int)(menuRY + maxH), NodeRenderer.PBG());
         g.renderOutline((int)menuRX, (int)menuRY, (int)menuW, maxH, NodeRenderer.CSB());
-        g.renderOutline((int)menuRX + 1, (int)menuRY + 1, (int)menuW - 2, maxH - 2, 0xFF1A1814);
+        g.renderOutline((int)menuRX + 1, (int)menuRY + 1, (int)menuW - 2, maxH - 2, NodeRenderer.PINS());
 
         // —— 固定顶部区（标题 + 搜索框，不滚动）/ fixed top area (title + search, non-scrolling) ——
         drawStr(g, "§l" + I18n.get("gui.create_schematic_compute.nodes"), menuRX + 6, menuRY + 4, NodeRenderer.CCT());
         // D: 搜索框 / search box
         int sbX = (int)menuRX + 6, sbY = (int)menuRY + 18, sbW = (int)menuW - 12, sbH = 12;
-        g.fill(sbX, sbY, sbX + sbW, sbY + sbH, 0xFF1A1814);
-        g.renderOutline(sbX, sbY, sbW, sbH, menuSearchFocused ? NodeRenderer.ACC() : 0xFF5A4D3A);
+        g.fill(sbX, sbY, sbX + sbW, sbY + sbH, NodeRenderer.PINS());
+        g.renderOutline(sbX, sbY, sbW, sbH, menuSearchFocused ? NodeRenderer.ACC() : NodeRenderer.PBR());
         String shown = menuSearchText.isEmpty()
             ? I18n.get("gui.create_schematic_compute.search_hint")
             : menuSearchText + (menuSearchFocused && (System.currentTimeMillis() / 500 % 2 == 0) ? "_" : "");
-        drawStr(g, shown, sbX + 3, sbY + 2, menuSearchText.isEmpty() ? 0xFF777777 : NodeRenderer.CMN());
+        drawStr(g, shown, sbX + 3, sbY + 2, menuSearchText.isEmpty() ? EditorTheme.get().textDisabled() : NodeRenderer.CMN());
 
         // —— 双列切换按钮（标题行右侧，双语文本标签，显示当前状态）/ two-column toggle button (title row right, bilingual label showing current state) ——
         String colsLabel = columnsLabel();
         int[] tb = columnsButtonRect();
         boolean tbHover = mx >= tb[0] && mx <= tb[0] + tb[2] && my >= tb[1] && my <= tb[1] + tb[3];
-        g.fill(tb[0], tb[1], tb[0] + tb[2], tb[1] + tb[3], tbHover ? NodeRenderer.HOV() : 0xFF1A1814);
+        g.fill(tb[0], tb[1], tb[0] + tb[2], tb[1] + tb[3], tbHover ? NodeRenderer.HOV() : NodeRenderer.PINS());
         // 开启（双列）时金色边框高亮 / gold border while two-column mode is active
-        g.renderOutline(tb[0], tb[1], tb[2], tb[3], menuTwoColumns ? NodeRenderer.ACC() : 0xFF5A4D3A);
+        g.renderOutline(tb[0], tb[1], tb[2], tb[3], menuTwoColumns ? NodeRenderer.ACC() : NodeRenderer.PBR());
         drawStr(g, colsLabel, tb[0] + 5, tb[1] + 2,
-            menuTwoColumns ? NodeRenderer.ACC() : 0xFF777777);
+            menuTwoColumns ? NodeRenderer.ACC() : EditorTheme.get().textDisabled());
 
         NodeType hovered = null;
         hoveredCustomId = null;

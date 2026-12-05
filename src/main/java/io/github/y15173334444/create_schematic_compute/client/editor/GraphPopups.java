@@ -51,7 +51,7 @@ final class GraphPopups {
         int fy = NodeRenderer.isToolbarBottom() ? ed.host.asScreen().height - 60 : 26;
         g.fill(ed.host.asScreen().width / 2 - tw / 2, fy, ed.host.asScreen().width / 2 + tw / 2, fy + 18, 0xCC2A3A2A);
         g.renderOutline(ed.host.asScreen().width / 2 - tw / 2, fy, tw, 18, 0xFF6A8A4A);
-        g.drawString(mc.font, ed.saveFeedbackText, ed.host.asScreen().width / 2 - tw / 2 + 10, fy + 4, 0xFFFFFFFF, false);
+        g.drawString(mc.font, ed.saveFeedbackText, ed.host.asScreen().width / 2 - tw / 2 + 10, fy + 4, EditorTheme.get().textBright(), false);
     }
 
     /** 热栏弹窗矩形（单源）：渲染（renderHotbarPopup）与点击判定共用同一计算——两处各
@@ -101,12 +101,12 @@ final class GraphPopups {
             pose.pushPose();
             pose.translate(r[0], r[1], 0);
             pose.scale(ed.zoom, ed.zoom, 1);
-            g.fill(0, 0, 196, 36, 0xFF2A2822);
+            g.fill(0, 0, 196, 36, NodeRenderer.PBG());
             g.renderOutline(0, 0, 196, 36, EditorTheme.get().sysBorder());
-            g.drawString(mc.font, "§6§l" + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.hotbar.select"), 4, 2, 0xFFFFFFFF, false);
+            g.drawString(mc.font, "§6§l" + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.hotbar.select"), 4, 2, EditorTheme.get().textBright(), false);
             for (int i = 0; i < 9; i++) {
                 int hx = 4 + i * 20;
-                g.fill(hx, 16, hx + 18, 34, 0xFF1A1814);
+                g.fill(hx, 16, hx + 18, 34, NodeRenderer.PINS());
                 g.renderOutline(hx, 16, 18, 18, EditorTheme.get().border());
                 var item = mc.player.getInventory().items.get(i);
                 if (!item.isEmpty()) { com.mojang.blaze3d.systems.RenderSystem.depthMask(false); g.renderItem(item, hx + 1, 17); com.mojang.blaze3d.systems.RenderSystem.depthMask(true); }
@@ -122,7 +122,7 @@ final class GraphPopups {
         int pw = 200, ph = 74;
         int px = 8;
         int py = Math.max(4, (ed.host.asScreen().height - ph) / 2);
-        g.fill(px, py, px + pw, py + ph, 0xFF2A2822);
+        g.fill(px, py, px + pw, py + ph, NodeRenderer.PBG());
         g.renderOutline(px, py, pw, ph, EditorTheme.get().sysBorder());
         String[] labels = {
             I18n.get("gui.create_schematic_compute.comment.bg_color"),
@@ -131,7 +131,7 @@ final class GraphPopups {
         };
         for (int row = 0; row < 3; row++) {
             int ry = py + 4 + row * 22;
-            g.drawString(Minecraft.getInstance().font, labels[row], px + 6, ry + 2, 0xFFCCCCCC, false);
+            g.drawString(Minecraft.getInstance().font, labels[row], px + 6, ry + 2, EditorTheme.get().textMuted(), false);
             // Color swatch button
             commentButtons[row].setPosition(px + pw - 100, ry);
             commentButtons[row].render(g, mx, my);

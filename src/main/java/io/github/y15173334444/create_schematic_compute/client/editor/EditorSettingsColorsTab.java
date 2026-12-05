@@ -1,26 +1,44 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
+import io.github.y15173334444.create_schematic_compute.client.SystemTheme;
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerWidget;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.Arrays;
 import java.util.HexFormat;
 
 import static io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsChrome.*;
 import static io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsColorsLayout.Rect;
 
-/** 颜色工作区：调色板只编辑草稿，唯一的持久化入口是保存按钮。 / The picker edits the draft; only Save persists it. */
+/**
+ * 颜色工作区。界面段：预设行 + 四个种子色行 + 三块小窗预览，系统角色全部由种子派生；节点配色段：节点预览
+ * 点击部位调色 + 色槽列表，机制不变。两段都只编辑草稿，唯一的持久化入口是保存按钮。
+ * The colors workspace. System segment: the preset row, the four seed rows and the three preview
+ * windows — every system role derives from the seeds. Node segment: click a part of the node
+ * preview or a slot row; that mechanism is unchanged. Both segments only edit the draft, and Save
+ * is the only way anything persists.
+ */
 final class EditorSettingsColorsTab {
     private static final String PREFIX = "gui.create_schematic_compute.settings.colors.";
+    private static final String PRESET = "gui.create_schematic_compute.theme.preset.";
+    /** 小窗预览的 lang 键后缀，顺序同场景。 / Preview caption key suffixes, in scene order. */
+    private static final String[] PREVIEWS = {"system", "pixel", "nbs"};
     private static final int SCROLL_STEP = 24;
-    private static final int WARNING = 0xFFFF9290;
     private static final EditorSettingsColorGroup[] GROUPS = EditorSettingsColorGroup.values();
     private static final HexFormat HEX = HexFormat.of().withUpperCase();
-    private EditorSettingsColorGroup group = EditorSettingsColorGroup.INTERFACE;
+
+    private EditorSettingsColorGroup group = EditorSettingsColorGroup.SYSTEM;
     private boolean showPreview;
     private boolean pickerVisible;
+    /** 选中行的种子下拉（界面段）。 / The selection label seed dropdown (system segment). */
+    private boolean seedMenu;
+    /** 小窗预览点中的种子行：只高亮，不开取色器。 / The seed row picked from a preview: highlighted, picker closed. */
+    private int focus = -1;
 
     private final EditorSettingsHost h;
     private final EditorSettingsColorDraft draft;
@@ -45,36 +63,57 @@ final class EditorSettingsColorsTab {
     void render(GuiGraphics g, int mx, int my, int left, int right) {
         Labels labels = Labels.read();
         EditorSettingsColorsLayout l = layout(left, right, labels);
+        Font font = h.font();
+        boolean system = group == EditorSettingsColorGroup.SYSTEM;
         pickerVisible = placePicker(l);
-        fill(g, new Rect(l.heading().x(), l.heading().y() + 1, Math.min(3, l.heading().w()), 10), BRASS);
-        String tooltip = label(g, insetX(l.heading(), 8, 0), text("heading"), TEXT, mx, my);
-        tooltip = prefer(tooltip, button(g, l.previewToggle(), previewLabel(), true, showPreview, mx, my));
-        for (var category : GROUPS) {
-            tooltip = prefer(tooltip, button(g, groupButton(l, category), text(category.key), true,
-                category == group, mx, my));
+
+        // 分段开关（界面 / 节点配色）；节点配色段的预览开关在它右边。
+        int hoveredGroup = EditorSettingsSegments.hit(l.segments().x(), l.segments().y(), l.segments().w(), GROUPS.length, mx, my);
+        segments(g, font, l.segments().x(), l.segments().y(), l.segments().w(), groupLabels(), group.ordinal(), hoveredGroup);
+        String tooltip = null;
+        if (l.previewToggle().w() > 0) {
+            Rect t = l.previewToggle();
+            tooltip = button(g, font, t.x(), t.y(), t.w(), t.h(), previewLabel(), ButtonState.NORMAL, t.contains(mx, my));
+        }
+        // 预设行：当前种子恰好等于某一套时高亮它。 / Preset row: the preset the seeds match exactly is highlighted.
+        if (system && l.presets().w() > 0) {
+            Rect p = l.presets();
+            segments(g, font, p.x(), p.y(), p.w(), presetLabels(), currentPreset(),
+                EditorSettingsSegments.hit(p.x(), p.y(), p.w(), EditorSettingsColorsLayout.PRESET_COUNT, mx, my));
+        }
+        // 小窗预览：悬停某个部位时提示它所属的种子。 / Previews: hovering a part names the seed behind it.
+        if (system && l.preview().w() > 0) {
+            for (var tile : EditorSettingsThemePreviews.layout(l.preview())) {
+                EditorSettingsThemePreviews.render(g, font, tile, text("preview_" + PREVIEWS[tile.index()]));
+                int seed = EditorSettingsThemePreviews.hit(tile, mx, my);
+                if (seed >= 0) tooltip = seedName(seed);
+            }
         }
         Rect preview = l.preview();
-        if (preview.w() > 0 && preview.h() > 0) {
+        if (!system && preview.w() > 0 && preview.h() > 0) {
             var viewport = previewViewport(preview);
             Rect canvas = viewport.canvas();
-            fill(g, preview, SURFACE);
+            fill(g, preview, panelBg());
             int hoveredSlot = previewSlot(viewport, mx, my);
             EditorSettingsNodePreview.render(g, canvas.x(), canvas.y(), canvas.w(), canvas.h(), viewport.offset(), hoveredSlot, selection);
-            scrollbar(g, viewport.track(), viewport.thumb(), mx, my);
+            scrollbar(g, viewport.track().x(), viewport.track().y(), viewport.track().h(),
+                viewport.thumb().y(), viewport.thumb().h(), viewport.thumb().contains(mx, my));
             String hint = hoveredSlot >= 0 ? text("click_part", colorName(hoveredSlot))
                 : selection >= 0 ? colorName(selection) : text("pick_part_hint");
             tooltip = prefer(tooltip, label(g, new Rect(preview.x() + 6, preview.y(), Math.max(0, preview.w() - 12),
-                canvas.y() - preview.y()), hint, hoveredSlot >= 0 ? BRASS : MUTED, mx, my));
+                canvas.y() - preview.y()), hint, hoveredSlot >= 0 ? accentBright() : textMuted(), mx, my));
             if (hoveredSlot >= 0) tooltip = hint;
-            if (canvas.y() > preview.y()) g.fill(preview.x(), preview.y(), preview.right(), preview.y() + 1, LINE);
+            if (canvas.y() > preview.y()) g.fill(preview.x(), preview.y(), preview.right(), preview.y() + 1, sysBorder());
         }
 
+        // 色槽 / 种子行。界面段的行点击即开取色器，不带「调整」按钮。
         for (int i = 0; i < l.visibleRows(); i++) {
             int index = group.slot(listScroll + i);
             Rect row = l.row(i);
             boolean selected = index == selection;
+            boolean focused = index == focus && !selected;
             boolean hovered = row.contains(mx, my);
-            panel(g, row.x(), row.y(), row.w(), row.h(), selected, hovered);
+            panel(g, row.x(), row.y(), row.w(), row.h(), selected, hovered || focused);
             int color = draft.color(index);
             int size = Math.min(15, row.h() - 4);
             boolean showSwatch = row.w() >= size + 20;
@@ -82,37 +121,53 @@ final class EditorSettingsColorsTab {
                 swatch(g, new Rect(row.x() + 6, row.y() + (row.h() - size) / 2, size, size), color);
             }
             int nameX = row.x() + (showSwatch ? size + 11 : 4);
-            int editW = buttonWidth(labels.edit());
-            int editX = row.right() - editW - 3;
-            boolean showEdit = editX - nameX >= 68 && row.h() >= 18;
-            if (showEdit) button(g, new Rect(editX, row.y() + 2, editW, row.h() - 4), labels.edit(), true, false, mx, my);
-            int nameRight = showEdit ? editX - 5 : row.right() - 5;
+            int nameRight = row.right() - 5;
+            if (!system) {
+                int editW = buttonWidth(font, labels.edit());
+                int editX = row.right() - editW - 3;
+                boolean showEdit = editX - nameX >= 68 && row.h() >= 18;
+                if (showEdit) {
+                    boolean editHover = mx >= editX && mx < editX + editW && my >= row.y() + 2 && my < row.y() + row.h() - 2;
+                    button(g, font, editX, row.y() + 2, editW, row.h() - 4, labels.edit(), ButtonState.NORMAL, editHover);
+                }
+                if (showEdit) nameRight = editX - 5;
+            }
             String name = colorName(index);
             String hex = hovered || nameRight - nameX >= 150 ? "#" + HEX.toHexDigits(color) : null;
             if (hex != null) {
-                int hexW = h.font().width(hex);
-                if (nameRight - nameX >= hexW + h.font().width(name) + 12) {
-                    label(g, new Rect(nameRight - hexW, row.y(), hexW, row.h()), hex, MUTED, mx, my);
+                int hexW = font.width(hex);
+                if (nameRight - nameX >= hexW + font.width(name) + 12) {
+                    label(g, new Rect(nameRight - hexW, row.y(), hexW, row.h()), hex, textMuted(), mx, my);
                     nameRight -= hexW + 12;
                 }
             }
-            label(g, new Rect(nameX, row.y(), nameRight - nameX, row.h()), name, TEXT, mx, my);
+            label(g, new Rect(nameX, row.y(), nameRight - nameX, row.h()), name, textBright(), mx, my);
             if (hovered) tooltip = name + "  ·  " + hex;
         }
-        scrollbar(g, l.listTrack(), l.listThumb(listScroll), mx, my);
+        Rect listTrack = l.listTrack(), listThumb = l.listThumb(listScroll);
+        scrollbar(g, listTrack.x(), listTrack.y(), listTrack.h(), listThumb.y(), listThumb.h(), listThumb.contains(mx, my));
 
         Rect dock = l.dock();
         if (picker != null && dock.w() > 0 && dock.h() > 0) {
-            fill(g, dock, SURFACE);
-            outline(g, dock, LINE);
-            tooltip = prefer(tooltip, button(g, l.back(), labels.back(), true, false, mx, my));
+            fill(g, dock, panelBg());
+            outline(g, dock, sysBorder());
+            tooltip = prefer(tooltip, button(g, font, l.back().x(), l.back().y(), l.back().w(), l.back().h(),
+                labels.back(), ButtonState.NORMAL, l.back().contains(mx, my)));
             Rect selected = l.selection();
             if (selected.w() > 21) {
                 int color = draft.color(selection);
                 String name = colorName(selection);
                 swatch(g, new Rect(selected.x(), selected.y() + 3, 14, 14), color);
-                label(g, insetX(selected, 19, 0), name, TEXT, mx, my);
+                tooltip = prefer(tooltip, label(g, insetX(selected, 19, 12), name, textBright(), mx, my));
                 if (selected.contains(mx, my)) tooltip = name + "  ·  #" + HEX.toHexDigits(color);
+                // 界面段：类型标识右侧的展开箭头，点开种子选择。 / System segment: an expander arrow on
+                // the type label; click it to pick another seed.
+                if (group == EditorSettingsColorGroup.SYSTEM) {
+                    boolean arrowHover = mx >= selected.right() - 12 && mx < selected.right()
+                        && my >= selected.y() && my < selected.bottom();
+                    EditorSettingsChrome.label(g, font, "▼", selected.right() - 11, selected.y() + 3, 11,
+                        seedMenu ? accent() : arrowHover ? textBright() : textMuted());
+                }
             }
             if (pickerVisible) {
                 Rect view = l.pickerViewport();
@@ -123,48 +178,92 @@ final class EditorSettingsColorsTab {
                 } finally {
                     g.disableScissor();
                 }
-                scrollbar(g, l.pickerTrack(), l.pickerThumb(pickerScroll), mx, my);
+                Rect track = l.pickerTrack(), thumb = l.pickerThumb(pickerScroll);
+                scrollbar(g, track.x(), track.y(), track.h(), thumb.y(), thumb.h(), thumb.contains(mx, my));
+            }
+            if (seedMenu && group == EditorSettingsColorGroup.SYSTEM) {
+                Rect sel = l.selection();
+                int menuX = l.back().x(), menuW = Math.max(sel.right() - menuX, 96);
+                g.fill(menuX, sel.bottom() + 1, menuX + menuW, sel.bottom() + 1 + 4 * SEED_MENU_ROW_H, panelBg());
+                g.renderOutline(menuX, sel.bottom() + 1, menuW, 1 + 4 * SEED_MENU_ROW_H, sysBorder());
+                for (int i = 0; i < EditorTheme.NUM_SEEDS; i++) {
+                    Rect row = seedMenuRow(l, i);
+                    boolean hover = row.contains(mx, my);
+                    if (hover) g.fill(row.x() + 1, row.y(), row.right() - 1, row.bottom(), hover());
+                    swatch(g, new Rect(row.x() + 3, row.y() + 1, 12, 12), draft.color(seedIndex(i)));
+                    EditorSettingsChrome.label(g, font, seedName(i), row.x() + 19, row.y() + 3, row.w() - 24,
+                        i == selection - EditorTheme.SEED_BASE ? accentBright() : EditorSettingsChrome.text());
+                }
             }
         }
 
         boolean dirty = draft.dirty();
         boolean failed = draft.saveFailed();
         String status = text(failed ? "save_failed" : dirty ? "dirty" : "clean");
-        int statusColor = failed ? WARNING : dirty ? BRASS : GOLD;
+        int statusColor = failed ? warning() : dirty ? accentBright() : hoverOutline();
         Rect statusRect = l.status();
         if (statusRect.w() > 8) {
             fill(g, new Rect(statusRect.x(), statusRect.y() + 3, 5, 5), statusColor);
-            tooltip = prefer(tooltip, label(g, insetX(statusRect, 9, 0), status, failed || dirty ? statusColor : MUTED, mx, my));
+            tooltip = prefer(tooltip, label(g, insetX(statusRect, 9, 0), status, failed || dirty ? statusColor : textMuted(), mx, my));
         }
-        tooltip = prefer(tooltip, button(g, l.defaults(), labels.defaults(), true, false, mx, my));
-        tooltip = prefer(tooltip, button(g, l.revert(), labels.revert(), dirty, false, mx, my));
-        tooltip = prefer(tooltip, button(g, l.save(), labels.save(), dirty, true, mx, my));
-        if (tooltip != null) g.renderTooltip(h.font(), Component.literal(tooltip), mx, my);
+        tooltip = prefer(tooltip, footer(g, font, l.defaults(), labels.defaults(), true, false, mx, my));
+        tooltip = prefer(tooltip, footer(g, font, l.revert(), labels.revert(), dirty, false, mx, my));
+        tooltip = prefer(tooltip, footer(g, font, l.save(), labels.save(), dirty, dirty, mx, my));
+        if (tooltip != null) g.renderTooltip(font, Component.literal(tooltip), mx, my);
     }
 
     void click(double mx, double my, int button, int left, int right) {
         if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return;
         EditorSettingsColorsLayout l = layout(left, right, Labels.read());
-        if (l.previewToggle().contains(mx, my)) {
+        boolean system = group == EditorSettingsColorGroup.SYSTEM;
+        int seg = EditorSettingsSegments.hit(l.segments().x(), l.segments().y(), l.segments().w(), GROUPS.length, mx, my);
+        if (seg >= 0) { selectGroup(GROUPS[seg]); return; }
+        if (system) {
+            if (l.presets().w() > 0) {
+                int preset = EditorSettingsSegments.hit(l.presets().x(), l.presets().y(), l.presets().w(),
+                    EditorSettingsColorsLayout.PRESET_COUNT, mx, my);
+                if (preset >= 0) { applyPreset(preset); return; }
+            }
+            if (l.preview().w() > 0) {
+                for (var tile : EditorSettingsThemePreviews.layout(l.preview())) {
+                    int seed = EditorSettingsThemePreviews.hit(tile, mx, my);
+                    // 点部位：取色器开着 = 换到它所属的种子继续调；关着 = 高亮种子行。
+                    // A part click switches the picker to that seed while it is open; otherwise it
+                    // highlights the seed row.
+                    if (seed >= 0) {
+                        if (pickerVisible) openPicker(seedIndex(seed));
+                        else focus = seedIndex(seed);
+                        return;
+                    }
+                }
+            }
+        } else if (l.previewToggle().contains(mx, my)) {
             closePicker();
             showPreview = !showPreview;
             return;
         }
-        for (var category : GROUPS) {
-            if (groupButton(l, category).contains(mx, my)) {
-                if (group != category) {
-                    closePicker();
-                    group = category;
-                    listScroll = 0;
-                    showPreview = category != EditorSettingsColorGroup.INTERFACE;
-                }
-                return;
-            }
-        }
         if (l.back().contains(mx, my)) {
             closePicker();
-        } else if (l.preview().contains(mx, my)) {
-            var viewport = previewViewport(l.preview());
+            return;
+        }
+        if (system && l.selection().contains(mx, my) && l.selection().w() > 21) {
+            seedMenu = !seedMenu;
+            return;
+        }
+        if (seedMenu) {
+            for (int i = 0; i < EditorTheme.NUM_SEEDS; i++) {
+                if (seedMenuRow(l, i).contains(mx, my)) {
+                    seedMenu = false;
+                    openPicker(seedIndex(i));
+                    return;
+                }
+            }
+            seedMenu = false;
+            return;
+        }
+        Rect preview = l.preview();
+        if (!system && preview.w() > 0 && preview.h() > 0 && preview.contains(mx, my)) {
+            var viewport = previewViewport(preview);
             if (viewport.track().contains(mx, my)) {
                 Rect thumb = viewport.thumb();
                 if (thumb.contains(mx, my)) drag = new Drag(Target.PREVIEW_TRACK, my, viewport.offset());
@@ -173,36 +272,48 @@ final class EditorSettingsColorsTab {
             }
             int slot = previewSlot(viewport, mx, my);
             if (slot >= 0) openPicker(slot);
-        } else if (l.save().contains(mx, my)) {
+            return;
+        }
+        if (l.save().contains(mx, my)) {
             if (draft.dirty()) draft.save();
-        } else if (l.revert().contains(mx, my)) {
+            return;
+        }
+        if (l.revert().contains(mx, my)) {
             if (draft.dirty()) {
                 draft.discard();
                 rebindPicker();
             }
-        } else if (l.defaults().contains(mx, my)) {
+            return;
+        }
+        if (l.defaults().contains(mx, my)) {
             draft.defaults();
             rebindPicker();
-        } else if (l.listTrack().contains(mx, my)) {
+            return;
+        }
+        if (l.listTrack().contains(mx, my)) {
             Rect thumb = l.listThumb(listScroll);
             if (thumb.contains(mx, my)) drag = new Drag(Target.LIST_TRACK, my, listScroll);
             else listScroll = clamp(listScroll + (my < thumb.y() ? -1 : 1) * l.visibleRows(), l.maxListScroll());
-        } else if (l.pickerTrack().contains(mx, my)) {
+            return;
+        }
+        if (l.pickerTrack().contains(mx, my)) {
             Rect thumb = l.pickerThumb(pickerScroll);
             if (thumb.contains(mx, my)) drag = new Drag(Target.PICKER_TRACK, my, pickerScroll);
             else pickerScroll = clamp(pickerScroll + (my < thumb.y() ? -1 : 1) * l.pickerViewport().h(), l.maxPickerScroll());
-        } else if (l.pickerViewport().contains(mx, my) && placePicker(l)) {
+            return;
+        }
+        if (l.pickerViewport().contains(mx, my) && placePicker(l)) {
             if (picker.mouseClicked(mx, my, button)) drag = new Drag(Target.PICKER, my, 0);
-        } else {
-            int visible = l.rowAt(mx, my);
-            if (visible >= 0) {
-                int row = listScroll + visible;
-                openPicker(group.slot(row));
-                EditorSettingsColorsLayout editing = layout(left, right, Labels.read());
-                if (editing.visibleRows() > 0) {
-                    listScroll = clamp(Math.max(Math.min(listScroll, row), row - editing.visibleRows() + 1),
-                        editing.maxListScroll());
-                }
+            return;
+        }
+        int visible = l.rowAt(mx, my);
+        if (visible >= 0) {
+            int row = listScroll + visible;
+            openPicker(group.slot(row));
+            EditorSettingsColorsLayout editing = layout(left, right, Labels.read());
+            if (editing.visibleRows() > 0) {
+                listScroll = clamp(Math.max(Math.min(listScroll, row), row - editing.visibleRows() + 1),
+                    editing.maxListScroll());
             }
         }
     }
@@ -212,10 +323,10 @@ final class EditorSettingsColorsTab {
         EditorSettingsColorsLayout l = layout(left, right, Labels.read());
         int direction = (int) Math.signum(sy);
         if (l.dock().contains(mx, my) && placePicker(l)) {
-            // 矮窗口先滚动取色器视口；收藏色仍可用自己的滚动条。 / In short windows wheel the viewport; favorites retain their own scrollbar.
+            // 矮窗口先滚动取色器视口；收藏色仍可用自己的滚动条。 / In short windows wheel the viewport; favorites keep their own scrollbar.
             if (l.maxPickerScroll() > 0) pickerScroll = clamp(pickerScroll - direction * SCROLL_STEP, l.maxPickerScroll());
             else if (l.pickerViewport().contains(mx, my)) picker.mouseScrolled(mx, my, sy);
-        } else if (l.preview().contains(mx, my)) {
+        } else if (group != EditorSettingsColorGroup.SYSTEM && l.preview().contains(mx, my)) {
             var viewport = previewViewport(l.preview());
             previewScroll = clamp(viewport.offset() - direction * SCROLL_STEP, viewport.max());
         } else if (l.list().contains(mx, my)) {
@@ -259,6 +370,7 @@ final class EditorSettingsColorsTab {
     }
 
     void closePicker() {
+        seedMenu = false;
         drag = null;
         pickerVisible = false;
         pickerScroll = 0;
@@ -269,9 +381,19 @@ final class EditorSettingsColorsTab {
         }
     }
 
+    private static final int SEED_MENU_ROW_H = 16;
+
+    private static Rect seedMenuRow(EditorSettingsColorsLayout l, int i) {
+        Rect sel = l.selection();
+        int menuX = l.back().x();
+        return new Rect(menuX, sel.bottom() + 2 + i * SEED_MENU_ROW_H,
+            Math.max(sel.right() - menuX, 96), SEED_MENU_ROW_H);
+    }
+
     private void openPicker(int index) {
         if (selection == index) return;
         closePicker();
+        focus = -1;
         selection = index;
         picker = new ColorPickerWidget();
         picker.setEmbedded(true);
@@ -285,11 +407,51 @@ final class EditorSettingsColorsTab {
         }
     }
 
+    private void selectGroup(EditorSettingsColorGroup category) {
+        if (group == category) return;
+        closePicker();
+        group = category;
+        listScroll = 0;
+        focus = -1;
+        showPreview = category != EditorSettingsColorGroup.SYSTEM;
+    }
+
+    /** 套用预设：四个种子一起换，之后仍可继续改。 / Apply a preset: all four seeds at once; they stay editable afterwards. */
+    private void applyPreset(int index) {
+        int[] seeds = SystemTheme.PRESETS[index].seeds();
+        for (int s = 0; s < SystemTheme.NUM_SEEDS; s++) draft.change(seedIndex(s), seeds[s]);
+        rebindPicker();
+        focus = -1;
+    }
+
+    /** 当前种子对应的预设下标；与哪一套都不相等 = 自定义（-1）。 / The preset the seeds equal, or -1 for a custom set. */
+    private int currentPreset() {
+        int[] seeds = new int[SystemTheme.NUM_SEEDS];
+        for (int s = 0; s < seeds.length; s++) seeds[s] = draft.color(seedIndex(s));
+        for (int i = 0; i < SystemTheme.PRESETS.length; i++) {
+            if (Arrays.equals(seeds, SystemTheme.PRESETS[i].seeds())) return i;
+        }
+        return -1;
+    }
+
+    private String[] groupLabels() {
+        String[] out = new String[GROUPS.length];
+        for (int i = 0; i < GROUPS.length; i++) out[i] = text(GROUPS[i].key);
+        return out;
+    }
+
+    private String[] presetLabels() {
+        String[] out = new String[SystemTheme.PRESETS.length];
+        for (int i = 0; i < out.length; i++) out[i] = I18n.get(PRESET + SystemTheme.PRESETS[i].id());
+        return out;
+    }
+
     private EditorSettingsColorsLayout layout(int left, int right, Labels labels) {
-        EditorSettingsColorsLayout l = EditorSettingsColorsLayout.compute(left, Math.min(right, h.w()), h.h(),
-            group.size(), picker != null, group != EditorSettingsColorGroup.INTERFACE, showPreview,
-            buttonWidth(labels.defaults()), buttonWidth(labels.revert()), buttonWidth(labels.save()),
-            buttonWidth(labels.back()), Math.max(buttonWidth(text("show_preview")), buttonWidth(text("hide_preview"))));
+        boolean system = group == EditorSettingsColorGroup.SYSTEM;
+        EditorSettingsColorsLayout l = EditorSettingsColorsLayout.compute(left, h.cy(), Math.min(right, h.w()), h.h() - 8,
+            system, group.size(), picker != null, !system, showPreview,
+            buttonWidth(h.font(), labels.defaults()), buttonWidth(h.font(), labels.revert()), buttonWidth(h.font(), labels.save()),
+            buttonWidth(h.font(), labels.back()), buttonWidth(h.font(), text("show_preview")));
         // 窄版调色板遮住列表时保留列表的滚动位置。 / Preserve the list position while the narrow picker replaces it.
         if (l.list().w() > 0) listScroll = clamp(listScroll, l.maxListScroll());
         if (l.dock().w() > 0) pickerScroll = clamp(pickerScroll, l.maxPickerScroll());
@@ -300,7 +462,8 @@ final class EditorSettingsColorsTab {
 
     void leaveTab() {
         closePicker();
-        showPreview = group != EditorSettingsColorGroup.INTERFACE;
+        focus = -1;
+        showPreview = group != EditorSettingsColorGroup.SYSTEM;
     }
 
     private String previewLabel() { return text(showPreview ? "hide_preview" : "show_preview"); }
@@ -329,13 +492,6 @@ final class EditorSettingsColorsTab {
         return EditorSettingsNodePreview.hit(canvas.x(), canvas.y(), canvas.w(), canvas.h(), viewport.offset(), mx, my);
     }
 
-    private static Rect groupButton(EditorSettingsColorsLayout layout, EditorSettingsColorGroup category) {
-        Rect band = layout.groups();
-        int i = category.ordinal(), count = GROUPS.length;
-        int start = band.w() * i / count, end = band.w() * (i + 1) / count;
-        return new Rect(band.x() + start, band.y(), Math.max(0, end - start - (i + 1 == count ? 0 : 3)), band.h());
-    }
-
     private boolean placePicker(EditorSettingsColorsLayout l) {
         Rect view = l.pickerViewport();
         if (picker == null || view.h() <= 0 || l.pickerScale() < 0.1f) return false;
@@ -350,10 +506,11 @@ final class EditorSettingsColorsTab {
     }
 
     private static int clamp(int value, int max) { return Math.max(0, Math.min(max, value)); }
-    private int buttonWidth(String label) { return h.font().width(label) + 14; }
+    private static int seedIndex(int seed) { return EditorTheme.SEED_BASE + seed; }
+    private static String seedName(int seed) { return colorName(seedIndex(seed)); }
     private static String text(String key, Object... args) { return I18n.get(PREFIX + key, args); }
     private static String colorName(int index) {
-        return I18n.get("gui.create_schematic_compute.color." + NodeRenderer.COLOR_KEYS[index]);
+        return I18n.get("gui.create_schematic_compute.color." + EditorTheme.COLOR_KEYS[index]);
     }
 
     private static String prefer(String current, String candidate) { return candidate != null ? candidate : current; }
@@ -373,28 +530,11 @@ final class EditorSettingsColorsTab {
         return !visible.equals(label) && r.contains(mx, my) ? label : null;
     }
 
-    private String button(GuiGraphics g, Rect r, String label, boolean enabled, boolean primary, int mx, int my) {
-        if (r.w() <= 0 || r.h() <= 0) return null;
-        boolean hover = r.contains(mx, my);
-        if (!enabled) {
-            fill(g, r, BASE);
-            outline(g, r, LINE);
-        } else {
-            panel(g, r.x(), r.y(), r.w(), r.h(), primary, hover);
-            if (primary && hover) outline(g, r, GOLD);
-        }
-        String visible = fitted(label, r.w() - 6);
-        g.drawString(h.font(), visible, r.x() + (r.w() - h.font().width(visible)) / 2,
-            r.y() + (r.h() - h.font().lineHeight) / 2, enabled ? TEXT : MUTED, false);
-        return hover && !visible.equals(label) ? label : null;
-    }
-
-    private static void scrollbar(GuiGraphics g, Rect track, Rect thumb, int mx, int my) {
-        if (track.h() == 0) return;
-        fill(g, track, BASE);
-        outline(g, track, LINE);
-        fill(g, new Rect(thumb.x() + 1, thumb.y(), thumb.w() - 2, thumb.h()),
-            thumb.contains(mx, my) ? BRASS : 0xFFAA905B);
+    /** 底部三枚动作按钮；禁用时不变色、不响应悬停。 / The three footer actions; a disabled one neither
+     *  changes colour nor reacts to the pointer. */
+    private static String footer(GuiGraphics g, Font font, Rect r, String label, boolean enabled, boolean primary, int mx, int my) {
+        return button(g, font, r.x(), r.y(), r.w(), r.h(), label,
+            !enabled ? ButtonState.DISABLED : primary ? ButtonState.PRIMARY : ButtonState.NORMAL, enabled && r.contains(mx, my));
     }
 
     private static void swatch(GuiGraphics g, Rect r, int color) {
@@ -407,7 +547,7 @@ final class EditorSettingsColorsTab {
             }
         }
         fill(g, r, color);
-        outline(g, r, 0xFF907A51);
+        outline(g, r, sysBorder());
     }
 
     private static Rect insetX(Rect rect, int left, int right) {

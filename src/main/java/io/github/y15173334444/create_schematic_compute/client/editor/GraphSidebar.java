@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -316,7 +317,7 @@ final class GraphSidebar {
         g.fill(r.x(), r.y(), r.x() + r.width(), r.y() + r.height(),
             enabled && hover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C));
         g.renderOutline(r.x(), r.y(), r.width(), r.height(), NodeRenderer.CSB());
-        int color = enabled ? (hover ? 0xFFFFFFFF : 0xFFCCCCCC) : 0xFF777777;
+        int color = enabled ? (hover ? EditorTheme.get().textBright() : EditorTheme.get().iconIdle()) : EditorTheme.get().textDisabled();
         int cx = r.x() + r.width() / 2, cy = r.y() + r.height() / 2;
         for (int dy = -3; dy <= 3; dy++) {
             int x = cx + (next ? 1 : -1) * (1 - Math.abs(dy));
@@ -333,9 +334,9 @@ final class GraphSidebar {
         Font font = Minecraft.getInstance().font;
         int w = font.width(label) + 8;
         int x = right - w;
-        g.fill(x, y, right, y + 12, 0xF01A1814);
+        g.fill(x, y, right, y + 12, EditorTheme.get().tooltipBg());
         g.renderOutline(x, y, w, 12, NodeRenderer.CSB());
-        g.drawString(font, label, x + 4, y + 2, 0xFFFFFFFF, false);
+        g.drawString(font, label, x + 4, y + 2, EditorTheme.get().textBright(), false);
     }
 
     /** 图标条按钮：背景 + 点亮态 + 自绘像素图标（展开态再加图标右侧的文字）+ 悬停提示；
@@ -355,7 +356,7 @@ final class GraphSidebar {
         String label = railLabel(k);
         if (railExpanded) {
             g.drawString(mc.font, label, iconX + 16 + 4, r.y() + (r.height() - 8) / 2,
-                brighten(lit ? 0xFFFFCC66 : (hover ? 0xFFFFFFFF : 0xFFCCCCCC), 0.55f * pop), false);
+                brighten(lit ? EditorTheme.get().iconLit() : (hover ? EditorTheme.get().textBright() : EditorTheme.get().iconIdle()), 0.55f * pop), false);
         } else if (hover) {
             drawRailTooltip(g, label, r.x() - 2 - dx, r.y());
         }
@@ -372,7 +373,7 @@ final class GraphSidebar {
         float pop = pressAmount(RailItem.EXPAND);
         int dx = Math.round(POP_PX * pop);
         if (hover) g.fill(r.x() - dx, r.y(), r.x() + r.width(), r.y() + r.height(), NodeRenderer.HOV());
-        int c = brighten(hover ? 0xFFFFFFFF : 0xFFCCCCCC, 0.55f * pop);
+        int c = brighten(hover ? EditorTheme.get().textBright() : EditorTheme.get().iconIdle(), 0.55f * pop);
         String label = expandLabel();
         if (railExpanded) {
             int iconX = r.x() + 3 - dx, iconY = r.y() + (r.height() - 16) / 2;
@@ -646,7 +647,7 @@ final class GraphSidebar {
     }
 
     private void drawIcon(GuiGraphics g, int x, int y, RailItem k, boolean lit, boolean hover, float pop) {
-        int c = lit ? 0xFFFFCC66 : (hover ? 0xFFFFFFFF : 0xFFCCCCCC);
+        int c = lit ? EditorTheme.get().iconLit() : (hover ? EditorTheme.get().textBright() : EditorTheme.get().iconIdle());
         c = brighten(c, 0.55f * pop);
         String[] bmp = switch (k) {
             case EXPAND -> ICON_CHEVRON_RIGHT; // 只有展开态画 chevron / only when expanded
@@ -793,8 +794,8 @@ final class GraphSidebar {
         String label = mainRowLabel(i);
         int tx = r[0] + (bmp != null ? 16 + 6 : 8);
         if (i >= 3) tx = r[0] + (r[2] - mc.font.width(label)) / 2; // 窄钮文字居中 / centered on the halves
-        g.drawString(mc.font, label, tx, r[1] + (r[3] - 8) / 2, hover ? 0xFFFFFFFF : 0xFFDDDDDD, false);
-        if (bmp != null) blit(g, r[0] + 2, r[1] + (r[3] - 16) / 2, bmp, hover ? 0xFFFFCC66 : 0xFFCCCCCC);
+        g.drawString(mc.font, label, tx, r[1] + (r[3] - 8) / 2, hover ? EditorTheme.get().textBright() : EditorTheme.get().text(), false);
+        if (bmp != null) blit(g, r[0] + 2, r[1] + (r[3] - 16) / 2, bmp, hover ? EditorTheme.get().iconLit() : EditorTheme.get().iconIdle());
     }
 
     private static final String[] ICON_FILE_NEW = {
@@ -894,12 +895,12 @@ final class GraphSidebar {
         g.fill(br[0], br[1], br[0] + br[2], br[1] + br[3], backHover ? NodeRenderer.HOV() : NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C));
         g.renderOutline(br[0], br[1], br[2], br[3], NodeRenderer.CSB());
         g.drawString(mc.font, "◀ " + I18n.get("gui.create_schematic_compute.back"),
-            br[0] + 8, br[1] + 4, backHover ? 0xFFFFFFFF : 0xFFDDDDDD, false);
+            br[0] + 8, br[1] + 4, backHover ? EditorTheme.get().textBright() : EditorTheme.get().text(), false);
 
         int[] lr = importListRect();
         if (filesList.isEmpty()) {
             g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.files_import_empty"),
-                p[0] + 8, FILES_LIST_TOP + 4, 0xFFFFFFFF, false);
+                p[0] + 8, FILES_LIST_TOP + 4, EditorTheme.get().textBright(), false);
             return;
         }
         int maxScroll = importMaxScroll();
@@ -920,7 +921,7 @@ final class GraphSidebar {
         if (maxScroll > 0) {
             int sbX = p[0] + p[2] - 8 - FILES_SB_W + 2;
             int trackH = lr[3];
-            g.fill(sbX, lr[1], sbX + FILES_SB_W, lr[1] + trackH, 0xFF2A2822);
+            g.fill(sbX, lr[1], sbX + FILES_SB_W, lr[1] + trackH, EditorTheme.get().panelBg());
             float thumbY = lr[1] + (float) filesScroll / maxScroll * (trackH - FILES_THUMB_H);
             g.fill(sbX + 1, (int) thumbY, sbX + FILES_SB_W - 1, (int) thumbY + FILES_THUMB_H, NodeRenderer.CSB());
         }
@@ -955,7 +956,7 @@ final class GraphSidebar {
         String[] lines = I18n.get("gui.create_schematic_compute.files_new_graph_confirm").split("\n");
         int y = FILES_Y0 + 4;
         for (String line : lines) {
-            g.drawString(mc.font, line, p[0] + 8, y, 0xFFCCCCCC, false);
+            g.drawString(mc.font, line, p[0] + 8, y, EditorTheme.get().textMuted(), false);
             y += 14;
         }
         int half = (PANEL_W - 16 - 4) / 2;
@@ -975,7 +976,7 @@ final class GraphSidebar {
         g.fill(x, y, x + w, y + FILES_ROW_H, bg);
         g.renderOutline(x, y, w, FILES_ROW_H, NodeRenderer.CSB());
         var mc = Minecraft.getInstance();
-        int color = hover ? 0xFFFFFFFF : (dangerText ? 0xFFFF9999 : 0xFFDDDDDD);
+        int color = hover ? EditorTheme.get().textBright() : (dangerText ? 0xFFFF9999 : EditorTheme.get().text());
         g.drawString(mc.font, label, x + (w - mc.font.width(label)) / 2, y + (FILES_ROW_H - 8) / 2, color, false);
     }
 
@@ -1319,7 +1320,7 @@ final class GraphSidebar {
         g.renderOutline(r[0], r[1], r[2], r[3], active ? NodeRenderer.ACC() : NodeRenderer.CSB());
         String label = f.plainSubstrByWidth(text, Math.max(0, r[2] - 8));
         g.drawString(f, label, r[0] + (r[2] - f.width(label)) / 2, r[1] + (r[3] - 8) / 2,
-            active || hover ? 0xFFFFFFFF : 0xFFDDDDDD, false);
+            active || hover ? EditorTheme.get().textBright() : EditorTheme.get().text(), false);
     }
 
     private static int drawMonitorText(GuiGraphics g, Font f, String key, int x, int w, int y, int bottom, int color) {
@@ -1822,23 +1823,23 @@ final class GraphSidebar {
             int idx = lines.size() - 1 - consoleScroll - i;
             if (idx < 0) break;
             String s = lines.get(idx);
-            g.drawString(mc.font, mc.font.plainSubstrByWidth(s, ir[2]), p[0] + 8, top + i * rowH, 0xFFCCCCCC, false);
+            g.drawString(mc.font, mc.font.plainSubstrByWidth(s, ir[2]), p[0] + 8, top + i * rowH, EditorTheme.get().textMuted(), false);
         }
-        g.fill(ir[0], ir[1], ir[0] + ir[2], ir[1] + ir[3], 0xFF1A1814);
-        g.renderOutline(ir[0], ir[1], ir[2], ir[3], core.isFocused() ? NodeRenderer.ACC() : 0xFF5A4D3A);
+        g.fill(ir[0], ir[1], ir[0] + ir[2], ir[1] + ir[3], EditorTheme.get().insetBg());
+        g.renderOutline(ir[0], ir[1], ir[2], ir[3], core.isFocused() ? NodeRenderer.ACC() : EditorTheme.get().panelBorder());
         // 输入行 + 插入符（聚焦时半秒闪烁；超宽按可见宽度截断，插入符越界不画）。
         // Input row + caret (half-second blink while focused; overlong text truncates to the
         // visible width and an off-panel caret is not drawn).
         String in = core.inputLine();
         int caret = core.caretIndex();
-        g.drawString(mc.font, mc.font.plainSubstrByWidth("> " + in, ir[2] - 8), ir[0] + 4, ir[1] + 4, 0xFFCCCCCC, false);
+        g.drawString(mc.font, mc.font.plainSubstrByWidth("> " + in, ir[2] - 8), ir[0] + 4, ir[1] + 4, EditorTheme.get().textMuted(), false);
         if (core.isFocused() && (System.currentTimeMillis() / 500) % 2 == 0) {
             int cx = ir[0] + 4 + mc.font.width(in.substring(0, Math.min(caret, in.length()))) + mc.font.width("> ");
-            if (cx < ir[0] + ir[2] - 3) g.fill(cx, ir[1] + 4, cx + 1, ir[1] + 12, 0xFFCCCCCC);
+            if (cx < ir[0] + ir[2] - 3) g.fill(cx, ir[1] + 4, cx + 1, ir[1] + 12, EditorTheme.get().textMuted());
         }
         if (core.isAwaitingResponse()) {
             String wait = "…";
-            g.drawString(mc.font, wait, ir[0] + ir[2] - 4 - mc.font.width(wait), ir[1] + 4, 0xFFCCCCCC, false);
+            g.drawString(mc.font, wait, ir[0] + ir[2] - 4 - mc.font.width(wait), ir[1] + 4, EditorTheme.get().textMuted(), false);
         }
     }
 

@@ -7,10 +7,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 /**
- * S2C：`/cscsettings` 指令的空载荷——服务端校验 OP 后通知客户端打开设置面板
- * （直达「公式预算」选项卡）。屏幕切换必须回主线程，故走 enqueueWork。
- * S2C: the empty payload behind `/cscsettings` — after the server's OP check the client
- * opens the settings screen (straight to the formula-budget tab). Screen switches must
+ * S2C：`/cscsettings` 指令的空载荷——指令无需 OP，服务端通知客户端打开设置面板
+ * （落在首个「界面颜色」选项卡）。屏幕切换必须回主线程，故走 enqueueWork。
+ * S2C: the empty payload behind `/cscsettings` — the command needs no OP; the server tells
+ * the client to open the settings screen on the first tab (Colors). Screen switches must
  * happen on the main thread, hence enqueueWork.
  */
 public record OpenSettingsPacket() implements CustomPacketPayload {

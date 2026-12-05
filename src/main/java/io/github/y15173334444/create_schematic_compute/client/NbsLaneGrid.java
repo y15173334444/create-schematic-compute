@@ -95,7 +95,7 @@ public final class NbsLaneGrid {
             if (layer < 0 || layer >= song.layers.size()) continue;
             int y0 = rowsTop + i * rowH, y1 = Math.min(bottom, y0 + rowH);
             if (y0 >= bottom) break;
-            if (layer == currentLayer) g.fill(areaX, y0, right, y1, 0x14FFFFFF);   // 当前行高亮 / current row
+            if (layer == currentLayer) g.fill(areaX, y0, right, y1, EditorTheme.withAlpha(EditorTheme.get().textBright(), 0x14));   // 当前行高亮 / current row
             if (song.layers.get(layer).locked) g.fill(areaX, y0, right, y1, 0x22000000); // 锁定压暗 / locked dim
             g.fill(areaX, y1 - 1, right, y1, NbsPianoRoll.C_GRID_TICK());             // 行分隔 / row separator
         }

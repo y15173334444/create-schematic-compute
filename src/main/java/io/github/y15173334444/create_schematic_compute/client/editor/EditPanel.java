@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
@@ -108,17 +109,17 @@ public class EditPanel {
                 ? "§e" + I18n.get(node.type == NodeType.GAMEPAD_BUTTON ? "gui.create_schematic_compute.edit.press_gamepad" : "gui.create_schematic_compute.edit.press_key")
                 : "§7" + java.text.MessageFormat.format(I18n.get("gui.create_schematic_compute.edit.click_bind"), label);
             boolean hovering = mx >= bx && mx <= bx + bw && my >= by && my <= by + bh;
-            g.fill(bx, by, bx + bw, by + bh, st.listeningForKey ? 0xFF5A3A2A : (hovering ? 0xFF3A4A3A : 0xFF1A1814));
+            g.fill(bx, by, bx + bw, by + bh, st.listeningForKey ? 0xFF5A3A2A : (hovering ? 0xFF3A4A3A : NodeRenderer.PINS()));
             g.renderOutline(bx, by, bw, bh, st.listeningForKey ? 0xFFFF8844 : NodeRenderer.CSB());
             g.drawString(Minecraft.getInstance().font, hint, bx + 6, by + 3,
-                st.listeningForKey ? 0xFFFFEE88 : 0xFFCCCCCC, false);
+                st.listeningForKey ? 0xFFFFEE88 : EditorTheme.get().textMuted(), false);
             row++;
         } else if (node.type == NodeType.BUS_IN || node.type == NodeType.BUS_OUT) {
         // ── 总线编辑区 ──
         // 总线名行
         String busLabel = I18n.get("gui.create_schematic_compute.edit.bus_name") + ":";
         int busLabelW = Minecraft.getInstance().font.width(busLabel);
-        g.drawString(Minecraft.getInstance().font, busLabel, px + 4, py + 4, 0xFF888888, false);
+        g.drawString(Minecraft.getInstance().font, busLabel, px + 4, py + 4, NodeRenderer.CMN(), false);
         if (!st.fields.isEmpty()) {
             var busBox = st.fields.get(0);
             int bx = px + 8 + busLabelW, by = py + 4, bw = Math.max(40, pw - busLabelW - 18);
@@ -176,7 +177,7 @@ public class EditPanel {
             if (isBusIn) {
                 String bandName = st.fields.get(bi).getValue();
                 int tx = px + pw - 12 - Minecraft.getInstance().font.width(bandName) - 6;
-                g.drawString(Minecraft.getInstance().font, bandName, tx, EditAreaGeometry.rowY(py, row) + 2, 0xFFCCCCCC, false);
+                g.drawString(Minecraft.getInstance().font, bandName, tx, EditAreaGeometry.rowY(py, row) + 2, EditorTheme.get().textMuted(), false);
             } else {
                 var bandBox = st.fields.get(bi);
                 int bx = px + 22, by = EditAreaGeometry.rowY(py, row), bw = 80;
@@ -228,7 +229,7 @@ public class EditPanel {
         String summary = java.text.MessageFormat.format(
             I18n.get("gui.create_schematic_compute.formula_summary"),
             node.dynamicInputCount, node.dynamicOutputCount);
-        g.drawString(Minecraft.getInstance().font, "§7" + summary, px + 4, py + 4, 0xFF888888, false);
+        g.drawString(Minecraft.getInstance().font, "§7" + summary, px + 4, py + 4, NodeRenderer.CMN(), false);
         row++; // row 0 = summary
         // warm 参数（刀5）：两段式切换按钮（信号发生器模式切换同款）——求值策略设置，无引脚、
         // 不用 EditBox（不抢脚本编辑区的键盘焦点）。值存 node.params[0]，点击走 SET_PARAM op。
@@ -251,7 +252,7 @@ public class EditPanel {
                 String label = labels[i];
                 int tw = Minecraft.getInstance().font.width(label);
                 g.drawString(Minecraft.getInstance().font, label, bx + (btnW - tw) / 2, rowY + 3,
-                    isActive ? 0xFFAAFFAA : 0xFF888888, false);
+                    isActive ? 0xFFAAFFAA : NodeRenderer.CMN(), false);
             }
             row++;
         }
@@ -343,7 +344,7 @@ public class EditPanel {
             int ey = EditAreaGeometry.rowY(py, dsgRow);
             String label = I18n.get("param.create_schematic_compute." + condKeys[ci]) + ":";
             int labelW = font.width(label);
-            g.drawString(font, label, px + 4, ey, 0xFF888888, false);
+            g.drawString(font, label, px + 4, ey, NodeRenderer.CMN(), false);
             if (fieldIdx < st.fields.size()) {
                 var eb = st.fields.get(fieldIdx);
                 int ex = px + 8 + labelW;
@@ -381,7 +382,7 @@ public class EditPanel {
                 (i < st.paramKeys.length ? I18n.get("param.create_schematic_compute." + st.paramKeys[i]) + ":" :
                 (node.type == NodeType.PRIVATE_IN || node.type == NodeType.PRIVATE_OUT ? I18n.get("gui.create_schematic_compute.edit.channel") : ""));
             int labelX = px + (hasParamPin ? 18 : 4);
-            g.drawString(Minecraft.getInstance().font, label, labelX, EditAreaGeometry.rowY(py, row), 0xFF888888, false);
+            g.drawString(Minecraft.getInstance().font, label, labelX, EditAreaGeometry.rowY(py, row), NodeRenderer.CMN(), false);
             // 已连线时隐藏输入框，但保留标签和引脚
             if (!pinConnected) {
                 int lw = Minecraft.getInstance().font.width(label) + 6;
@@ -415,7 +416,7 @@ public class EditPanel {
                 : local;
             int chipW = 30, chipH = 12;
             String tlabel = I18n.get("gui.create_schematic_compute.edit.channel_type") + ":";
-            g.drawString(Minecraft.getInstance().font, tlabel, px + 4, EditAreaGeometry.rowY(py, row) + 1, 0xFF888888, false);
+            g.drawString(Minecraft.getInstance().font, tlabel, px + 4, EditAreaGeometry.rowY(py, row) + 1, NodeRenderer.CMN(), false);
             int chipX = px + 8 + Minecraft.getInstance().font.width(tlabel);
             int chipY = EditAreaGeometry.rowY(py, row) + 1;
             drawTypeChip(g, chipX, chipY, chipW, chipH, pt, mx, my, true);
@@ -428,15 +429,15 @@ public class EditPanel {
                 ? I18n.get("param.create_schematic_compute.color") + ":"
                 : I18n.get("param.create_schematic_compute.color") + ":";
             int labelX = px + 4;
-            g.drawString(Minecraft.getInstance().font, label, labelX, EditAreaGeometry.rowY(py, row), 0xFF888888, false);
+            g.drawString(Minecraft.getInstance().font, label, labelX, EditAreaGeometry.rowY(py, row), NodeRenderer.CMN(), false);
             int lw = Minecraft.getInstance().font.width(label) + 6;
             int swatchX = px + 4 + lw;
             int swatchY = EditAreaGeometry.rowY(py, row);
             int color = node.textColor != 0 ? node.textColor
-                : (node.type == NodeType.DATA ? 0xFF88FF88 : 0xFFCCCCCC);
+                : (node.type == NodeType.DATA ? 0xFF88FF88 : EditorTheme.get().textMuted());
             g.fill(swatchX, swatchY, swatchX + 16, swatchY + 16, color);
             boolean hover = mx >= swatchX && mx <= swatchX + 16 && my >= swatchY && my <= swatchY + 16;
-            g.renderOutline(swatchX, swatchY, 16, 16, hover ? NodeRenderer.ACC() : 0xFF888888);
+            g.renderOutline(swatchX, swatchY, 16, 16, hover ? NodeRenderer.ACC() : NodeRenderer.CMN());
             // Store position for mouse click detection (via EditState.colorButton)
             st.colorButton.setPosition(swatchX, swatchY);
             row++;
@@ -445,10 +446,10 @@ public class EditPanel {
             boolean inverted = node.params[0] > 0.5f;
             int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
-            g.fill(bx, by, bx + bw, by + bh, inverted ? 0xFF3A5A2A : 0xFF3A3428);
+            g.fill(bx, by, bx + bw, by + bh, inverted ? 0xFF3A5A2A : NodeRenderer.HOV());
             g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
-            g.renderOutline(bx+1, by+1, bw-2, bh-2, 0xFF1A1814);
-            g.drawString(Minecraft.getInstance().font, inverted ? "§a✔ " + I18n.get("gui.create_schematic_compute.edit.inverted") : "§7" + I18n.get("gui.create_schematic_compute.edit.not_inverted"), bx+4, by+2, 0xFFFFFFFF, false);
+            g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
+            g.drawString(Minecraft.getInstance().font, inverted ? "§a✔ " + I18n.get("gui.create_schematic_compute.edit.inverted") : "§7" + I18n.get("gui.create_schematic_compute.edit.not_inverted"), bx+4, by+2, EditorTheme.get().textBright(), false);
             row++;
         }
         // CUSTOM BOOL 控件行（公开 API 波 1 批 C）：每个 schema BOOL 控件一行开关，
@@ -467,11 +468,11 @@ public class EditPanel {
                     boolean on = bi < node.params.length && node.params[bi] > 0.5f;
                     int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
                     int bw = pw - 8, bh = 16;
-                    g.fill(bx, by, bx + bw, by + bh, on ? 0xFF3A5A2A : 0xFF3A3428);
+                    g.fill(bx, by, bx + bw, by + bh, on ? 0xFF3A5A2A : NodeRenderer.HOV());
                     g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
-                    g.renderOutline(bx+1, by+1, bw-2, bh-2, 0xFF1A1814);
+                    g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
                     g.drawString(Minecraft.getInstance().font,
-                        (on ? "§a✔ " : "§7") + params.get(bi).key(), bx+4, by+2, 0xFFFFFFFF, false);
+                        (on ? "§a✔ " : "§7") + params.get(bi).key(), bx+4, by+2, EditorTheme.get().textBright(), false);
                     row++;
                 }
                 // CUSTOM ITEM 控件行（批 D，条目 17①）：每控件一行槽位（标签 + 18px 槽框，
@@ -488,11 +489,11 @@ public class EditPanel {
                 for (int ii = 0; ii < params.size(); ii++) {
                     if (params.get(ii).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.ITEM) continue;
                     String ilabel = params.get(ii).key() + ":";
-                    g.drawString(font, ilabel, px + 4, EditAreaGeometry.rowY(py, row), 0xFF888888, false);
+                    g.drawString(font, ilabel, px + 4, EditAreaGeometry.rowY(py, row), NodeRenderer.CMN(), false);
                     int ibx = px + 4 + font.width(ilabel) + 6;
                     int iby = EditAreaGeometry.rowY(py, row);
                     boolean isel = st.freqSlotSelected >= 0 && st.freqSlotSelected == itemIdx;
-                    g.fill(ibx, iby, ibx + 18, iby + 18, 0xFF1A1814);
+                    g.fill(ibx, iby, ibx + 18, iby + 18, NodeRenderer.PINS());
                     g.renderOutline(ibx, iby, 18, 18, isel ? NodeRenderer.ACC() : NodeRenderer.CSB());
                     if (node.itemParams != null && itemIdx < node.itemParams.length && !node.itemParams[itemIdx].isEmpty()) {
                         // 与 REDSTONE 槽同款：ItemRenderer 在 Z≈250 写深度，先禁写。
@@ -520,13 +521,13 @@ public class EditPanel {
             boolean reverse = node.params.length > revIdx && node.params[revIdx] > 0.5f;
             int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
-            g.fill(bx, by, bx + bw, by + bh, reverse ? 0xFF3A5A2A : 0xFF3A3428);
+            g.fill(bx, by, bx + bw, by + bh, reverse ? 0xFF3A5A2A : NodeRenderer.HOV());
             g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
-            g.renderOutline(bx+1, by+1, bw-2, bh-2, 0xFF1A1814);
+            g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
             g.drawString(Minecraft.getInstance().font,
                 reverse ? "§a◀ " + I18n.get("gui.create_schematic_compute.edit.reverse")
                         : "§7▶ " + I18n.get("gui.create_schematic_compute.edit.forward"),
-                bx+4, by+2, 0xFFFFFFFF, false);
+                bx+4, by+2, EditorTheme.get().textBright(), false);
             row++;
         }
         // 折返区间两段式切换（FORMULA warm 同款几何）：左 = 双向最短步进 (-180,180]，
@@ -550,7 +551,7 @@ public class EditPanel {
                 String label = labels[i];
                 int tw = Minecraft.getInstance().font.width(label);
                 g.drawString(Minecraft.getInstance().font, label, bx + (btnW - tw) / 2, rowY + 3,
-                    isActive ? 0xFFAAFFAA : 0xFF888888, false);
+                    isActive ? 0xFFAAFFAA : NodeRenderer.CMN(), false);
             }
             row++;
         }
@@ -559,13 +560,13 @@ public class EditPanel {
             boolean abs = node.params[0] > 0.5f;
             int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
-            g.fill(bx, by, bx + bw, by + bh, abs ? 0xFF3A5A2A : 0xFF3A3428);
+            g.fill(bx, by, bx + bw, by + bh, abs ? 0xFF3A5A2A : NodeRenderer.HOV());
             g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
-            g.renderOutline(bx + 1, by + 1, bw - 2, bh - 2, 0xFF1A1814);
+            g.renderOutline(bx + 1, by + 1, bw - 2, bh - 2, NodeRenderer.PINS());
             g.drawString(Minecraft.getInstance().font,
                 abs ? "§a✔ " + I18n.get("gui.create_schematic_compute.edit.abs_mode")
                     : "§7"   + I18n.get("gui.create_schematic_compute.edit.inc_mode"),
-                bx + 4, by + 2, 0xFFFFFFFF, false);
+                bx + 4, by + 2, EditorTheme.get().textBright(), false);
             row++;
         }
         if (node.type == NodeType.GATE && node.params.length > 1) {
@@ -579,10 +580,10 @@ public class EditPanel {
             int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
             boolean hover = mx >= bx && mx <= bx + bw && my >= by && my <= by + bh;
-            g.fill(bx, by, bx + bw, by + bh, curOpen ? 0xFF3A5A2A : 0xFF3A3428);
+            g.fill(bx, by, bx + bw, by + bh, curOpen ? 0xFF3A5A2A : NodeRenderer.HOV());
             g.renderOutline(bx, by, bw, bh, hover ? NodeRenderer.ACC() : NodeRenderer.CSB());
-            g.renderOutline(bx+1, by+1, bw-2, bh-2, 0xFF1A1814);
-            g.drawString(Minecraft.getInstance().font, curOpen ? "§a✔ " + I18n.get("gui.create_schematic_compute.edit.gate_cur_open") : "§7" + I18n.get("gui.create_schematic_compute.edit.gate_cur_closed"), bx+4, by+2, 0xFFFFFFFF, false);
+            g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
+            g.drawString(Minecraft.getInstance().font, curOpen ? "§a✔ " + I18n.get("gui.create_schematic_compute.edit.gate_cur_open") : "§7" + I18n.get("gui.create_schematic_compute.edit.gate_cur_closed"), bx+4, by+2, EditorTheme.get().textBright(), false);
             row++;
         }
         if (node.type == NodeType.T_FLIPFLOP && node.params.length > 1) {
@@ -593,10 +594,10 @@ public class EditPanel {
             int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
             boolean hover = mx >= bx && mx <= bx + bw && my >= by && my <= by + bh;
-            g.fill(bx, by, bx + bw, by + bh, curOn ? 0xFF3A5A2A : 0xFF3A3428);
+            g.fill(bx, by, bx + bw, by + bh, curOn ? 0xFF3A5A2A : NodeRenderer.HOV());
             g.renderOutline(bx, by, bw, bh, hover ? NodeRenderer.ACC() : NodeRenderer.CSB());
-            g.renderOutline(bx+1, by+1, bw-2, bh-2, 0xFF1A1814);
-            g.drawString(Minecraft.getInstance().font, curOn ? "§a✔ " + I18n.get("gui.create_schematic_compute.edit.flipflop_cur_on") : "§7" + I18n.get("gui.create_schematic_compute.edit.flipflop_cur_off"), bx+4, by+2, 0xFFFFFFFF, false);
+            g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
+            g.drawString(Minecraft.getInstance().font, curOn ? "§a✔ " + I18n.get("gui.create_schematic_compute.edit.flipflop_cur_on") : "§7" + I18n.get("gui.create_schematic_compute.edit.flipflop_cur_off"), bx+4, by+2, EditorTheme.get().textBright(), false);
             row++;
         }
         if (node.type == NodeType.LATCH && node.params.length > 1) {
@@ -608,10 +609,10 @@ public class EditPanel {
             int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
             int bw = pw - 8, bh = 16;
             boolean hover = mx >= bx && mx <= bx + bw && my >= by && my <= by + bh;
-            g.fill(bx, by, bx + bw, by + bh, curSet ? 0xFF3A5A2A : 0xFF3A3428);
+            g.fill(bx, by, bx + bw, by + bh, curSet ? 0xFF3A5A2A : NodeRenderer.HOV());
             g.renderOutline(bx, by, bw, bh, hover ? NodeRenderer.ACC() : NodeRenderer.CSB());
-            g.renderOutline(bx+1, by+1, bw-2, bh-2, 0xFF1A1814);
-            g.drawString(Minecraft.getInstance().font, curSet ? "§a✔ " + I18n.get("gui.create_schematic_compute.edit.latch_cur_set") : "§7" + I18n.get("gui.create_schematic_compute.edit.latch_cur_reset"), bx+4, by+2, 0xFFFFFFFF, false);
+            g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
+            g.drawString(Minecraft.getInstance().font, curSet ? "§a✔ " + I18n.get("gui.create_schematic_compute.edit.latch_cur_set") : "§7" + I18n.get("gui.create_schematic_compute.edit.latch_cur_reset"), bx+4, by+2, EditorTheme.get().textBright(), false);
             row++;
         }
         if ((node.type == NodeType.IMAGE || node.type == NodeType.IMAGE_SEQUENCE) && node.params.length > 3) {
@@ -620,10 +621,10 @@ public class EditPanel {
                 String key = ti == 0 ? "gui.create_schematic_compute.edit.invert_x" : "gui.create_schematic_compute.edit.invert_y";
                 int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
                 int bw = pw - 8, bh = 14;
-                g.fill(bx, by, bx + bw, by + bh, on ? 0xFF3A5A2A : 0xFF3A3428);
+                g.fill(bx, by, bx + bw, by + bh, on ? 0xFF3A5A2A : NodeRenderer.HOV());
                 g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
-                g.renderOutline(bx+1, by+1, bw-2, bh-2, 0xFF1A1814);
-                g.drawString(Minecraft.getInstance().font, (on ? "§a✔ " : "§7") + I18n.get(key), bx+4, by+1, 0xFFFFFFFF, false);
+                g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
+                g.drawString(Minecraft.getInstance().font, (on ? "§a✔ " : "§7") + I18n.get(key), bx+4, by+1, EditorTheme.get().textBright(), false);
                 row++;
             }
         }
@@ -657,17 +658,17 @@ public class EditPanel {
                     g.renderOutline(bx, by, segW, 16, active ? 0xFF88FF88 : 0xFF666666);
                     String lbl = segLabels[r][i];
                     g.drawString(font, lbl, bx + (segW - font.width(lbl)) / 2, by + 3,
-                        active ? 0xFFAAFFAA : 0xFF888888, false);
+                        active ? 0xFFAAFFAA : NodeRenderer.CMN(), false);
                 }
             }
             row += 2;
             boolean loop = node.params[0] > 0.5f;
             int bx = px + 4, by = EditAreaGeometry.rowY(py, row), bw = pw - 8, bh = 16;
-            g.fill(bx, by, bx + bw, by + bh, loop ? 0xFF3A5A2A : 0xFF3A3428);
+            g.fill(bx, by, bx + bw, by + bh, loop ? 0xFF3A5A2A : NodeRenderer.HOV());
             g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
-            g.renderOutline(bx+1, by+1, bw-2, bh-2, 0xFF1A1814);
+            g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
             g.drawString(font, loop ? "§a✔ " + I18n.get("gui.create_schematic_compute.edit.loop_on")
-                                    : "§7" + I18n.get("gui.create_schematic_compute.edit.loop_off"), bx+4, by+2, 0xFFFFFFFF, false);
+                                    : "§7" + I18n.get("gui.create_schematic_compute.edit.loop_off"), bx+4, by+2, EditorTheme.get().textBright(), false);
             row++;
         }
         if (node.type == NodeType.CHANNEL && node.params.length > 0) {
@@ -684,7 +685,7 @@ public class EditPanel {
                 g.fill(bx, by, bx + btnW, by + 16, active ? 0xFF2A4A2A : 0xFF2A2A2A);
                 g.renderOutline(bx, by, btnW, 16, active ? 0xFF88FF88 : 0xFF666666);
                 String lbl = I18n.get("gui.create_schematic_compute." + keys[idx]);
-                g.drawString(font, lbl, bx + (btnW - font.width(lbl)) / 2, by + 3, active ? 0xFFAAFFAA : 0xFF888888, false);
+                g.drawString(font, lbl, bx + (btnW - font.width(lbl)) / 2, by + 3, active ? 0xFFAAFFAA : NodeRenderer.CMN(), false);
             }
             row += 2;
         }
@@ -696,13 +697,13 @@ public class EditPanel {
                 int v = (int) node.params[r];
                 String lbl = labels[r] + (r == 0 ? " ±" + v + "°" : " " + v + "°");
                 int bx = px + 4, by = EditAreaGeometry.rowY(py, (row + r)), bw = pw - 8, bh = 16;
-                g.fill(bx, by, bx + bw, by + bh, 0xFF3A3428);
+                g.fill(bx, by, bx + bw, by + bh, NodeRenderer.HOV());
                 g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
                 g.fill(bx + 1, by + 1, bx + 17, by + bh - 1, 0xFF2A2620);
                 g.fill(bx + bw - 17, by + 1, bx + bw - 1, by + bh - 1, 0xFF2A2620);
-                g.drawString(font, "◀", bx + 5, by + 3, 0xFFCCCCCC, false);
-                g.drawString(font, "▶", bx + bw - 11, by + 3, 0xFFCCCCCC, false);
-                g.drawString(font, lbl, bx + (bw - font.width(lbl)) / 2, by + 3, 0xFFFFFFFF, false);
+                g.drawString(font, "◀", bx + 5, by + 3, EditorTheme.get().textMuted(), false);
+                g.drawString(font, "▶", bx + bw - 11, by + 3, EditorTheme.get().textMuted(), false);
+                g.drawString(font, lbl, bx + (bw - font.width(lbl)) / 2, by + 3, EditorTheme.get().textBright(), false);
             }
             row += 2;
         }
@@ -710,7 +711,7 @@ public class EditPanel {
             int freqSlotX = px + 4; int freqSlotY = EditAreaGeometry.freqRowY(py, row);
             for (int i = 0; i < 2; i++) {
                 int bx = freqSlotX + i * 24;
-                g.fill(bx, freqSlotY, bx + 20, freqSlotY + 20, 0xFF1A1814);
+                g.fill(bx, freqSlotY, bx + 20, freqSlotY + 20, NodeRenderer.PINS());
                 g.renderOutline(bx, freqSlotY, 20, 20, st.freqSlotSelected >= 0 && i == st.freqSlotSelected ? NodeRenderer.ACC() : NodeRenderer.CSB());
                 if (node.itemParams != null && i < node.itemParams.length && !node.itemParams[i].isEmpty()) {
                     // ItemRenderer writes to depth buffer at Z≈250 (hardcoded in GuiGraphics).
@@ -760,7 +761,7 @@ public class EditPanel {
             g.fill(bx, py, bx + btnW, py + rowH, bg);
             g.renderOutline(bx, py, btnW, rowH, isActive ? 0xFF88FF88 : 0xFF666666);
             String label = isPendingTarget ? "? " + setLabels[i] : setLabels[i];
-            int labelColor = isPendingTarget ? 0xFFFFAA44 : (isActive ? 0xFFAAFFAA : 0xFF888888);
+            int labelColor = isPendingTarget ? 0xFFFFAA44 : (isActive ? 0xFFAAFFAA : NodeRenderer.CMN());
             int tw = font.width(label);
             g.drawString(font, label, bx + (btnW - tw) / 2, py + 3, labelColor, false);
         }
@@ -780,7 +781,7 @@ public class EditPanel {
             g.fill(bx, row2y, bx + btnW, row2y + rowH, bg);
             g.renderOutline(bx, row2y, btnW, rowH, isActive ? 0xFF88FF88 : 0xFF666666);
             String label = isPendingTarget ? "? " + outLabels[i] : outLabels[i];
-            int labelColor = isPendingTarget ? 0xFFFFAA44 : (isActive ? 0xFFAAFFAA : 0xFF888888);
+            int labelColor = isPendingTarget ? 0xFFFFAA44 : (isActive ? 0xFFAAFFAA : NodeRenderer.CMN());
             int tw = font.width(label);
             g.drawString(font, label, bx + (btnW - tw) / 2, row2y + 3, labelColor, false);
         }
@@ -906,15 +907,15 @@ public class EditPanel {
      *  no drift under font mods). */
     private static void manualEditBox(GuiGraphics g, EditBox box, int x, int y, int w, int h) {
         boolean focused = box.isFocused();
-        g.fill(x - 1, y - 1, x + w + 1, y + h + 1, focused ? 0xFFFFFFFF : 0xFFA0A0A0);
+        g.fill(x - 1, y - 1, x + w + 1, y + h + 1, focused ? EditorTheme.get().textBright() : 0xFFA0A0A0);
         g.fill(x, y, x + w, y + h, 0xFF000000);
         String val = box.getValue();
-        g.drawString(Minecraft.getInstance().font, val, x + 4, y + (h - 8) / 2 + 1, 0xFFFFFFFF, false);
+        g.drawString(Minecraft.getInstance().font, val, x + 4, y + (h - 8) / 2 + 1, EditorTheme.get().textBright(), false);
         if (focused && (System.currentTimeMillis() / 500L % 2L == 0L)) {
             int cp = Math.min(box.getCursorPosition(), val.length());
             int cx = Math.round(x + 4 + io.github.y15173334444.create_schematic_compute.client.TextRuler
                 .prefixWidth(Minecraft.getInstance().font, val, cp));
-            g.fill(cx, y + 2, cx + 1, y + h - 4, 0xFFFFFFFF);
+            g.fill(cx, y + 2, cx + 1, y + h - 4, EditorTheme.get().textBright());
         }
     }
 
@@ -932,7 +933,7 @@ public class EditPanel {
         };
         boolean hover = !readOnly && mx >= x && mx <= x + w && my >= y && my <= y + h;
         g.fill(x, y, x + w, y + h, hover ? 0xFF3A3A3A : bg);
-        g.renderOutline(x, y, w, h, hover ? 0xFFFFFFFF : NodeRenderer.CSB());
+        g.renderOutline(x, y, w, h, hover ? EditorTheme.get().textBright() : NodeRenderer.CSB());
         String txt = switch (t) {
             case FLOAT -> "f32";
             case AUDIO -> "aud";

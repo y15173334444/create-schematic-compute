@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
@@ -178,7 +179,7 @@ final class GraphViewBookmarks {
             boolean rstHover = mx >= rstBX && mx < rstBX + rstBW && my >= btnY && my < btnY + btnRowH;
             g.fill(rstBX, btnY, rstBX + rstBW, btnY + btnRowH, rstHover ? 0xFF3A5A3A : 0xFF3A3A2A);
             g.renderOutline(rstBX, btnY, rstBW, btnRowH, NodeRenderer.CSB());
-            g.drawString(mc.font, "↺ " + I18n.get("gui.create_schematic_compute.bookmark.reset_view"), rstBX + 4, btnY + 4, 0xFFCCCCCC, false);
+            g.drawString(mc.font, "↺ " + I18n.get("gui.create_schematic_compute.bookmark.reset_view"), rstBX + 4, btnY + 4, EditorTheme.get().textMuted(), false);
             // 分隔线 / separator
             int sepY = btnY + btnRowH + 2;
             g.fill(panelX + 4, sepY, panelX + panelW - 4, sepY + 1, NodeRenderer.PBR());
@@ -197,9 +198,9 @@ final class GraphViewBookmarks {
                 String label = (idx < 9 ? (idx + 1) + ". " : "   ") + bm.name();
                 if (mc.font.width(label) > nameMaxW) {
                     String trunc = mc.font.plainSubstrByWidth(label, nameMaxW - 8) + "…";
-                    g.drawString(mc.font, trunc, panelX + 6, ry + 4, 0xFFCCCCCC, false);
+                    g.drawString(mc.font, trunc, panelX + 6, ry + 4, EditorTheme.get().textMuted(), false);
                 } else {
-                    g.drawString(mc.font, label, panelX + 6, ry + 4, 0xFFCCCCCC, false);
+                    g.drawString(mc.font, label, panelX + 6, ry + 4, EditorTheme.get().textMuted(), false);
                 }
                 // 重命名按钮 ✎ / rename button
                 boolean renHover = hover && mx >= panelX + panelW - 58 && mx < panelX + panelW - 44;
@@ -213,7 +214,7 @@ final class GraphViewBookmarks {
             }
             // 空列表提示 / empty list hint
             if (totalRows == 0) {
-                g.drawString(mc.font, "§7(" + I18n.get("gui.create_schematic_compute.bookmark.empty") + ")", panelX + 6, listTopY + 4, 0xFF888888, false);
+                g.drawString(mc.font, "§7(" + I18n.get("gui.create_schematic_compute.bookmark.empty") + ")", panelX + 6, listTopY + 4, NodeRenderer.CMN(), false);
             }
             // 拖拽幽灵行 / drag ghost row
             if (draggingBookmarkIdx >= 0 && draggingBookmarkIdx < totalRows) {
@@ -247,7 +248,7 @@ final class GraphViewBookmarks {
             g.drawString(mc.font, I18n.get("gui.create_schematic_compute.bookmark.name"), cx + 8, cy + 6, 0xFFFFCC88, false);
             g.fill(cx + 8, cy + 26, cx + DLG_W - 8, cy + 46, 0xFF000000);
             g.renderOutline(cx + 8, cy + 26, DLG_W - 16, 20, 0xFF6A6A6A);
-            g.drawString(mc.font, bookmarkNameDraft + "_", cx + 12, cy + 31, 0xFFFFFFFF, false);
+            g.drawString(mc.font, bookmarkNameDraft + "_", cx + 12, cy + 31, EditorTheme.get().textBright(), false);
             int[] cr = confirmRect(), xr = cancelRect();
             boolean cHover = mx >= cr[0] && mx < cr[0] + cr[2] && my >= cr[1] && my < cr[1] + cr[3];
             g.fill(cr[0], cr[1], cr[0] + cr[2], cr[1] + cr[3], cHover ? 0xFF3A6A3A : 0xFF2A4A2A);

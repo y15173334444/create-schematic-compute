@@ -1,8 +1,8 @@
 # 遗留问题登记 / Known Open Issues
-> 更新日期 / Updated：2026-11-22
+> 更新日期 / Updated：2026-12-05
 > 版本 / Version：1.3.0（WIP）
 > 范围 / Scope：本文件登记**已定性、暂缓修复**的缺陷——每条含症状、机制、触发条件、修复方向与状态。新条目追加在汇总表与正文之后。
-> 状态 / Status：🔶 共 27 项（✅ 已实施 21 项〔5/6/8/9/10/11/12/13/14/16/17/24/26/34 + 2026-11-21 批：19/2/7/3/36 + 实测回归批：40/41〕；已拍板销账 1 项〔4 功放越界，2026-11-21 拍板接受现状、不动模型〕；已拍板待实施 2 项〔15 公开 API，波 1 批 A–E 已全部落地、剩波 2 宿主套件；20 观测面 = 独立指令面板形态、后续再合并（2026-11-21 拍板）〕；待办 3 项〔条目 1 待立项；条目 18 半收口（② 回执形态发版后另批）；条目 38 半收口（② 音频计时断言评估后暂缓）；条目 21–23 pinId 类型段开放设计点（21 随附属开发定、22/23 另批）；暂缓面 27/29/30/31/33/35/37/42 与条目 28 半收口（28.2 已随条目 7 收口批实施、28.1 需独立拍板）详见汇总表〕，详见汇总表）；修复落地后把对应条目改为 ✅ 已解决并注明落地版本。
+> 状态 / Status：🔶 共 49 行——43 + 公式检查线 2 项（44/45）+ 本批 4 项；28 号以后的分类计数未逐项回填，以汇总表状态列为准（✅ 已实施 21 项〔5/6/8/9/10/11/12/13/14/16/17/24/26/34 + 2026-11-21 批：19/2/7/3/36 + 实测回归批：40/41〕；已拍板销账 1 项〔4 功放越界，2026-11-21 拍板接受现状、不动模型〕；已拍板待实施 2 项〔15 公开 API，波 1 批 A–E 已全部落地、剩波 2 宿主套件；20 观测面 = 独立指令面板形态、后续再合并（2026-11-21 拍板）〕；待办 3 项〔条目 1 待立项；条目 18 半收口（② 回执形态发版后另批）；条目 38 半收口（② 音频计时断言评估后暂缓）；条目 21–23 pinId 类型段开放设计点（21 随附属开发定、22/23 另批）；暂缓面 27/29/30/31/33/35/37/42 与条目 28 半收口（28.2 已随条目 7 收口批实施、28.1 需独立拍板）详见汇总表〕，详见汇总表）；修复落地后把对应条目改为 ✅ 已解决并注明落地版本。
 > ⚠️ 引用约定 / Reference convention：引用本册条目一律用**标题**（如「known-open-issues 条目『频道释放依赖快照路径』」），
 > **不要用 `#N`** —— GitHub 会把 `#N` 自动链接到仓库的真实 issue（`issue #10/#11/#12/#15/#17` 等才是真链接），
 > 本册的 `## 1./## 2.` 只是本地序号。/ Always cite register entries by **title**, never as `#N` —
@@ -63,6 +63,10 @@
 | 46 | 复制冲刷不带频道名（复制件服务端无频道） | Ctrl+D 复制的「裸 ADD_NODE_REQUEST + 数据 op 逐项补」没有一项携带 `signalName`、协议面也无 SET_SIGNAL_NAME——副本频道名只活在客户端，服务端为空、下次全量同步再抹回 | 复制改走 ADD_NODE 快照形（零协议面、随件带 signalName/bandTypes 全量）或补 SET_SIGNAL_NAME op | 🔶 待办（2026-12-05 停住栈草稿收编改号） |
 | 47 | 私有读方取到上游标签却连不上（展示面与连接门两源分叉） | 展示面 `effective(本地声明, 频道定义)` 已亮上游标签，连接门只看本地声明表——PRIVATE_IN 无定义收敛，新读方灰槽恒被拒 | 落线时「上游点亮」进本地槽：频道定义（`SignalBusPort` 声明读口，与徽标同源）∨ 同图发布方声明；两源皆空保持灰；发布方声明即刻发布定义；同图读方随上游镜像；跨图改型落线全跟随 + 类型包落地镜像 | ✅ 已修（2026-12-05 五笔 `f6d9eb4d`/`aceb6940`/`716794b2`/`3933fa08`/`e433ba3d`，19 锚；实机复验同图与跨图改型面全过） |
 | 48 | 信号探针无变化时显示「---」（展示困惑，不影响求值） | 探针读数断粮三窗叠加：快照广播「内容变化才发」（`sameContent` 差分门，最小数据面纪律）+ 缓存 EMPTY 采样早退（ChunkWatch 兜底只补运行中宿主）+ `probeHistory` 是 transient 随 2.0s 全量同步清零 | 探针区分「无数据/值 0」或采样改「最后已知值 + 陈旧度标注」，或编辑器打开时补发一次快照（不动差分门） | 🔶 待办（2026-12-05 治本批重做线实机登记；展示面治理批次择机收） |
+| 49 | 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族） | 种子主题只收编了设置面板、侧栏、像素、NBS 与图编辑器等值替换；方块界面（雷达 / 便携终端 / 音响 / 功放）与显示器编辑器的写死框架色、`NodeRenderer.CT/CD` 常量、`§e`/`§7` 等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）、性能监视器数据可视化色、`EditBox`/`ColorPickerWidget`/`MultiLineEditBox` 自带色仍不随种子 | 按「框架色收，内容色不收」逐面收编；格式码文字要语义化不是换色；数据可视化色显式定调为内容色 | 🔶 暂缓（2026-12-05 抛光线登记） |
+| 50 | 侧栏与设置套件两份动效助手 | 170ms ease-out 时钟曲线两处实现：`GraphSidebar.slideProgress`（私有方法）与设置套件的 `EditorSettingsMotion`；曲线参数手抄两份，改动要同步 | 合并为一份公共助手（当初不合是因为侧栏线有并行未提交改动，现已无阻） | 🔶 暂缓（2026-12-05 抛光线登记） |
+| 51 | lang 里 `gui.create_schematic_compute.back` 键重复定义 | 两份 lang（en_us 与 zh_cn）各把 `back` 键定义两次，后值覆盖前值；JSON 合法但键重复是隐患，排查文案时会误判「没生效」 | 每份 lang 去重留一份 | 🔶 待办（小项，原有问题非本线引入） |
+| 52 | `javadoc` 任务在 main 基线上原有 5 处错误 | `FormulaAst` / `FormulaParser` 的 record 组件缺 `@param`、`AbstractGraphScreen` 的 HTML 标签问题——main 就红，不是本线引入；本线自查口径 = 只看自己改的类诊断数是否为 0 | 择机修 5 处（每 `<p>` 只闭合一次、record 组件补 `@param`） | 🔶 暂缓（2026-12-05 抛光线登记，与本线无关） |
 
 ---
 
@@ -1212,6 +1216,7 @@ FORMULA 节点静默失效（无 ERROR 锚点）；每 tick 一次受控异常�
 - **第二实例（2026-11-15）**：`AudioMixerShapingPerfTest` 整形内环成本断言（渲染耗时 ≤35% 实时时长）满载翻车一次（30.9ms/80ms 超限），单跑与全量复跑均绿——同族（计时预算断言 × 客户端同机负载），修复方向同上。
 - 状态：🔶 **① 已实施（2026-11-20，保守方案）；② 暂缓（评估后不动）**。① `gradualLadderStage` 台面从 `budget=5ms/prev=100` 改为 `budget=0.05ms/prev=1`：slice 仍 50µs、渐进阈值 75µs 不变，但 prev≤1 域**无破约快车道**——elapsed 再大也只记渐进超份额、不跳熔断，彻底移除「spin 墙钟 <5ms」假设。破约快车道与首调豁免各有独立锚（本测试不再隐含测它们）。新增 `gradualStageIgnoresWallClockInflation`：第二次调用忙等 6ms 模拟满载抢占，断言不熔断、只记一次渐进超份额；旧台面下该锚红、新台面绿（负例对照）。全量 1333 绿（headless 离线链路）。② `AudioMixerShapingPerfTest` 已是 `Math.max(80×0.35, plain×2.0)` 自校准 + 比值帽 + 三轮交错中位，再放宽会削弱 3× 回归信号牙口（测试自身注释「钉子变空气」警告），评估后不动。
 / Status: (1) implemented 2026-11-20 (conservative): gradualLadderStage stage moved from budget=5ms/prev=100 to budget=0.05ms/prev=1 — slice stays 50µs / 75µs gradual threshold, but the prev<=1 domain has no breach fast lane, so any elapsed only feeds the gradual streak. The "spin wall clock <5ms" assumption is gone. Fast lane and first-call exemption each keep their own anchors. New gradualStageIgnoresWallClockInflation anchor busy-spins 6ms on the 2nd call to simulate a loaded runner: red on the old stage, green on the new. (2) deferred after review: AudioMixerShapingPerfTest already self-calibrates via max(80*0.35, plain*2.0) + ratio pin + interleaved median; loosening further would blunt the 3x regression teeth.
+- **第三实例（2026-12-05）**：`FormulaDedupRideTest` 的两例同键收敛（400 tick 上限）在同机满载下稳定翻车（`[0, 0]` 未收敛）——预算硬 deadline 是墙钟（`FormulaCompute.budgetDeadlineNs`），负载下每 tick 步进不足。**pristine main（`c35e35a4`）同负载同红**（临时 worktree 复证），非并线引入；同族（墙钟预算 × 机器负载），修复方向同上（去墙钟或按步数计量）。
 
 ## 39. Tok 字节码 16B 布局未收窄（常量池化实测未达门,判定关闭）
 
@@ -1561,3 +1566,57 @@ SET_PIN_TYPE 也收编进快照一体，推荐。
 ### 状态 / Status
 
 🔶 待办（2026-12-05 登记；不影响实际，随展示面治理批次择机收）。
+
+> **编号说明（2026-12-05 合并对账）**：44/45 = 公式检查线登记、治本批重做线收口；46–48 = 治本批重做线登记（复制冲刷 / 私有读方 / 探针）；49–52 = 设置面板抛光线登记（原 46–49，合并 `csc-remap-redo` 时避让重号改号，提交历史里的旧号按此映射读）。汇总表 43 号「GraphSidebar 深双向耦合治理」是既有形态——只有汇总行、无正文段。
+> Numbering note (2026-12-05 merge reconciliation): 44/45 are the formula-check line's
+> registrations, closed out by the 治本批 redo line; 46–48 are the redo line's; 49–52 are the
+> settings-polish line's former 46–49, renumbered on this merge to dodge the collision — read
+> historical commits through this mapping. Summary row 43 has no body section (pre-existing).
+
+## 49. 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族）
+
+- 机制：2026-12-05 抛光线的收编批（侧栏 / 像素 / NBS / 图编辑器其余界面）按「框架色收，内容色不收」
+  落地，未动的面有五族：① 方块界面（雷达 / 便携终端 / 音响 / 功放）与显示器编辑器的写死框架色
+  （它们读界面色槽的部分已自动跟种子，写死的部分不跟）；② `NodeRenderer.CT/CD` 常量；③ `§e` / `§7`
+  等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）——这是文字语义不是配色，收编要换成
+  语义化标记而非调色；④ 性能监视器数据可视化色（柱条、帧率阶梯）——按内容色口径不随种子，缺的是显式
+  定调；⑤ `EditBox` / `ColorPickerWidget` / `MultiLineEditBox` 控件自带的写死颜色。
+- 修复方向：逐面按同款回潮锁收编（退役字面量 + 实时取色源码锚）；格式码文字单独一批做语义化；
+  数据可视化色只补「显式内容色」声明，不进种子派生。
+- 状态：🔶 暂缓（2026-12-05 抛光线登记；默认外观不受影响，换种子时这些面保持原色）。
+/ Deferred: five families stay outside the seed theme — block screens & the monitor editor's
+  hard-coded chrome, NodeRenderer's CT/CD constants, format-code text (a semantics problem, not a
+  palette one), the perf monitor's data-visualisation colours (content by the established rule), and
+  the EditBox / ColorPickerWidget / MultiLineEditBox built-ins.
+
+## 50. 侧栏与设置套件两份动效助手
+
+- 机制：170ms ease-out cubic 的单一时钟曲线现在有两份实现——侧栏浮窗的 `GraphSidebar.slideProgress`
+  （私有方法）与设置套件的 `EditorSettingsMotion`。抛光线开工时侧栏线有并行未提交改动，按「不碰
+  侧栏实现」的纪律各自落了一份；曲线参数靠文档对齐，改一处要记得改另一处。
+- 修复方向：抽成一份公共助手，两处都调它；侧栏那份是私有方法，抽公共时注意别撞并行线的未提交改动
+  （现已合入，风险解除）。
+- 状态：🔶 暂缓（2026-12-05 抛光线登记）。
+/ Two copies of the 170ms ease-out clock helper exist (GraphSidebar.slideProgress and
+  EditorSettingsMotion); they were forked while the sidebar line had uncommitted work. Fold into one.
+
+## 51. lang 里 `gui.create_schematic_compute.back` 键重复定义
+
+- 机制：两份 lang 文件各把 `gui.create_schematic_compute.back` 定义两次（JSON 合法、后者覆盖前者）。
+  原有问题，不是抛光线引入；排查文案时容易误判「改了没生效」。
+- 修复方向：每份 lang 删掉重复键、留一份；顺手扫同一文件里的其它重复键。
+- 状态：🔶 待办（小项）。
+/ The `back` key is defined twice per lang file (later wins). Pre-existing; dedupe and sweep for
+  other duplicate keys in the same files.
+
+## 52. `javadoc` 任务在 main 基线上原有 5 处错误
+
+- 机制：`./gradlew javadoc` 在 main 上本来就红——`FormulaAst` / `FormulaParser` 的 record 组件缺
+  `@param`、`AbstractGraphScreen` 的 HTML 标签问题，共 5 处。抛光线的自查口径是「只看自己改的类的
+  诊断数是否为 0」，没有顺手修这 5 处（不是本线引入，不混批）。
+- 修复方向：单独一批修 5 处（record 组件补 `@param`；每个 `<p>` 只闭合一次）；修完 `javadoc` 任务应全绿。
+- 状态：🔶 暂缓（2026-12-05 登记）。
+/ `./gradlew javadoc` was already red on main (5 pre-existing errors: missing record @param tags,
+  HTML issues). The polish line's self-check scoped to its own classes; the five stay for a
+  dedicated fix.
+
