@@ -343,7 +343,6 @@ public class NodeGraph {
     private void lightReaderFromUpstream(GraphNode fromNode, int fromPin) {
         if (fromNode == null || (fromNode.type != NodeType.BUS_IN && fromNode.type != NodeType.PRIVATE_IN)
             || fromNode.bandTypes == null || fromPin < 0 || fromPin >= fromNode.bandTypes.size()
-            || fromNode.bandType(fromPin) != PinType.EMPTY
             || fromNode.signalName == null || fromNode.signalName.isEmpty()) return;
         String band = fromNode.type == NodeType.PRIVATE_IN ? null
             : (fromNode.signalBands != null && fromPin < fromNode.signalBands.size()
@@ -366,8 +365,39 @@ public class NodeGraph {
                 if (pt != PinType.EMPTY) { t = pt; break; }
             }
         }
-        if (t != null && t != PinType.EMPTY) {
+        // 上游为实即**全跟随改写**（不只补空槽）：跨图读方的改型路径——「属性跟频道走」。
+        // 上游为空不动槽位（暗源 + 手动声明的既有语义；回灰走镜像/定义事件面）。
+        // A real upstream <b>rewrites</b> the slot (not just fills empty ones): the
+        // cross-graph reader's retype path — "the property rides the channel". An empty
+        // upstream leaves the slot alone (the dark-source + manual-declaration semantics;
+        // greying rides the mirror / definition-event face).
+        if (t != null && t != PinType.EMPTY && fromNode.bandType(fromPin) != t) {
             fromNode.bandTypes.set(fromPin, t);
+            invalidateTopo();
+            bumpGeneration();
+        }
+    }
+
+    /** 定义事件面的读方镜像（跨图读方的连续入口——私有类型包落地时调）：定义改型即改写
+     *  读方槽、定义变空即回灰（「上游断开一律回灰（手动声明同样清）」的事件语义）。
+     *  BUS 面逐频段类型随 `BusBandSyncPacket` 的收敛走，不在本口（单类型口只服务私有）。
+     *  The definition-event reader mirror (the continuous entry for cross-graph readers —
+     *  called when the private-type packet lands): a definition retype rewrites the reader
+     *  slots, an empty definition greys them ("upstream disconnect always greys — manual
+     *  declarations clear alike", the event semantics). The BUS face's per-band types ride
+     *  BusBandSyncPacket's convergence, not this single-type port (private only). */
+    public void lightReadersOfChannel(String channel, PinType t) {
+        if (channel == null || channel.isEmpty() || t == null) return;
+        boolean changed = false;
+        for (GraphNode r : nodes) {
+            if (r.type != NodeType.PRIVATE_IN || r.bandTypes == null || r.bandTypes.isEmpty()
+                || !channel.equals(r.signalName)) continue;
+            if (r.bandType(0) != t) {
+                r.bandTypes.set(0, t);
+                changed = true;
+            }
+        }
+        if (changed) {
             invalidateTopo();
             bumpGeneration();
         }

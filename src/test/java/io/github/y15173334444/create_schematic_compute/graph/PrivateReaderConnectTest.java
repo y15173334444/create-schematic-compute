@@ -337,4 +337,53 @@ class PrivateReaderConnectTest {
             "deleting the publisher greys its readers (departure ⟺ dark)");
         assertFalse(g.addConnection(privIn.id, 0, f.id, 0), "and the reader refuses wires");
     }
+
+    // ── 跨图读方随定义更新（条目 47 残余收口）──
+    // Cross-graph readers follow definition updates (entry 47's residual closed).
+
+    @Test
+    @DisplayName("a reader's slot follows upstream retypes at connect (cross-graph face)")
+    void readerFollowsDefinitionRetypesAtConnect() {
+        // 实机（2026-12-05）：跨方块读方首次获取类型后不再随上游改型——点亮只补 EMPTY
+        // 槽，改型无路径。落线时上游为实即**跟随改写**（属性跟频道走）。
+        // In-game (2026-12-05): a cross-block reader stopped following upstream retypes
+        // after its first acquisition — the lighting only filled EMPTY slots, leaving no
+        // path for retypes. At connect time a real upstream now rewrites the slot
+        // (the property rides the channel).
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        var g = new NodeGraph();
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-pub-now";
+        var sink1 = g.addNode(NodeType.AUDIO_OUT, 200, 0);
+        var sink2 = g.addNode(NodeType.VEC3_SPLIT, 200, 100);
+
+        assertTrue(io.github.y15173334444.create_schematic_compute.network.SignalBus
+            .setPrivateType("prc-pub-now", PinType.AUDIO));
+        assertTrue(g.addConnection(privIn.id, 0, sink1.id, 0), "first connect lights AUDIO");
+        assertEquals(PinType.AUDIO, privIn.bandType(0));
+
+        assertTrue(io.github.y15173334444.create_schematic_compute.network.SignalBus
+            .setPrivateType("prc-pub-now", PinType.VEC3), "the upstream retypes to VEC3");
+        assertTrue(g.addConnection(privIn.id, 0, sink2.id, 0),
+            "the retype follows at connect (not stuck on the first type)");
+        assertEquals(PinType.VEC3, privIn.bandType(0), "the slot tracks the upstream retype");
+    }
+
+    @Test
+    @DisplayName("lightReadersOfChannel mirrors definition events into the readers")
+    void definitionEventsMirrorIntoReaders() {
+        // 定义事件面（私有类型包落地）：改型改写、变空回灰——跨图读方的连续镜像入口。
+        // The definition-event face (the private-type packet landing): a retype rewrites,
+        // an empty greys — the continuous mirror entry for cross-graph readers.
+        var g = new NodeGraph();
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-pub-now";
+        privIn.bandTypes = new java.util.ArrayList<>(List.of(PinType.FLOAT));
+
+        g.lightReadersOfChannel("prc-pub-now", PinType.AUDIO);
+        assertEquals(PinType.AUDIO, privIn.bandType(0), "a definition event rewrites the slot");
+        g.lightReadersOfChannel("prc-pub-now", PinType.EMPTY);
+        assertEquals(PinType.EMPTY, privIn.bandType(0), "an empty definition greys the reader");
+    }
 }

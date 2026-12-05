@@ -909,6 +909,14 @@ public class GraphEditor {
      *  full-sync guard). */
     boolean isNodeDragInProgress() { return draggingNode != null || multiDragging; }
 
+    /** 定义事件落地（私有类型包）：当前图的读方槽随定义镜像（跨图读方的连续入口）。
+     *  Definition events landing (the private-type packet): the current graph's reader
+     *  slots mirror the definition (the continuous entry for cross-graph readers). */
+    public void lightReadersOfChannel(String channel, PinType t) {
+        NodeGraph g = userGraph();
+        if (g != null) g.lightReadersOfChannel(channel, t);
+    }
+
     /** 整图替换后的 UI 对象态续命（条目 41「按 id 重取活节点」的选中/拖动面）：选中表 /
      *  拖动起点表 / 拖拽中的节点全部按 id 重取活对象——替换会把它们孤儿化成「不在图里
      *  的旧对象」，{@code selectedNodes.contains(hit)} 失配即拖不动、点选即丢（实机：
