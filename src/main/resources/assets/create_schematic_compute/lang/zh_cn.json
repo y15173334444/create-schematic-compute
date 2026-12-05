@@ -336,8 +336,6 @@
   "gui.create_schematic_compute.settings.guide.search_hint": "搜索节点：名称、ID 或说明",
   "gui.create_schematic_compute.settings.guide.no_results": "没有匹配的节点",
   "gui.create_schematic_compute.settings.guide.group_other": "其他",
-  "gui.create_schematic_compute.settings.guide.sample": "节点样例",
-  "gui.create_schematic_compute.settings.guide.sample_edit": "编辑区",
   "gui.create_schematic_compute.guide.inputs": "入",
   "gui.create_schematic_compute.guide.outputs": "出",
   "gui.create_schematic_compute.guide.WSHAPE": "波形整形：把节点曲线（控制点对）按应用序追加进音源的整形链，随音频引用、频段表、音符包送达客户端，起音时保号整形固化进采样（先于重采样插值，混音内环零附加成本）；控制点直达客户端，无烘焙量化失真。曲线在节点 XY 图上双击加点，恒可编辑（无需手动模式），y 域固定 0..2（允许过驱）。恒等曲线 = 真旁路：不入链、不进包，与未加整形逐位一致。音符事件与标量原样透传，服务端不做采样级处理。功放图与音响图均可放置。",

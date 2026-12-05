@@ -45,7 +45,7 @@ final class EditorSettingsGuideTab {
     /** 行高、搜索框的高与宽、搜索框下方留白、底部提示行高、收起按钮高度、滚动条条带。
      *  Row height, the search box's height and width, the gap under it, the bottom hint height, the
      *  collapse button height and the scrollbar strip. */
-    static final int ROW_H = 16, SEARCH_H = 18, SEARCH_W = 180, SEARCH_GAP = 8, HINT_H = 18, COLLAPSE_H = 16, SAMPLE_TOGGLE_H = 12;
+    static final int ROW_H = 16, SEARCH_H = 18, SEARCH_W = 180, SEARCH_GAP = 8, HINT_H = 18, COLLAPSE_H = 16;
     private static final int SCROLL_STRIP = 10;
     /** 列表最小宽、详情面板最大宽、面板两侧留白与列表间隔之和、面板最窄时的宽度。
      *  The list floor, the pane's maximum width, the pane padding plus the list gap, and the pane's narrowest width. */
@@ -64,10 +64,14 @@ final class EditorSettingsGuideTab {
     private final Set<NodeType> undrawable = EnumSet.noneOf(NodeType.class);
     /** 选中的节点（null = 未展开）。 / The selected node (null = not expanded). */
     private NodeType target;
-    /** 节点样例的展开/收起（本次访问期间记住）。 / The node sample expand/collapse state (kept for this visit). */
-    private boolean sampleExpanded = true;
-    /** 样例节点的编辑区展开（本次访问期间记住）。 / The sample node edit-area state (kept for this visit). */
+    /** 样例节点的编辑区展开态——由节点自带的 ▶/▼ 按钮切换（本次访问期间记住）。
+     *  The sample node expanded-edit-area state — toggled by the node's own ▶/▼ button (kept for
+     *  this visit). */
     private boolean sampleEditExpanded = false;
+    /** 节点自带展开钮的命中区（绘制时登记：x、y、边长；null = 该类型没有钮）。
+     *  The node's own expand-button hit rect, recorded while drawing (x, y, size; null when the
+     *  type has no button). */
+    private int[] indicator;
     private int scroll, detailScroll;
     private boolean dragging;
     private float dragY;
@@ -150,14 +154,10 @@ final class EditorSettingsGuideTab {
         }
         search.setFocused(false);
         if (open && mx >= paneX) {
-            // 样例行 / 编辑区行点击 = 展开/收起；其余点击归详情面板吞掉。 / A sample or edit-area row
-            // click toggles it; the pane swallows every other click.
-            int ty = h.cy() + 6;
-            if (target != null && !undrawable.contains(target) && my >= ty && my < ty + SAMPLE_TOGGLE_H) {
-                sampleExpanded = !sampleExpanded;
-                detailScroll = 0;
-            } else if (target != null && sampleExpanded && target != NodeType.COMMENT
-                && my >= ty + SAMPLE_TOGGLE_H + 2 && my < ty + 2 * SAMPLE_TOGGLE_H + 2) {
+            // 点节点自带的 ▶/▼ = 展开/收起编辑区；其余点击归详情面板吞掉。 / The node's own ▶/▼
+            // expands/collapses the edit area; the pane swallows every other click.
+            if (indicator != null && mx >= indicator[0] && mx < indicator[0] + indicator[2]
+                && my >= indicator[1] && my < indicator[1] + indicator[2]) {
                 sampleEditExpanded = !sampleEditExpanded;
                 detailScroll = 0;
             }
@@ -344,11 +344,11 @@ final class EditorSettingsGuideTab {
                 if (target == NodeType.COMMENT) sample.displayText = name(target);
                 zoom = Math.min(1f, (paneW - 20f) / Math.max(1, NodeRenderer.nw(sample)));
                 int editH = 0;
-                if (sampleExpanded && sampleEditExpanded && target != NodeType.COMMENT) {
+                if (sampleEditExpanded && target != NodeType.COMMENT) {
                     editSt = NodeEditStateFactory.createIdlePreview(new NodeGraph(), sample);
                     editH = Math.round(EditPanel.calcRenderHeight(sample, zoom, editSt) * zoom);
                 }
-                sampleH = sampleExpanded ? Math.round(NodeRenderer.nh(sample) * zoom) + editH + 8 : 0;
+                sampleH = Math.round(NodeRenderer.nh(sample) * zoom) + editH + 8;
             } catch (RuntimeException | LinkageError e) {
                 undrawable.add(target);
                 sample = null;
@@ -356,19 +356,7 @@ final class EditorSettingsGuideTab {
             }
         }
         int y = top + 6;
-        if (sample != null) {
-            boolean hover = mx >= paneX && mx < paneX + paneW && my >= y && my < y + SAMPLE_TOGGLE_H;
-            triangle(g, paneX + 8, y + 3, !sampleExpanded, hover ? text() : textMuted());
-            label(g, font, I18n.get(S + "guide.sample"), paneX + 16, y + 2, paneW - 30, hover ? text() : textMuted());
-            y += SAMPLE_TOGGLE_H + 2;
-            if (sampleExpanded && target != NodeType.COMMENT) {
-                boolean hoverEdit = mx >= paneX && mx < paneX + paneW && my >= y && my < y + SAMPLE_TOGGLE_H;
-                triangle(g, paneX + 8, y + 3, !sampleEditExpanded, hoverEdit ? text() : textMuted());
-                label(g, font, I18n.get(S + "guide.sample_edit"), paneX + 16, y + 2, paneW - 30,
-                    hoverEdit ? text() : textMuted());
-                y += SAMPLE_TOGGLE_H + 2;
-            }
-        }
+        indicator = null;
         var lines = guideDescLines(target, paneW - 30);
         int textH = 12 + 12 + (target.paramNames.length > 0 ? 12 : 0) + 6 + lines.size() * 11 + 4;
         int contentH = sampleH + textH;
@@ -379,7 +367,7 @@ final class EditorSettingsGuideTab {
 
         g.enableScissor(paneX + 1, y, paneX + paneW - 1, innerBot);
         int cy = y - detailScroll;
-        if (sample != null && sampleExpanded) {
+        if (sample != null) {
             int originY = cy + 2;
             float sampleZoom = zoom; // lambda 要求实际上的最终 / the lambda needs an effectively-final capture
             var editMap = editSt != null
@@ -387,6 +375,16 @@ final class EditorSettingsGuideTab {
                 : Map.<Integer, GraphEditor.EditState>of();
             NodeRenderer.renderPreviewNodes(g, v -> tx + v * sampleZoom, v -> originY + v * sampleZoom,
                 sampleZoom, List.of(sample), null, editMap);
+            // 节点自带 ▶/▼ 的命中区（与 GraphHitTester 同几何：节点右上 (nw-22, 2) 起 12px 见方）。
+            // The node's own ▶/▼ hit rect (same geometry as GraphHitTester: top-right of the node
+            // body at (nw-22, 2), 12px square).
+            if (target != NodeType.COMMENT && NodeRenderer.hasExpandIndicator(target)) {
+                indicator = new int[]{
+                    tx + Math.round((NodeRenderer.nw(sample) - 22) * sampleZoom),
+                    originY + Math.round(2 * sampleZoom),
+                    Math.max(4, Math.round(12 * sampleZoom)),
+                };
+            }
             cy += sampleH;
         }
         g.drawString(font, name(target), tx, cy, accentBright(), false);
