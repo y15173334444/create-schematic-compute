@@ -39,16 +39,6 @@ record EditorSettingsColorsLayout(Rect segments, Rect previewToggle, Rect preset
     /** 预设套数（预设行按它等分）。 / Preset count (the preset row is split evenly by it). */
     static final int PRESET_COUNT = SystemTheme.PRESETS.length;
 
-    /** 界面段取色面板的理想高度：按面板宽估出取色器宽度缩放后的高度 + 头部与内边距。
-     *  The system picker sheet's ideal height: the width-scaled picker height plus its header
-     *  and padding. */
-    private static int sheetWant(int sheetW) {
-        int pad = GAP;
-        int probeW = Math.max(0, sheetW - 2 * pad - TRACK_W - 2);
-        float wScale = Math.min(1f, probeW / (float) WIDTH);
-        return (int) Math.ceil(EMBEDDED_HEIGHT * wScale) + 2 * pad + ACTION_H;
-    }
-
     private static boolean canDockPicker(int contentWidth) { return contentWidth >= MIN_DOCKED_LIST_W + GAP + DOCK_W; }
 
     /** 统一规则：编辑节点配色、且留着导航时「列表 + 取色器」并排放不下、收起导航放得下，才收起导航。
@@ -92,12 +82,8 @@ record EditorSettingsColorsLayout(Rect segments, Rect previewToggle, Rect preset
         // 节点配色段：窄屏够高时预览在上、取色器在下。 / Node segment on tall narrow screens: preview above, picker below.
         boolean previewing = !system && canPreview && showPreview;
         int upperH = previewing && open && !wide && bodyH >= 146 ? Math.min(100, Math.max(56, bodyH / 3)) : 0;
-        // 界面段的取色器是**从底部弹出的左列面板**：右侧三块小窗原样保留、全程可见；宽度不够
-        // 并排时才整占（取色器 > 小窗）。带高按取色器的宽度缩放预估，面板比它矮时取色器按高度收。
-        // The system segment pops the picker up as a bottom-anchored sheet in the left column,
-        // leaving the three preview panes on the right untouched and always visible; only a
-        // too-narrow window falls back to a full takeover (picker > panes). The sheet wants the
-        // width-scaled picker height, and a shorter sheet shrinks the picker by height.
+        // 界面段取色器的排布在下方分支里定（右侧弹出；窄窗整占）。 / The system segment lays the
+        // picker out in the branch below (pops out right; a narrow window falls back to takeover).
         int dockY = bodyTop + (upperH > 0 ? upperH + GAP : 0);
         boolean docked = !system && wide && open;
         Rect dock = open ? new Rect(docked ? right - DOCK_W : left, dockY, docked ? DOCK_W : width, bodyBottom - dockY) : EMPTY;
@@ -105,18 +91,20 @@ record EditorSettingsColorsLayout(Rect segments, Rect previewToggle, Rect preset
         Rect list, preview;
         if (system) {
             // 界面段：种子列 + 小窗预览区。 / System segment: seed column + preview panes.
-            int sheetW = Math.min(SEED_LIST_W, width); // 与种子列同宽：开合小窗零位移 / the seed column's width: the panes never shift
+            int sheetW = Math.min(DOCK_W, width);
+            // 取色器**右侧弹出**：三块小窗在左侧占满正文高、全程可见（种子行让位，选中种子见
+            // 面板头）；宽度不够并排时才整占——回退只发生在 4:3 / 方窗这类窄窗上。
+            // The picker pops out to the right: the three panes take the full left region and stay
+            // visible (the seed rows yield; the header names the active seed). Only a too-narrow
+            // window - a 4:3 / square one - falls back to a full takeover.
             boolean sideBySide = open && width - sheetW - GAP >= MIN_PREVIEW_W;
             if (sideBySide) {
-                int sheetH = Math.min(sheetWant(sheetW), bodyH);
-                dock = new Rect(left, bodyBottom - sheetH, sheetW, sheetH);
-                int aboveH = Math.max(0, dock.y() - bodyTop - GAP);
-                list = aboveH > 0 ? new Rect(left, bodyTop, sheetW, aboveH) : EMPTY;
-                preview = new Rect(left + sheetW + GAP, bodyTop, width - sheetW - GAP, bodyH);
+                dock = new Rect(right - sheetW, bodyTop, sheetW, bodyH);
+                list = EMPTY;
+                preview = new Rect(left, bodyTop, width - sheetW - GAP, bodyH);
             } else if (open) {
-                // 太窄放不下小窗：取色器整占。 / too narrow for the panes: the picker takes the body.
-                int sheetH = Math.min(sheetWant(width), bodyH);
-                dock = new Rect(left, bodyBottom - sheetH, width, sheetH);
+                // 窄窗（4:3 / 方窗）放不下并排：取色器整占。 / narrow (4:3 / square): the picker takes the body.
+                dock = new Rect(left, bodyTop, width, bodyH);
                 list = EMPTY;
                 preview = EMPTY;
             } else {

@@ -168,18 +168,15 @@ class EditorSettingsColorsLayoutTest {
     }
 
     @Test
-    void systemSegmentSheetStaysInLeftColumnAndPreviewsNeverMove() {
+    void systemSegmentSheetPopsOutRightAndPreviewsTakeTheLeft() {
         var l = system(470, 640, true);
-        var closed = system(470, 640, false);
-        // 取色面板是左列的底部弹出面板，与种子列同宽 / the sheet is the left column, the seed column's width
-        assertEquals(176, l.dock().w());
-        assertEquals(l.list().x(), l.dock().x());
-        assertTrue(l.dock().y() >= l.list().y() + l.list().h());
-        // 小窗右列与关闭态同位同高：全程可见 / the preview panes keep their closed geometry
-        assertEquals(closed.preview().x(), l.preview().x());
-        assertEquals(closed.preview().w(), l.preview().w());
-        assertEquals(closed.preview().h(), l.preview().h());
-        assertTrue(l.preview().x() > l.dock().right());
+        // 取色面板是右侧弹出面板 / the picker sheet pops out on the right
+        assertEquals(184, l.dock().w());
+        assertEquals(l.segments().right(), l.dock().right());
+        assertEquals(0, l.list().w()); // 种子行让位，选中种子见面板头 / the seed rows yield; the header names it
+        // 小窗占满左侧正文区、全程可见 / the panes take the whole left region and stay visible
+        assertEquals(280, l.preview().w());
+        assertTrue(l.preview().right() < l.dock().x());
         assertTrue(l.back().h() > 0);
         // 面板比取色器矮时按高度收，整体进视口 / a short sheet shrinks the picker to fit
         assertTrue(l.pickerScale() <= 1f);
@@ -189,12 +186,12 @@ class EditorSettingsColorsLayoutTest {
 
     @Test
     void systemSegmentYieldsToThePickerOnlyWhenTooNarrowForThePanes() {
-        // 放得下并排：面板占左列，小窗原样在右 / room for both: the sheet takes the left, the panes stay right
+        // 放得下并排：面板在右、小窗在左 / room for both: the sheet on the right, the panes on the left
         var tight = system(420, 440, true);
         assertTrue(tight.preview().w() >= 96);
-        assertEquals(176, tight.dock().w());
-        assertTrue(tight.preview().x() > tight.dock().right());
-        // 太窄放不下小窗：取色器整占（取色器 > 小窗） / too narrow for the panes: the picker takes the body
+        assertEquals(184, tight.dock().w());
+        assertTrue(tight.preview().right() < tight.dock().x());
+        // 窄窗（4:3 / 方窗）放不下小窗：取色器整占 / a narrow (4:3 / square) window takes the body
         var narrow = system(154, 240, true);
         assertEquals(154, narrow.dock().w());
         assertEquals(0, narrow.list().w());

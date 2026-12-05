@@ -203,9 +203,14 @@ final class EditorSettingsColorsTab {
             if (l.preview().w() > 0) {
                 for (var tile : EditorSettingsThemePreviews.layout(l.preview())) {
                     int seed = EditorSettingsThemePreviews.hit(tile, mx, my);
-                    // 点部位 = 选中它所属的种子行；要调色再点种子行。
-                    // A part click selects the seed row behind it; click that row to open the picker.
-                    if (seed >= 0) { focus = seedIndex(seed); return; }
+                    // 点部位：取色器开着 = 换到它所属的种子继续调；关着 = 高亮种子行。
+                    // A part click switches the picker to that seed while it is open; otherwise it
+                    // highlights the seed row.
+                    if (seed >= 0) {
+                        if (pickerVisible) openPicker(seedIndex(seed));
+                        else focus = seedIndex(seed);
+                        return;
+                    }
                 }
             }
         } else if (l.previewToggle().contains(mx, my)) {
