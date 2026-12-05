@@ -60,6 +60,8 @@
 | 43 | GraphSidebar 深双向耦合治理（功能面拆分线收账登记） | GraphSidebar 对 GraphEditor 深双向读写（写 gridSnapEnabled、直呼 unfocusNameEdit/renderPinnedNodeMenu/tryAddMenuClick 等），是功能面拆分线之外最后一个深耦合卫星；九个功能面已各有独立落点，但侧栏新板块仍会经旧耦合面把双向状态长回 GraphEditor | 择机按落点守则同款治理：侧栏板块对宿主收窄为能力查询/门面方法的单向依赖，面板状态收进栏自身 | 🔶 暂缓（2026-11-28 功能面拆分线收账登记） |
 | 44 | 连线直改绕过 invalidateTopo（topoVersion 键缓存盲区） | `NodeGraph.connections` 是公开可变表，8 处 `connections.removeIf` + 1 处 ACK 临时 id 重映射直改不走 `invalidateTopo()`——`transferWiredPins` 与批量段邻域索引同按 topoVersion 失效，直改后继续端陈旧数据 | 连线增删全部收进 NodeGraph 变更口（封装表或补 bump），使 topoVersion 成为唯一失效信号 | 🔶 待办（2026-12-05 canJoin 优化线审查登记，与 transferWiredPins 并案） |
 | 45 | 治本批实机破坏多选拖动与读方徽标（已撤下远程） | 连线表封装 + 改号换对象 + 信号统一（`e5a9b76c`）引入两症状：多选拖动失效、读方类型徽标不随发布方刷新；二分=治本批之前（`330e1b46`）两症状皆无 | 逐项拆分重做（先最小形态：in-place 改端点+显式补信号），复制冲刷补 SET_PIN_TYPE 的独立修复单独带上 | 🔶 待办（2026-12-05 撤下远程 `68801dbf...330e1b46` forced update；整栈停 `csc-remap-rework-poc`@`3690da33`） |
+| 46 | 复制冲刷不带频道名（复制件服务端无频道） | Ctrl+D 复制的「裸 ADD_NODE_REQUEST + 数据 op 逐项补」没有一项携带 `signalName`、协议面也无 SET_SIGNAL_NAME——副本频道名只活在客户端，服务端为空、下次全量同步再抹回 | 复制改走 ADD_NODE 快照形（零协议面、随件带 signalName/bandTypes 全量）或补 SET_SIGNAL_NAME op | 🔶 待办（2026-12-05 停住栈草稿收编改号） |
+| 47 | 私有读方取到上游标签却连不上（展示面与连接门两源分叉） | 展示面 `effective(本地声明, 频道定义)` 已亮上游标签，连接门只看本地声明表——PRIVATE_IN 无定义收敛，新读方灰槽恒被拒 | 落线时「上游点亮」进本地槽：频道定义（`SignalBusPort` 声明读口，与徽标同源）∨ 同图发布方声明；两源皆空保持灰 | ✅ 已修（2026-12-05 `f6d9eb4d`，PrivateReaderConnectTest 6 锚；实机验证待做） |
 
 ---
 
@@ -1364,10 +1366,100 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 信号」的最小形态（无 final、无换对象、无只读视图），确认两症状不复现，再逐项加封装。
 **独立保留**：一轮的「复制冲刷补 `SET_PIN_TYPE`」修的是治本批**之前就存在**的断线缺陷
 （pinId 类型段由声明生成、服务端缺省 FLOAT 解析不到 → ADD_CONN 静默丢线），与治本批
-无关、重做时应单独带上。另注：停住栈里还有一条「复制冲刷不带 signalName」的登记草稿
-（编号 45 与本条撞号，折叠时改号 46）。
+无关、重做时应单独带上——**已落**（2026-12-05 `e618d80c`：SET_PIN_TYPE 随频段同步 +
+落线索引回落，锚 `GraphCopyAndConnectTest`；同批 `f6d9eb4d` 另修「私有读方取标签连不
+上」，定因与残余见条目 47）。另注：停住栈里那条「复制冲刷不带 signalName」的登记草稿
+已收编为条目 46。
 
 ### 状态 / Status
 
 🔶 待办（2026-12-05 二分定位后撤下远程：`68801dbf...330e1b46` forced update；整栈停在
-本地分支 `csc-remap-rework-poc`@`3690da33`，含治本批 + 两轮修复尝试 + 该批期间的登记）。
+本地分支 `csc-remap-rework-poc`@`3690da33`，含治本批 + 两轮修复尝试 + 该批期间的登记。
+重做施工面 = worktree `create-schematic-compute-remap-redo` 分支 `csc-remap-redo`——
+独立保留项已先行落地，拆分项 1（最小形态）待动）。
+
+## 46. 复制冲刷不带频道名（复制件服务端无频道）
+
+范围 / Scope：`GraphSelectionOps.flushCopyGroup`（Ctrl+D 复制的 ACK 冲刷）与
+`duplicateSelection` 的本地复制。
+
+### 症状 / Symptom
+
+复制一个 BUS_IN / PRIVATE_IN / PRIVATE_OUT 节点后，本地副本带着频道名，服务端副本的
+频道名是空的——节点读/写错频道；下次全量同步还会把频道名抹回空。
+
+### 机制 / Mechanism
+
+复制流程是「裸 ADD_NODE_REQUEST + 数据 op 逐项补」。数据 op 覆盖 params / formula /
+displayText / textColor / hotbar / signalBands / 声明类型 / comment / image / song /
+ctrlPoints / displayLayout / zOrder / expanded——**没有一项携带 `signalName`**，协议面
+也没有 SET_SIGNAL_NAME 这类 op（频道名的正常同步走包面：`BusBandUploadPacket` /
+`PrivateChannelTypePacket`）。复制件的频道名因此只活在客户端，服务端是空。
+
+### 触发条件 / Trigger
+
+Ctrl+D 复制任一带频道名的 BUS_IN / PRIVATE_IN / PRIVATE_OUT 节点。
+
+### 影响面 / Impact
+
+- 服务端副本读/写空频道（订阅不到、发布进幽灵频道）；
+- 下次全量同步把频道名抹回空，客户端副本也丢；
+- 与条目 44 同族（复制面的同步完整性），但不在「连线断」症状内——断线的根因是 pinId
+  **类型段**（声明未同步），已修（见 CHANGELOG 的复制断线行）。
+
+### 修复方向 / Fix direction
+
+复制改走 ADD_NODE 的**快照形**（undo 恢复同款：快照随件携带 signalName / bandTypes
+全量），或补一个 SET_SIGNAL_NAME op 进数据 op 清单。前者零协议面、顺带把逐槽
+SET_PIN_TYPE 也收编进快照一体，推荐。
+
+### 状态 / Status
+
+🔶 待办（2026-12-05 复制冲刷修复时顺带发现；停住栈草稿收编改号 46。不影响断线症状，
+可随下个复制面批次收）。
+
+## 47. 私有读方取到上游标签却连不上（展示面与连接门两源分叉）——已修
+
+范围 / Scope：读方（BUS_IN / PRIVATE_IN）出脚的取型两源——展示面（`NodeRenderer` /
+`NodeWireRenderer` / `EditPanel` 的 `PinType.effective`）与连接门
+（`NodeGraph.pinDomainsMatch`）；`SignalBusPort` 声明读口。
+
+### 症状 / Symptom
+
+私有信号输入（PRIVATE_IN）的引脚已显示上游发布方的类型标签（徽标/引脚文本随声明切换，
+即「取到上游标签」），从它拖线连出却被拒（落线无声消失，即「无法连接」）。同图与跨图
+发布方皆可复现；BUS_IN 面同机制（其灰槽由宿主 tick 频段收敛点亮，窗口更小）。
+
+### 机制 / Mechanism
+
+展示面取 `effective(本地声明, SignalBus 频道定义)`——上游发布方的声明经
+`setPrivateType` / `setBandTypes` 进定义表（私有频道再经 `PrivateChannelTypePacket`
+同步客户端），标签随定义亮起；连接门 `pinDomainsMatch` 只看 `outputType()`（本地
+`bandTypes` 声明表），新读方本地槽恒 EMPTY → `f != EMPTY` 拒线。同族既有面：BUS_IN
+的宿主 tick 频段收敛（`convergeBusInBands`）会把定义写进读方槽位，**PRIVATE_IN 没有
+对应收敛**——「标签亮、门拒」的分叉由此常驻。停住栈一轮修复（`be9099e2`）只补了
+**同图发布方**点亮，跨图（定义经包面回灌、发布方不在本图）不覆盖。
+
+### 修复（2026-12-05，`f6d9eb4d`）/ Fix
+
+落线时把「上游点亮」落进本地槽（`NodeGraph.lightReaderFromUpstream`，先于连接门与
+连接即声明）：① **频道定义**（`SignalBusPort` 新增 `privateType` / `bandType` 声明读口
+——与徽标同源，按线程作用域读各自键空间：客户端读包同步的本地定义、服务端读求值器
+写入的权威定义；频段读口**不套 FLOAT 缺省**——缺省是读取侧降级不是声明，暗源拒接
+定案以「无声明」为准）；② **同图发布方声明**（定义未回灌窗口的补充）。两源皆空保持
+灰、照旧拒接（`BandAutoDeclareTest` 定案原样）。标签与连接门从此读同一份声明——
+「标签 ⟺ 可连接」按构造成立。锚 `PrivateReaderConnectTest` 6 例（暗源拒 / 已声明连 /
+定义点亮连出 / 同图发布方点亮 / 显式频段条目点亮 / 未声明频段保持灰），全量 1611 绿。
+
+### 残余 / Residual
+
+- 点亮只补 EMPTY 槽、不改写已声明槽：发布方**改型**后定义先行、槽位滞后，若下一次
+  落线时槽位仍是旧型，可能拒一条按新定义本可接的线（重开编辑区/宿主收敛后自愈）。
+  连续化修法（定义落地即扫读方槽，或门侧并 effective）留待随条目 45 的信号统一一并定。
+- BUS 面展示缺省（无声明条目时徽标按 FLOAT 显）与门（拒）的分叉仍在展示侧——展示面
+  整改另议，暗源定案不动。
+
+### 状态 / Status
+
+✅ 已修（2026-12-05 `f6d9eb4d`，PrivateReaderConnectTest 6 锚 + BandAutoDeclareTest 21
+锚原样，全量 1611 绿；**实机验证待做**）。
