@@ -98,6 +98,24 @@ final class GraphSelectionOps {
             // 信号频段 / signal bands
             if (dup.signalBands != null && !dup.signalBands.isEmpty())
                 ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setBands(g.gpos, g.oid, realId, dup.signalBands, g.uid));
+            // 引脚声明载荷类型：**必须随频段同步**——连接 pinId 的类型段由声明生成（如
+            // "audio:a"），服务端槽位缺省 FLOAT 会生成 "float:a"，ADD_CONN 解析不到就按
+            // 「不整数回落」纪律静默丢线（多选带连线复制后断线的根因）。SET_BANDS 之后、
+            // 连线之前发；空声明（EMPTY）不发——声明语义只有 空→实。
+            // Declared pin types must ride the bands: a connection pinId's type segment is
+            // generated from the declaration ("audio:a"), and the server's default FLOAT slot
+            // generates "float:a" — ADD_CONN then fails to resolve and silently drops the wire
+            // (the broken-wires-after-duplicate root cause). Sent after SET_BANDS and before
+            // the connections; empty declarations (EMPTY) are not sent — declarations only
+            // ever go empty→real.
+            if (dup.bandTypes != null) {
+                for (int pi = 0; pi < dup.bandTypes.size(); pi++) {
+                    var pt = dup.bandTypes.get(pi);
+                    if (pt != null && pt != io.github.y15173334444.create_schematic_compute.graph.PinType.EMPTY)
+                        ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setPinType(
+                            g.gpos, g.oid, realId, pi, pt.code, g.uid));
+                }
+            }
             // 注释节点 / comment node
             if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.COMMENT) {
                 ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(g.gpos, g.oid, realId, dup.commentWidth, dup.commentHeight, g.uid));
@@ -334,19 +352,34 @@ final class GraphSelectionOps {
             var anOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(gpos, oid, tempId, dup.type, dup.x, dup.y, uid);
             ed.sendOp(anOp); ed.recordOp(anOp, 0, 0, dup.id, null); // oldVal=localId
         }
-        // 复制选中节点之间的连接（本地 + 待发送，带稳定 pinId）
-        // Copy connections between selected nodes (local + pending, with stable pinIds)
+        // 复制选中节点之间的连接（本地 + 待发送，带稳定 pinId）。pinId 解析失败回落索引
+        // ——与 buildFragment「导出不丢线」同纪律；落线结果不得静默丢弃。
+        // Copy connections between selected nodes (local + pending, with stable pinIds).
+        // A pinId miss falls back to the index form — the same "exports never drop wires"
+        // discipline as buildFragment; a landing must never be dropped silently.
         for (var c : List.copyOf(graph.connections)) {
             if (idMap.containsKey(c.fromId) && idMap.containsKey(c.toId)) {
                 int fromNew = idMap.get(c.fromId);
                 int toNew = idMap.get(c.toId);
-                if (c.fromPinId != null && c.toPinId != null) {
-                    graph.addConnectionWithPinIds(fromNew, c.fromPinId, toNew, c.toPinId);
-                } else {
-                    graph.addConnection(fromNew, c.fromPin, toNew, c.toPin);
+                boolean ok = (c.fromPinId != null && c.toPinId != null)
+                    && graph.addConnectionWithPinIds(fromNew, c.fromPinId, toNew, c.toPinId);
+                String fPid = c.fromPinId, tPid = c.toPinId;
+                if (!ok) {
+                    ok = graph.addConnection(fromNew, c.fromPin, toNew, c.toPin);
+                    if (ok) {
+                        // 回落落线后按活节点真相源重取 pinId——本地连线存储与发给服务端的
+                        // ADD_CONN 同形，免得两端 pinId 分叉。
+                        // Re-derive the pinIds from the live nodes after the index fallback so
+                        // the local wire and the outgoing ADD_CONN carry the same identity.
+                        var fn = graph.findNode(fromNew);
+                        var tn = graph.findNode(toNew);
+                        fPid = fn != null ? fn.outputPinId(c.fromPin) : null;
+                        tPid = tn != null ? tn.inputPinId(c.toPin) : null;
+                    }
                 }
+                if (!ok) continue; // 双路都不收（占用/自环）——与导出侧同口径放弃该条 / both paths refuse it
                 group.conns.add(new PendingCopyGroup.PendingConn(
-                    fromNew, c.fromPinId, c.fromPin, toNew, c.toPinId, c.toPin));
+                    fromNew, fPid, c.fromPin, toNew, tPid, c.toPin));
             }
         }
         ed.endUndoBatch();
