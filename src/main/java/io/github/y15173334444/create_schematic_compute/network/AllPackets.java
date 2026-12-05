@@ -185,6 +185,12 @@ public class AllPackets {
                 rateLimited(RadarSettingsPacket.TYPE, C2SPacketRateGuard.RADAR_SETTINGS, RadarSettingsPacket::handle)
         );
         registrar.playToServer(
+                RadarVisualSettingsPacket.TYPE,
+                RadarVisualSettingsPacket.CODEC,
+                rateLimited(RadarVisualSettingsPacket.TYPE, C2SPacketRateGuard.RADAR_SETTINGS, RadarVisualSettingsPacket::handle)
+        );
+        registrar.playToClient(RadarVisualSyncPacket.TYPE, RadarVisualSyncPacket.CODEC, RadarVisualSyncPacket::handle);
+        registrar.playToServer(
                 SpeakerSettingsPacket.TYPE,
                 SpeakerSettingsPacket.CODEC,
                 rateLimited(SpeakerSettingsPacket.TYPE, C2SPacketRateGuard.SPEAKER_SETTINGS, SpeakerSettingsPacket::handle)

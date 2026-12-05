@@ -159,8 +159,11 @@ public class GraphEditor {
          *  Toolbar width for hit testing (px); BlueprintScreen overrides to 326 (the encap
          *  import/export buttons span 196..268). */
         default int toolbarWidth() { return 250; }
-        /** 是否提供封装节点导入/导出按钮（蓝图计算机专属）。
-         *  Whether the encap import/export buttons are available (blueprint computer only). */
+        /** 是否在右侧栏提供雷达设置入口。 / Whether the right rail offers radar settings. */
+        default boolean supportsRadarSettings() { return false; }
+        /** 雷达设置页的数据缝；null = 宿主不支持（侧栏页不打开）。
+         *  The radar pages' data seam; null = unsupported host (the sidebar pages stay shut). */
+        default RadarSettingsSource radarSettingsSource() { return null; }
         /** 当前封装子图的触发器状态（服务端同步，徽标渲染用）；null = 无。
          *  Sub-graph flipflop states for the current encapsulation (synced, badge rendering);
          *  null = none. */
@@ -1626,8 +1629,8 @@ public class GraphEditor {
             renderer.renderCommentNodes(g, sortedByB, selectedNodes, selectedNode, expandedNodeIds,
                 nodeEditStatesById, camX, camY, zoom, mx, my, flipflopStates, lockedNodes);
 
-            // ── 子图 Back 按钮：住进侧边栏「图」板块（GraphSidebar.backRect）──
-            // Sub-graph Back button: lives in the sidebar "Graph" section (GraphSidebar.backRect).
+            // ── 子图 Back 按钮：住进侧边栏「方块」板块（GraphSidebar.backRect）──
+            // Sub-graph Back button: lives in the sidebar "Block" section (GraphSidebar.backRect).
 
 
             // BUS_IN 的频段**不再**在这里按全局注册表同步（issue #11）。这段代码每帧运行，
@@ -1678,8 +1681,8 @@ public class GraphEditor {
                 // Grid snap / bookmarks / toolbar position moved into the rail; the encap
                 // import/export buttons moved into the sidebar Files panel.
             }
-            // 封装模式标识住进侧边栏「图」板块（renderGraphPanelBody 子图分支）。
-            // The encapsulation-mode indicator lives in the sidebar "Graph" section
+            // 封装模式标识住进侧边栏「方块」板块（renderGraphPanelBody 子图分支）。
+            // The encapsulation-mode indicator lives in the sidebar "Block" section
             // (renderGraphPanelBody's sub-graph branch).
             // 导入/导出反馈文字 (Import/export feedback text)
             popups.renderImportFeedback(g);
@@ -2218,8 +2221,8 @@ public class GraphEditor {
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
     private boolean tryChromeClick(double mx, double my, int btn, NodeGraph graph) {
     if(btn==0){
-        // 子图 Back 点击住进侧边栏「图」板块（GraphSidebar.backRect，几何与渲染一致）。
-        // Sub-graph Back click lives in the sidebar "Graph" section (GraphSidebar.backRect).
+        // 子图 Back 点击住进侧边栏「方块」板块（GraphSidebar.backRect，几何与渲染一致）。
+        // Sub-graph Back click lives in the sidebar "Block" section (GraphSidebar.backRect).
         // 工具栏按钮（子图模式下隐藏） (Toolbar buttons, hidden in sub-graph mode)
         if (!isInSubGraph()) {
             int btnY = NodeRenderer.toolbarBtnY(host.asScreen().height);
@@ -2252,8 +2255,8 @@ public class GraphEditor {
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
-    /** 图名框交出焦点（离开「图」板块 / 点击画布时）。
-     *  Drop the name-box focus (leaving the "Graph" section / clicking the canvas). */
+    /** 图名框交出焦点（离开「方块」板块 / 点击画布时）。
+     *  Drop the name-box focus (leaving the "Block" section / clicking the canvas). */
     void unfocusNameEdit() {
         if (topBarNameEdit != null) topBarNameEdit.setFocused(false);
     }
@@ -2266,8 +2269,8 @@ public class GraphEditor {
         selectedMenuType = renderer.renderAddNodeMenu(g, ax, ay, mx, my, nodeFilter, visualDx);
     }
 
-    /** 侧边栏「图」板块的点击：子图 = 返回按钮；主图 = 图名框。返回 true 表示已消费。
-     *  Click handling for the sidebar "Graph" section: sub-graph = Back button;
+    /** 侧边栏「方块」板块的点击：子图 = 返回按钮；主图 = 图名框。返回 true 表示已消费。
+     *  Click handling for the sidebar "Block" section: sub-graph = Back button;
      *  main graph = the name box. Returns true if consumed. */
     boolean clickGraphPanelBody(double mx, double my, int btn) {
         if (isInSubGraph()) {
@@ -2358,6 +2361,9 @@ public class GraphEditor {
             commentOps.scrollingComment = null;
             return;
         }
+        // 雷达设置页的滑块/预览转轨收尾（页在消费时吞本次释放）。
+        // The radar page's slider/orbit drag end (consumed while a page owns the drag).
+        if (sidebar.radarRelease(mx, my, btn)) return;
         // 「文件」面板滚动条拖拽收尾（拖拽中吞本次释放，沿旧导入滚动条口径）。
         // The Files-panel scrollbar drag finish (a dragging release is consumed, the old
         // import-scrollbar discipline).
@@ -2776,6 +2782,9 @@ public class GraphEditor {
      *  @return true 如果事件被消费 / true if consumed */
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (colorPicker.isVisible()) return colorPicker.mouseDragged(mx, my, btn, dx, dy);
+        // 雷达设置页：滑块拖动与预览转轨先于画布拖拽消费。
+        // Radar pages: slider drags and the preview orbit beat canvas dragging.
+        if (sidebar.radarDrag(mx, my, btn, dx, dy)) return true;
         // DEBUG_SIGNAL_GEN 控制点拖拽（X 被夹在相邻点之间 / X clamped between neighbors）
         if (chart.draggingCtrlNode >= 0 && chart.draggingCtrlIdx >= 0) {
             GraphNode cn = getGraph().findNode(chart.draggingCtrlNode);
@@ -2880,9 +2889,9 @@ public class GraphEditor {
         camY = ScreenTransform.anchorPanY(camY, cy, host.asScreen().height, oz, zoom);
     }
 
-    /** 侧边栏「图」板块体（原顶栏整条搬入）：主图 = 图名编辑；子图 = 模式标识 + 返回。
+    /** 侧边栏「方块」板块体（原顶栏整条搬入）：主图 = 图名编辑；子图 = 模式标识 + 返回。
      *  行矩形单源在 {@link GraphSidebar}（nameRowRect / backRect），渲染与命中同用。
-     *  Body of the sidebar "Graph" section (the former top bar in full): main graph =
+     *  Body of the sidebar "Block" section (the former top bar in full): main graph =
      *  the name edit; sub-graph = mode indicator + Back. Row rects are single-sourced
      *  in {@link GraphSidebar} (nameRowRect / backRect) for both render and hit. */
     void renderGraphPanelBody(GuiGraphics g, int mx, int my) {

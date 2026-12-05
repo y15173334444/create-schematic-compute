@@ -5,13 +5,16 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.FormattedText;
+import net.minecraft.sounds.SoundEvents;
 
 import java.util.List;
 import java.util.Locale;
 
 /**
- * 图编辑器右缘侧边栏：常驻图标条 + 板块面板（图 / 节点库）。
+ * 图编辑器右缘侧边栏：常驻图标条 + 板块面板（方块 / 节点库）。图名在玩家侧就是方块名，
+ * 所以图名编辑与宿主方块机制同住「方块」板块。
  * 图标条用**自制像素图标**（16×16 手绘位图 + 悬停提示，不用字形/符号）；最上方那行是
  * **图标条宽度开关**：收起态 22px 竖排「展开侧栏」，展开态向左延伸、每个图标右侧露出文字
  * （CJK 竖排，其他语言整行转 90°）；网格吸附、
@@ -19,7 +22,8 @@ import java.util.Locale;
  * 图标；性能监视器含实时监控和测试报告，终端面板是 CSC 控制台（服务端命令回执 +
  * 输入行，原 ` / ` 叠加层整体搬入）。设计与拍板见 docs/graph-editor-sidebar-plan.md。
  * The graph editor's right-edge sidebar: a permanent icon rail plus a section panel
- * (graph / node library). The rail uses **self-drawn pixel icons** (hand-authored
+ * (block / node library — players read the graph name as the block's name). The rail
+ * uses **self-drawn pixel icons** (hand-authored
  * 16×16 bitmaps with hover tips; no glyphs or symbols); the top row is the rail's
  * **width toggle**: collapsed it is a 22px stacked "展开侧栏", expanded it widens
  * leftwards so every label shows beside its icon (CJK stacks per character, other
@@ -43,7 +47,7 @@ final class GraphSidebar {
     /** 板块：NONE=面板收起（图标条仍在）。书签/设置/直控不入板块枚举。
      *  Sections: NONE = panel collapsed (the rail stays). Bookmarks/settings/toggles
      *  are not sections. */
-    enum Section { NONE, GRAPH, NODES, FILES, MONITOR, TERMINAL }
+    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, MONITOR, TERMINAL }
 
     /** 图标条项目（自上而下；设置沉底）。
      *  Rail items (top to bottom; settings docked at the bottom). */
@@ -55,7 +59,7 @@ final class GraphSidebar {
 
     private final GraphEditor ed;
     private Section open = Section.NONE;
-    /** 上一帧是否在子图（进子图自动展开「图」板块，返回键始终可达）。
+    /** 上一帧是否在子图（进子图自动展开「方块」板块，返回键始终可达）。
      *  Whether the previous frame was inside a sub-graph (auto-open "Graph" on entry
      *  so the Back button stays reachable). */
     private boolean wasInSubGraph = false;
@@ -66,6 +70,11 @@ final class GraphSidebar {
     /** 最近被按下的图标条项目与时刻。/ The last pressed rail item and its timestamp. */
     private RailItem pressedItem;
     private long pressedAt;
+    /** 「方块」页直控/页入口的按压反馈（声音 + 短促提亮）：索引与时刻。
+     *  Press feedback for the Block page's toggles/entries (click sound + brief brighten). */
+    private static final long BLOCK_PRESS_MS = 140;
+    private int blockPressedIndex = -1;
+    private long blockPressedAt;
     /** 浮窗弹出动画：面板从图标条底下滑出到位（170ms ease-out，与按压回弹同口径）。
      *  Flyout pop animation: the panel slides out from under the rail (170ms ease-out,
      *  same duration as the press bounce). */
@@ -73,6 +82,10 @@ final class GraphSidebar {
     /** 最近一次浮窗打开的时刻（图/文件/节点库/书签共用一口钟）。
      *  When the current flyout opened (one clock shared by graph/files/nodes/bookmarks). */
     private long flyoutOpenedAt;
+
+    /** 雷达设置页（页内草稿；离开即丢弃）。 / Radar pages (in-page drafts; leaving discards them). */
+    private RadarVisualPanel radarVisual;
+    private RadarScanPanel radarScan;
 
     GraphSidebar(GraphEditor ed) { this.ed = ed; }
 
@@ -87,7 +100,21 @@ final class GraphSidebar {
         // Leaving the Files panel resets the sub-views (reopen lands on MAIN; the name box
         // and scroll state clear with it).
         if (open == Section.FILES && s != Section.FILES) closeFilesView();
+        if (open != s && (open == Section.RADAR_VISUAL || open == Section.RADAR_SCAN)) {
+            radarVisual = null;
+            radarScan = null;
+        }
         open = s;
+        if (s == Section.RADAR_VISUAL || s == Section.RADAR_SCAN) {
+            RadarSettingsSource source = ed.host.radarSettingsSource();
+            if (source == null) {
+                open = Section.NONE;
+            } else if (s == Section.RADAR_VISUAL) {
+                radarVisual = new RadarVisualPanel(source, this::backToBlockSection);
+            } else {
+                radarScan = new RadarScanPanel(source, this::backToBlockSection);
+            }
+        }
         if (s != Section.NONE) flyoutOpenedAt = System.currentTimeMillis(); // 弹出动画 / pop animation
     }
 
@@ -120,7 +147,10 @@ final class GraphSidebar {
         return switch (k) {
             case EXPAND -> expandLabel();
             case NODES -> I18n.get("gui.create_schematic_compute.sidebar.nodes");
-            case GRAPH -> I18n.get("gui.create_schematic_compute.sidebar.graph");
+            // 图名在玩家侧就是方块名，分类归「方块」：全部宿主共用这个标签与图标。
+            // The graph name is the block's name from the player's view, so it is
+            // classified under "Block" — every host shares this label and icon.
+            case GRAPH -> I18n.get("gui.create_schematic_compute.sidebar.block");
             case BOOKMARKS -> I18n.get("gui.create_schematic_compute.sidebar.bookmark");
             case SNAP -> I18n.get("gui.create_schematic_compute.grid");
             case TBAR -> I18n.get(NodeRenderer.isToolbarBottom()
@@ -178,18 +208,56 @@ final class GraphSidebar {
         return new int[]{railX() - pw + flyoutDx(pw), 0, pw, ed.host.asScreen().height};
     }
 
-    /** 「图」板块图名行矩形（渲染与命中同用）。
-     *  The "Graph" section's name-row rect (shared by render + hit). */
+    /** 「方块」板块图名行矩形（渲染与命中同用）。
+     *  The "Block" section's name-row rect (shared by render + hit). */
     int[] nameRowRect() {
         int[] p = panelRect();
         return new int[]{p[0] + 8, 26, PANEL_W - 16, 20};
     }
 
-    /** 「图」板块子图返回按钮矩形（渲染与命中同用）。
-     *  The "Graph" section's sub-graph Back button rect (shared by render + hit). */
+    /** 「方块」板块子图返回按钮矩形（渲染与命中同用）。
+     *  The "Block" section's sub-graph Back button rect (shared by render + hit). */
     int[] backRect() {
         int[] p = panelRect();
         return new int[]{p[0] + 8, 50, PANEL_W - 16, 20};
+    }
+
+    /** 合并格（雷达宿主）里方块机制两行的行高与间距。
+     *  Row height and pitch of the two block-mechanic rows in the merged slot (radar hosts). */
+    private static final int BLOCK_ROW_H = 20;
+    private static final int BLOCK_ROW_PITCH = 26;
+    /** 直控行首行 y：主图在图名行（26..46）下，子图在返回键（50..70）下。
+     *  First direct-toggle row y: below the name row (26..46) on main graphs, below the
+     *  Back button (50..70) inside sub-graphs. */
+    private int blockToggleTop() {
+        return ed.isInSubGraph() ? 80 : 54;
+    }
+
+    /** 直控第一行：0=多目标/单目标，1=自动/手动（两个半宽按钮）。
+     *  Direct-toggle row 1: 0 = multi/single target, 1 = auto/manual (two half-width buttons). */
+    int[] blockToggleRect(int i) {
+        int[] p = panelRect();
+        int x = p[0] + 8, w = PANEL_W - 16;
+        int half = (w - 4) / 2;
+        return new int[]{(i == 0) ? x : x + half + 4, blockToggleTop(), half, BLOCK_ROW_H};
+    }
+
+    /** 直控第二行：0=玩家，1=生物，2=结构（三等分）。 / Direct-toggle row 2: 0 = players,
+     *  1 = mobs, 2 = Sable (three equal buttons). */
+    int[] blockFilterRect(int i) {
+        int[] p = panelRect();
+        int x = p[0] + 8, w = PANEL_W - 16;
+        int gap = 4, bw = (w - 2 * gap) / 3;
+        return new int[]{x + i * (bw + gap), blockToggleTop() + BLOCK_ROW_PITCH, bw, BLOCK_ROW_H};
+    }
+
+    /** 方块机制行动作矩形（渲染与命中同用）：0=视觉效果，1=扫描设置。
+     *  两行直控之后。 / Block-mechanic row rects (shared by render + hit): 0 = visual
+     *  effects, 1 = scan settings, after the two direct-toggle rows. */
+    int[] blockRowRect(int i) {
+        int[] p = panelRect();
+        int top = blockToggleTop() + 2 * BLOCK_ROW_PITCH;
+        return new int[]{p[0] + 8, top + i * BLOCK_ROW_PITCH, PANEL_W - 16, BLOCK_ROW_H};
     }
 
     /** 建点落位：钉住菜单添加的节点统一落在**可见画布中心**——浮窗左侧空档的中点、
@@ -259,7 +327,7 @@ final class GraphSidebar {
     // ── 渲染 / render ──
 
     void render(GuiGraphics g, int mx, int my) {
-        // 进子图自动展开「图」板块（返回键一击可达）/ auto-open "Graph" on sub-graph entry
+        // 进子图自动展开「方块」板块（返回键一击可达）/ auto-open "Graph" on sub-graph entry
         boolean sub = ed.isInSubGraph();
         if (sub && !wasInSubGraph && open == Section.NONE) { closeBookmarksFlyout(); setSection(Section.GRAPH); }
         wasInSubGraph = sub;
@@ -267,6 +335,8 @@ final class GraphSidebar {
         int w = ed.host.asScreen().width, h = ed.host.asScreen().height;
         int rx = railX();
         if (open == Section.GRAPH) renderGraphPanel(g, mx, my);
+        if (open == Section.RADAR_VISUAL) renderRadarPanel(g, mx, my, true);
+        if (open == Section.RADAR_SCAN) renderRadarPanel(g, mx, my, false);
         if (open == Section.FILES) renderFilesPanel(g, mx, my);
         if (open == Section.MONITOR) renderMonitorPanel(g, mx, my);
         if (open == Section.TERMINAL) renderTerminalPanel(g, mx, my);
@@ -300,7 +370,7 @@ final class GraphSidebar {
     private boolean railItemLit(RailItem item) {
         return switch (item) {
             case NODES -> open == Section.NODES;
-            case GRAPH -> open == Section.GRAPH;
+            case GRAPH -> open == Section.GRAPH || open == Section.RADAR_VISUAL || open == Section.RADAR_SCAN;
             case BOOKMARKS -> ed.viewBookmarks.panelVisible();
             case SNAP -> ed.gridSnapEnabled;
             case FILES -> open == Section.FILES;
@@ -447,22 +517,24 @@ final class GraphSidebar {
         "................",
     };
 
-    /** 图：两个节点 + 连线。/ Graph: two nodes joined by an edge. */
-    private static final String[] ICON_GRAPH = {
+    /** 方块：线框立方体（图名即方块名；雷达宿主还把方块机制合并进这一格）。 / Block: a
+     *  wireframe cube (the graph name is the block's name; radar hosts also merge their
+     *  block mechanics into this slot). */
+    private static final String[] ICON_BLOCK = {
         "................",
-        "................",
-        "..#####.........",
-        "..#...#.........",
-        "..#...#.........",
-        "..#...#.........",
-        "..#####.........",
-        ".......#........",
-        "........#.......",
-        ".........#####..",
-        ".........#...#..",
-        ".........#...#..",
-        ".........#...#..",
-        ".........#####..",
+        ".......##.......",
+        ".....##..##.....",
+        "...##......##...",
+        "..#..........#..",
+        "..###......###..",
+        "..#..##..##..#..",
+        "..#....##....#..",
+        "..#....##....#..",
+        "..#....##....#..",
+        "..#....##....#..",
+        "...##..##..##...",
+        ".....#######....",
+        ".......##.......",
         "................",
         "................",
     };
@@ -652,7 +724,7 @@ final class GraphSidebar {
         String[] bmp = switch (k) {
             case EXPAND -> ICON_CHEVRON_RIGHT; // 只有展开态画 chevron / only when expanded
             case NODES -> ICON_NODES;
-            case GRAPH -> ICON_GRAPH;
+            case GRAPH -> ICON_BLOCK;
             case BOOKMARKS -> ICON_BOOKMARK;
             case SNAP -> ICON_SNAP;
             case TBAR -> NodeRenderer.isToolbarBottom() ? ICON_BAR_BOTTOM : ICON_BAR_TOP;
@@ -664,16 +736,117 @@ final class GraphSidebar {
         if (bmp != null) blit(g, x, y, bmp, c);
     }
 
-    /** 「图」面板：图名编辑（主图）/ 模式标识 + 返回（子图）。体由 GraphEditor 画（生命周期在那边）。
-     *  "Graph" panel: name edit (main graph) / mode indicator + Back (sub-graph). The body is
-     *  drawn by GraphEditor (the name-edit lifecycle lives there). */
+    /** 合并格（雷达宿主）里的方块机制：图名（主图）/ 模式标识 + 返回（子图）下方，
+     *  第一行两个直控（多目标/单目标、自动/手动），第二行三个过滤开关（玩家/生物/结构），
+     *  再接「视觉效果」「扫描设置」两行。体由 GraphEditor 画（图名生命周期在那边）。
+     *  The merged slot on radar hosts: under the name edit (main graph) / mode indicator +
+     *  Back (sub-graph) come two direct toggles (multi/single target, auto/manual), three
+     *  filter switches (players/mobs/Sable), then the Visual Effects and Scan Settings
+     *  rows. The body itself is drawn by GraphEditor (the name-edit lifecycle lives there). */
     private void renderGraphPanel(GuiGraphics g, int mx, int my) {
         var mc = Minecraft.getInstance();
         int[] p = panelRect();
         g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
         g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
-        g.drawString(mc.font, "§l" + I18n.get("gui.create_schematic_compute.sidebar.graph"), p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+        g.drawString(mc.font, "§l" + railLabel(RailItem.GRAPH), p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
         ed.renderGraphPanelBody(g, mx, my);
+        if (!ed.host.supportsRadarSettings()) return;
+        RadarSettingsSource source = ed.host.radarSettingsSource();
+        if (source != null) {
+            drawBlockRow(g, mx, my, blockToggleRect(0), I18n.get(source.scanMode() == 1
+                ? "gui.create_schematic_compute.radar.mode_single"
+                : "gui.create_schematic_compute.radar.mode_multi"), 0, false, false);
+            drawBlockRow(g, mx, my, blockToggleRect(1), I18n.get(source.lockMode() == 1
+                ? "gui.create_schematic_compute.radar.lock_manual"
+                : "gui.create_schematic_compute.radar.lock_auto"), 1, false, false);
+            drawBlockRow(g, mx, my, blockFilterRect(0), I18n.get("gui.create_schematic_compute.radar.show_players"),
+                2, true, source.showPlayers());
+            drawBlockRow(g, mx, my, blockFilterRect(1), I18n.get("gui.create_schematic_compute.radar.show_mobs"),
+                3, true, source.showMobs());
+            drawBlockRow(g, mx, my, blockFilterRect(2), I18n.get("gui.create_schematic_compute.radar.show_sable"),
+                4, true, source.showSable());
+        }
+        drawBlockRow(g, mx, my, blockRowRect(0), I18n.get("gui.create_schematic_compute.radar.visual_effects"), 5, false, false);
+        drawBlockRow(g, mx, my, blockRowRect(1), I18n.get("gui.create_schematic_compute.radar.settings_title"), 6, false, false);
+    }
+
+    /** 方块机制行：悬停提亮 + 按下短促提亮（120ms）；过滤开关开/关用填充与文字区分。
+     *  Block-mechanic row: hover brighten plus a short press brighten (140ms); filter
+     *  switches separate on/off by fill and label colour. */
+    private void drawBlockRow(GuiGraphics g, double mx, double my, int[] r, String label,
+                              int pressIndex, boolean toggle, boolean on) {
+        boolean hover = mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3];
+        int bg, border, text;
+        if (toggle) {
+            bg = NodeRenderer.withAlpha(NodeRenderer.ACC(), on ? 0x55 : 0x14);
+            border = on ? NodeRenderer.ACC() : NodeRenderer.CSB();
+            text = on ? EditorTheme.get().textBright() : EditorTheme.get().textMuted();
+        } else {
+            bg = NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x1C);
+            border = NodeRenderer.CSB();
+            text = EditorTheme.get().text();
+        }
+        if (hover) {
+            bg = NodeRenderer.HOV();
+            text = EditorTheme.get().textBright();
+        }
+        float press = blockPressAmount(pressIndex);
+        if (press > 0f) {
+            bg = brighten(bg, 0.5f * press);
+            border = NodeRenderer.ACC();
+            text = EditorTheme.get().textBright();
+        }
+        g.fill(r[0], r[1], r[0] + r[2], r[1] + r[3], bg);
+        g.renderOutline(r[0], r[1], r[2], r[3], border);
+        var mc = Minecraft.getInstance();
+        g.drawString(mc.font, label, r[0] + (r[2] - mc.font.width(label)) / 2,
+            r[1] + (r[3] - 8) / 2, text, false);
+    }
+
+    /** 按下反馈：点击音 + 短促提亮（同一索引）。 / Press feedback: click sound plus a brief
+     *  brighten keyed by index. */
+    private void pressBlockRow(int index) {
+        blockPressedIndex = index;
+        blockPressedAt = System.currentTimeMillis();
+        Minecraft.getInstance().getSoundManager().play(
+            SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+    }
+
+    private float blockPressAmount(int index) {
+        if (blockPressedIndex != index) return 0f;
+        long dt = System.currentTimeMillis() - blockPressedAt;
+        if (dt < 0 || dt >= BLOCK_PRESS_MS) {
+            blockPressedIndex = -1;
+            return 0f;
+        }
+        return 1f - (float) dt / BLOCK_PRESS_MS;
+    }
+
+    /** 雷达设置页：页框 + 标题交给侧栏，草稿与控件都在页对象里；关闭回「方块」页。
+     *  A radar settings page: the rail draws its frame and title; the page object owns the
+     *  draft and widgets; closing lands back on the Block page. */
+    private void renderRadarPanel(GuiGraphics g, double mx, double my, boolean visual) {
+        int[] p = panelRect();
+        g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
+        g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
+        g.drawString(Minecraft.getInstance().font, "§l" + I18n.get(visual
+                ? "gui.create_schematic_compute.radar.visual_effects"
+                : "gui.create_schematic_compute.radar.settings_title"),
+            p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+        var mc = Minecraft.getInstance();
+        int bx = p[0] + 8, by = p[1] + 24, bw = p[2] - 16, bh = p[3] - 24 - 8;
+        if (visual) {
+            if (radarVisual != null) radarVisual.render(g, mc.font, bx, by, bw, bh, mx, my, 0f);
+        } else if (radarScan != null) {
+            radarScan.render(g, mc.font, bx, by, bw, bh, mx, my, 0f);
+        }
+    }
+
+    /** 页内「取消/返回」与 Esc 的共同出口：回「方块」页，草稿丢弃。
+     *  The shared exit of the pages' Cancel/Back and Esc: return to the Block page and
+     *  drop the draft. */
+    private void backToBlockSection() {
+        setSection(Section.GRAPH);
     }
 
     // ── 「文件」面板（分视图：主视图 + 导入 / 导出 / 新建确认三子视图；居中弹窗退役，
@@ -1098,6 +1271,61 @@ final class GraphSidebar {
         if (open != Section.FILES || filesView != FilesView.EXPORT || exportNameBox == null) return false;
         if (!exportNameBox.isFocused()) return false;
         return exportNameBox.charTyped(ch, mod);
+    }
+
+    /** 雷达设置页键盘（路由紧随文件页之后）：Esc/返回键回「方块」页，Enter 提交，
+     *  其余（Tab 轮转、输入框、方向键步进）归页对象。
+     *  Radar-page keyboard (right after the Files panel in the router): Esc/Back returns to
+     *  the Block page, Enter commits, everything else (Tab cycling, text fields, arrow
+     *  stepping) belongs to the page object. */
+    boolean radarKey(int key, int sc, int mod) {
+        if (open != Section.RADAR_VISUAL && open != Section.RADAR_SCAN) return false;
+        if (key == 256) { backToBlockSection(); return true; } // Esc = 返回 / Back
+        if (key == 257) { // Enter = 应用/保存 / Apply / Save
+            if (open == Section.RADAR_VISUAL && radarVisual != null) radarVisual.submit();
+            else if (open == Section.RADAR_SCAN && radarScan != null) radarScan.submit();
+            return true;
+        }
+        if (open == Section.RADAR_VISUAL && radarVisual != null) radarVisual.keyPressed(key, sc, mod);
+        else if (open == Section.RADAR_SCAN && radarScan != null) radarScan.keyPressed(key, sc, mod);
+        return true;
+    }
+
+    /** 雷达设置页字符输入（输入框聚焦时全归框）。 / Radar-page character input (the
+     *  focused field takes everything). */
+    boolean radarChar(char ch, int mod) {
+        if (open == Section.RADAR_VISUAL && radarVisual != null) {
+            radarVisual.charTyped(ch, mod);
+            return true;
+        }
+        if (open == Section.RADAR_SCAN && radarScan != null) {
+            radarScan.charTyped(ch, mod);
+            return true;
+        }
+        return false;
+    }
+
+    /** 雷达设置页拖动（滑块与预览转轨）。返回是否有页在消费。 / Radar-page dragging
+     *  (sliders and the preview orbit); true when a page consumes it. */
+    boolean radarDrag(double mx, double my, int btn, double dx, double dy) {
+        if (open == Section.RADAR_VISUAL && radarVisual != null) {
+            return radarVisual.mouseDragged(mx, my, btn, dx, dy);
+        }
+        if (open == Section.RADAR_SCAN && radarScan != null) {
+            return radarScan.mouseDragged(mx, my, btn, dx, dy);
+        }
+        return false;
+    }
+
+    /** 雷达设置页拖动结束。 / Radar-page drag end. */
+    boolean radarRelease(double mx, double my, int btn) {
+        if (open == Section.RADAR_VISUAL && radarVisual != null) {
+            return radarVisual.mouseReleased(mx, my, btn);
+        }
+        if (open == Section.RADAR_SCAN && radarScan != null) {
+            return radarScan.mouseReleased(mx, my, btn);
+        }
+        return false;
     }
 
     /** 滚轮：IMPORT 视图翻文件列表（面板内滚轮不影响画布缩放）。/ Wheel: the IMPORT view
@@ -1918,7 +2146,52 @@ final class GraphSidebar {
         if (open == Section.GRAPH) {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                // 图名下的直控（多目标/自动/玩家/生物/结构）：立即发包。
+                // The direct toggles under the name (multi/single, auto/manual, filters) ship immediately.
+                if (ed.host.supportsRadarSettings() && btn == 0) {
+                    RadarSettingsSource source = ed.host.radarSettingsSource();
+                    if (source != null) {
+                        for (int i = 0; i < 2; i++) {
+                            if (inRect(blockToggleRect(i), mx, my)) {
+                                ed.unfocusNameEdit();
+                                pressBlockRow(i);
+                                if (i == 0) source.toggleScanMode();
+                                else source.toggleLockMode();
+                                return true;
+                            }
+                        }
+                        for (int i = 0; i < 3; i++) {
+                            if (inRect(blockFilterRect(i), mx, my)) {
+                                ed.unfocusNameEdit();
+                                pressBlockRow(2 + i);
+                                if (i == 0) source.toggleShowPlayers();
+                                else if (i == 1) source.toggleShowMobs();
+                                else source.toggleShowSable();
+                                return true;
+                            }
+                        }
+                    }
+                    // 两行设置页入口：返回键与 Esc 回「方块」页。
+                    // The two settings-page rows: Back and Esc return to the Block page.
+                    for (int i = 0; i < 2; i++) {
+                        if (inRect(blockRowRect(i), mx, my)) {
+                            pressBlockRow(5 + i);
+                            ed.unfocusNameEdit();
+                            ed.commitFocusedEnterActions();
+                            setSection(i == 0 ? Section.RADAR_VISUAL : Section.RADAR_SCAN);
+                            return true;
+                        }
+                    }
+                }
                 if (!ed.clickGraphPanelBody(mx, my, btn)) ed.unfocusNameEdit();
+                return true;
+            }
+        }
+        if (open == Section.RADAR_VISUAL || open == Section.RADAR_SCAN) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (open == Section.RADAR_VISUAL && radarVisual != null) radarVisual.mouseClicked(mx, my, btn);
+                if (open == Section.RADAR_SCAN && radarScan != null) radarScan.mouseClicked(mx, my, btn);
                 return true;
             }
         }
@@ -1962,6 +2235,17 @@ final class GraphSidebar {
     /** 钉住菜单上的滚轮 → 菜单滚动（画布缩放不受影响）。
      *  Wheel over the pinned menu scrolls the menu (canvas zoom stays unaffected). */
     boolean mouseScrolled(double mx, double my, double sy) {
+        // 雷达设置页不滚动：面板内滚轮不得缩放身后画布（面板外照常缩放）。
+        // Radar pages never scroll: the wheel inside the panel must not zoom the canvas
+        // behind it (outside the panel zoom works as usual).
+        if (open == Section.RADAR_VISUAL || open == Section.RADAR_SCAN) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (open == Section.RADAR_VISUAL && radarVisual != null) radarVisual.scrollWheel(mx, my, sy);
+                else if (open == Section.RADAR_SCAN && radarScan != null) radarScan.scrollWheel(mx, my, sy);
+                return true;
+            }
+        }
         if (open == Section.NODES && ed.renderer.isMenuHit(mx, my)) {
             ed.renderer.scrollMenu((float) (-sy * 14));
             return true;
