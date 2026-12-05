@@ -176,6 +176,16 @@ public class SchematicCompute {
         // Server config registration (SERVER config auto-syncs to clients; foundation for settings/debug panels)
         container.registerConfig(ModConfig.Type.SERVER, Config.SPEC);
 
+        // 读方「上游点亮」的频道定义读口接线（graph 侧不直连 SignalBus，接口下沉同款）：
+        // 连接门按线程作用域读各自键空间——客户端读包同步的本地定义（徽标同源），服务端读
+        // 求值器写入的权威定义。
+        // Reader-side "upstream lights up" channel-definition wiring (graph never reaches
+        // SignalBus — the same interface-sinking discipline): the connect gate reads each
+        // thread's own keyspace — the client sees the packet-synced local definitions (one
+        // source with the badge), the server sees the evaluator-written authoritative ones.
+        io.github.y15173334444.create_schematic_compute.graph.NodeGraph
+            .setSignalBus(io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT);
+
         // FORMULA 预算接线：graph 侧不直连 Config（接口下沉），根包把预算毫秒接进求值预算门面。
         // 配置未加载窗口（注册后、SERVER 配置装载前）get() 抛 IllegalStateException，与旧实现一致回退 3.0ms。
         // FORMULA budget wiring: graph does not reach into Config (interface sinking); the

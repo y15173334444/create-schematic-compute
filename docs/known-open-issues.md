@@ -55,15 +55,18 @@
 | 38 | CustomNodeEvalTest 梯子测试的墙钟耦合波动（满载翻车一次） | ① 渐进台面 prev=100/budget=5ms 开着破约快车道，「不熔断」靠 spin 200µs<5ms 墙钟假设，满载撑过即提前熔断（expected 21 got 11）；② AudioMixerShapingPerfTest 计时预算断言同族翻车 | ① 台面改 prev=1/budget=0.05ms 关闭快车道 + 墙钟膨胀负例锚（保守方案，不动生产）；② 评估后不动（已自校准，放宽削弱牙口） | 🔶 ① 已实施（2026-11-20，1333 绿）；② 暂缓（2026-11-14 登记，负载敏感波动族非产品缺陷） |
 | 39 | Tok 字节码 16B 布局未收窄（常量池化实测未达门，判定关闭） | Tok 枚举实测 16B，常量池化形态实测未达 +3% 判定门、整体回退，代码零落地 | 同窗抖动分布为唯一可靠判定口径（§五.3）；16B 为当前与可预见形态 | 判定关闭（2026-11-21，csc-rust-perf 线实测；39 号此前漏挂汇总行，本次补记） |
 | 40 | 空公式 NBT 往返丢键（全量同步/存档重载把空公式重置回默认 A+B） | save 把空串/0 值当「默认值」跳键（formula、din）——任何 NBT 往返后空公式弹回 "A+B"、face 弹回 2 | FORMULA 节点恒写 formula 键与 din（含空串与 0） | ✅ 已实施（2026-11-21，`dd2b9deb`；FormulaEmptyRoundTripTest 3 锚，1392 绿） |
-| 41 | 全量同步图实例替换后 stale EditState 绑定（改名回车提交回弹 + 双端输入框不一致） | 同 id 签名恒等 → 旧 EditState 被保留，输入框/响应器/busNode 挂在旧图老节点对象上——编辑落死对象、提交撞 issue #10 守卫回弹；**批 7 补层：#10 dirty 门不追踪权威名挪动，过期草稿跨端提交乒乓** | busNode 提交判定按 id 重取活节点（`liveBusNode` 五路 + commitBusBox）；整图替换保持静默；**busBox 草稿基线门（`draftBaseMoved`）——权威名挪动即静默重载、绝不提交** | ✅ 已实施（2026-11-21，`dd2b9deb`→`85c71210`→`1fe9dd7c` 三层；GraphReplacementQuietTest + GraphBusNameDraftGuardTest，1395 绿；双人实机验证通过） |
+| 41 | 全量同步图实例替换后 stale EditState 绑定（改名回车提交回弹 + 双端输入框不一致） | 同 id 签名恒等 → 旧 EditState 被保留，输入框/响应器/busNode 挂在旧图老节点对象上——编辑落死对象、提交撞 issue #10 守卫回弹；**批 7 补层：#10 dirty 门不追踪权威名挪动，过期草稿跨端提交乒乓**；**批 8 补层：选中表/拖动起点表（身份键）同被替换孤儿化——副本拖不动/点选即丢** | busNode 提交判定按 id 重取活节点（`liveBusNode` 五路 + commitBusBox）；整图替换保持静默；**busBox 草稿基线门（`draftBaseMoved`）**；**替换后选中/拖动态按 id 续命 + 节点拖拽并入替换守卫（`ca869329`）** | ✅ 已实施（2026-11-21 三层 + 2026-12-05 `ca869329` 选中/拖动面；GraphReplacementQuietTest 3 锚；多层实机验证） |
 | 42 | 组合线宿主样板收编（宿主套件批 E 退场留档；合并时自 40 改号） | 三宿主（KineticGauge/CncGearbox/ProgrammableTransmission）各手写约 40 行合约转发样板；套件适配器（`HostGraphAdapter`）已把形态通用化，收编属纯去重但要动现役动力宿主的宿主形态 | 随债务清理线择机另批收编（回归面覆盖 K23 tick 编排、Create `sendData` 互作与读数推送链） | 🔶 暂缓（2026-11-21 波 2 批 E 拍板退场留档） |
 | 43 | GraphSidebar 深双向耦合治理（功能面拆分线收账登记） | GraphSidebar 对 GraphEditor 深双向读写（写 gridSnapEnabled、直呼 unfocusNameEdit/renderPinnedNodeMenu/tryAddMenuClick 等），是功能面拆分线之外最后一个深耦合卫星；九个功能面已各有独立落点，但侧栏新板块仍会经旧耦合面把双向状态长回 GraphEditor | 择机按落点守则同款治理：侧栏板块对宿主收窄为能力查询/门面方法的单向依赖，面板状态收进栏自身 | 🔶 暂缓（2026-11-28 功能面拆分线收账登记） |
-| 44 | 连线直改绕过 invalidateTopo（topoVersion 键缓存盲区） | `NodeGraph.connections` 是公开可变表，8 处 `connections.removeIf` + 1 处 ACK 临时 id 重映射直改不走 `invalidateTopo()`——`transferWiredPins` 与批量段邻域索引同按 topoVersion 失效，直改后继续端陈旧数据 | 连线增删全部收进 NodeGraph 变更口（封装表或补 bump），使 topoVersion 成为唯一失效信号 | 🔶 待办（2026-12-05 canJoin 优化线审查登记，与 transferWiredPins 并案） |
-| 45 | 治本批实机破坏多选拖动与读方徽标（已撤下远程） | 连线表封装 + 改号换对象 + 信号统一（`e5a9b76c`）引入两症状：多选拖动失效、读方类型徽标不随发布方刷新；二分=治本批之前（`330e1b46`）两症状皆无 | 逐项拆分重做（先最小形态：in-place 改端点+显式补信号），复制冲刷补 SET_PIN_TYPE 的独立修复单独带上 | 🔶 待办（2026-12-05 撤下远程 `68801dbf...330e1b46` forced update；整栈停 `csc-remap-rework-poc`@`3690da33`） |
-| 46 | 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族） | 种子主题只收编了设置面板、侧栏、像素、NBS 与图编辑器等值替换；方块界面（雷达 / 便携终端 / 音响 / 功放）与显示器编辑器的写死框架色、`NodeRenderer.CT/CD` 常量、`§e`/`§7` 等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）、性能监视器数据可视化色、`EditBox`/`ColorPickerWidget`/`MultiLineEditBox` 自带色仍不随种子 | 按「框架色收，内容色不收」逐面收编；格式码文字要语义化不是换色；数据可视化色显式定调为内容色 | 🔶 暂缓（2026-12-05 抛光线登记） |
-| 47 | 侧栏与设置套件两份动效助手 | 170ms ease-out 时钟曲线两处实现：`GraphSidebar.slideProgress`（私有方法）与设置套件的 `EditorSettingsMotion`；曲线参数手抄两份，改动要同步 | 合并为一份公共助手（当初不合是因为侧栏线有并行未提交改动，现已无阻） | 🔶 暂缓（2026-12-05 抛光线登记） |
-| 48 | lang 里 `gui.create_schematic_compute.back` 键重复定义 | 两份 lang（en_us 与 zh_cn）各把 `back` 键定义两次，后值覆盖前值；JSON 合法但键重复是隐患，排查文案时会误判「没生效」 | 每份 lang 去重留一份 | 🔶 待办（小项，原有问题非本线引入） |
-| 49 | `javadoc` 任务在 main 基线上原有 5 处错误 | `FormulaAst` / `FormulaParser` 的 record 组件缺 `@param`、`AbstractGraphScreen` 的 HTML 标签问题——main 就红，不是本线引入；本线自查口径 = 只看自己改的类诊断数是否为 0 | 择机修 5 处（每 `<p>` 只闭合一次、record 组件补 `@param`） | 🔶 暂缓（2026-12-05 抛光线登记，与本线无关） |
+| 44 | 连线直改绕过 invalidateTopo（topoVersion 键缓存盲区） | `NodeGraph.connections` 是公开可变表，8 处 `connections.removeIf` + 1 处 ACK 临时 id 重映射直改不走 `invalidateTopo()`——`transferWiredPins` 与批量段邻域索引同按 topoVersion 失效，直改后继续端陈旧数据 | 连线增删全部收进 NodeGraph 变更口（封装表或补 bump），使 topoVersion 成为唯一失效信号 | ✅ 已实施（2026-12-05 `bddb1497` 最小形态=直改族补版本信号；封装形态=条目 45 拆分项 2–4 全落 `2b4cf3e3`/`cbdb7d7f`/`e7daf9ab`） |
+| 45 | 治本批实机破坏多选拖动与读方徽标（已撤下远程） | 连线表封装 + 改号换对象 + 信号统一（`e5a9b76c`）引入两症状：多选拖动失效、读方类型徽标不随发布方刷新；二分=治本批之前（`330e1b46`）两症状皆无 | 逐项拆分重做（先最小形态：in-place 改端点+显式补信号），复制冲刷补 SET_PIN_TYPE 的独立修复单独带上 | ✅ 已重做收口（2026-12-05 拆分项 1–4 全落并逐项实机过闸 `bddb1497`/`2b4cf3e3`/`cbdb7d7f`/`e7daf9ab`，1634 绿；两症状不复现 + 回归清单全过）；遗留=原批根因未定罪（①②同形态排除、③机制已取证并以「代际逐点等价」规避）、停住栈已删（2026-12-05 用户显式指令，`3690da33` 分支删除、worktree 先前已退役） |
+| 46 | 复制冲刷不带频道名（复制件服务端无频道） | Ctrl+D 复制的「裸 ADD_NODE_REQUEST + 数据 op 逐项补」没有一项携带 `signalName`、协议面也无 SET_SIGNAL_NAME——副本频道名只活在客户端，服务端为空、下次全量同步再抹回 | 复制改走 ADD_NODE 快照形（零协议面、随件带 signalName/bandTypes 全量）或补 SET_SIGNAL_NAME op | 🔶 待办（2026-12-05 停住栈草稿收编改号） |
+| 47 | 私有读方取到上游标签却连不上（展示面与连接门两源分叉） | 展示面 `effective(本地声明, 频道定义)` 已亮上游标签，连接门只看本地声明表——PRIVATE_IN 无定义收敛，新读方灰槽恒被拒 | 落线时「上游点亮」进本地槽：频道定义（`SignalBusPort` 声明读口，与徽标同源）∨ 同图发布方声明；两源皆空保持灰；发布方声明即刻发布定义；同图读方随上游镜像；跨图改型落线全跟随 + 类型包落地镜像 | ✅ 已修（2026-12-05 五笔 `f6d9eb4d`/`aceb6940`/`716794b2`/`3933fa08`/`e433ba3d`，19 锚；实机复验同图与跨图改型面全过） |
+| 48 | 信号探针无变化时显示「---」（展示困惑，不影响求值） | 探针读数断粮三窗叠加：快照广播「内容变化才发」（`sameContent` 差分门，最小数据面纪律）+ 缓存 EMPTY 采样早退（ChunkWatch 兜底只补运行中宿主）+ `probeHistory` 是 transient 随 2.0s 全量同步清零 | 探针区分「无数据/值 0」或采样改「最后已知值 + 陈旧度标注」，或编辑器打开时补发一次快照（不动差分门） | 🔶 待办（2026-12-05 治本批重做线实机登记；展示面治理批次择机收） |
+| 49 | 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族） | 种子主题只收编了设置面板、侧栏、像素、NBS 与图编辑器等值替换；方块界面（雷达 / 便携终端 / 音响 / 功放）与显示器编辑器的写死框架色、`NodeRenderer.CT/CD` 常量、`§e`/`§7` 等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）、性能监视器数据可视化色、`EditBox`/`ColorPickerWidget`/`MultiLineEditBox` 自带色仍不随种子 | 按「框架色收，内容色不收」逐面收编；格式码文字要语义化不是换色；数据可视化色显式定调为内容色 | 🔶 暂缓（2026-12-05 抛光线登记） |
+| 50 | 侧栏与设置套件两份动效助手 | 170ms ease-out 时钟曲线两处实现：`GraphSidebar.slideProgress`（私有方法）与设置套件的 `EditorSettingsMotion`；曲线参数手抄两份，改动要同步 | 合并为一份公共助手（当初不合是因为侧栏线有并行未提交改动，现已无阻） | 🔶 暂缓（2026-12-05 抛光线登记） |
+| 51 | lang 里 `gui.create_schematic_compute.back` 键重复定义 | 两份 lang（en_us 与 zh_cn）各把 `back` 键定义两次，后值覆盖前值；JSON 合法但键重复是隐患，排查文案时会误判「没生效」 | 每份 lang 去重留一份 | 🔶 待办（小项，原有问题非本线引入） |
+| 52 | `javadoc` 任务在 main 基线上原有 5 处错误 | `FormulaAst` / `FormulaParser` 的 record 组件缺 `@param`、`AbstractGraphScreen` 的 HTML 标签问题——main 就红，不是本线引入；本线自查口径 = 只看自己改的类诊断数是否为 0 | 择机修 5 处（每 `<p>` 只闭合一次、record 组件补 `@param`） | 🔶 暂缓（2026-12-05 抛光线登记，与本线无关） |
 
 ---
 
@@ -1239,6 +1242,9 @@ FORMULA 节点静默失效（无 ERROR 锚点）；每 tick 一次受控异常�
 **↻ 实施形态取代（2026-11-21，`85c71210`，双探针实测定性）**：清指纹形态在双人实机上把「静默换壳」变成「每次替换全面板齐闪」——全量同步按 **40 tick 合并窗周期性到达**（SET_BANDS/改名路径的 `requestFullSync`，实测恰 2.0s 一轮，探针日志「sig null → X」三连铁证），每次都整体替换图实例，清指纹 = 每轮三面板齐闪。撤销清指纹（内容相同的替换走签名快速路径、零重建），stale 绑定改为**源头修**：`busNode` 的五处提交判定（差异检测/频段待同步/频段写回/防抖/失焦提交）+ `commitBusBox` 本体一律按 id 从当前图重取活节点（`liveBusNode` 助手，图节点响应器同款纪律），旧对象上的闭合写随 op 回声自愈。锚 = `GraphReplacementQuietTest`（替换分支双不清 + 五路重取 + commitBusBox findNode）。全量 1393 绿。附带定性：2.0s 全量同步循环本身是 SET_BANDS/改名送非编辑者的**设计形态**（40 tick 合并），非缺陷。
 / Superseded the same day (dual-probe verdict): the fingerprint clear turned the silent wholesale replacement into an all-panel flash per wave — full syncs arrive on the 40-tick coalescing window (exactly 2.0s measured, the "sig null → X" triples being the proof). The clear is reverted (content-identical replacements ride the signature fast path silently) and stale bindings are fixed at the source: all five busNode commit faces plus commitBusBox re-fetch the live node by id (the liveBusNode helper). Anchors in GraphReplacementQuietTest; 1393 green. The 2.0s full-sync loop itself is the designed coalesced delivery to non-editors, not a defect.
 
+**✚ 选中/拖动面续命（2026-12-05，`ca869329`，实机 2026-12-05）**：同一替换孤儿化类的**选中面**——选中表/拖动起点表（HashSet/HashMap 身份键）挂着替换后的旧对象，`selectedNodes.contains(hit)` 失配 → 复制副本拖不动、点选即丢（实机：含 BUS_IN 的多选复制后副本拖不动，直选拖动正常）。触发链 = 复制冲刷的显示类 op（`SET_DISPLAY_LAYOUT` 无条件发；BUS 节点频道名骑 `SET_DISPLAY_TEXT` 还误入服务端 BUS_IN 改名处理——放大器归条目 46）→ `requestFullSync` → 2.0s 后替换落地，而 `isGraphReplaceBlocked` 只挡像素编辑/显示区拖拽、不挡节点拖拽与选中。修 = 替换后 `rebindUiAfterGraphReplace` 按 id 续命（选中表/selectedNode/multiClickedNode/draggingNode/resizingComment/multiDragOrigins/pushedDragNodes，消失 id 剔除）+ 节点拖拽并入替换守卫（`isNodeDragInProgress`，显示区先例同款）。锚 = `GraphReplacementQuietTest` +1。
+/ The same orphaning class on the selection face (in-game 2026-12-05): identity-keyed selection/drag-origin maps kept the dead post-replacement objects, so selectedNodes.contains(hit) missed — copies of a BUS_IN-containing selection became undraggable (plain selection+drag was fine). Trigger chain = the copy flush's display-class ops (SET_DISPLAY_LAYOUT unconditionally; a bus node's channel name riding SET_DISPLAY_TEXT also misfired the server's BUS_IN rename handler — amplifier under entry 46) → requestFullSync → the replacement landed 2.0s later while isGraphReplaceBlocked guarded only pixel editing and display drags. Fix = rebindUiAfterGraphReplace re-fetches by id after the replacement (selection / selectedNode / multiClickedNode / draggingNode / resizingComment / multiDragOrigins / pushedDragNodes — vanished ids drop out) and node drags join the replace guard (isNodeDragInProgress, the display-drag precedent).
+
 **✚ 回弹乒乓闭环补层（2026-11-21，`1fe9dd7c`，三探针实测定性，双人实机验证通过）**：batch-6 后回弹仍复现——服务端 op 轨迹显示旧名被当作新 op 反复提交（'111111'→'111'→'11'→'1' 轮转，初始频段 [band_0, band_1] 随旧名一起回来），client 提交日志实锤 `COMMIT box='11' live='111111'`——**#10 的 dirty 标记只回答「用户敲过键没有」，不追踪权威名在草稿存活期间被挪动没有**；op 回声/收敛/另一端提交挪走权威名后，本端过期草稿照常过门提交，两端 busBox 打乒乓（懒刷新闪帧即此乒乓驱动的面板震荡）。修法 = **草稿基线门**：`EditState.busNameDraftBase` 在面板创建时播种权威名，提交判定（`GraphBusEditor.draftBaseMoved`）在 #10 dirty 之外还要求权威名未挪动——挪动即静默重载权威名并复位基线，绝不提交；基线随提交/拒绝/对齐/门重载四路径刷新。锚 = `GraphBusNameDraftGuardTest`（裁决判定 + 布线源码锚）。全量 1395 绿；双人实机复测回弹/⚠ 刷屏消失，用户确认无问题。
 
 > **条目 7 实测修正（2026-11-21，双人实机）**：封装子图的节点菜单只有 ENCAP_INPUT/OUTPUT——正常玩法在子图里**造不出** BUS_OUT/PRIVATE_OUT，撞号场景菜单不可达。图域修法的现实价值 = **op 注入面加固**：准入门对子图目标按宿主方块的名单作答（BUS_OUT 仍在名单内），改包客户端仍可把发布节点注入子图——owner 键带图域后这条注入路径不再劫持主图同号节点。
@@ -1323,16 +1329,21 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 
 ### 状态 / Status
 
-🔶 待办（2026-12-05 canJoin 优化线两轴审查登记；与 transferWiredPins 并案——两个缓存同一
-失效纪律、同一盲区，修法一次覆盖）。
+✅ 已实施（2026-12-05 `bddb1497`，**最小形态**=两个直改族收尾显式补
+`invalidateTopo() + bumpGeneration()`——ACK 改号 1 处 + 域外 `connections.removeIf` 7 处
+（登记的第 8 处由拆分项 2 的变更口封装闭合，非本笔遗漏）；
+`invalidateTopo` 公开为版本信号拓扑半边，内含输入缓存重建）。回归锚
+`GraphChangeSignalTest` 4 例（改号复现正/负对照 + 直改族与改号两把源码锁）。
+封装形态已随条目 45 的拆分项 2–4 全部落地：只读视图 + 变更口（`2b4cf3e3`）、端点 final +
+改号换对象（`cbdb7d7f`）、图变更信号单一出口 `signalGraphChange()`（`e7daf9ab`——「只刷
+一半」的半补同批收敛，源码锁禁绝复活；`rebuildInputCache`/`rebuildNodeMap` 收成包内
+可见，跨包半补编译期封死）。
 
 **取证已证实（2026-12-05 无头复现锚）**：复刻 ACK 重映射三步（nodeMap 换键 + `node.id` 改写 +
 连接端点原地改写）与其只补 `rebuildInputCache` 的收尾，三段对照——改号前 topoOrder=[1,2]、
 节点产出 20；改号后 topoOrder 仍 [1,2]（`findNode(死 id)`=null）且该 tick `ctx.outputs` 无落表
 （`getNodeOutput` 读该表，0 = 未产出）；随后一次 `addNode`（封装口 bump）活 id 进序、按新输入
-算出 30。「整拍不求值」与「下次编辑才恢复」两条均坐实。优先级待定：修法 = `connections`
-封装成只读视图 + 变更口（连带灭掉 8 处 `removeIf` 盲区），或最小止血 = 两个直改族各补一次
-版本信号。
+算出 30。「整拍不求值」与「下次编辑才恢复」两条均坐实。
 
 ## 45. 治本批（连线表封装 + 改号换对象 + 信号统一）实机破坏多选拖动与读方徽标——已撤下远程待重做
 
@@ -1347,13 +1358,21 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 
 ### 机制 / Mechanism
 
-待下一会话诊断。二分已锁定归属：**治本批之前（`330e1b46`）两症状皆无**，治本批与其上
+症状根因未定——嫌疑①②已由重做线的拆分项 2/3 同形态过闸排除，嫌疑③机制已取证（见下
+补记）。二分已锁定归属：**治本批之前（`330e1b46`）两症状皆无**，治本批与其上
 两轮修复引入。批内三项嫌疑（按可疑度）：
 - `remapNodeId` 换**新连接对象**（`fromId/toId` final 后只能换对象）——持有连接引用的
   命中测试（`hitConn`）等可能拿到孤儿对象；
 - `connections` 只读视图（`unmodifiableList` 活包装）——某处按结构改写的旧路径改抛异常
   或静默不生效；
 - `signalGraphChange()` 统一出口（失效/重建频率变化）——命中/渲染缓存的失效时序变了。
+
+**嫌疑③机制补记（2026-12-05 重做线取证）**：代际（`graphGeneration`）是重编译与编辑态
+重建的触发键——服务端无条件 bump 会让 op 重编译求值器（`runtimeState.clear()` 清
+DELAY/触发器/PID），客户端代际一变整批重建编辑态（拖动/选中/徽标面板同锅）。统一出口
+若在原先只发半边的点上多发或少发渲染半边，失效时序就此漂移。拆分项 4 因此按「代际
+逐点等价」收口（任何调用点的无条件代际增量不增不减，`rebuildInputCache` 内部条件增量
+随重建原样走）。
 
 ### 触发条件 / Trigger
 
@@ -1369,18 +1388,192 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 信号」的最小形态（无 final、无换对象、无只读视图），确认两症状不复现，再逐项加封装。
 **独立保留**：一轮的「复制冲刷补 `SET_PIN_TYPE`」修的是治本批**之前就存在**的断线缺陷
 （pinId 类型段由声明生成、服务端缺省 FLOAT 解析不到 → ADD_CONN 静默丢线），与治本批
-无关、重做时应单独带上。另注：停住栈里还有一条「复制冲刷不带 signalName」的登记草稿
-（编号 45 与本条撞号，折叠时改号 46）。
+无关、重做时应单独带上——**已落**（2026-12-05 `e618d80c`：SET_PIN_TYPE 随频段同步 +
+落线索引回落，锚 `GraphCopyAndConnectTest`；同批 `f6d9eb4d` 另修「私有读方取标签连不
+上」，定因与残余见条目 47）。另注：停住栈里那条「复制冲刷不带 signalName」的登记草稿
+已收编为条目 46。
 
 ### 状态 / Status
 
-🔶 待办（2026-12-05 二分定位后撤下远程：`68801dbf...330e1b46` forced update；整栈停在
-本地分支 `csc-remap-rework-poc`@`3690da33`，含治本批 + 两轮修复尝试 + 该批期间的登记）。
-> **本批编号说明（2026-12-05 设置面板抛光线）**：46–49 续公式检查线的 44 / 45。汇总表 43 号「GraphSidebar 深双向耦合治理」是既有形态——只有汇总行、无正文段，未随本批补写。
-> Numbering note: 46-49 continue past the formula-check line's 44 / 45. Summary row 43 has no
-> body section — a pre-existing gap this batch does not fill.
+✅ 已重做收口（2026-12-05）：拆分项 1–4 全落并**逐项实机过闸**——1（最小形态
+`bddb1497`）、2（只读视图 + 变更口 `2b4cf3e3`）、3（final + 换对象 `cbdb7d7f`）、
+4（信号统一 `e7daf9ab`）；全量 1634 绿；实机清单全过（两症状不复现 + 私有往复链/复制
+带线/含 BUS_IN 复制/跨方块跟随/改型裁线清值/v3 改空归零/频段删与公式剪脚的形状尾）。
+独立保留两项（`f6d9eb4d` 读方点亮 + `e618d80c` 复制冲刷）同批在场。
+**遗留注记**：① 原批两症状的根因最终未定罪——嫌疑①（换对象孤儿化 hitConn）与②（只读
+视图）已由拆分项 3/2 的同形态实机排除，嫌疑③（信号统一的失效/重建频率）机制已取证
+（见「机制」节补记）并由拆分项 4 的「代际逐点等价」收口规避；若两症状日后复现，从
+嫌疑③的残余面（rebuildInputCache 条件增量随重建的时序；以及 removeConnectionsIf
+「真摘除才发」与形状尾同手势的条件叠发面——拆分项 2 引入、实机已验）继续查。② 停住栈
+`csc-remap-rework-poc`@`3690da33` 已按用户显式指令删除（2026-12-05：分支删除、
+worktree 已退役），治本批与两轮修复尝试的取证以本条「机制」节与 bisect 记录留档。
 
-## 46. 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族）
+## 46. 复制冲刷不带频道名（复制件服务端无频道）
+
+范围 / Scope：`GraphSelectionOps.flushCopyGroup`（Ctrl+D 复制的 ACK 冲刷）与
+`duplicateSelection` 的本地复制。
+
+### 症状 / Symptom
+
+复制一个 BUS_IN / PRIVATE_IN / PRIVATE_OUT 节点后，本地副本带着频道名，服务端副本的
+频道名是空的——节点读/写错频道；下次全量同步还会把频道名抹回空。
+
+### 机制 / Mechanism
+
+复制流程是「裸 ADD_NODE_REQUEST + 数据 op 逐项补」。数据 op 覆盖 params / formula /
+displayText / textColor / hotbar / signalBands / 声明类型 / comment / image / song /
+ctrlPoints / displayLayout / zOrder / expanded——**没有一项携带 `signalName`**，协议面
+也没有 SET_SIGNAL_NAME 这类 op（频道名的正常同步走包面：`BusBandUploadPacket` /
+`PrivateChannelTypePacket`）。复制件的频道名因此只活在客户端，服务端是空。
+
+**放大器（2026-12-05 实机）**：全量同步会让 `displayText == signalName`（服务端的
+SET_DISPLAY_TEXT 应用把两字段一起写），此后复制冲刷的 `SET_DISPLAY_TEXT` 就**意外
+捎带了频道名**——服务端按「BUS_IN 改名」处理（`EditSessionRegistry` 6b：权威
+SET_BANDS 广播 + `requestFullSync`），既是「复制后副本拖不动」（条目 41 选中面）的
+放大器，也让复制件在服务端短暂挂上名不副实的改名语义。根治随本条修复（随件带
+signalName 后不再借道 displayText）。
+/ Amplifier (in-game 2026-12-05): a full sync converges displayText == signalName (the
+server's SET_DISPLAY_TEXT apply writes both fields), after which the copy flush's
+SET_DISPLAY_TEXT accidentally carries the channel name — the server treats it as a
+BUS_IN rename (EditSessionRegistry 6b: authoritative SET_BANDS broadcast +
+requestFullSync), amplifying "copies undraggable" (entry 41's selection face) and
+momentarily giving the copy spurious rename semantics. Cured by this entry's fix
+(copies carrying signalName stop borrowing displayText).
+
+### 触发条件 / Trigger
+
+Ctrl+D 复制任一带频道名的 BUS_IN / PRIVATE_IN / PRIVATE_OUT 节点。
+
+### 影响面 / Impact
+
+- 服务端副本读/写空频道（订阅不到、发布进幽灵频道）；
+- 下次全量同步把频道名抹回空，客户端副本也丢；
+- 与条目 44 同族（复制面的同步完整性），但不在「连线断」症状内——断线的根因是 pinId
+  **类型段**（声明未同步），已修（见 CHANGELOG 的复制断线行）。
+
+### 修复方向 / Fix direction
+
+复制改走 ADD_NODE 的**快照形**（undo 恢复同款：快照随件携带 signalName / bandTypes
+全量），或补一个 SET_SIGNAL_NAME op 进数据 op 清单。前者零协议面、顺带把逐槽
+SET_PIN_TYPE 也收编进快照一体，推荐。
+
+### 状态 / Status
+
+🔶 待办（2026-12-05 复制冲刷修复时顺带发现；停住栈草稿收编改号 46。不影响断线症状，
+可随下个复制面批次收）。
+
+## 47. 私有读方取到上游标签却连不上（展示面与连接门两源分叉）——已修
+
+范围 / Scope：读方（BUS_IN / PRIVATE_IN）出脚的取型两源——展示面（`NodeRenderer` /
+`NodeWireRenderer` / `EditPanel` 的 `PinType.effective`）与连接门
+（`NodeGraph.pinDomainsMatch`）；`SignalBusPort` 声明读口。
+
+### 症状 / Symptom
+
+私有信号输入（PRIVATE_IN）的引脚已显示上游发布方的类型标签（徽标/引脚文本随声明切换，
+即「取到上游标签」），从它拖线连出却被拒（落线无声消失，即「无法连接」）。同图与跨图
+发布方皆可复现；BUS_IN 面同机制（其灰槽由宿主 tick 频段收敛点亮，窗口更小）。
+
+### 机制 / Mechanism
+
+展示面取 `effective(本地声明, SignalBus 频道定义)`——上游发布方的声明经
+`setPrivateType` / `setBandTypes` 进定义表（私有频道再经 `PrivateChannelTypePacket`
+同步客户端），标签随定义亮起；连接门 `pinDomainsMatch` 只看 `outputType()`（本地
+`bandTypes` 声明表），新读方本地槽恒 EMPTY → `f != EMPTY` 拒线。同族既有面：BUS_IN
+的宿主 tick 频段收敛（`convergeBusInBands`）会把定义写进读方槽位，**PRIVATE_IN 没有
+对应收敛**——「标签亮、门拒」的分叉由此常驻。停住栈一轮修复（`be9099e2`）只补了
+**同图发布方**点亮，跨图（定义经包面回灌、发布方不在本图）不覆盖。
+
+### 修复（2026-12-05，`f6d9eb4d`）/ Fix
+
+落线时把「上游点亮」落进本地槽（`NodeGraph.lightReaderFromUpstream`，先于连接门与
+连接即声明）：① **频道定义**（`SignalBusPort` 新增 `privateType` / `bandType` 声明读口
+——与徽标同源，按线程作用域读各自键空间：客户端读包同步的本地定义、服务端读求值器
+写入的权威定义；频段读口**不套 FLOAT 缺省**——缺省是读取侧降级不是声明，暗源拒接
+定案以「无声明」为准）；② **同图发布方声明**（定义未回灌窗口的补充）。两源皆空保持
+灰、照旧拒接（`BandAutoDeclareTest` 定案原样）。标签与连接门从此读同一份声明——
+「标签 ⟺ 可连接」按构造成立。锚 `PrivateReaderConnectTest` 6 例（暗源拒 / 已声明连 /
+定义点亮连出 / 同图发布方点亮 / 显式频段条目点亮 / 未声明频段保持灰）。
+
+**第二症状与修复（2026-12-05 实机复验，`aceb6940`）**：PRIVATE_IN 徽标要等首次连线
+判定才变（BUS 面无此症）——病灶在**定义发布面不对称**：BUS 声明经手势层
+`syncBusBands` 乐观写 `setBandTypes` 即刻进客户端定义表，私有声明只挂 `BusEval`
+**求值写**，编辑期（未求值）与重载后读方徽标恒灰。修 = 发布方声明落地即刻发布频道
+定义（「本端声明就是频道定义」）：连接即声明（`autoDeclareChannelSlot`）、手动改型
+（`setPrivatePinType`）、摘线回灰（`disconnectChannelSlot`，「无线即空」随定义走）、
+注册（`BusChannelHelper` 私有分支「注册即定义」，与 BUS 前科同款）四处经端口写；
+客户端镜像落客户端键空间（徽标即刻亮）、服务端落权威键空间随版本戳广播；冲突节点
+不算定义。展示/门代码零改动。锚 +4（声明即刻发布且徽标亮 / 摘线清定义 / 芯片改型
+同发布 / 冲突不定义）。
+
+### 残余 / Residual
+
+- ~~跨图读方不随扫~~ → **已收**（2026-12-05 `3933fa08` + `e433ba3d` + `f9cb92b3`）：
+  落线全跟随 + clientTick 戳增量镜像 + **改型重绑剪线**（`applyReaderSlotType`——「类型
+  合法性优先于保线」，裁线后下游读默认值即清值；实机报出「改型不裁线不清值」后收口）
+  + **服务端 `convergePrivateInTypes`**（条目 47 一直挂着的「对应收敛」落地，两侧同内核）。
+  余留：BUS 面逐频段类型随 `BusBandSyncPacket` 收敛（未单测本口）。
+- BUS 面展示缺省（无声明条目时徽标按 FLOAT 显）与门（拒）的分叉仍在展示侧——展示面
+  整改另议，暗源定案不动。
+
+### 状态 / Status
+
+✅ 已修（2026-12-05 五笔：`f6d9eb4d` 连接面 + `aceb6940` 定义发布面 + `716794b2` 读方
+镜像 + `3933fa08`/`e433ba3d` 跨图跟随（落线全跟随 + 戳增量镜像）；PrivateReaderConnectTest 19 锚 + BandAutoDeclareTest 21 锚
+原样，全量 1634 绿）。实机复验：同图往复链**全过**；跨图改型面**已过**（同轮实机闸：跨方块跟随/改型裁线清值/v3 改空归零）。
+
+## 48. 信号探针在无值/拓扑变化时显示「---」（展示困惑，不影响求值）
+
+范围 / Scope：`NodeCharts.renderDebugProbeChart`（DEBUG_PROBE 读数/趋势图）、
+`GraphEditor.clientTick` 的探针采样、`GraphHost.broadcastEvalSnapshot` 的差分门、
+`SchematicCompute` 的 ChunkWatch 首帧兜底。
+
+### 症状 / Symptom
+
+方块中没有任何值/拓扑改变时，信号探针（DEBUG_PROBE）显示「---」（无信号）；出现
+外部变化输入后恢复读数。求值、输出与广播语义**零影响**——纯展示面困惑（老玩家预期
+探针常显读数）。2026-12-05 治本批重做线实机注意到。
+
+### 机制 / Mechanism
+
+「无变化 ⟺ 无包 ⟺ 探针断粮；变化 ⟺ 放行 ⟺ 恢复」由三个既有机制叠加而成（差分门本体
+是既有最小数据面纪律 `b8733adf`，非本线引入）：
+1. 快照广播**内容变化才发**——`broadcastEvalSnapshot` 的 `snapshot.sameContent(lastSent)`
+   差分门：无值/拓扑差异即不发包；
+2. 探针采样（`clientTick` 每 tick）从客户端**缓存快照**取值，缓存为 `EvalSnapshot.EMPTY`
+   时直接早退不喂 `probeHistory`——而 ChunkWatch 首帧兜底**只补运行中宿主**（停机块的
+   缓存=停机前残值、刻意不发）；
+3. `probeHistory/probeCount/probeHead` 是节点上的 **transient 运行态**——条目 41 那条
+   2.0s 合并全量同步的整图替换把它们随节点对象一起清零，补样又依赖①的包。
+
+### 触发条件 / Trigger
+
+编辑/观察一个「无值/拓扑变化」的方块（常量输出的运行块、停机块、或刚被整图替换清过
+采样史的窗口）。具体显形形态（停机断粮 / 常量块缓存空窗 / 替换后 1–2 tick 闪断）待实机细分。
+
+### 影响面 / Impact
+
+展示面（探针读数与趋势图）；不影响求值/输出/同步正确性。
+
+### 修复方向 / Fix direction
+
+组合或任选：
+- 探针显示语义区分「无数据」与「值为 0」（现状 "---" 把断粮当读数缺席，趋势图 "..." 同理）；
+- 采样改「最后已知值保持 + 陈旧度标注」（缓存空窗不清读数，只标注多久没刷新）；
+- 编辑器打开时向服务端要一次快照补发（ChunkWatch 兜底的「编辑器打开」形态；不动差分门）；
+- 或探针读数走「值表常显、趋势点只在有包时进」的分轨。
+
+### 状态 / Status
+
+🔶 待办（2026-12-05 登记；不影响实际，随展示面治理批次择机收）。
+
+> **编号说明（2026-12-05 合并对账）**：44/45 = 公式检查线登记、治本批重做线收口；46–48 = 治本批重做线登记（复制冲刷 / 私有读方 / 探针）；49–52 = 设置面板抛光线登记（原 46–49，合并 `csc-remap-redo` 时避让重号改号，提交历史里的旧号按此映射读）。汇总表 43 号「GraphSidebar 深双向耦合治理」是既有形态——只有汇总行、无正文段。
+> Numbering note (2026-12-05 merge reconciliation): 44/45 are the formula-check line's
+> registrations, closed out by the 治本批 redo line; 46–48 are the redo line's; 49–52 are the
+> settings-polish line's former 46–49, renumbered on this merge to dodge the collision — read
+> historical commits through this mapping. Summary row 43 has no body section (pre-existing).
+
+## 49. 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族）
 
 - 机制：2026-12-05 抛光线的收编批（侧栏 / 像素 / NBS / 图编辑器其余界面）按「框架色收，内容色不收」
   落地，未动的面有五族：① 方块界面（雷达 / 便携终端 / 音响 / 功放）与显示器编辑器的写死框架色
@@ -1396,7 +1589,7 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
   palette one), the perf monitor's data-visualisation colours (content by the established rule), and
   the EditBox / ColorPickerWidget / MultiLineEditBox built-ins.
 
-## 47. 侧栏与设置套件两份动效助手
+## 50. 侧栏与设置套件两份动效助手
 
 - 机制：170ms ease-out cubic 的单一时钟曲线现在有两份实现——侧栏浮窗的 `GraphSidebar.slideProgress`
   （私有方法）与设置套件的 `EditorSettingsMotion`。抛光线开工时侧栏线有并行未提交改动，按「不碰
@@ -1407,7 +1600,7 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 / Two copies of the 170ms ease-out clock helper exist (GraphSidebar.slideProgress and
   EditorSettingsMotion); they were forked while the sidebar line had uncommitted work. Fold into one.
 
-## 48. lang 里 `gui.create_schematic_compute.back` 键重复定义
+## 51. lang 里 `gui.create_schematic_compute.back` 键重复定义
 
 - 机制：两份 lang 文件各把 `gui.create_schematic_compute.back` 定义两次（JSON 合法、后者覆盖前者）。
   原有问题，不是抛光线引入；排查文案时容易误判「改了没生效」。
@@ -1416,7 +1609,7 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 / The `back` key is defined twice per lang file (later wins). Pre-existing; dedupe and sweep for
   other duplicate keys in the same files.
 
-## 49. `javadoc` 任务在 main 基线上原有 5 处错误
+## 52. `javadoc` 任务在 main 基线上原有 5 处错误
 
 - 机制：`./gradlew javadoc` 在 main 上本来就红——`FormulaAst` / `FormulaParser` 的 record 组件缺
   `@param`、`AbstractGraphScreen` 的 HTML 标签问题，共 5 处。抛光线的自查口径是「只看自己改的类的
@@ -1426,3 +1619,4 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 / `./gradlew javadoc` was already red on main (5 pre-existing errors: missing record @param tags,
   HTML issues). The polish line's self-check scoped to its own classes; the five stay for a
   dedicated fix.
+

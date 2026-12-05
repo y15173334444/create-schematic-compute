@@ -321,18 +321,16 @@ final class GraphOpHistory {
         var graph = ed.userGraph();
         var node = graph.findNode(tid);
         if (node == null) return; // already gone or already remapped
-        // Update the node itself
-        graph.nodeMap().remove(tid);
-        node.id = rid;
-        graph.nodeMap().put(rid, node);
+        // 图面手术收进变更口（治本批拆分项 3）：节点改号 + 连接**换新对象**
+        // （fromId/toId final——原地改端点编译期封死）+ 版本信号（口内收口）。
+        // The graph surgery converges into the change method (split item 3): the node
+        // renumbers, the connections **swap in new objects** (fromId/toId are final —
+        // in-place endpoint rewrites are compile-time dead) and the version signal fires
+        // inside the port.
+        graph.remapNodeId(tid, rid);
         // 防止客户端 nextNodeId 漂移：服务端分配的 rid 可能比本地计数器大
         // Prevent client nextNodeId drift: server-assigned rid may be larger than local counter
         graph.nextNodeId = Math.max(graph.nextNodeId, rid + 1);
-        // Rewire connections referencing the tempId
-        for (var c : graph.connections) {
-            if (c.fromId == tid) c.fromId = rid;
-            if (c.toId == tid) c.toId = rid;
-        }
         // Update undo/redo stacks (ops targeting or referencing this temp node ID)
         // ADD_NODE_REQUEST entries store the temp ID in op.tempId(), not op.targetNodeId().
         // 更新 undo/redo 栈（目标或引用此临时节点 ID 的操作）。
@@ -367,8 +365,8 @@ final class GraphOpHistory {
         if (ed.wireFromNode == tid) ed.wireFromNode = rid;
         if (ed.encapsulationParent != null && ed.encapsulationParent.id == tid) ed.encapsulationParent = node;
         if (ed.resizingComment != null && ed.resizingComment.id == tid) ed.resizingComment = node;
-        graph.rebuildInputCache();
-        graph.bumpGeneration();
+        // 版本信号由 remapNodeId 变更口收口（拆分项 3）。/ The version signal is carried by
+        // the remapNodeId change method (split item 3).
     }
 
     /** Return a copy of {@code op} with {@code targetNodeId} replaced.

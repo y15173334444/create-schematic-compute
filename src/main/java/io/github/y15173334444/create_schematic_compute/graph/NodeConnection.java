@@ -8,9 +8,13 @@ import net.minecraft.nbt.CompoundTag;
  *  cached resolved indices (set during {@link NodeGraph#rebuildInputCache()})
  *  and are no longer the source of truth for pin identity.</p> */
 public class NodeConnection {
-    public int fromId;       // source node
+    /** 源节点 id（final：改号**换新连接对象**，原地改端点编译期封死——治本批拆分项 3）。
+     *  Source node id (final: a renumber <b>swaps in a new connection object</b> — in-place
+     *  endpoint rewrites are compile-time dead; the 治本批 redo's split item 3). */
+    public final int fromId;
     public int fromPin;      // source output pin index (cached, derived from fromPinId)
-    public int toId;         // target node
+    /** 目标节点 id（final 同 fromId）。 / Target node id (final, same as fromId). */
+    public final int toId;
     public int toPin;        // target input pin index (cached, derived from toPinId)
 
     /** Stable pin identifiers (v1.2.4+). {@code null} for legacy connections
@@ -33,6 +37,13 @@ public class NodeConnection {
         this.toId = toId;
         this.toPinId = toPinId;
         this.toPin = toPin;
+    }
+
+    /** 改号换对象用：同一条线、端点换新 id（pinId 与缓存索引照传）。
+     *  For the renumber's object swap: the same wire with new endpoint ids (pinIds and
+     *  cached indices carry over). */
+    public NodeConnection withEndpointIds(int newFromId, int newToId) {
+        return new NodeConnection(newFromId, fromPinId, fromPin, newToId, toPinId, toPin);
     }
 
     public CompoundTag save() {

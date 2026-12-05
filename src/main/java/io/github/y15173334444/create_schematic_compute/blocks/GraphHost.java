@@ -596,6 +596,15 @@ public class GraphHost {
                         new BusBandSyncPacket(pos(), e.getKey(), e.getValue()));
                 }
             }
+            // 私有读方收敛（convergeBusInBands 的私有面）：读方槽随频道定义，改型按
+            // 「类型换段重绑 + 对端不匹配剪除」裁线（类型合法性优先于保线）——跨图读方的
+            // 服务端权威侧；客户端由 clientTick 的戳跟随同步收敛（两侧同内核）。
+            // The private reader convergence (convergeBusInBands' private face): reader
+            // slots follow the channel definition, retypes cut mismatched wires via the
+            // type-segment rebind (type legality wins over keeping wires) — the server's
+            // authoritative side for cross-graph readers; the client converges through its
+            // clientTick stamp follow (the same kernel on both sides).
+            if (BusChannelHelper.convergePrivateInTypes(graph)) markDirty();
             pushTypeChanges(sl);
         }
     }
@@ -1221,6 +1230,12 @@ public class GraphHost {
                 var client = lvl();
                 if (client != null && client.isClientSide()) {
                     graph.bumpGeneration();
+                    // 整图替换后续命开着编辑器的客户端 UI 对象态（选中表/拖动起点按 id
+                    // 重取活对象——替换会孤儿化它们，拖不动/点选即丢；条目 41 口径）。
+                    // Rebind the open editor's UI object state after the replacement (the
+                    // selection / drag origins re-fetch live objects by id — a replacement
+                    // orphans them; entry 41's discipline).
+                    owner.notifyGraphReplaced();
                 } else {
                     // 服务端路径（NBT 加载 / /data merge）：新实例 gen 与上次重编译记录
                     // 可能同为 0，graphChanged() 将永远为假、求值器冻死在旧图上 ——

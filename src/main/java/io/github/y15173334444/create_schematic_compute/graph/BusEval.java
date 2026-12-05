@@ -153,6 +153,21 @@ public final class BusEval {
                                 graph.getInputValue(node.id, 0, outputs));
                     }
                 }
+                // 型走值清（值面；随求值落**维度作用域**键空间——事件面的清值落在无作用域
+                // 键空间，够不着求值读的这一份）：非当前型载体每拍清零——putVec3 侧道型走后
+                // 无人再写，旧值残余供旧型读者照读（实机 2026-12-05：跨方块 v3 改空探针残留
+                // 32）。当前型载体上面刚写、不碰；AUDIO 载体走新鲜度门控自清。
+                // Clear on type-leave (the value face; lands in the **dimension-scoped**
+                // keyspace with the eval — the event-face clear landed in the unscoped one
+                // and could never reach the keyspace the eval reads): zero the carriers the
+                // type is not, every tick — the putVec3 side channel is never rewritten after
+                // the type leaves and the stale value kept feeding old-typed readers (in-game
+                // 2026-12-05: a cross-block v3→empty left probe residue 32). The current
+                // carrier was just written above; the AUDIO carrier rides its freshness gate.
+                if (!node.busConflict && !node.signalName.isEmpty()) {
+                    if (pt != PinType.VEC3) signalBus.putVec3(node.signalName, Vec3f.ZERO);
+                    if (pt == PinType.AUDIO || pt == PinType.VEC3) signalBus.put(node.signalName, 0f);
+                }
             }
             case BUS_IN -> {
                 // 按频段声明类型分流（属性跟频段走）：AUDIO → 读 AudioBands 频段键（频道\0频段，

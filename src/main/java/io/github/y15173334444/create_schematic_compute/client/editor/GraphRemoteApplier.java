@@ -153,13 +153,14 @@ final class GraphRemoteApplier {
             || op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.SET_COMMENT_SIZE) {
             ed.dragStream.adoptAuthoritative(op);
         }
-        // After a sub-graph edit, rebuild the parent graph's input cache so that
-        // external connections on the ENCAPSULATION node follow the correct pin
-        // positions (ENCAP_INPUT/OUTPUT ordering may have changed due to MOVE/ADD/REMOVE).
-        // 子图编辑后重建父图的输入缓存，使封装节点上的外部连线跟随正确的引脚位置
-        //（ENCAP_INPUT/OUTPUT 的顺序可能因 MOVE/ADD/REMOVE 而改变）。
+        // After a sub-graph edit, refresh the parent graph's topology half (input cache
+        // included) so that external connections on the ENCAPSULATION node follow the
+        // correct pin positions (ENCAP_INPUT/OUTPUT ordering may have changed due to
+        // MOVE/ADD/REMOVE).
+        // 子图编辑后补父图的拓扑半边（内含输入缓存重建），使封装节点上的外部连线跟随
+        // 正确的引脚位置（ENCAP_INPUT/OUTPUT 的顺序可能因 MOVE/ADD/REMOVE 而改变）。
         if (op.ownerNodeId() >= 0 && ed.host.getGraph() != null) {
-            ed.host.getGraph().rebuildInputCache();
+            ed.host.getGraph().invalidateTopo();
         }
         // Clean up UI state for remote REMOVE_NODE (local delete path does this manually) (M5)
         if (sameScope && op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE) {

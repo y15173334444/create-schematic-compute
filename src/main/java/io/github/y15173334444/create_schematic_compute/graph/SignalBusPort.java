@@ -36,6 +36,20 @@ public interface SignalBusPort {
      *  name list (null = unregistered; BUS_IN key lookup prefers it). */
     List<String> getBands(String busName);
 
+    /** 私有频道的声明载荷类型（无声明 = EMPTY）——读方「上游点亮」与徽标
+     *  {@code effective(本地声明, privateType)} 的同源读口。
+     *  The private channel's declared payload type (EMPTY when undeclared) — the read face
+     *  shared by the reader-side "upstream lights up" and the badge's
+     *  {@code effective(local declaration, privateType)} merge. */
+    PinType privateType(String channel);
+
+    /** 频段的声明载荷类型（无声明 = EMPTY）——<b>不套 FLOAT 缺省</b>：缺省值是读取侧降级、
+     *  不是声明，「暗源拒接」定案以「无声明」为准。
+     *  A band's declared payload type (EMPTY when undeclared) — the FLOAT default is
+     *  <b>not</b> applied: the default is a read-side degradation, not a declaration, and
+     *  the dark-source ruling keys on "nothing declared". */
+    PinType bandType(String busName, String bandName);
+
     /** 频道的活动浮点映射（BUS_OUT 写、BUS_IN 读；null = 频道缺席）。
      *  The channel's live float map (BUS_OUT writes, BUS_IN reads; null = absent). */
     Map<String, Float> channelMap(String channel);

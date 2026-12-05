@@ -102,16 +102,21 @@ io.github.y15173334444.create_schematic_compute/
 - `functionalInputs()` — 功能引脚数（= `inputs() − editableParamCount()`）；FORMULA 参数引脚（warm）索引的基数——pinId 解析、`inputLabel`、求值器 `extraBase` 三处同源 / Param-pin index base — single source across pinId resolution, labels and evaluator extraBase
 
 ### NodeConnection (v1.2.4 起 / since v1.2.4)
-连线数据类。整数索引 `fromPin`/`toPin` 是从稳定 pinId 派生的缓存值；`fromPinId`/`toPinId` 为稳定字符串。
-/ Connection data class. `fromPin`/`toPin` are cached int indices derived from the stable `fromPinId`/`toPinId` strings.
+连线数据类。整数索引 `fromPin`/`toPin` 是从稳定 pinId 派生的缓存值；`fromPinId`/`toPinId` 为稳定字符串；
+端点身份 `fromId`/`toId` 是 **final**（治本批拆分项 3：原地改端点编译期封死——改号只能换新对象）。
+/ Connection data class. `fromPin`/`toPin` are cached int indices derived from the stable `fromPinId`/`toPinId`
+strings; the endpoint identities `fromId`/`toId` are **final** (split item 3: in-place endpoint rewrites are
+compile-time dead — a renumber swaps in a fresh object).
 
 - 自 v1.2.4 起连线绑定稳定 pinId：引脚插入/删除/重排不再使既有连线串线 / Connections bind stable pinIds since v1.2.4
 - `save()` / `load()` — NBT 键 `fPin/tPin/fPinId/tPinId`，向后兼容（旧存档无 pinId 字段）/ NBT, backward-compatible
 - 两个构造函数：纯索引（旧）/ 索引+pinId（新）/ Two constructors: index-only (legacy) and index+pinId
+- `withEndpointIds(newFrom, newTo)` — 改号换对象时迁移端点（照传 pinId 与缓存索引）/ Endpoint migration for a renumber's object swap (pinIds and cached indices ride over)
 
 ### NodeGraph
-图的容器。管理节点列表、连接列表、O(1) 查找缓存、拓扑排序。
-/ Graph container. Manages node list, connection list, O(1) lookup caches, and topological sort.
+图的容器。管理节点列表、连接表（私有表 + 对外只读活视图 + 变更口）、O(1) 查找缓存、拓扑排序。
+/ Graph container. Manages node list, the connection table (private list behind a read-only live view plus
+change methods), O(1) lookup caches, and topological sort.
 
 **核心方法 / Core Methods**：
 - `addNode(type, x, y)` — 创建节点 + 分配 ID / Create node + allocate ID
@@ -119,13 +124,17 @@ io.github.y15173334444.create_schematic_compute/
 - `addConnection(fromId, fromPin, toId, toPin)` — 去重 + 自环保护，自动派生 pinId / Dedup + self-loop guard, derives pinIds
 - `addConnectionWithPinIds(fromId, fromPinId, toId, toPinId)` — v1.2.4 按稳定 pinId 建连 / Connect by stable pinIds
 - `removeConnection(fromId, fromPin, toId, toPin)` — 索引优先，pinId 回退 / Index-first, pinId fallback
-- `rebuildInputCache()` — 将 pinId 重新解析为当前索引，剪除失效连接（拓扑变化时自动调用）/ Re-resolve pinIds → indices, prune stale
+- `connections` — 连线表只读活视图（结构增删只走变更口；视图直改抛 `UnsupportedOperationException`，治本批拆分项 2）/ Read-only live view of the connection table (structural changes go through the change methods; direct writes on the view throw)
+- `removeConnectionsIf(pred)` / `adoptConnection(c)` / `remapNodeId(old, new)` — 连线变更口（谓词摘除 / 原样登记 / 改号换对象），口内发图变更信号 / Connection change methods (predicate removal / raw adoption / renumber-with-object-swap) — each carries the graph-change signal
+- `signalGraphChange()` — **图变更信号唯一出口**（拆分项 4）：清拓扑序 + 递增 `topoVersion` + 重建输入缓存 + 递增 `graphGeneration`——改变节点/连线集、端点身份或引脚身份绑定的路径都从它发；「只刷一半」被源码锁禁绝 / The one graph-change signal (split item 4): topo-order clear + `topoVersion` bump + input-cache rebuild + generation bump — every path that changes the node/connection set, endpoint identity or pin-identity binding leaves through it; half-refreshing is locked out by a source lock
+- `invalidateTopo()` — 拓扑半边（调用方自理渲染半边时用，内含输入缓存重建）/ Topology half alone (for callers that manage the redraw half; includes the input-cache rebuild)
 - `getInputValue(nodeId, pin, outputs)` / `getInputValueOrDefault(...)` / `hasInputConnection(...)` — O(1) 输入查询 / O(1) input lookup via inputCache
 - `getTopoOrder()` — 缓存 Kahn 算法拓扑排序 / Cached Kahn topological sort
 - `hasCycles()` — topo 排序大小 < 节点数 → 有环 / Sort size < node count → cycle exists
 - `wouldCreateCycle(fromId, toId)` — BFS 预检测 / BFS pre-check
-- `bumpGeneration()` / `graphGeneration` — 图代际号（求值器重建判定）/ Generation counter for evaluator recompile
-- `findNode(id)` / `adoptNode(node)` / `rebuildNodeMap()` — 节点查找与归属 / Node lookup / adoption
+- `bumpGeneration()` / `graphGeneration` — 图代际号（求值器重建判定；纯重绘半边，参数/位置/显示态变更用）/ Generation counter for evaluator recompile (the plain redraw half — param/position/display changes)
+- `findNode(id)` / `adoptNode(node)` — 节点查找与归属 / Node lookup / adoption
+- `setSignalBus(SignalBusPort)` — 频道定义读口接线（接口下沉：graph 包不直连 `network.SignalBus`；`privateType`/`bandType` 声明读口与徽标同源，按线程作用域读各自键空间）/ Wire the channel-definition read face (interface sinking: the graph package never touches network.SignalBus; the `privateType`/`bandType` declaration reads are one source with the badge, per-thread keyspace)
 - `firstNodeIdOfType(type)` — 存储序首个指定类型节点的 id（无则 -1）。跨层共享 API：变速器用它**同一处**决定「哪个 TX_OUT 驱动目标」与「是否代理中」，两条路径各写一遍遍历必然漂移 / Id of the first node of a type in storage order (-1 when absent). Cross-layer API: the transmission derives **both** "which TX_OUT drives the target" and "are we proxied" from this one call; two hand-rolled scans would drift
 - `topoVersion()` — 拓扑版本号 / Topology version
 - `isTransferWired(nodeId, pin, output)` — 该 (节点, 引脚) 是否连着 BUS/PRIVATE 传输节点（编辑器引脚自动着色用；缓存随拓扑版本失效，O(E) 重建摊销到首次查询）/ Whether the pin is wired to a BUS/PRIVATE transfer node (editor pin auto-tinting; cache invalidates with the topo version, O(E) rebuild amortised into the first query)
@@ -173,9 +182,9 @@ io.github.y15173334444.create_schematic_compute/
 > CHANNEL 布局预设（R3，`ChannelLayout` 纯类）：`params[0]` = 布局序号（mix / 2.0 / 4.0 / 5.1 / 7.1），
 > 引脚集合由布局表整体决定（`CHANNEL_PIN_IDS` 九值：mix,l,r,c,sub,ls,rs,sl,sr，顺序兼作 SPEAKER_PLAY
 > 声道序号）；拆分口径——mix 恒等、l/r 等功率对（含 c 布局改 LCR 能量守恒三角）、c=中心分量、
-> sub=低音乐器或 key<24、ls/rs=极左/极右溢出带、sl/sr 同 ls/rs；布局切换经 `rebuildInputCache` 剪除失效连线。
+> sub=低音乐器或 key<24、ls/rs=极左/极右溢出带、sl/sr 同 ls/rs；布局切换经图变更信号（内含输入缓存重建）剪除失效连线。
 > / CHANNEL layout presets (R3, the `ChannelLayout` pure class): params[0] is the layout ordinal; the pin
-> set comes from the layout table wholesale; split laws as above; layout changes prune stale wires via `rebuildInputCache`.
+> set comes from the layout table wholesale; split laws as above; layout changes prune stale wires via the graph-change signal (the input-cache rebuild rides inside it).
 
 > 主图时序状态（`pidState`/`delayQueues`/`flipflopStates`/`pulseTimers`）**不是**求值器字段——由 `RuntimeState` 持有，作为 `evaluate()` 参数传入并回写。
 > / Main-graph sequential state is NOT a field — it lives in `RuntimeState` and is passed into `evaluate()`.

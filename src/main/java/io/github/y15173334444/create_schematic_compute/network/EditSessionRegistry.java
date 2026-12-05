@@ -460,11 +460,13 @@ public final class EditSessionRegistry {
         if (op.type() == OpType.TOGGLE_CUR_STATE) {
             gbe.applyCurrentState(op.ownerNodeId(), op.targetNodeId());
         }
-        // After sub-graph edits, rebuild parent graph's input cache so that
-        // the server-side evaluator uses correct ENCAP pin→index mappings.
-        // 子图编辑后重建父图的输入缓存，使服务端评估器使用正确的 ENCAP 引脚→索引映射。
+        // After sub-graph edits, refresh the parent graph's topology half (input cache
+        // included) so that the server-side evaluator uses correct ENCAP pin→index
+        // mappings — never the redraw half (see the note at step 9).
+        // 子图编辑后补父图的拓扑半边（内含输入缓存重建），使服务端评估器使用正确的
+        // ENCAP 引脚→索引映射——不发渲染半边（见步骤 9 的说明）。
         if (op.ownerNodeId() >= 0 && gbe.getNodeGraph() != null) {
-            gbe.getNodeGraph().rebuildInputCache();
+            gbe.getNodeGraph().invalidateTopo();
         }
         // 6c. BUS_OUT 改名/首次命名：频道条目与频段定义随名字迁移（用户症状：改名后有时丢频道
         //     致 BUS_IN 查找不到，重拉权威图名称仍在 —— 名称在节点上，丢的是频道注册）。
@@ -617,7 +619,7 @@ public final class EditSessionRegistry {
         // pulse/PID) and rebuild every expanded EditState on clients. Sub-graph ops also
         // must NOT bump the parent: sub-evaluator staleness is tracked per-subgraph by
         // GraphEvaluator.subGraphGenerations, and ENCAP pin re-mapping is handled by the
-        // rebuildInputCache() call above.
+        // invalidateTopo() call above (the input-cache rebuild included).
         // 注意：这里不再无条件 bumpGeneration()。代际是否递增由 OpExecutor.apply 按 op 语义
         // 决定——结构 op 内部 bump（addNode/removeNode/addConnection/removeConnection）、
         // 影响求值的 SET_* 显式 bump、纯视觉 op（MOVE_NODE、SET_ZORDER、SET_COMMENT_*）不 bump。
@@ -625,7 +627,7 @@ public final class EditSessionRegistry {
         //（recompileEvaluatorFull → runtimeState.clear() 清空 DELAY/flipflop/pulse/PID）
         // 并在客户端重建全部展开节点的编辑区。子图 op 同样不能 bump 父图：子求值器陈旧检测
         // 由 GraphEvaluator.subGraphGenerations 按子图代际完成，ENCAP 引脚重映射由上面的
-        // rebuildInputCache() 负责。
+        // invalidateTopo()（内含输入缓存重建）负责。
         markDirty(gbe);
         // 10. For display-affecting ops, trigger a block update so tracking clients
         //     (including players without the UI open) get the latest graph via getUpdateTag().

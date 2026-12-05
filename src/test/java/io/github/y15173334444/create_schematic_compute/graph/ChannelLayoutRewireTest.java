@@ -112,12 +112,17 @@ class ChannelLayoutRewireTest {
         }
         assertTrue(branch >= 0, "the CHANNEL preset click branch moved - re-anchor this scan");
         // 从 CHANNEL 分支内找 sendOp(sOp)（布局 op 的发送点），其后到分支 return 之间必须
-        // 先出现 ensureChannelBands() 再出现 rebuildInputCache()——两步就是「旧线幽灵化」
-        // 的直接防线，缺一即回退病复发。
+        // 先出现 ensureChannelBands() 再出现重建输入缓存的那步——两步就是「旧线幽灵化」
+        // 的直接防线，缺一即回退病复发。第二步的拼写随拆分项 4 收敛为 invalidateTopo()
+        //（内含 rebuildInputCache 的 stale 剪枝 + 拓扑半边；裸 rebuildInputCache 半补已被
+        // GraphChangeSignalTest 的单一出口源码锁禁绝，两锁不许再互斥）。
         // Find sendOp(sOp) inside the CHANNEL branch (the layout op's send site); between it
-        // and the branch's return, ensureChannelBands() must precede rebuildInputCache() -
-        // the two steps are the direct defence against ghost wires; miss either and the
-        // revert returns.
+        // and the branch's return, ensureChannelBands() must precede the input-cache-rebuilding
+        // step - the two steps are the direct defence against ghost wires; miss either and the
+        // revert returns. The second step's spelling converged to invalidateTopo() with split
+        // item 4 (it carries rebuildInputCache's stale-wire prune plus the topology half; a
+        // bare rebuildInputCache half-patch is now forbidden by GraphChangeSignalTest's
+        // single-exit source lock, so the two locks can no longer contradict).
         int send = -1, ret = -1;
         for (int i = branch; i < Math.min(branch + 40, lines.size()); i++) {
             if (send < 0 && lines.get(i).contains("sendOp(sOp)")) send = i;
@@ -127,11 +132,12 @@ class ChannelLayoutRewireTest {
         boolean sawEnsure = false, sawRebuild = false;
         for (int i = send; i < ret; i++) {
             if (lines.get(i).contains("ensureChannelBands()")) sawEnsure = true;
-            if (lines.get(i).contains("rebuildInputCache()")) sawRebuild = true;
+            if (lines.get(i).contains("invalidateTopo()")) sawRebuild = true;
         }
         assertTrue(sawEnsure && sawRebuild, "the CHANNEL click branch must mirror "
-            + "ensureChannelBands + rebuildInputCache locally after sendOp - without it the "
-            + "origin keeps ghost wires that the next authoritative sync wipes (the v1.2.6.2 revert)");
+            + "ensureChannelBands + the input-cache rebuild (invalidateTopo) locally after "
+            + "sendOp - without it the origin keeps ghost wires that the next authoritative "
+            + "sync wipes (the v1.2.6.2 revert)");
     }
 
     @Test

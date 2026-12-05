@@ -181,6 +181,8 @@ public final class ChannelCuts {
         @Override public void setBandTypes(String busName, Map<String, PinType> bandTypes) { d.setBandTypes(busName, bandTypes); }
         @Override public void registerBands(String busName, java.util.List<String> bands) { d.registerBands(busName, bands); }
         @Override public java.util.List<String> getBands(String busName) { return d.getBands(busName); }
+        @Override public PinType privateType(String channel) { return d.privateType(channel); }
+        @Override public PinType bandType(String busName, String bandName) { return d.bandType(busName, bandName); }
         @Override public String channelKey(String channel) { return d.channelKey(channel); }
         @Override public void putVec3(String key, Vec3f value) { d.putVec3(key, value); }
         @Override public Vec3f getVec3(String key) { return d.getVec3(key); }

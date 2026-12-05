@@ -117,6 +117,22 @@ public class GraphEditor {
          *  graph mid-drag orphans draggedDisplayNode, so live updates go nowhere and the
          *  element jumps on release). */
         default boolean isDisplayDragInProgress() { return false; }
+        /** 节点拖拽是否进行中（整图同步守卫：拖拽中替换本地图会孤儿化 draggingNode /
+         *  multiDragOrigins，与显示区拖拽同款「拖拽不跟手」根因）。
+         *  Whether a node drag is in progress (full-sync guard: replacing the local graph
+         *  mid-drag orphans draggingNode / multiDragOrigins — the same "drag stops
+         *  following" root cause as the display-area drag). */
+        default boolean isNodeDragInProgress() {
+            GraphEditor ed = getEditor();
+            return ed != null && ed.isNodeDragInProgress();
+        }
+        /** 本地图被整图替换后的 UI 续命通知（条目 41「按 id 重取活节点」的选中/拖动面）。
+         *  UI rebind notification after the local graph was replaced (entry 41's
+         *  "re-fetch the live node by id" discipline applied to the selection/drag face). */
+        default void onGraphReplaced() {
+            GraphEditor ed = getEditor();
+            if (ed != null) ed.rebindUiAfterGraphReplace();
+        }
         /** 存在包编辑模式：0=节点图编辑器，1=显示器布局编辑器。
          *  Presence editing mode: 0 = node graph editor, 1 = monitor display layout editor. */
         default int getPresenceMode() { return 0; }
@@ -889,6 +905,64 @@ public class GraphEditor {
      *  {@link #getGraph()}; the user graph and the server-authoritative graph stay untouched. */
     void setPerfTestGraph(NodeGraph g) { this.perfTestGraph = g; }
 
+    /** 节点拖拽是否进行中（整图同步守卫用）。 / Whether a node drag is in progress (for the
+     *  full-sync guard). */
+    boolean isNodeDragInProgress() { return draggingNode != null || multiDragging; }
+
+    /** 定义事件落地（私有类型包）：当前图的读方槽随定义镜像（跨图读方的连续入口）。
+     *  Definition events landing (the private-type packet): the current graph's reader
+     *  slots mirror the definition (the continuous entry for cross-graph readers). */
+    public void lightReadersOfChannel(String channel, PinType t) {
+        NodeGraph g = userGraph();
+        if (g != null) g.lightReadersOfChannel(channel, t);
+    }
+
+    /** 整图替换后的 UI 对象态续命（条目 41「按 id 重取活节点」的选中/拖动面）：选中表 /
+     *  拖动起点表 / 拖拽中的节点全部按 id 重取活对象——替换会把它们孤儿化成「不在图里
+     *  的旧对象」，{@code selectedNodes.contains(hit)} 失配即拖不动、点选即丢（实机：
+     *  含 BUS_IN 的多选复制后副本拖不动）。消失的 id 从选中中剔除、其拖拽随之结束。
+     *  Rebind the object-held UI state after a whole-graph replacement (entry 41's
+     *  "re-fetch the live node by id" discipline on the selection/drag face): the selection,
+     *  the drag-origin map and the dragged node all re-fetch live objects by id — a
+     *  replacement orphans them ("objects no longer in the graph"), so
+     *  {@code selectedNodes.contains(hit)} misses and dragging dies (in-game: copies of a
+     *  BUS_IN-containing selection could not be dragged). Vanished ids drop out of the
+     *  selection and their drag ends. */
+    void rebindUiAfterGraphReplace() {
+        var g = userGraph();
+        var fresh = new java.util.LinkedHashSet<GraphNode>();
+        for (var n : selectedNodes) {
+            var f = g.findNode(n.id);
+            if (f != null) fresh.add(f);
+        }
+        selectedNodes.clear();
+        selectedNodes.addAll(fresh);
+        selectedNode = selectedNode != null ? g.findNode(selectedNode.id) : null;
+        if (multiClickedNode != null) multiClickedNode = g.findNode(multiClickedNode.id);
+        if (draggingNode != null) {
+            draggingNode = g.findNode(draggingNode.id);
+            if (draggingNode == null) preDragPositions.clear();
+        }
+        if (resizingComment != null) resizingComment = g.findNode(resizingComment.id);
+        // 对象键表按 id 重挂（身份键不变量：键必须是图里的活对象）。
+        // Rekey the object-keyed maps by id (identity-key invariant: keys must be live
+        // graph objects).
+        var origins = new java.util.HashMap<GraphNode, float[]>();
+        for (var e : multiDragOrigins.entrySet()) {
+            var f = g.findNode(e.getKey().id);
+            if (f != null) origins.put(f, e.getValue());
+        }
+        multiDragOrigins.clear();
+        multiDragOrigins.putAll(origins);
+        var pushed = new java.util.HashSet<GraphNode>();
+        for (var n : pushedDragNodes) {
+            var f = g.findNode(n.id);
+            if (f != null) pushed.add(f);
+        }
+        pushedDragNodes.clear();
+        pushedDragNodes.addAll(pushed);
+    }
+
     /** 委托到宿主屏保存当前图。 / Delegate to host screen to save the current graph. */
     public void saveGraph() {
         host.saveGraph();
@@ -1117,12 +1191,13 @@ public class GraphEditor {
      *  Any change that should trigger a re-render calls this. / 任何应触发重渲染的变更都调用此方法。 */
     void markDirty() { getGraph().bumpGeneration(); }
 
-    /** 子图结构变更后，重建父图的输入缓存，使封装节点的外部连线引脚位置跟随子节点变化。
-     *  Rebuild parent graph input cache after sub-graph structural changes,
-     *  so that external connection pin positions on ENCAPSULATION follow sub-node changes. */
+    /** 子图结构变更后，补父图的拓扑半边（内含输入缓存重建），使封装节点的外部连线引脚
+     *  位置跟随子节点变化。 / Refresh the parent graph's topology half (input cache included)
+     *  after sub-graph structural changes, so that external connection pin positions on
+     *  ENCAPSULATION follow sub-node changes. */
     void rebuildParentCacheIfInSubGraph() {
         if (isInSubGraph() && host.getGraph() != null) {
-            host.getGraph().rebuildInputCache();
+            host.getGraph().invalidateTopo();
         }
     }
 
@@ -1240,6 +1315,10 @@ public class GraphEditor {
         // Must sit before the snap null-check early return: bus names must sync even
         // when the graph isn't running (empty snapshot).
         tickDebouncedBusEdits();
+        // 读方上游跟随同样不受 snap 判空约束（跑不跑图都要跟类型）。
+        // The reader upstream follow is likewise outside the snap early-return (types
+        // follow whether or not the graph runs).
+        followUpstreamTypeChanges();
         // 拖动保活（批 1.2）：流只由 mouseMoved 驱动——按住不动时发包静默，旁观端覆盖层
         // 500ms 过期、节点回落图真值（用户实测：拖动中停住未松手即「回原位」）。拖拽进行中
         // 按同节拍补发当前几何；tracker 的 100ms 节流统一管速（≤10/s，DRAG_STREAM 桶恒满），
@@ -1285,6 +1364,42 @@ public class GraphEditor {
             if (n.probeCount < n.probeHistory.length) n.probeCount++;
         }
     }
+
+    /** 读方上游跟随（跨图连续入口）：频道定义**版本戳变化**即把定义镜像进本图读方槽
+     *  （改型改写、变空回灰）。按戳增量判定——无事件不动（暗源的手动声明不被每 tick
+     *  清洗），开编辑器首见（戳 &gt; 0）即对齐（编辑器未开窗口的自愈）。
+     *  实机（2026-12-05）：跨方块读方「连过线的不随上游改型」——类型包镜像只扫当时
+     *  开着的编辑器，改 A 型时 B 的图没被扫；戳跟随落在 clientTick，与开哪个编辑器解耦。
+     *  Reader upstream follow (the cross-graph continuous entry): a channel-definition
+     *  <b>version-stamp change</b> mirrors the definition into this graph's reader slots
+     *  (a retype rewrites, an empty greys). Stamp-delta gated — no event, no write (a
+     *  dark channel's manual declarations never get washed), and the first sighting of a
+     *  non-zero stamp aligns at editor open (self-healing for the not-open window).
+     *  In-game (2026-12-05): cross-block readers "connected ones don't follow retypes" —
+     *  the type-packet mirror only swept the then-open editor, so retyping A left B's
+     *  graph unswept; the stamp follow lives in clientTick, decoupled from which editor
+     *  is open. */
+    private void followUpstreamTypeChanges() {
+        var graph = getGraph();
+        if (graph == null) return;
+        for (GraphNode n : graph.nodes) {
+            if (n.type != NodeType.PRIVATE_IN || n.signalName == null || n.signalName.isEmpty()
+                || n.bandTypes == null || n.bandTypes.isEmpty()) continue;
+            int stamp = io.github.y15173334444.create_schematic_compute.network.SignalBus
+                .privateTypeStamp(n.signalName);
+            Integer seen = seenPrivateTypeStamps.get(n.signalName);
+            boolean changed = (seen == null && stamp > 0) || (seen != null && seen != stamp);
+            if (!changed) continue;
+            seenPrivateTypeStamps.put(n.signalName, stamp);
+            lightReadersOfChannel(n.signalName,
+                io.github.y15173334444.create_schematic_compute.network.SignalBus
+                    .privateType(n.signalName));
+        }
+    }
+
+    /** 已观察的私有频道定义版本戳（读方跟随的增量判定）。 / The observed private-channel
+     *  definition stamps (the reader follow's delta gate). */
+    private final java.util.Map<String, Integer> seenPrivateTypeStamps = new java.util.HashMap<>();
 
     /** 当前活动拖拽的临场条目（无拖拽为 null）——实例包装，与四条 mouseMoved 路径读同一份
      *  拖拽状态源。 / Entries of the currently active drag (null when idle) — instance

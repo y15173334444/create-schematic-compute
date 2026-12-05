@@ -39,10 +39,10 @@ class BusBandRenameRebindTest {
         sink = graph.addNode(NodeType.ADD, 150, 0);
         // 发布方进线：CONST → BUS_OUT 频段 a（toPinId 参段 = 频段名，名字绑定）
         // Publisher input wire: CONST → BUS_OUT band a (toPinId param = band name, name-bound)
-        graph.connections.add(new NodeConnection(source.id, "float:0", 0, busOut.id, "float:a", 0));
+        graph.adoptConnection(new NodeConnection(source.id, "float:0", 0, busOut.id, "float:a", 0));
         // 订阅方出线：BUS_IN 频段 a → ADD（fromPinId 参段 = 频段名，名字绑定）
         // Subscriber output wire: BUS_IN band a → ADD (fromPinId param = band name, name-bound)
-        graph.connections.add(new NodeConnection(busIn.id, "float:a", 0, sink.id, "float:0", 0));
+        graph.adoptConnection(new NodeConnection(busIn.id, "float:a", 0, sink.id, "float:0", 0));
     }
 
     @Test
@@ -86,7 +86,7 @@ class BusBandRenameRebindTest {
         // 追加一条绑定到 b 的发布方进线；对齐到 [a] 后它应被剪，a 线与订阅方线保留。
         // Add a publisher wire bound to b; aligning to [a] prunes it while the a-wire
         // and the subscriber's wire (a different node's alignment scope) survive.
-        graph.connections.add(new NodeConnection(source.id, "float:0", 1, busOut.id, "float:b", 1));
+        graph.adoptConnection(new NodeConnection(source.id, "float:0", 1, busOut.id, "float:b", 1));
 
         graph.reconcileBands(busOut, List.of("a"));
 
@@ -141,7 +141,7 @@ class BusBandRenameRebindTest {
         // Subscriber retype: a new wire with an AUDIO peer rebinds and keeps; the old
         // FLOAT-peer wire is pruned.
         GraphNode amp = graph.addNode(NodeType.AMP, 200, 0);
-        graph.connections.add(new NodeConnection(busIn.id, "float:a", 0, amp.id, "audio:0", 0));
+        graph.adoptConnection(new NodeConnection(busIn.id, "float:a", 0, amp.id, "audio:0", 0));
         graph.reconcileBands(busIn, List.of("a", "b"), List.of(PinType.AUDIO, PinType.FLOAT));
         assertEquals(1, graph.connections.size(), "the FLOAT-peer wire is pruned, the AUDIO-peer wire keeps");
         assertEquals("audio:a", graph.connections.get(0).fromPinId, "the wire rebinds to the new type segment");

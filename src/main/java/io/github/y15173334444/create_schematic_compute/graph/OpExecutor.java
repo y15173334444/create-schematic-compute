@@ -367,15 +367,19 @@ public final class OpExecutor {
                     // recompile + runtimeState.clear() and wipes DELAY/flipflop/PID state.
                     if (Float.compare(n.params[op.paramIndex()], op.paramValue()) != 0) {
                         n.params[op.paramIndex()] = op.paramValue();
-                        // CHANNEL 布局变化 → 引脚集合整体替换（布局表），失效输出连线交给
-                        // rebuildInputCache 的 stale 剪枝收走（与 SET_BANDS 同路）。
-                        // CHANNEL layout change → the pin set is replaced wholesale; stale
-                        // output wires are pruned by rebuildInputCache (same path as SET_BANDS).
+                        // CHANNEL 布局变化 → 引脚集合整体替换（布局表）= 图变更：走统一出口
+                        //（拓扑失效 + 输入缓存重建——失效输出连线由 stale 剪枝收走，与
+                        // SET_BANDS 同路）；普通参数变更只走重绘半边。
+                        // CHANNEL layout change → the pin set is replaced wholesale = a graph
+                        // change: the unified exit (topology invalidation + input-cache rebuild
+                        // — the stale output wires die by the prune, same path as SET_BANDS);
+                        // a plain param change only takes the redraw half.
                         if (n.type == NodeType.CHANNEL) {
                             n.ensureChannelBands();
-                            graph.rebuildInputCache();
+                            graph.signalGraphChange();
+                        } else {
+                            graph.bumpGeneration();
                         }
-                        graph.bumpGeneration();
                     }
                 }
                 yield n;
@@ -403,7 +407,7 @@ public final class OpExecutor {
                     // Clean up connections whose pinId no longer resolves to a valid pin
                     // (v1.2.4: uses pinIndex resolution, not list.contains, to handle
                     //  "out0" vs "" for default output labels correctly)
-                    graph.connections.removeIf(c -> {
+                    graph.removeConnectionsIf(c -> {
                         if (c.toId == n.id) {
                             if (c.toPinId != null) return n.inputPinIndex(c.toPinId) < 0;
                             else return c.toPin >= n.inputs(); // legacy fallback
@@ -414,9 +418,14 @@ public final class OpExecutor {
                         }
                         return false;
                     });
-                    graph.rebuildNodeMap();
-                    graph.rebuildInputCache();
-                    graph.bumpGeneration();
+                    // 公式形状变更（引脚增删）的图变更信号——槽位形状的收尾在形状改完后发
+                    //（原先只有重绘半边：索引回落不重推、occupancy 缓存端陈旧，条目 44 同族）；
+                    // 连线摘除的信号由变更口收口。 / The formula-shape change's graph-change
+                    // signal — the shape's tail fires once the shape is rewritten (it used to
+                    // carry the redraw half only: indices never fell back into place and the
+                    // occupancy cache went stale, entry 44's family); the wire removals carry
+                    // their signal in the change method.
+                    graph.signalGraphChange();
                 } else if (n != null && n.type == NodeType.DEBUG_SIGNAL_GEN) {
                     // DEBUG_SIGNAL_GEN 自定义公式（单行表达式，用 FormulaParser.compile）
                     n.formula = op.stringValue() != null ? op.stringValue() : "";
@@ -502,8 +511,7 @@ public final class OpExecutor {
                         // additions/removals prune by name - shared with the upload,
                         // convergence and client-sync paths.
                         graph.reconcileBands(n, op.bands());
-                        graph.rebuildInputCache(); // re-resolve pinIds (rename: same index; removal: caches refresh)
-                        graph.bumpGeneration();
+                        graph.signalGraphChange(); // 图变更信号：出口内含 pinId 重解析与缓存刷新 / the graph-change signal: the exit re-resolves pinIds and refreshes the caches
                     }
                 }
                 yield n;
@@ -524,8 +532,7 @@ public final class OpExecutor {
                         // Private channel's single pin retypes (type-segment rebind; mismatched peers prune)
                         if (n.bandType(0) != t) {
                             graph.setPrivatePinType(n, t);
-                            graph.rebuildInputCache();
-                            graph.bumpGeneration();
+                            graph.signalGraphChange();
                         }
                     } else if ((n.type == NodeType.BUS_IN || n.type == NodeType.BUS_OUT)
                             && n.signalBands != null && op.paramIndex() >= 0
@@ -537,8 +544,7 @@ public final class OpExecutor {
                             for (int i = 0; i < n.signalBands.size(); i++) types.add(n.bandType(i));
                             types.set(op.paramIndex(), t);
                             graph.reconcileBands(n, n.signalBands, types);
-                            graph.rebuildInputCache();
-                            graph.bumpGeneration();
+                            graph.signalGraphChange();
                         }
                     }
                 }

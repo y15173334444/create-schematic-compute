@@ -19,7 +19,21 @@ import java.util.Set;
 /** 完整的节点图：节点 + 连接。 / The complete node graph: nodes + connections. */
 public class NodeGraph {
     public final List<GraphNode> nodes = new ArrayList<>();
-    public final List<NodeConnection> connections = new ArrayList<>();
+    // 连线表收成私有可变表 + 公开只读活视图（治本批拆分项 2）：结构增删只走变更口
+    // （addConnection* / removeConnectionsIf / adoptConnection / 类内装载拷贝），域外
+    // 直改在视图上抛 UnsupportedOperationException——「改完端点就补版本信号」的纪律
+    // 由变更口一处写清（登记册条目 44）。元素**字段**改写（ACK 改号的原地端点改写）在
+    // 拆分项 3（final）前仍经视图可达。
+    // The connection table collapses into a private mutable list behind a public
+    // read-only live view (the 治本批 redo's split item 2): structural changes go through
+    // the change methods (addConnection* / removeConnectionsIf / adoptConnection / the
+    // in-class load & copy) and out-of-class direct writes throw
+    // UnsupportedOperationException on the view — the "rewrite then signal" discipline
+    // lives once in the change methods (registry entry 44). Element **field** rewrites
+    // (the ACK renumber's in-place endpoint rewrite) stay reachable through the view
+    // until split item 3 (final).
+    private final List<NodeConnection> connectionList = new ArrayList<>();
+    public final List<NodeConnection> connections = Collections.unmodifiableList(connectionList);
     public int nextNodeId = 1;
     public int nextLayerIndex = 1;
     public int nextSortB = 1;
@@ -59,14 +73,40 @@ public class NodeGraph {
     public int graphGeneration = 0;
     public void bumpGeneration() { graphGeneration++; }
 
+    /** 图变更信号（**唯一致效出口**，治本批拆分项 4）：清拓扑序 + 递增 {@code topoVersion}
+     *  + 重建 inputCache + 递增 {@code graphGeneration}——拓扑半边与渲染半边一次发齐。一切
+     *  改变节点/连线集、连接端点身份或引脚身份绑定的路径都从本口发信号：结构变更口收尾、
+     *  直改族收尾（登记册条目 44 的「元素字段直改尾纪律」）、频段/公式形状变更、引脚集合
+     *  整体替换。「只刷一半」（裸 {@code rebuildInputCache} 或裸 {@code bumpGeneration} 顶
+     *  图变更信号）会让 topoVersion 键缓存（{@code transferWiredPins}、批量段邻域索引）端
+     *  陈旧、求值遍持死 id。纯重绘（参数/位置/显示态变更）只走 {@link #bumpGeneration}；
+     *  缓存修复/载入落定不发图变更信号（要补拓扑半边时用 {@link #invalidateTopo}，渲染
+     *  半边由调用方自理——那是「图变更」之外的另一种话）。
+     *  The one graph-change signal (the <b>single effective exit</b>, 治本批 split item 4):
+     *  clears the topo order, bumps {@code topoVersion}, rebuilds the input cache and bumps
+     *  {@code graphGeneration} — both halves at once. Every path that changes the node /
+     *  connection set, a connection's endpoint identity or a pin-identity binding leaves
+     *  through this exit: change-method tails, direct-write family tails (registry entry 44's
+     *  element-field tail discipline), band / formula shape changes, wholesale pin-set
+     *  replacements. Half-refreshing (a bare {@code rebuildInputCache} or bare
+     *  {@code bumpGeneration} standing in for the signal) leaves the topoVersion-keyed caches
+     *  stale and the evaluation walk holding dead ids. A plain redraw (param / position /
+     *  display change) takes {@link #bumpGeneration} only; cache repairs and load settles send
+     *  no graph-change signal (call {@link #invalidateTopo} when the topology half is due and
+     *  manage the redraw half yourself — that is a different sentence from "the graph
+     *  changed"). */
+    public void signalGraphChange() {
+        invalidateTopo();
+        bumpGeneration();
+    }
+
     public GraphNode addNode(NodeType type, float x, float y) {
         GraphNode node = new GraphNode(nextNodeId++, type, x, y);
         node.layerIndex = nextLayerIndex++;
         node.sortB = nextSortB++;
         nodes.add(node);
         nodeMap.put(node.id, node);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
         return node;
     }
 
@@ -80,8 +120,7 @@ public class NodeGraph {
         node.sortB = nextSortB++;
         nodes.add(node);
         nodeMap.put(node.id, node);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
         return node;
     }
 
@@ -89,16 +128,29 @@ public class NodeGraph {
     public void adoptNode(GraphNode node) {
         nodes.add(node);
         nodeMap.put(node.id, node);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
     }
 
     public void removeNode(int id) {
+        // 发布方离场 = 声明变空（「离场 ⟺ 暗」）：私有面即刻清定义 + 同图读方回灰——本口的
+        // 直剪线不走 disconnectChannelSlot，同款纪律在此收口（BUS 面的频道生死由宿主 tick
+        // 的注册快照/retireBands 语义管，不在此碰）。
+        // A publisher leaving = its declaration goes empty ("departure ⟺ dark"): the private
+        // face clears the definition and greys same-graph readers at once — this entry's
+        // direct wire prune bypasses disconnectChannelSlot, so the same discipline closes
+        // here (the BUS face's channel life-cycle stays with the host tick's registration
+        // snapshot / retireBands semantics — untouched here).
+        GraphNode gone = nodeMap.get(id);
+        if (gone != null && gone.type == NodeType.PRIVATE_OUT && !gone.busConflict
+            && gone.signalName != null && !gone.signalName.isEmpty()
+            && gone.bandTypes != null && !gone.bandTypes.isEmpty()) {
+            gone.bandTypes.set(0, PinType.EMPTY);
+            publishChannelDefinition(gone);
+        }
         nodes.removeIf(n -> n.id == id);
-        connections.removeIf(c -> c.fromId == id || c.toId == id);
+        connectionList.removeIf(c -> c.fromId == id || c.toId == id);
         nodeMap.remove(id);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
     }
 
     public GraphNode findNode(int id) {
@@ -119,12 +171,33 @@ public class NodeGraph {
         return -1;
     }
 
-    /** 重建节点查找映射（在外部修改节点列表后必须调用）。
-     *  Rebuild the node lookup map (required after external node list mutation). */
-    public void rebuildNodeMap() {
+    /** 重建节点查找映射（包内口：外部修改节点列表后修复查找表——如夹具/装载路径；节点
+     *  增删口自身已增量维护 nodeMap）。跨包调用编译期封死（拆分项 4 收尾）。
+     *  Rebuild the node lookup map (package-private: repairs the lookup after an external
+     *  node-list mutation — fixtures / load paths; the add/remove entries maintain nodeMap
+     *  incrementally). Cross-package calls are compile-time dead (split item 4's tail). */
+    void rebuildNodeMap() {
         nodeMap.clear();
         for (var n : nodes) nodeMap.put(n.id, n);
     }
+
+    // ── 读方上游点亮的频道定义读口（接口下沉同款：graph 不直连 network.SignalBus）──
+    // The channel-definition read face for the reader-side "upstream lights up"
+    // (interface sinking as usual: the graph package never touches network.SignalBus).
+
+    /** 频道定义读口（{@link SignalBusPort}；null = 无跨图定义源，仅同图发布方点亮）。
+     *  生产由根包在模组构造时接 {@code SignalBus.PORT}（{@code SchematicCompute} 同款
+     *  「graph 侧不直连、根包接线」纪律）；headless 测试可留空或接桩。
+     *  The channel-definition read face ({@link SignalBusPort}; null = no cross-graph
+     *  definition source — only the same-graph publisher lights). Production wires
+     *  {@code SignalBus.PORT} at mod construction (the same "graph stays decoupled, the
+     *  root wires it" discipline as {@code SchematicCompute}); headless tests may leave it
+     *  unwired or inject a stub. */
+    private static SignalBusPort signalBus;
+
+    /** 接线频道定义读口（null = 拆线复位）。 / Wire the channel-definition read face
+     *  (null = unwire and reset). */
+    public static void setSignalBus(SignalBusPort port) { signalBus = port; }
 
     public boolean addConnection(int fromId, int fromPin, int toId, int toPin) {
         if (inputCache.containsKey(key(toId, toPin))) return false;
@@ -132,14 +205,70 @@ public class NodeGraph {
         // Resolve pinIds from nodes
         GraphNode fromNode = nodeMap.get(fromId);
         GraphNode toNode = nodeMap.get(toId);
+        lightReaderFromUpstream(fromNode, fromPin);
         autoDeclareChannelSlot(fromNode, fromPin, toNode, toPin);
         if (fromNode != null && toNode != null && !pinDomainsMatch(fromNode, fromPin, toNode, toPin)) return false;
         String fPid = fromNode != null ? fromNode.outputPinId(fromPin) : null;
         String tPid = toNode != null ? toNode.inputPinId(toPin) : null;
-        connections.add(new NodeConnection(fromId, fPid, fromPin, toId, tPid, toPin));
-        invalidateTopo();
-        bumpGeneration();
+        connectionList.add(new NodeConnection(fromId, fPid, fromPin, toId, tPid, toPin));
+        signalGraphChange();
         return true;
+    }
+
+    /** 按谓词摘除连线（结构变更口）：真摘除才发版本信号（无命中 = 无变更、无信号）。
+     *  域外 removeIf 族全部收编本口——直改只读视图会抛 UnsupportedOperationException。
+     *  Remove connections by predicate (the structural change method): the version signal
+     *  follows an actual removal only (no match = no change = no signal). The out-of-class
+     *  removeIf family all converges here — a direct write on the read-only view throws. */
+    public boolean removeConnectionsIf(java.util.function.Predicate<NodeConnection> filter) {
+        boolean removed = connectionList.removeIf(filter);
+        if (removed) {
+            signalGraphChange();
+        }
+        return removed;
+    }
+
+    /** 原样登记一条连线（夹具/外部构造件的落表口，对仗 {@code adoptNode}）：不做引脚域校验、
+     *  不跑连接即声明，登记后发版本信号。生产落线走 {@code addConnection*}。
+     *  Adopt an externally-constructed connection as-is (the fixture/raw entry, parallel to
+     *  {@code adoptNode}): no pin-domain checks, no declare-at-connect — adds and signals.
+     *  Production wire landings go through {@code addConnection*}. */
+    public void adoptConnection(NodeConnection c) {
+        connectionList.add(c);
+        signalGraphChange();
+    }
+
+    /** ACK 改号（变更口，治本批拆分项 3）：节点改号 + 连接**换新对象**——{@code fromId/toId}
+     *  是 final，原地改端点编译期封死，改号只能换对象（{@code withEndpointIds} 照传 pinId
+     *  与缓存索引）。节点映射换键、版本信号随发。持有旧连接对象的引用自此为孤儿（final
+     *  端点 + 换对象的构造性后果）：现役消费面（命中测试 {@code hitConn} 等）按即时活查取
+     *  线、不缓存跨改号的连接引用，孤儿面在实机不可达；未来若有缓存连接引用的路径，必须
+     *  按条目 41「按 id 重取」续命。
+     *  The ACK renumber (change method, split item 3): the node renumbers and the
+     *  connections <b>swap in new objects</b> — {@code fromId/toId} are final, so in-place
+     *  endpoint rewrites are compile-time dead and a renumber can only swap objects
+     *  ({@code withEndpointIds} carries the pinIds and cached indices over). The node map
+     *  rekeys and the version signal follows. Any reference to an old connection object is
+     *  orphaned by construction (final endpoints + object swaps): today's consumers (the hit
+     *  tester's {@code hitConn} etc.) live-query the table and never hold a connection across
+     *  a renumber, so the orphan face is unreachable in practice — a future path that caches
+     *  connection references must re-fetch by id (entry 41's discipline). */
+    public void remapNodeId(int oldId, int newId) {
+        if (oldId == newId) return;
+        GraphNode node = nodeMap.get(oldId);
+        if (node == null) return;
+        nodeMap.remove(oldId);
+        node.id = newId;
+        nodeMap.put(newId, node);
+        for (int i = 0; i < connectionList.size(); i++) {
+            NodeConnection c = connectionList.get(i);
+            if (c.fromId == oldId || c.toId == oldId) {
+                connectionList.set(i, c.withEndpointIds(
+                    c.fromId == oldId ? newId : c.fromId,
+                    c.toId == oldId ? newId : c.toId));
+            }
+        }
+        signalGraphChange();
     }
 
     /** 连接即声明（全切换模型不变量，一处写清、全路径生效）：落线时目标是 BUS_OUT 频段脚 /
@@ -154,7 +283,7 @@ public class NodeGraph {
      *  ADD_CONNs and pastes all decide through {@link PinType#autoDeclareFrom}, so "a wired
      *  slot's declaration equals the wire's type" holds everywhere (the gesture-level
      *  SET_PIN_TYPE fast path reaches the same result earlier and carries the sync). */
-    private static void autoDeclareChannelSlot(GraphNode fromNode, int fromPin, GraphNode toNode, int toPin) {
+    private void autoDeclareChannelSlot(GraphNode fromNode, int fromPin, GraphNode toNode, int toPin) {
         if (fromNode == null || toNode == null
             || (toNode.type != NodeType.BUS_OUT && toNode.type != NodeType.PRIVATE_OUT)
             || toNode.bandTypes == null || toPin < 0 || toPin >= toNode.bandTypes.size()
@@ -162,6 +291,176 @@ public class NodeGraph {
                 : (toNode.signalBands != null ? toNode.signalBands.size() : 0))) return;
         PinType declared = PinType.autoDeclareFrom(toNode.bandType(toPin), fromNode.outputType(fromPin));
         if (declared != null) toNode.bandTypes.set(toPin, declared);
+        publishChannelDefinition(toNode);
+    }
+
+    /** 发布方声明 → 频道定义的**即刻发布面**（「本端声明就是频道定义」）：冲突节点不算定义。
+     *  客户端本地镜像落客户端键空间（徽标 {@code effective(本地声明, 定义)} 即刻亮，不等
+     *  首次连线、不等求值回灌），服务端落权威键空间（随版本戳广播订阅方）。BUS 面此前由
+     *  手势层 {@code syncBusBands} 乐观写承担，私有面只挂 {@code BusEval} 求值写——编辑期
+     *  （未求值）读方徽标恒灰（2026-12-05 实机）。此处收成发布方声明的一处写清。
+     *  The <b>immediate publish face</b> of publisher declaration → channel definition
+     *  ("the local declaration IS the channel definition"); a conflicted node defines
+     *  nothing. The client's local mirror lands in the client keyspace (the badge's
+     *  {@code effective(local, definition)} lights at once — no first-connect wait, no
+     *  eval-round-trip wait), the server writes the authoritative keyspace (broadcast to
+     *  subscribers with the version stamp). The BUS face used to rely on the gesture layer's
+     *  optimistic {@code syncBusBands} write while the private face hung only on BusEval's
+     *  eval-time write — the reader badge stayed grey while editing (in-game 2026-12-05).
+     *  This converges the publisher-declaration publish into one write. */
+    private void publishChannelDefinition(GraphNode pub) {
+        if (pub == null || pub.busConflict || pub.signalName == null || pub.signalName.isEmpty()
+            || pub.bandTypes == null) return;
+        if (signalBus != null) {
+            if (pub.type == NodeType.PRIVATE_OUT) {
+                PinType t = pub.bandType(0);
+                signalBus.setPrivateType(pub.signalName, t);
+                // 型走值清（「裁线并清值」的值面）：类型离开某载体即清该载体的旧值——
+                // putVec3 侧道在型走后无人再写，旧值会残余供旧型读者照读（实机 2026-12-05：
+                // 跨方块 v3 改空后探针残留 32，f32 无残余——浮点载体每 tick 被重写）。
+                // 当前载体不碰（下一拍求值照常刷新）；AUDIO 载体自走新鲜度门控。
+                // Clear on type-leave ("cut wires and clear values", the value face): leaving
+                // a carrier clears its old value — the putVec3 side channel is never written
+                // again after the type leaves, and the stale value keeps feeding old-typed
+                // readers (in-game 2026-12-05: a cross-block v3→empty left probe residue 32,
+                // f32 left none — the float carrier is rewritten every tick). The current
+                // carrier is untouched (the next eval refreshes it); the AUDIO carrier rides
+                // its own freshness gate.
+                if (t != PinType.VEC3) signalBus.putVec3(pub.signalName, Vec3f.ZERO);
+                if (t != PinType.FLOAT) signalBus.put(pub.signalName, 0f);
+            } else if (pub.type == NodeType.BUS_OUT) {
+                signalBus.setBandTypes(pub.signalName, pub.bandTypeMap());
+            }
+        }
+        mirrorReadersOf(pub);
+    }
+
+    /** 同图读方随上游镜像（声明亮 / 断开灰）：「上游断开一律回灰（手动声明同样清）」的读方
+     *  延伸——读方槽位是上游声明的本地缓存，徽标（{@code effective}）与连接门
+     *  （{@code outputType}）都读它，上游变空后槽位不回灰就会「徽标停在旧型、还能连出」
+     *  （2026-12-05 实机）。跨图读方不在此扫：定义经包面同步，连接时点亮兜底。
+     *  Same-graph readers mirror the upstream (light on declare / grey on dark): the reader
+     *  extension of "upstream disconnect always greys (manual declarations clear alike)" —
+     *  the reader's slot is the upstream declaration's local cache, read by the badge
+     *  ({@code effective}) and the connect gate ({@code outputType}); a slot that fails to
+     *  grey leaves "badge stuck on the old type, still connectable" (in-game 2026-12-05).
+     *  Cross-graph readers are not swept here: their definition rides the packet sync and
+     *  the connect-time lighting backstops. */
+    private void mirrorReadersOf(GraphNode pub) {
+        if (pub == null || pub.signalName == null || pub.signalName.isEmpty()) return;
+        for (GraphNode r : nodes) {
+            if ((r.type != NodeType.BUS_IN && r.type != NodeType.PRIVATE_IN)
+                || r.bandTypes == null || r.signalName == null
+                || !r.signalName.equals(pub.signalName)) continue;
+            if (pub.type == NodeType.PRIVATE_OUT && r.type == NodeType.PRIVATE_IN
+                && !r.bandTypes.isEmpty()) {
+                applyReaderSlotType(r, 0, pub.bandType(0));
+            } else if (pub.type == NodeType.BUS_OUT && r.type == NodeType.BUS_IN
+                && r.signalBands != null && pub.signalBands != null && pub.bandTypes != null) {
+                for (int pi = 0; pi < pub.signalBands.size() && pi < pub.bandTypes.size(); pi++) {
+                    int slot = r.signalBands.indexOf(pub.signalBands.get(pi));
+                    if (slot >= 0 && slot < r.bandTypes.size())
+                        applyReaderSlotType(r, slot, pub.bandType(pi));
+                }
+            }
+        }
+    }
+
+    /** 读方灰槽的「上游点亮」（落线触发、与展示面同源）：BUS_IN/PRIVATE_IN 动态出脚未声明时，
+     *  从上游声明点亮本地槽——① 频道定义（{@link SignalBusPort#privateType} /
+     *  {@link SignalBusPort#bandType}，徽标 {@code PinType.effective} 合并的同源），② 同图
+     *  发布方（BUS_OUT/PRIVATE_OUT 同名同频段/频道）的声明表（定义未回灌窗口的补充）。
+     *  上游两源皆空保持灰：暗源拒接是定案（BandAutoDeclareTest）。「标签 ⟺ 可连接」由此
+     *  成立——展示面与连接门读同一份声明。
+     *  "Upstream lights up" for a grey reader pin (landed at connect, one source with the
+     *  display face): an undeclared BUS_IN/PRIVATE_IN dynamic output fills its local slot
+     *  from the upstream declaration — (1) the channel definition ({@link SignalBusPort#privateType}
+     *  / {@link SignalBusPort#bandType}, the same source the badge's {@code PinType.effective}
+     *  merges), (2) the same-graph publisher's declaration table (the not-yet-propagated
+     *  window). With no upstream on either source the pin stays grey — a dark source refuses
+     *  wires by ruling (BandAutoDeclareTest). "Label ⟺ connectable" follows: the display face
+     *  and the connect gate read one declaration. */
+    private void lightReaderFromUpstream(GraphNode fromNode, int fromPin) {
+        if (fromNode == null || (fromNode.type != NodeType.BUS_IN && fromNode.type != NodeType.PRIVATE_IN)
+            || fromNode.bandTypes == null || fromPin < 0 || fromPin >= fromNode.bandTypes.size()
+            || fromNode.signalName == null || fromNode.signalName.isEmpty()) return;
+        String band = fromNode.type == NodeType.PRIVATE_IN ? null
+            : (fromNode.signalBands != null && fromPin < fromNode.signalBands.size()
+                ? fromNode.signalBands.get(fromPin) : null);
+        // ① 频道定义（徽标同源）/ the channel definition (the badge's source)
+        PinType t = signalBus == null ? null
+            : (fromNode.type == NodeType.PRIVATE_IN
+                ? signalBus.privateType(fromNode.signalName)
+                : signalBus.bandType(fromNode.signalName, band));
+        // ② 同图发布方声明（定义未回灌窗口）/ the same-graph publisher's declaration
+        //   (the not-yet-propagated window)
+        if (t == null || t == PinType.EMPTY) {
+            for (GraphNode pub : nodes) {
+                if ((pub.type != NodeType.BUS_OUT && pub.type != NodeType.PRIVATE_OUT)
+                    || !fromNode.signalName.equals(pub.signalName) || pub.bandTypes == null) continue;
+                int slot = pub.type == NodeType.PRIVATE_OUT ? 0
+                    : (band != null && pub.signalBands != null ? pub.signalBands.indexOf(band) : -1);
+                if (slot < 0 || slot >= pub.bandTypes.size()) continue;
+                PinType pt = pub.bandType(slot);
+                if (pt != PinType.EMPTY) { t = pt; break; }
+            }
+        }
+        // 上游为实即**全跟随改写**（不只补空槽）：跨图读方的改型路径——「属性跟频道走」。
+        // 上游为空不动槽位（暗源 + 手动声明的既有语义；回灰走镜像/定义事件面）。
+        // A real upstream <b>rewrites</b> the slot (not just fills empty ones): the
+        // cross-graph reader's retype path — "the property rides the channel". An empty
+        // upstream leaves the slot alone (the dark-source + manual-declaration semantics;
+        // greying rides the mirror / definition-event face).
+        if (t != null && t != PinType.EMPTY && applyReaderSlotType(fromNode, fromPin, t)) {
+            signalGraphChange();
+        }
+    }
+
+    /** 读方槽改型的统一口（「类型合法性优先于保线」契约）：类型换段重绑 + 对端不匹配
+     *  剪除——与 {@code setPrivatePinType}/{@code reconcileBands} 的改型契约同款（总线面
+     *  改型裁线的既有语义），此前读方镜像只写槽、不裁线不清值（实机 2026-12-05）。
+     *  裁线后下游读默认值即「清值」的可观测形态。
+     *  The reader-slot retype kernel ("type legality wins over keeping wires"): the
+     *  type-segment rebind + the mismatched-peer prune — the same contract as
+     *  {@code setPrivatePinType}/{@code reconcileBands} (the BUS face's existing retype
+     *  semantics); the reader mirrors used to write the slot only, cutting nothing and
+     *  clearing nothing (in-game 2026-12-05). After the cut the downstream reads defaults —
+     *  the observable "value cleared" shape. */
+    private boolean applyReaderSlotType(GraphNode reader, int pin, PinType t) {
+        if (reader == null || t == null || reader.bandTypes == null
+            || pin < 0 || pin >= reader.bandTypes.size()) return false;
+        PinType oldT = reader.bandType(pin);
+        if (oldT == t) return false;
+        String param = reader.type == NodeType.PRIVATE_IN ? "0"
+            : (reader.signalBands != null && pin < reader.signalBands.size()
+                ? reader.signalBands.get(pin) : String.valueOf(pin));
+        var stale = new ArrayList<NodeConnection>();
+        retargetPinId(reader, PinId.format(oldT, param), PinId.format(t, param), true, stale);
+        reader.bandTypes.set(pin, t);
+        if (!stale.isEmpty()) connectionList.removeAll(stale);
+        return true;
+    }
+
+    /** 定义事件面的读方镜像（跨图读方的连续入口——私有类型包落地时调）：定义改型即改写
+     *  读方槽、定义变空即回灰（「上游断开一律回灰（手动声明同样清）」的事件语义）。
+     *  BUS 面逐频段类型随 `BusBandSyncPacket` 的收敛走，不在本口（单类型口只服务私有）。
+     *  The definition-event reader mirror (the continuous entry for cross-graph readers —
+     *  called when the private-type packet lands): a definition retype rewrites the reader
+     *  slots, an empty definition greys them ("upstream disconnect always greys — manual
+     *  declarations clear alike", the event semantics). The BUS face's per-band types ride
+     *  BusBandSyncPacket's convergence, not this single-type port (private only). */
+    public boolean lightReadersOfChannel(String channel, PinType t) {
+        if (channel == null || channel.isEmpty() || t == null) return false;
+        boolean changed = false;
+        for (GraphNode r : nodes) {
+            if (r.type != NodeType.PRIVATE_IN || r.bandTypes == null || r.bandTypes.isEmpty()
+                || !channel.equals(r.signalName)) continue;
+            changed |= applyReaderSlotType(r, 0, t);
+        }
+        if (changed) {
+            signalGraphChange();
+        }
+        return changed;
     }
 
     /** 上游断开自动回灰（一律回灰：无线即空）：被摘线的目标是 BUS_OUT 频段脚 / PRIVATE_OUT
@@ -181,6 +480,7 @@ public class NodeGraph {
             && toPin < (to.type == NodeType.PRIVATE_OUT ? 1
                 : (to.signalBands != null ? to.signalBands.size() : 0))) {
             to.bandTypes.set(toPin, PinType.EMPTY);
+            publishChannelDefinition(to);
         }
     }
 
@@ -216,22 +516,22 @@ public class NodeGraph {
         // cause only follows wires that actually land.
         if (inputCache.containsKey(key(toId, toPin))) return false;
         if (fromId == toId) return false;
+        lightReaderFromUpstream(fromNode, fromPin);
         autoDeclareChannelSlot(fromNode, fromPin, toNode, toPin);
         if (!pinDomainsMatch(fromNode, fromPin, toNode, toPin)) return false;
         // pinId 归一：声明可能刚切换过类型段，以节点当前真相源生成的新形态存储（给定
         //  pinId 只用于解析索引）。/ pinIds normalise after a possible declare — stored in
         //  the fresh form from the node's current truth (the given pinIds only resolve pins).
-        connections.add(new NodeConnection(fromId, fromNode.outputPinId(fromPin), fromPin,
+        connectionList.add(new NodeConnection(fromId, fromNode.outputPinId(fromPin), fromPin,
             toId, toNode.inputPinId(toPin), toPin));
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
         return true;
     }
 
     public void removeConnection(int fromId, int fromPin, int toId, int toPin) {
         // Try exact match first (index-based); fall back to pinId match if
         // indices were shifted by band reordering between creation and removal.
-        boolean removed = connections.removeIf(c ->
+        boolean removed = connectionList.removeIf(c ->
             c.fromId == fromId && c.fromPin == fromPin
             && c.toId == toId && c.toPin == toPin);
         if (!removed) {
@@ -242,7 +542,7 @@ public class NodeGraph {
             String tPid = toNode != null ? toNode.inputPinId(toPin) : null;
             if (fPid != null || tPid != null) {
                 final String ff = fPid, tt = tPid;
-                removed = connections.removeIf(c -> {
+                removed = connectionList.removeIf(c -> {
                     if (c.fromId != fromId || c.toId != toId) return false;
                     boolean fMatch = ff != null ? ff.equals(c.fromPinId) : c.fromPin == fromPin;
                     boolean tMatch = tt != null ? tt.equals(c.toPinId) : c.toPin == toPin;
@@ -254,8 +554,7 @@ public class NodeGraph {
         // The grey-out only follows an actual removal: a late/duplicate REMOVE_CONN (that
         // removed nothing) must not clear the declaration of a newer wire.
         if (removed) disconnectChannelSlot(toId, toPin);
-        invalidateTopo();
-        bumpGeneration();
+        signalGraphChange();
     }
 
     /** 按稳定 pinId 删除连线（撤销恢复 / REMOVE_CONN 携带 pinId 时用）。两端 pinId 都须非空。
@@ -263,14 +562,13 @@ public class NodeGraph {
      *  Both pinIds must be non-null. Returns whether a connection was removed. */
     public boolean removeConnectionByPinIds(int fromId, String fromPinId, int toId, String toPinId) {
         if (fromPinId == null || toPinId == null) return false;
-        boolean removed = connections.removeIf(c ->
+        boolean removed = connectionList.removeIf(c ->
             c.fromId == fromId && c.toId == toId
             && fromPinId.equals(c.fromPinId) && toPinId.equals(c.toPinId));
         if (removed) {
             GraphNode to = nodeMap.get(toId);
             disconnectChannelSlot(toId, to != null ? to.inputPinIndex(toPinId) : -1);
-            invalidateTopo();
-            bumpGeneration();
+            signalGraphChange();
         }
         return removed;
     }
@@ -332,7 +630,20 @@ public class NodeGraph {
         return ((long) nodeId << 20) | ((output ? 1L : 0L) << 19) | (pin & 0xFFFFF);
     }
 
-    private void invalidateTopo() {
+    /** 版本信号（**拓扑半边**）：清拓扑序缓存 + 递增 topoVersion（transferWiredPins 等按它
+     *  失效）+ 重建输入占用缓存。图变更信号的完整形态是 {@link #signalGraphChange()}（本半边
+     *  + 渲染半边，唯一致效出口）；本口只在「调用方自理渲染半边」的场景单独出现（频段同步
+     *  等显式重建编辑态的路径）。裸 rebuildInputCache 会让 topoOrder 持死 id、求值遍跳拍——
+     *  收尾纪律一律走 {@code signalGraphChange()}（登记册条目 44）。
+     *  Version signal (the <b>topology half</b>): clears the topo-order cache, bumps topoVersion
+     *  (the invalidation key for transferWiredPins and friends) and rebuilds the input
+     *  occupancy cache. The full graph-change signal is {@link #signalGraphChange()} (this
+     *  half plus the render half — the single effective exit); this method appears alone only
+     *  where the caller manages the redraw half itself (band-sync paths that rebuild edit
+     *  states explicitly). A bare rebuildInputCache leaves the topo order holding dead ids and
+     *  the evaluation walk skips beats — tails close through {@code signalGraphChange()}
+     *  (registry entry 44). */
+    public void invalidateTopo() {
         topoOrder = null;
         topoVersion++;
         rebuildInputCache();
@@ -362,12 +673,17 @@ public class NodeGraph {
         return topoOrder;
     }
 
-    /** 重建输入缓存（公开方法，供 ACK 的 ID 重映射使用）。
-     *  Resolves stable pinIds to current integer indices and prunes connections
-     *  whose pinIds no longer map to any pin.
-     *  Always bumps generation when any index changes to ensure evaluator recompile.
-     *  Rebuild the input cache (public for ACK-based ID remapping). */
-    public void rebuildInputCache() {
+    /** 重建输入缓存（包内口）：解析稳定 pinId 到当前索引、剪除解析不到的连线；索引变了
+     *  必 bump 代际以强制求值器重编译。图变更宣告走 {@link #signalGraphChange()}（完整）
+     *  或 {@link #invalidateTopo()}（拓扑半边）——本口只在同包装载/拷贝落定与测试夹具里
+     *  直用，跨包半补编译期封死（治本批拆分项 4 收尾：「只刷一半」无处复活）。
+     *  Rebuild the input cache (package-private): resolves stable pinIds to current integer
+     *  indices, prunes unresolvable connections, and always bumps the generation when an
+     *  index changes so the evaluator recompiles. Graph-change announcements go through
+     *  {@link #signalGraphChange()} (full) or {@link #invalidateTopo()} (topology half);
+     *  direct use stays inside the package (load/copy settles, test fixtures) —
+     *  cross-package half-patching is compile-time dead (split item 4's tail). */
+    void rebuildInputCache() {
         // 未知类型码剪线（解析不到即剪的声明侧）：bandTypes 槽位为 null（载入时类型码
         // 解析不到——新版本码/损坏存档）时，该槽位的触点连线剪除——类型合法性优先于
         // 保线。触点判定用**解析后**的引脚索引（pinId 解析环刚把缓存索引刷新过）：
@@ -408,7 +724,7 @@ public class NodeGraph {
             inputCache.put(key(c.toId, c.toPin), c);
         }
         if (!stale.isEmpty()) {
-            connections.removeAll(stale);
+            connectionList.removeAll(stale);
             anyIndexChanged = true;
         }
         // 自愈（F15 同款 NBT 自愈，重存即固化）：null 槽位的声明已不可知，清成 EMPTY——
@@ -510,7 +826,7 @@ public class NodeGraph {
                 n.signalBands = want;
                 n.bandTypes = wantT;
                 n.bandsDirty = true;
-                connections.removeAll(stale);
+                connectionList.removeAll(stale);
                 return;
             }
         }
@@ -533,11 +849,11 @@ public class NodeGraph {
         n.bandTypes = wantT;
         n.bandsDirty = true;
         for (String removedBand : removed) {
-            connections.removeIf(c ->
+            connectionList.removeIf(c ->
                 (c.fromId == n.id && removedBand.equals(PinId.paramOf(c.fromPinId))) ||
                 (c.toId == n.id && removedBand.equals(PinId.paramOf(c.toPinId))));
         }
-        connections.removeAll(stale);
+        connectionList.removeAll(stale);
     }
 
     /** PRIVATE_* 频道声明类型变更（单引脚的类型换段重绑：对端声明类型不匹配的连线剪除）。
@@ -553,7 +869,8 @@ public class NodeGraph {
         retargetPinId(n, oldPid, newPid, true, stale);
         n.bandTypes = new java.util.ArrayList<>(java.util.List.of(newType));
         n.bandsDirty = true;
-        connections.removeAll(stale);
+        connectionList.removeAll(stale);
+        publishChannelDefinition(n);
     }
 
     /** 把挂在 {@code oldPid} 上的连线改绑到 {@code newPid}；{@code peerCheck} 时对端声明类型
@@ -681,7 +998,7 @@ public class NodeGraph {
                 NodeConnection dup = new NodeConnection(
                     idMap.get(c.fromId), c.fromPinId, c.fromPin,
                     idMap.get(c.toId), c.toPinId, c.toPin);
-                g.connections.add(dup);
+                g.connectionList.add(dup);
             }
         }
         g.rebuildInputCache();
@@ -747,7 +1064,7 @@ public class NodeGraph {
             NodeConnection c = NodeConnection.load(cl.getCompound(i));
             // 忽略引用不存在的节点的连接  /  Skip connections referencing nonexistent nodes
             if (g.nodeMap.containsKey(c.fromId) && g.nodeMap.containsKey(c.toId))
-                g.connections.add(c);
+                g.connectionList.add(c);
         }
         g.rebuildInputCache();
         // 存档自愈（未连接 ⟺ 灰）：BUS_OUT 频段脚没有入线的槽位，声明一律清回 EMPTY——

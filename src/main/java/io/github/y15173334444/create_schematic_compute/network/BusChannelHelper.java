@@ -124,6 +124,15 @@ public final class BusChannelHelper {
                 boolean ok = SignalBus.registerPrivateChannel(n.signalName, new ChannelOwner(pos, ownerNodeId, n.id));
                 if (n.busConflict != !ok) anyConflict = true;
                 n.busConflict = !ok;
+                // 注册即定义（私有面，与上方 BUS 的 setBandTypes 同款）：声明类型随注册一并
+                // 发布——此前私有定义只挂 BusEval 求值写，重载/编辑期（未求值）读方徽标恒灰。
+                // 冲突节点不算定义（上一行已置旗标）。
+                // Register-time definition (the private face, mirroring the BUS setBandTypes
+                // above): the declared type publishes with the registration — the private
+                // definition used to hang only on BusEval's eval write, leaving the reader
+                // badge grey through reloads and edit-only sessions. A conflicted node
+                // defines nothing (the flag is set on the line above).
+                if (ok) SignalBus.setPrivateType(n.signalName, n.bandType(0));
             }
         }
         return new ChannelRegistration(anyConflict, broadcasts);
@@ -453,9 +462,13 @@ public final class BusChannelHelper {
                     // whose index fell outside the new range are dropped — consistent with
                     // releaseOldBusName and convergeBusInBands.
                     final int keptCount = n.signalBands.size();
-                    graph.connections.removeIf(c -> c.toId == n.id && c.toPin >= keptCount);
-                    graph.rebuildNodeMap(); // invalidate inputCache / 刷新 inputCache
-                    graph.rebuildInputCache();
+                    graph.removeConnectionsIf(c -> c.toId == n.id && c.toPin >= keptCount);
+                    // 频段对齐的图变更信号（换段重绑要重推输入占用索引——统一出口内含拓扑失效 +
+                    // 输入缓存重建；摘除的信号由变更口收口）。 / The realignment's graph-change
+                    // signal (the segment rebind must re-derive input occupancy indices — the
+                    // unified exit carries the topology invalidation + input-cache rebuild; the
+                    // removals carry their signal in the change method).
+                    graph.signalGraphChange();
                 }
             }
         }
@@ -488,8 +501,7 @@ public final class BusChannelHelper {
             // 结构归节点：目标节点的频段（= 引脚结构）**总是**落盘，冲突者也不例外
             // Structure to the node: the target's bands (= its pin structure) always land, conflict or not
             graph.reconcileBands(target, newBands);
-            graph.rebuildInputCache();
-            graph.bumpGeneration();
+            graph.signalGraphChange();
             if (target.busConflict) return true; // 冲突者只更新自己的结构：不算定义、不对齐、不广播 / structure only
             // 定义归 owner：同名对齐（冲突的 BUS_OUT 目标仍不参与）+ BAND_REGISTRY + 广播
             // Definition to the owner: same-name alignment (conflicted BUS_OUT targets still skip) +
@@ -500,7 +512,7 @@ public final class BusChannelHelper {
                     && n.signalName.equals(busName)) {
                     if (n.type == NodeType.BUS_OUT && n.busConflict) continue;
                     graph.reconcileBands(n, newBands);
-                    graph.rebuildInputCache();
+                    graph.invalidateTopo(); // 同名对齐的拓扑半边（渲染半边随上传主路径发）/ the same-name alignment's topology half (the redraw half rides the upload's main path)
                 }
             }
             if (!newBands.isEmpty()) {
@@ -630,12 +642,41 @@ public final class BusChannelHelper {
             // shrank, connections whose index fell outside the new range are dropped — the same
             // treatment releaseOldBusName already applies.
             final int newCount = n.signalBands.size();
-            graph.connections.removeIf(c -> c.toId == n.id && c.toPin >= newCount);
+            graph.removeConnectionsIf(c -> c.toId == n.id && c.toPin >= newCount);
             changed.put(n.signalName, new ArrayList<>(want));
         }
         if (!changed.isEmpty()) {
-            graph.rebuildNodeMap();     // invalidate inputCache / 刷新 inputCache
-            graph.rebuildInputCache();
+            // 频段对齐的图变更信号（换段重绑要重推输入占用索引——统一出口内含拓扑失效 +
+            // 输入缓存重建；摘除的信号由变更口收口）。 / The realignment's graph-change
+            // signal (the segment rebind must re-derive input occupancy indices — the
+            // unified exit carries the topology invalidation + input-cache rebuild; the
+            // removals carry their signal in the change method).
+            graph.signalGraphChange();
+        }
+        return changed;
+    }
+
+    /** 私有读方收敛（{@link #convergeBusInBands} 的私有面）：读方槽随频道定义（改型按
+     *  「类型换段重绑 + 对端不匹配剪除」裁线——类型合法性优先于保线；无定义不动，暗源的
+     *  手动声明语义保留）。返回是否有变更。跨图读方的权威侧；客户端由 clientTick 戳跟随
+     *  用同一内核（{@code NodeGraph.lightReadersOfChannel}）收敛。
+     *  The private reader convergence (the private face of {@link #convergeBusInBands}):
+     *  reader slots follow the channel definition (retypes cut mismatched wires via the
+     *  type-segment rebind — type legality wins over keeping wires; a dark channel never
+     *  touches, keeping the manual-declaration semantics). Returns whether anything
+     *  changed. The authoritative side for cross-graph readers; the client converges
+     *  through its clientTick stamp follow with the same kernel
+     *  ({@code NodeGraph.lightReadersOfChannel}). */
+    public static boolean convergePrivateInTypes(NodeGraph graph) {
+        if (graph == null) return false;
+        var done = new java.util.HashSet<String>();
+        boolean changed = false;
+        for (var n : graph.nodes) {
+            if (n.type != NodeType.PRIVATE_IN || n.signalName == null || n.signalName.isEmpty()
+                || !done.add(n.signalName)) continue;
+            var t = SignalBus.privateType(n.signalName);
+            if (t == io.github.y15173334444.create_schematic_compute.graph.PinType.EMPTY) continue;
+            changed |= graph.lightReadersOfChannel(n.signalName, t);
         }
         return changed;
     }
