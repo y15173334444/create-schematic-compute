@@ -1383,9 +1383,9 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 本地分支 `csc-remap-rework-poc`@`3690da33`，含治本批 + 两轮修复尝试 + 该批期间的登记。
 重做施工面 = worktree `create-schematic-compute-remap-redo` 分支 `csc-remap-redo`——
 独立保留两项已落（`f6d9eb4d` 读方点亮 + `e618d80c` 复制冲刷），拆分项 1（最小形态，
-`bddb1497`）与拆分项 2（只读视图 + 变更口，`2b4cf3e3`）已落；拆分项 2 的实机验证
-（多选拖动 + 读方徽标两症状）过后再叠拆分项 3（final+换对象）→ 4（信号统一），每项
-单独实机）。
+`bddb1497`）、2（只读视图 + 变更口，`2b4cf3e3`）已实机过闸；拆分项 3（final+换对象，
+`cbdb7d7f`）已落——**其正是停住栈多选拖动症状的最大嫌疑形态（换对象孤儿化 hitConn），
+实机闸重点探改号后删线/命中**；过后叠拆分项 4（信号统一），单项实机）。
 
 ## 46. 复制冲刷不带频道名（复制件服务端无频道）
 
