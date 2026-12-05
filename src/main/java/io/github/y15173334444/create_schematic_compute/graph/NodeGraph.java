@@ -215,6 +215,36 @@ public class NodeGraph {
         bumpGeneration();
     }
 
+    /** ACK 改号（变更口，治本批拆分项 3）：节点改号 + 连接**换新对象**——{@code fromId/toId}
+     *  是 final，原地改端点编译期封死，改号只能换对象（{@code withEndpointIds} 照传 pinId
+     *  与缓存索引）。节点映射换键、版本信号随发。持有旧连接对象的引用（命中测试的
+     *  {@code hitConn} 等）自此为孤儿——消费侧按条目 41「按 id 重取」纪律兜底。
+     *  The ACK renumber (change method, split item 3): the node renumbers and the
+     *  connections <b>swap in new objects</b> — {@code fromId/toId} are final, so in-place
+     *  endpoint rewrites are compile-time dead and a renumber can only swap objects
+     *  ({@code withEndpointIds} carries the pinIds and cached indices over). The node map
+     *  rekeys and the version signal follows. References holding the old connection object
+     *  (the hit tester's {@code hitConn} etc.) are orphaned from here on — consumers
+     *  re-fetch by id (entry 41's discipline). */
+    public void remapNodeId(int oldId, int newId) {
+        if (oldId == newId) return;
+        GraphNode node = nodeMap.get(oldId);
+        if (node == null) return;
+        nodeMap.remove(oldId);
+        node.id = newId;
+        nodeMap.put(newId, node);
+        for (int i = 0; i < connectionList.size(); i++) {
+            NodeConnection c = connectionList.get(i);
+            if (c.fromId == oldId || c.toId == oldId) {
+                connectionList.set(i, c.withEndpointIds(
+                    c.fromId == oldId ? newId : c.fromId,
+                    c.toId == oldId ? newId : c.toId));
+            }
+        }
+        invalidateTopo();
+        bumpGeneration();
+    }
+
     /** 连接即声明（全切换模型不变量，一处写清、全路径生效）：落线时目标是 BUS_OUT 频段脚 /
      *  PRIVATE_OUT 频道脚、对端有显式类型且与现声明不同 → 槽位声明切成对端类型（空槽补
      *  声明、显式声明随连接改写）。手势、撤销重接、远端 ADD_CONN、粘贴都走

@@ -49,46 +49,36 @@ class GraphChangeSignalTest {
         return new GraphNode[]{c, f};
     }
 
-    /** ACK 改号的图面手术同型（GraphOpHistory.remapNodeId 三步）：nodeMap 换键 +
-     *  node.id 改写 + 连接端点原地改写。
-     *  Mirror of the ACK renumber's graph surgery (GraphOpHistory.remapNodeId's three
-     *  steps): nodeMap rekey + node.id rewrite + in-place connection endpoint rewrite. */
-    private static void renumberInPlace(NodeGraph g, GraphNode node, int tid, int rid) {
-        g.nodeMap().remove(tid);
-        node.id = rid;
-        g.nodeMap().put(rid, node);
-        for (var c : g.connections) {
-            if (c.fromId == tid) c.fromId = rid;
-            if (c.toId == tid) c.toId = rid;
-        }
+    /** ACK 改号的图面手术（拆分项 3 = `remapNodeId` 变更口：改号**换新连接对象**）。
+     *  The ACK renumber's graph surgery (split item 3 = the remapNodeId change method:
+     *  a renumber **swaps in new connection objects**). */
+    private static void renumberInPlace(NodeGraph g, int tid, int rid) {
+        g.remapNodeId(tid, rid);
     }
 
     @Test
-    @DisplayName("in-place renumber without the version signal skips the evaluation beat")
-    void renumberWithoutTheSignalSkipsTheBeat() {
-        // 条目 44 的取证形态：只补 rebuildInputCache 收尾（改号路径的旧现状）——topoOrder
-        // 持死 id，整拍不求值。负对照钉住病灶机制（有信号对照见下例）。
-        // Entry 44's evidence shape: the old tail (rebuildInputCache only) — the topo order
-        // holds dead ids and the whole beat produces nothing. The negative control pins the
-        // mechanism (the with-signal counterpart is the next test).
+    @DisplayName("remapNodeId swaps in new connection objects (the old one is orphaned)")
+    void remapNodeIdSwapsConnectionObjects() {
         var g = new NodeGraph();
-        var nodes = chain(g, 2f, 10f);
+        var nodes = chain(g, 1f, 1f);
         GraphNode c = nodes[0], f = nodes[1];
-        int tid = f.id;
-        var ev = new GraphEvaluator(g);
-        var seat = new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0);
+        NodeConnection before = g.connections.get(0);
+        g.remapNodeId(f.id, 9999);
+        NodeConnection after = g.connections.get(0);
+        assertTrue(before != after, "the renumber must swap the connection object, not rewrite it");
+        assertEquals(9999, after.toId, "the fresh object carries the live id");
+        assertEquals(c.id, after.fromId);
+    }
 
-        FormulaCompute.beginTick();
-        ev.evaluate(List.of(), Map.of(), 0.05f, seat);
-        assertEquals(20f, ev.getNodeOutput(tid, 0), 1e-6, "baseline: a=2 → 20");
-
-        renumberInPlace(g, f, tid, 9999);
-        g.rebuildInputCache();
-        c.params[0] = 3f;
-        FormulaCompute.beginTick();
-        ev.evaluate(List.of(), Map.of(), 0.05f, seat);
-        assertEquals(0f, ev.getNodeOutput(9999, 0), 1e-6,
-            "without the version signal the walk holds the dead id and the beat is lost");
+    @Test
+    @DisplayName("connection endpoints are final (in-place renumber is compile-time dead)")
+    void connectionEndpointsAreFinal() throws Exception {
+        assertTrue(java.lang.reflect.Modifier.isFinal(
+                NodeConnection.class.getDeclaredField("fromId").getModifiers()),
+            "fromId must be final — the renumber swaps objects, never rewrites endpoints");
+        assertTrue(java.lang.reflect.Modifier.isFinal(
+                NodeConnection.class.getDeclaredField("toId").getModifiers()),
+            "toId must be final — the renumber swaps objects, never rewrites endpoints");
     }
 
     @Test
@@ -105,11 +95,7 @@ class GraphChangeSignalTest {
         ev.evaluate(List.of(), Map.of(), 0.05f, seat);
         assertEquals(20f, ev.getNodeOutput(tid, 0), 1e-6, "baseline: a=2 → 20");
 
-        renumberInPlace(g, f, tid, 9999);
-        // 拆分项 1 的修法：改完端点就补版本信号（invalidateTopo + bumpGeneration）。
-        // Split item 1's fix: the endpoints are rewritten, so the version signal follows.
-        g.invalidateTopo();
-        g.bumpGeneration();
+        renumberInPlace(g, tid, 9999);
         assertTrue(g.getTopoOrder().contains(9999), "the live id must be in the topo order");
         c.params[0] = 3f;
         FormulaCompute.beginTick();
@@ -176,7 +162,7 @@ class GraphChangeSignalTest {
     }
 
     @Test
-    @DisplayName("the ACK renumber carries the version signal (source lock)")
+    @DisplayName("the ACK renumber goes through the change method (source lock)")
     void ackRenumberEmitsTheVersionSignal() throws Exception {
         var src = java.nio.file.Path.of(
             "src", "main", "java", "io", "github", "y15173334444", "create_schematic_compute",
@@ -187,9 +173,9 @@ class GraphChangeSignalTest {
         // 方法体较长（含撤销栈/UI 重映射），窗口放宽到 6000 字符盖到收尾。
         // The method body is long (undo stacks + UI remapping) — a 6000-char window covers the tail.
         String window = text.substring(at, Math.min(text.length(), at + 6000));
-        assertTrue(window.contains(".invalidateTopo("),
-            "the ACK renumber must invalidate the topo cache after rewriting endpoints (entry 44)");
-        assertTrue(window.contains(".bumpGeneration("),
-            "the ACK renumber must bump the generation after rewriting endpoints");
+        assertTrue(window.contains("graph.remapNodeId("),
+            "the ACK renumber's graph surgery must go through the NodeGraph change method (split item 3)");
+        assertFalse(window.contains("c.fromId =") || window.contains("c.toId ="),
+            "in-place endpoint rewrites must not reappear (fromId/toId are final — object swaps only)");
     }
 }
