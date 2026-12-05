@@ -24,11 +24,6 @@ record EditorSettingsColorsLayout(Rect segments, Rect previewToggle, Rect preset
     private static final int TRACK_W = EditorSettingsScroll.WIDTH, ROW_H = 22;
     /** 界面段：种子列宽、小窗预览区的最小宽高。 / System segment: the seed column width and the preview area's minimum size. */
     private static final int SEED_LIST_W = 176, MIN_PREVIEW_W = 96, MIN_PREVIEW_H = 60;
-    /** 界面段底部带：上区至少留这么高给种子列与三块小窗，带子本身低于最小值就退回整占。
-     *  Bottom band of the system segment: the upper area keeps at least this much for the seed
-     *  column and the three preview windows; a band shorter than the minimum falls back to a
-     *  full takeover. */
-    private static final int MIN_UPPER_H = 110, MIN_BAND_H = 90;
     private static final Rect EMPTY = new Rect(0, 0, 0, 0);
 
     record Rect(int x, int y, int w, int h) {
@@ -43,6 +38,16 @@ record EditorSettingsColorsLayout(Rect segments, Rect previewToggle, Rect preset
 
     /** 预设套数（预设行按它等分）。 / Preset count (the preset row is split evenly by it). */
     static final int PRESET_COUNT = SystemTheme.PRESETS.length;
+
+    /** 界面段取色面板的理想高度：按面板宽估出取色器宽度缩放后的高度 + 头部与内边距。
+     *  The system picker sheet's ideal height: the width-scaled picker height plus its header
+     *  and padding. */
+    private static int sheetWant(int sheetW) {
+        int pad = GAP;
+        int probeW = Math.max(0, sheetW - 2 * pad - TRACK_W - 2);
+        float wScale = Math.min(1f, probeW / (float) WIDTH);
+        return (int) Math.ceil(EMBEDDED_HEIGHT * wScale) + 2 * pad + ACTION_H;
+    }
 
     private static boolean canDockPicker(int contentWidth) { return contentWidth >= MIN_DOCKED_LIST_W + GAP + DOCK_W; }
 
@@ -87,35 +92,41 @@ record EditorSettingsColorsLayout(Rect segments, Rect previewToggle, Rect preset
         // 节点配色段：窄屏够高时预览在上、取色器在下。 / Node segment on tall narrow screens: preview above, picker below.
         boolean previewing = !system && canPreview && showPreview;
         int upperH = previewing && open && !wide && bodyH >= 146 ? Math.min(100, Math.max(56, bodyH / 3)) : 0;
-        // 界面段的取色器从底部弹出成一条底部带，上区（种子列 + 三块小窗）保持关闭态排布、始终可见；
-        // 窗口太矮连一条可用的带都放不下时才整占（沿用「取色器 > 小窗」）。
-        // The system segment pops the picker up as a bottom band, leaving the upper area (seed column
-        // and the three preview windows) in its closed layout and always visible; only when the window
-        // is too short for a usable band does the picker take the body over (picker > panes).
-        int bandH = 0;
-        if (system && open) {
-            int bandPad = GAP;
-            int probeW = Math.max(0, width - 2 * bandPad - TRACK_W - 2);
-            float bandScale = Math.min(1f, probeW / (float) WIDTH);
-            int want = (int) Math.ceil(EMBEDDED_HEIGHT * bandScale) + 2 * bandPad + ACTION_H;
-            bandH = Math.min(want, bodyH - MIN_UPPER_H - GAP);
-            if (bandH < MIN_BAND_H) bandH = bodyH;
-        }
-        int dockY = system && open ? Math.max(bodyTop, bodyBottom - bandH) : bodyTop + (upperH > 0 ? upperH + GAP : 0);
+        // 界面段的取色器是**从底部弹出的左列面板**：右侧三块小窗原样保留、全程可见；宽度不够
+        // 并排时才整占（取色器 > 小窗）。带高按取色器的宽度缩放预估，面板比它矮时取色器按高度收。
+        // The system segment pops the picker up as a bottom-anchored sheet in the left column,
+        // leaving the three preview panes on the right untouched and always visible; only a
+        // too-narrow window falls back to a full takeover (picker > panes). The sheet wants the
+        // width-scaled picker height, and a shorter sheet shrinks the picker by height.
+        int dockY = bodyTop + (upperH > 0 ? upperH + GAP : 0);
         boolean docked = !system && wide && open;
         Rect dock = open ? new Rect(docked ? right - DOCK_W : left, dockY, docked ? DOCK_W : width, bodyBottom - dockY) : EMPTY;
 
         Rect list, preview;
         if (system) {
-            // 界面段：种子列 + 小窗预览区；取色器从底部弹出，上区排布不随开关变化。
-            // System segment: seed column + previews; the picker pops up from below and the upper
-            // layout does not change when it opens.
-            int mainH = open ? Math.max(0, bodyH - bandH - GAP) : bodyH;
-            int listW = Math.min(SEED_LIST_W, width);
-            list = mainH > 0 ? new Rect(left, bodyTop, listW, mainH) : EMPTY;
-            int previewW = width - listW - GAP;
-            preview = previewW >= MIN_PREVIEW_W && mainH >= MIN_PREVIEW_H
-                ? new Rect(list.right() + GAP, bodyTop, previewW, mainH) : EMPTY;
+            // 界面段：种子列 + 小窗预览区。 / System segment: seed column + preview panes.
+            int sheetW = Math.min(SEED_LIST_W, width); // 与种子列同宽：开合小窗零位移 / the seed column's width: the panes never shift
+            boolean sideBySide = open && width - sheetW - GAP >= MIN_PREVIEW_W;
+            if (sideBySide) {
+                int sheetH = Math.min(sheetWant(sheetW), bodyH);
+                dock = new Rect(left, bodyBottom - sheetH, sheetW, sheetH);
+                int aboveH = Math.max(0, dock.y() - bodyTop - GAP);
+                list = aboveH > 0 ? new Rect(left, bodyTop, sheetW, aboveH) : EMPTY;
+                preview = new Rect(left + sheetW + GAP, bodyTop, width - sheetW - GAP, bodyH);
+            } else if (open) {
+                // 太窄放不下小窗：取色器整占。 / too narrow for the panes: the picker takes the body.
+                int sheetH = Math.min(sheetWant(width), bodyH);
+                dock = new Rect(left, bodyBottom - sheetH, width, sheetH);
+                list = EMPTY;
+                preview = EMPTY;
+            } else {
+                dock = EMPTY;
+                int listW = Math.min(SEED_LIST_W, width);
+                list = new Rect(left, bodyTop, listW, bodyH);
+                int previewW = width - listW - GAP;
+                preview = previewW >= MIN_PREVIEW_W && bodyH >= MIN_PREVIEW_H
+                    ? new Rect(list.right() + GAP, bodyTop, previewW, bodyH) : EMPTY;
+            }
         } else {
             int listW = docked ? width - DOCK_W - GAP : open ? 0 : width;
             preview = !previewing ? EMPTY : upperH > 0 ? new Rect(left, bodyTop, width, upperH)
@@ -133,6 +144,9 @@ record EditorSettingsColorsLayout(Rect segments, Rect previewToggle, Rect preset
         int viewportH = Math.max(0, dock.bottom() - pad - pickerY);
         int viewportW = Math.max(0, innerW - TRACK_W - 2);
         float scale = Math.min(1f, viewportW / (float) WIDTH);
+        // 界面段的面板按高度再收一档：面板比取色器矮时整体缩放进视口（不留滚动）。
+        // The system sheet shrinks by height too: a shorter sheet fits the whole picker inside.
+        if (system && open && viewportH > 0) scale = Math.min(scale, viewportH / (float) EMBEDDED_HEIGHT);
         int pickerW = Math.min(viewportW, (int) Math.ceil(WIDTH * scale));
         int pickerH = (int) Math.ceil(EMBEDDED_HEIGHT * scale);
         Rect viewport = new Rect(dock.x() + pad + (viewportW - pickerW) / 2, pickerY, pickerW, viewportH);
