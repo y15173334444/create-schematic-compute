@@ -82,7 +82,7 @@ final class EditorSettingsColorsTab {
         // 小窗预览：悬停某个部位时提示它所属的种子。 / Previews: hovering a part names the seed behind it.
         if (system && l.preview().w() > 0) {
             for (var tile : EditorSettingsThemePreviews.layout(l.preview())) {
-                EditorSettingsThemePreviews.render(g, font, tile, text("preview." + PREVIEWS[tile.index()]));
+                EditorSettingsThemePreviews.render(g, font, tile, text("preview_" + PREVIEWS[tile.index()]));
                 int seed = EditorSettingsThemePreviews.hit(tile, mx, my);
                 if (seed >= 0) tooltip = seedName(seed);
             }
