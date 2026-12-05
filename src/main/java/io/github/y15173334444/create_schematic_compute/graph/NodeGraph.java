@@ -286,8 +286,25 @@ public class NodeGraph {
         if (pub == null || pub.busConflict || pub.signalName == null || pub.signalName.isEmpty()
             || pub.bandTypes == null) return;
         if (signalBus != null) {
-            if (pub.type == NodeType.PRIVATE_OUT) signalBus.setPrivateType(pub.signalName, pub.bandType(0));
-            else if (pub.type == NodeType.BUS_OUT) signalBus.setBandTypes(pub.signalName, pub.bandTypeMap());
+            if (pub.type == NodeType.PRIVATE_OUT) {
+                PinType t = pub.bandType(0);
+                signalBus.setPrivateType(pub.signalName, t);
+                // 型走值清（「裁线并清值」的值面）：类型离开某载体即清该载体的旧值——
+                // putVec3 侧道在型走后无人再写，旧值会残余供旧型读者照读（实机 2026-12-05：
+                // 跨方块 v3 改空后探针残留 32，f32 无残余——浮点载体每 tick 被重写）。
+                // 当前载体不碰（下一拍求值照常刷新）；AUDIO 载体自走新鲜度门控。
+                // Clear on type-leave ("cut wires and clear values", the value face): leaving
+                // a carrier clears its old value — the putVec3 side channel is never written
+                // again after the type leaves, and the stale value keeps feeding old-typed
+                // readers (in-game 2026-12-05: a cross-block v3→empty left probe residue 32,
+                // f32 left none — the float carrier is rewritten every tick). The current
+                // carrier is untouched (the next eval refreshes it); the AUDIO carrier rides
+                // its own freshness gate.
+                if (t != PinType.VEC3) signalBus.putVec3(pub.signalName, Vec3f.ZERO);
+                if (t != PinType.FLOAT) signalBus.put(pub.signalName, 0f);
+            } else if (pub.type == NodeType.BUS_OUT) {
+                signalBus.setBandTypes(pub.signalName, pub.bandTypeMap());
+            }
         }
         mirrorReadersOf(pub);
     }

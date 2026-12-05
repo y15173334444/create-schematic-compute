@@ -38,9 +38,13 @@ class PrivateReaderConnectTest {
     @AfterEach
     void resetStatics() {
         NodeGraph.setSignalBus(null);
-        for (String ch : new String[]{"prc-def-chan", "prc-pub-now", "prc-pub-chip", "prc-pub-conflict"})
+        for (String ch : new String[]{"prc-def-chan", "prc-pub-now", "prc-pub-chip", "prc-pub-conflict"}) {
             io.github.y15173334444.create_schematic_compute.network.SignalBus
                 .setPrivateType(ch, PinType.EMPTY);
+            io.github.y15173334444.create_schematic_compute.network.SignalBus
+                .putVec3(ch, io.github.y15173334444.create_schematic_compute.graph.Vec3f.ZERO);
+            io.github.y15173334444.create_schematic_compute.network.SignalBus.put(ch, 0f);
+        }
         io.github.y15173334444.create_schematic_compute.network.SignalBus
             .setBandTypes("prc-def-bus", java.util.Map.of());
         FormulaCompute.beginTick();
@@ -428,5 +432,49 @@ class PrivateReaderConnectTest {
         assertEquals(PinType.AUDIO, privIn.bandType(0), "the slot follows the retype");
         assertEquals(0, g.connections.size(),
             "the FLOAT sink's wire is cut (type legality wins over keeping wires)");
+    }
+
+    @Test
+    @DisplayName("type-leave clears the stale carrier (the v3 probe residue)")
+    void typeChangeClearsStaleCarriers() {
+        // 实机（2026-12-05）：跨方块把 v3 改空后探针残留 32，f32 无残余——putVec3 侧道在
+        // 型走后无人再写也无人清；浮点载体每 tick 被重写所以干净。「型走值清」。
+        // In-game (2026-12-05): a cross-block v3→empty left probe residue 32 while f32
+        // left none — the putVec3 side channel is never rewritten after the type leaves
+        // and never cleared; the float carrier is rewritten every tick. "Clear on
+        // type-leave".
+        var sb = io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT;
+        NodeGraph.setSignalBus(sb);
+        var g = new NodeGraph();
+        var src = g.addNode(NodeType.CONST, -200, 0);
+        src.params[0] = 5f;
+        var privOut = g.addNode(NodeType.PRIVATE_OUT, 0, 100);
+        privOut.signalName = "prc-pub-now";
+        privOut.bandTypes = new java.util.ArrayList<>(List.of(PinType.EMPTY));
+        // 残留：上个型时代留下的 v3 值与浮点值。
+        // Residue: the v3 and float values left over from an earlier type era.
+        io.github.y15173334444.create_schematic_compute.network.SignalBus
+            .putVec3("prc-pub-now", new io.github.y15173334444.create_schematic_compute.graph.Vec3f(0f, 32f, 0f));
+        io.github.y15173334444.create_schematic_compute.network.SignalBus.put("prc-pub-now", 5f);
+
+        // 声明 FLOAT：v3 载体（非当前型）应被清，浮点载体（当前型）保留。
+        // Declaring FLOAT clears the v3 carrier (not the current type) and keeps the float.
+        assertTrue(g.addConnection(src.id, 0, privOut.id, 0), "the publisher wire lands (declares FLOAT)");
+        var v = io.github.y15173334444.create_schematic_compute.network.SignalBus.getVec3("prc-pub-now");
+        assertTrue(v == null || (v.x() == 0f && v.y() == 0f && v.z() == 0f),
+            "the stale v3 value is cleared on type-leave");
+        assertEquals(5f, io.github.y15173334444.create_schematic_compute.network.SignalBus.get("prc-pub-now"),
+            "the current carrier's value is untouched");
+
+        // 改型 VEC3：浮点载体清、v3 保留（下一拍求值照常写新值）。
+        // Retyping to VEC3 clears the float carrier and keeps the v3 one.
+        io.github.y15173334444.create_schematic_compute.network.SignalBus
+            .putVec3("prc-pub-now", new io.github.y15173334444.create_schematic_compute.graph.Vec3f(1f, 2f, 3f));
+        g.setPrivatePinType(privOut, PinType.VEC3);
+        assertEquals(0f, io.github.y15173334444.create_schematic_compute.network.SignalBus.get("prc-pub-now"),
+            "the stale float is cleared when the type leaves FLOAT");
+        var kept = io.github.y15173334444.create_schematic_compute.network.SignalBus.getVec3("prc-pub-now");
+        assertTrue(kept != null && kept.x() == 1f && kept.y() == 2f && kept.z() == 3f,
+            "the current carrier's value survives the retype");
     }
 }
