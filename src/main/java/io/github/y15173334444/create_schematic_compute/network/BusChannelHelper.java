@@ -462,11 +462,12 @@ public final class BusChannelHelper {
                     // whose index fell outside the new range are dropped — consistent with
                     // releaseOldBusName and convergeBusInBands.
                     final int keptCount = n.signalBands.size();
-                    graph.connections.removeIf(c -> c.toId == n.id && c.toPin >= keptCount);
+                    graph.removeConnectionsIf(c -> c.toId == n.id && c.toPin >= keptCount);
                     graph.rebuildNodeMap();
-                    // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号（内含输入缓存重建）。
-                    // Direct-write family tail (registry entry 44): the version signal follows
-                    // removeIf (it rebuilds the input cache on the way).
+                    // 频段对齐的版本信号（换段重绑要重推输入占用索引——invalidateTopo 内含；
+                    // 摘除的版本信号由变更口收口）。 / The realignment's version signal (the
+                    // segment rebind must re-derive input occupancy indices — invalidateTopo
+                    // rebuilds them; the removals carry their signal in the change method).
                     graph.invalidateTopo();
                     graph.bumpGeneration();
                 }
@@ -643,14 +644,15 @@ public final class BusChannelHelper {
             // shrank, connections whose index fell outside the new range are dropped — the same
             // treatment releaseOldBusName already applies.
             final int newCount = n.signalBands.size();
-            graph.connections.removeIf(c -> c.toId == n.id && c.toPin >= newCount);
+            graph.removeConnectionsIf(c -> c.toId == n.id && c.toPin >= newCount);
             changed.put(n.signalName, new ArrayList<>(want));
         }
         if (!changed.isEmpty()) {
             graph.rebuildNodeMap();
-            // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号（内含输入缓存重建）。
-            // Direct-write family tail (registry entry 44): the version signal follows
-            // removeIf (it rebuilds the input cache on the way).
+            // 频段对齐的版本信号（换段重绑要重推输入占用索引——invalidateTopo 内含；
+            // 摘除的版本信号由变更口收口）。 / The realignment's version signal (the
+            // segment rebind must re-derive input occupancy indices — invalidateTopo
+            // rebuilds them; the removals carry their signal in the change method).
             graph.invalidateTopo();
             graph.bumpGeneration();
         }

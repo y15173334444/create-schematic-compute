@@ -590,7 +590,7 @@ class TopoStatsCollectTest {
         busOut.busInternalMap = new HashMap<>();
         SignalBus.registerChannel("bus", busOut.busInternalMap,
             new ChannelOwner(new BlockPos(1, 0, 0), busOut.id));
-        wg.connections.add(new NodeConnection(src.id, "float:0", 0, busOut.id, "float:b0", 0));
+        wg.adoptConnection(new NodeConnection(src.id, "float:0", 0, busOut.id, "float:b0", 0));
         var writer = new GraphEvaluator(wg);
         writer.setSignalBus(SignalBus.PORT);
         writer.restoreSubState(new RuntimeState());

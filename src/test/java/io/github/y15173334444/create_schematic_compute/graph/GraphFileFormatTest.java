@@ -199,7 +199,7 @@ class GraphFileFormatTest {
 
         NodeGraph frag = new NodeGraph();
         GraphNode a = frag.addNode(NodeType.CONST, 0, 0);
-        frag.connections.add(new NodeConnection(a.id, 0, 999, 0)); // 引用不存在节点 / references a missing node
+        frag.adoptConnection(new NodeConnection(a.id, 0, 999, 0)); // 引用不存在节点 / references a missing node
 
         String reason = GraphFileFormat.insertFragment(target, frag, 0, 0);
         assertNotNull(reason);

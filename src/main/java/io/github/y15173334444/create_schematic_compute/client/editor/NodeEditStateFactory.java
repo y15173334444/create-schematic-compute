@@ -547,7 +547,7 @@ final class NodeEditStateFactory {
                 // default output labels ("out0" vs "") and cachedScript-based resolution.
                 // 使用 pinIndex 解析判断（而非 list.contains），正确处理默认输出标签
                 // （"out0" vs ""）以及基于 cachedScript 的解析。
-                liveGraph.connections.removeIf(c -> {
+                liveGraph.removeConnectionsIf(c -> {
                     if (c.toId == cur.id) {
                         if (c.toPinId != null) return cur.inputPinIndex(c.toPinId) < 0;
                         else return c.toPin >= cur.inputs(); // legacy fallback
@@ -558,11 +558,6 @@ final class NodeEditStateFactory {
                     }
                     return false;
                 });
-                // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号（内含输入缓存重建）。
-                // Direct-write family tail (registry entry 44): the version signal follows
-                // removeIf (it rebuilds the input cache on the way).
-                liveGraph.invalidateTopo();
-                liveGraph.bumpGeneration();
 
                 // ── Real-time validation (client-side only) ──
                 // §13 去重：校验复用第 478 行刚产出的解析产物——每次击键由两次完整解析降为一次。

@@ -8,20 +8,26 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 连线直改族的版本信号锚（登记册条目 44 的回归口，治本批拆分项 1 = 最小形态）：
- * 直改连线表（域外 {@code connections.removeIf} / ACK 改号原地改端点）后必须显式补
- * {@code invalidateTopo() + bumpGeneration()}——否则 topoOrder 持死 id、求值遍跳拍
- * （改号后整拍不求值、下次编辑才恢复）。
+ * 连线表变更纪律锚（登记册条目 44 的回归口；治本批拆分项 1 = 最小形态补信号、拆分项 2 =
+ * 只读视图 + 变更口）：结构增删只走变更口（{@code addConnection*} / {@code removeConnectionsIf}
+ * / {@code adoptConnection}），口内发版本信号（{@code invalidateTopo() + bumpGeneration()}
+ * 一半拓扑一半重绘）；只读视图拒结构直改；ACK 改号的原地端点改写在拆分项 3（final）前仍
+ * 经视图可达，其收尾必须显式补信号——否则 topoOrder 持死 id、求值遍跳拍。
  *
- * <p>Regression anchors for the direct-write families' version signal (registry entry 44;
- * the 治本批 redo's split item 1 = the minimal form): after a direct mutation of the
- * connection table (out-of-class {@code connections.removeIf} / the ACK renumber's in-place
- * endpoint rewrite) the site must explicitly emit {@code invalidateTopo() + bumpGeneration()}
- * — otherwise the topo order holds dead ids and the evaluation walk skips beats (a renumbered
- * node computes nothing until the next edit).</p>
+ * <p>Regression anchors for the connection-table change discipline (registry entry 44; the
+ * 治本批 redo's split item 1 = the minimal-form signals, split item 2 = the read-only view +
+ * change methods): structural changes go through the change methods ({@code addConnection*} /
+ * {@code removeConnectionsIf} / {@code adoptConnection}), which carry the version signal
+ * (the {@code invalidateTopo() + bumpGeneration()} pair — topology half + redraw half); the
+ * read-only view refuses structural direct writes; and the ACK renumber's in-place endpoint
+ * rewrite (still reachable through the view until split item 3's final) must explicitly
+ * follow with the signal — otherwise the topo order holds dead ids and the evaluation walk
+ * skips beats.</p>
  */
 class GraphChangeSignalTest {
 
@@ -112,31 +118,61 @@ class GraphChangeSignalTest {
             "the renumbered node must be reached and recompute (a=3 → 30), not skip a beat");
     }
 
-    // ── 直改族源码锁（禁回潮）：域外 removeIf / 改号端点改写必须带版本信号 ──
-    // Direct-write family source locks (anti-regression): out-of-class removeIf / the
-    // renumber's endpoint rewrites must carry the version signal.
+    // ── 只读视图 + 变更口（拆分项 2）：结构直改收口，视图拒直改，口内发信号 ──
+    // The read-only view + change methods (split item 2): structural direct writes are
+    // converged into the ports, the view refuses them, the ports carry the signal.
 
     @Test
-    @DisplayName("every out-of-class connections.removeIf carries the version signal (source lock)")
-    void directConnectionPrunesEmitTheVersionSignal() throws Exception {
+    @DisplayName("the connection view refuses structural mutation (change methods only)")
+    void connectionViewRefusesStructuralMutation() {
+        var g = new NodeGraph();
+        chain(g, 1f, 1f);
+        assertEquals(1, g.connections.size(), "the fixture wire is in place");
+        assertThrows(UnsupportedOperationException.class,
+            () -> g.connections.removeIf(x -> true), "structural removal must be refused");
+        assertThrows(UnsupportedOperationException.class,
+            () -> g.connections.add(new NodeConnection(1, 0, 2, 0)), "structural addition must be refused");
+        assertEquals(1, g.connections.size(), "the table is untouched by the refused calls");
+    }
+
+    @Test
+    @DisplayName("the change methods carry the version signal (and no-op removals do not)")
+    void changeMethodsEmitTheSignal() {
+        var g = new NodeGraph();
+        var nodes = chain(g, 1f, 1f);
+        GraphNode c = nodes[0], f = nodes[1];
+
+        int v0 = g.topoVersion();
+        g.adoptConnection(new NodeConnection(f.id, 0, c.id, 0));
+        assertTrue(g.topoVersion() > v0, "adoptConnection must emit the signal");
+
+        int v1 = g.topoVersion();
+        assertTrue(g.removeConnectionsIf(conn -> conn.fromId == f.id), "the predicate removal hits");
+        assertTrue(g.topoVersion() > v1, "removeConnectionsIf must emit the signal when it removes");
+
+        int v2 = g.topoVersion();
+        assertFalse(g.removeConnectionsIf(conn -> false), "the no-op removal misses");
+        assertEquals(v2, g.topoVersion(), "a no-op removal changes nothing, so it sends no signal");
+    }
+
+    @Test
+    @DisplayName("no structural write to the connection view outside NodeGraph (source lock)")
+    void structuralWritesStayInsideNodeGraph() throws Exception {
         var root = java.nio.file.Path.of("src", "main", "java");
         var offenders = new java.util.ArrayList<String>();
+        String[] writes = {"connections.add(", "connections.removeIf(", "connections.removeAll(",
+            "connections.set(", "connections.remove(", "connections.clear(", "connections.sort("};
         try (var walk = java.nio.file.Files.walk(root)) {
             for (var p : walk.filter(f -> f.toString().endsWith(".java")).toList()) {
                 if (p.getFileName().toString().equals("NodeGraph.java")) continue;
                 String text = java.nio.file.Files.readString(p);
-                int from = 0;
-                while (true) {
-                    int at = text.indexOf("connections.removeIf", from);
-                    if (at < 0) break;
-                    String window = text.substring(at, Math.min(text.length(), at + 1200));
-                    if (!window.contains(".invalidateTopo(")) offenders.add(p + " @ " + at);
-                    from = at + 1;
+                for (String w : writes) {
+                    if (text.contains(w)) offenders.add(p + " -> " + w);
                 }
             }
         }
         assertTrue(offenders.isEmpty(),
-            "connections.removeIf outside NodeGraph must follow with invalidateTopo (entry 44): " + offenders);
+            "structural connection writes must go through the change methods (entry 44, split item 2): " + offenders);
     }
 
     @Test

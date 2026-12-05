@@ -441,18 +441,17 @@ final class GraphEditAreaClicks {
                     String removedBand = en.signalBands.get(removedPin);
                     // Remove connections by pinId param (band name), not by index.
                     // 按 pinId 参段（频段名）而非索引清理连线。
-                    graph.connections.removeIf(c ->
+                    graph.removeConnectionsIf(c ->
                         (c.fromId == en.id && removedBand.equals(PinId.paramOf(c.fromPinId)))
                         || (c.toId == en.id && removedBand.equals(PinId.paramOf(c.toPinId))));
                     // Legacy fallback: also remove by index for unmigrated connections
-                    graph.connections.removeIf(c ->
+                    graph.removeConnectionsIf(c ->
                         (c.fromId == en.id && c.fromPin == removedPin && c.fromPinId == null)
                         || (c.toId == en.id && c.toPin == removedPin && c.toPinId == null));
                     graph.rebuildNodeMap();
-                    // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号（内含输入缓存重建）。
-                    // Direct-write family tail (registry entry 44): the version signal follows
-                    // removeIf (it rebuilds the input cache on the way).
-                    graph.invalidateTopo();
+                    // 频段形状变更（引脚增删）的重绘信号；连线摘除的版本信号由变更口收口。
+                    // The redraw signal for the band-shape change (pin add/remove); the wire
+                    // removal's version signal is carried by the change method.
                     graph.bumpGeneration();
                     en.signalBands.remove(removedPin);
                     if (removedPin < en.bandTypes.size()) en.bandTypes.remove(removedPin);

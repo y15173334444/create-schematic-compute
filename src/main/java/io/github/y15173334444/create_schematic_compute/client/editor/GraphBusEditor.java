@@ -254,18 +254,14 @@ final class GraphBusEditor {
         for (int pi = 0; pi < oldCount; pi++) {
             final int p = pi;
             String band = pi < oldBands.size() ? oldBands.get(pi) : null;
-            g.connections.removeIf(c ->
+            g.removeConnectionsIf(c ->
                 (c.fromId == n.id && band != null && band.equals(io.github.y15173334444.create_schematic_compute.graph.PinId.paramOf(c.fromPinId)))
                 || (c.toId == n.id && band != null && band.equals(io.github.y15173334444.create_schematic_compute.graph.PinId.paramOf(c.toPinId))));
             // Legacy fallback: also remove by index for unmigrated connections
-            g.connections.removeIf(c ->
+            g.removeConnectionsIf(c ->
                 (c.fromId == n.id && c.fromPin == p && c.fromPinId == null)
                 || (c.toId == n.id && c.toPin == p && c.fromPinId == null));
         }
-        // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号。
-        // Direct-write family tail (registry entry 44): the version signal follows removeIf.
-        g.invalidateTopo();
-        g.bumpGeneration();
     }
 
     /** 清除 BUS 节点的频段、连线，并折叠编辑区 (Clear BUS node bands and connections, then collapse edit panel).

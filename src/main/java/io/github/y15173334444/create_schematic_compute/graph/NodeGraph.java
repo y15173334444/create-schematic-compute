@@ -19,7 +19,21 @@ import java.util.Set;
 /** 完整的节点图：节点 + 连接。 / The complete node graph: nodes + connections. */
 public class NodeGraph {
     public final List<GraphNode> nodes = new ArrayList<>();
-    public final List<NodeConnection> connections = new ArrayList<>();
+    // 连线表收成私有可变表 + 公开只读活视图（治本批拆分项 2）：结构增删只走变更口
+    // （addConnection* / removeConnectionsIf / adoptConnection / 类内装载拷贝），域外
+    // 直改在视图上抛 UnsupportedOperationException——「改完端点就补版本信号」的纪律
+    // 由变更口一处写清（登记册条目 44）。元素**字段**改写（ACK 改号的原地端点改写）在
+    // 拆分项 3（final）前仍经视图可达。
+    // The connection table collapses into a private mutable list behind a public
+    // read-only live view (the 治本批 redo's split item 2): structural changes go through
+    // the change methods (addConnection* / removeConnectionsIf / adoptConnection / the
+    // in-class load & copy) and out-of-class direct writes throw
+    // UnsupportedOperationException on the view — the "rewrite then signal" discipline
+    // lives once in the change methods (registry entry 44). Element **field** rewrites
+    // (the ACK renumber's in-place endpoint rewrite) stay reachable through the view
+    // until split item 3 (final).
+    private final List<NodeConnection> connectionList = new ArrayList<>();
+    public final List<NodeConnection> connections = Collections.unmodifiableList(connectionList);
     public int nextNodeId = 1;
     public int nextLayerIndex = 1;
     public int nextSortB = 1;
@@ -110,7 +124,7 @@ public class NodeGraph {
             publishChannelDefinition(gone);
         }
         nodes.removeIf(n -> n.id == id);
-        connections.removeIf(c -> c.fromId == id || c.toId == id);
+        connectionList.removeIf(c -> c.fromId == id || c.toId == id);
         nodeMap.remove(id);
         invalidateTopo();
         bumpGeneration();
@@ -170,10 +184,35 @@ public class NodeGraph {
         if (fromNode != null && toNode != null && !pinDomainsMatch(fromNode, fromPin, toNode, toPin)) return false;
         String fPid = fromNode != null ? fromNode.outputPinId(fromPin) : null;
         String tPid = toNode != null ? toNode.inputPinId(toPin) : null;
-        connections.add(new NodeConnection(fromId, fPid, fromPin, toId, tPid, toPin));
+        connectionList.add(new NodeConnection(fromId, fPid, fromPin, toId, tPid, toPin));
         invalidateTopo();
         bumpGeneration();
         return true;
+    }
+
+    /** 按谓词摘除连线（结构变更口）：真摘除才发版本信号（无命中 = 无变更、无信号）。
+     *  域外 removeIf 族全部收编本口——直改只读视图会抛 UnsupportedOperationException。
+     *  Remove connections by predicate (the structural change method): the version signal
+     *  follows an actual removal only (no match = no change = no signal). The out-of-class
+     *  removeIf family all converges here — a direct write on the read-only view throws. */
+    public boolean removeConnectionsIf(java.util.function.Predicate<NodeConnection> filter) {
+        boolean removed = connectionList.removeIf(filter);
+        if (removed) {
+            invalidateTopo();
+            bumpGeneration();
+        }
+        return removed;
+    }
+
+    /** 原样登记一条连线（夹具/外部构造件的落表口，对仗 {@code adoptNode}）：不做引脚域校验、
+     *  不跑连接即声明，登记后发版本信号。生产落线走 {@code addConnection*}。
+     *  Adopt an externally-constructed connection as-is (the fixture/raw entry, parallel to
+     *  {@code adoptNode}): no pin-domain checks, no declare-at-connect — adds and signals.
+     *  Production wire landings go through {@code addConnection*}. */
+    public void adoptConnection(NodeConnection c) {
+        connectionList.add(c);
+        invalidateTopo();
+        bumpGeneration();
     }
 
     /** 连接即声明（全切换模型不变量，一处写清、全路径生效）：落线时目标是 BUS_OUT 频段脚 /
@@ -363,7 +402,7 @@ public class NodeGraph {
         // pinId 归一：声明可能刚切换过类型段，以节点当前真相源生成的新形态存储（给定
         //  pinId 只用于解析索引）。/ pinIds normalise after a possible declare — stored in
         //  the fresh form from the node's current truth (the given pinIds only resolve pins).
-        connections.add(new NodeConnection(fromId, fromNode.outputPinId(fromPin), fromPin,
+        connectionList.add(new NodeConnection(fromId, fromNode.outputPinId(fromPin), fromPin,
             toId, toNode.inputPinId(toPin), toPin));
         invalidateTopo();
         bumpGeneration();
@@ -373,7 +412,7 @@ public class NodeGraph {
     public void removeConnection(int fromId, int fromPin, int toId, int toPin) {
         // Try exact match first (index-based); fall back to pinId match if
         // indices were shifted by band reordering between creation and removal.
-        boolean removed = connections.removeIf(c ->
+        boolean removed = connectionList.removeIf(c ->
             c.fromId == fromId && c.fromPin == fromPin
             && c.toId == toId && c.toPin == toPin);
         if (!removed) {
@@ -384,7 +423,7 @@ public class NodeGraph {
             String tPid = toNode != null ? toNode.inputPinId(toPin) : null;
             if (fPid != null || tPid != null) {
                 final String ff = fPid, tt = tPid;
-                removed = connections.removeIf(c -> {
+                removed = connectionList.removeIf(c -> {
                     if (c.fromId != fromId || c.toId != toId) return false;
                     boolean fMatch = ff != null ? ff.equals(c.fromPinId) : c.fromPin == fromPin;
                     boolean tMatch = tt != null ? tt.equals(c.toPinId) : c.toPin == toPin;
@@ -405,7 +444,7 @@ public class NodeGraph {
      *  Both pinIds must be non-null. Returns whether a connection was removed. */
     public boolean removeConnectionByPinIds(int fromId, String fromPinId, int toId, String toPinId) {
         if (fromPinId == null || toPinId == null) return false;
-        boolean removed = connections.removeIf(c ->
+        boolean removed = connectionList.removeIf(c ->
             c.fromId == fromId && c.toId == toId
             && fromPinId.equals(c.fromPinId) && toPinId.equals(c.toPinId));
         if (removed) {
@@ -475,17 +514,20 @@ public class NodeGraph {
     }
 
     /** 版本信号（拓扑半边）：清拓扑序缓存 + 递增 topoVersion（transferWiredPins 等按它
-     *  失效）+ 重建输入占用缓存。**直改连线表的收尾纪律**（登记册条目 44）：域外
-     *  {@code connections.removeIf} / ACK 改号原地改端点之后必须显式补
+     *  失效）+ 重建输入占用缓存。结构增删的信号由变更口（{@code addConnection*} /
+     *  {@code removeConnectionsIf} / {@code adoptConnection}）收口；**元素字段直改的收尾
+     *  纪律**（登记册条目 44，如 ACK 改号的原地端点改写）：改完必须显式补
      *  {@code invalidateTopo() + bumpGeneration()}——只补 rebuildInputCache 会让 topoOrder
      *  持死 id、求值遍跳拍。与 {@link #bumpGeneration}（渲染半边）成对使用。
      *  Version signal (the topology half): clears the topo-order cache, bumps topoVersion
      *  (the invalidation key for transferWiredPins and friends) and rebuilds the input
-     *  occupancy cache. <b>The direct-write tail discipline</b> (registry entry 44): after
-     *  an out-of-class {@code connections.removeIf} or the ACK renumber's in-place endpoint
-     *  rewrite the site must explicitly emit {@code invalidateTopo() + bumpGeneration()}
-     *  — a bare rebuildInputCache leaves the topo order holding dead ids and the evaluation
-     *  walk skips beats. Pairs with {@link #bumpGeneration} (the render half). */
+     *  occupancy cache. Structural add/remove signals are carried by the change methods
+     *  ({@code addConnection*} / {@code removeConnectionsIf} / {@code adoptConnection}); the
+     *  <b>element-field direct-write tail discipline</b> (registry entry 44 — e.g. the ACK
+     *  renumber's in-place endpoint rewrite) must follow with
+     *  {@code invalidateTopo() + bumpGeneration()} — a bare rebuildInputCache leaves the topo
+     *  order holding dead ids and the evaluation walk skips beats. Pairs with
+     *  {@link #bumpGeneration} (the render half). */
     public void invalidateTopo() {
         topoOrder = null;
         topoVersion++;
@@ -562,7 +604,7 @@ public class NodeGraph {
             inputCache.put(key(c.toId, c.toPin), c);
         }
         if (!stale.isEmpty()) {
-            connections.removeAll(stale);
+            connectionList.removeAll(stale);
             anyIndexChanged = true;
         }
         // 自愈（F15 同款 NBT 自愈，重存即固化）：null 槽位的声明已不可知，清成 EMPTY——
@@ -664,7 +706,7 @@ public class NodeGraph {
                 n.signalBands = want;
                 n.bandTypes = wantT;
                 n.bandsDirty = true;
-                connections.removeAll(stale);
+                connectionList.removeAll(stale);
                 return;
             }
         }
@@ -687,11 +729,11 @@ public class NodeGraph {
         n.bandTypes = wantT;
         n.bandsDirty = true;
         for (String removedBand : removed) {
-            connections.removeIf(c ->
+            connectionList.removeIf(c ->
                 (c.fromId == n.id && removedBand.equals(PinId.paramOf(c.fromPinId))) ||
                 (c.toId == n.id && removedBand.equals(PinId.paramOf(c.toPinId))));
         }
-        connections.removeAll(stale);
+        connectionList.removeAll(stale);
     }
 
     /** PRIVATE_* 频道声明类型变更（单引脚的类型换段重绑：对端声明类型不匹配的连线剪除）。
@@ -707,7 +749,7 @@ public class NodeGraph {
         retargetPinId(n, oldPid, newPid, true, stale);
         n.bandTypes = new java.util.ArrayList<>(java.util.List.of(newType));
         n.bandsDirty = true;
-        connections.removeAll(stale);
+        connectionList.removeAll(stale);
         publishChannelDefinition(n);
     }
 
@@ -836,7 +878,7 @@ public class NodeGraph {
                 NodeConnection dup = new NodeConnection(
                     idMap.get(c.fromId), c.fromPinId, c.fromPin,
                     idMap.get(c.toId), c.toPinId, c.toPin);
-                g.connections.add(dup);
+                g.connectionList.add(dup);
             }
         }
         g.rebuildInputCache();
@@ -902,7 +944,7 @@ public class NodeGraph {
             NodeConnection c = NodeConnection.load(cl.getCompound(i));
             // 忽略引用不存在的节点的连接  /  Skip connections referencing nonexistent nodes
             if (g.nodeMap.containsKey(c.fromId) && g.nodeMap.containsKey(c.toId))
-                g.connections.add(c);
+                g.connectionList.add(c);
         }
         g.rebuildInputCache();
         // 存档自愈（未连接 ⟺ 灰）：BUS_OUT 频段脚没有入线的槽位，声明一律清回 EMPTY——

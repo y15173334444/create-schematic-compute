@@ -403,7 +403,7 @@ public final class OpExecutor {
                     // Clean up connections whose pinId no longer resolves to a valid pin
                     // (v1.2.4: uses pinIndex resolution, not list.contains, to handle
                     //  "out0" vs "" for default output labels correctly)
-                    graph.connections.removeIf(c -> {
+                    graph.removeConnectionsIf(c -> {
                         if (c.toId == n.id) {
                             if (c.toPinId != null) return n.inputPinIndex(c.toPinId) < 0;
                             else return c.toPin >= n.inputs(); // legacy fallback
@@ -415,10 +415,9 @@ public final class OpExecutor {
                         return false;
                     });
                     graph.rebuildNodeMap();
-                    // 直改族收尾（登记册条目 44）：removeIf 后显式补版本信号（内含输入缓存重建）。
-                    // Direct-write family tail (registry entry 44): the version signal follows
-                    // removeIf (it rebuilds the input cache on the way).
-                    graph.invalidateTopo();
+                    // 公式形状变更（引脚增删）的重绘信号；连线摘除的版本信号由变更口收口。
+                    // The redraw signal for the formula-shape change (pin add/remove); the wire
+                    // removal's version signal is carried by the change method.
                     graph.bumpGeneration();
                 } else if (n != null && n.type == NodeType.DEBUG_SIGNAL_GEN) {
                     // DEBUG_SIGNAL_GEN 自定义公式（单行表达式，用 FormulaParser.compile）

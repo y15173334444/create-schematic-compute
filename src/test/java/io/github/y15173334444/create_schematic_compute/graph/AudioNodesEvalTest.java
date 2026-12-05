@@ -210,7 +210,7 @@ class AudioNodesEvalTest {
         GraphNode ws = f.graph().addNode(NodeType.WSHAPE, 350, 0);
         ws.curveX = new float[]{0f, 1f};
         ws.curveY = new float[]{0f, 2f};   // y=2x：客户端逐样本应用，服务端事件不动
-        f.graph().connections.removeIf(c -> c.toId == f.audioOut().id);
+        f.graph().removeConnectionsIf(c -> c.toId == f.audioOut().id);
         assertTrue(f.graph().addConnection(f.amp().id, 0, ws.id, 0));
         assertTrue(f.graph().addConnection(ws.id, 0, f.audioOut().id, 0));
         f.ev().evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
@@ -233,7 +233,7 @@ class AudioNodesEvalTest {
         GraphNode ws = f.graph().addNode(NodeType.WSHAPE, 350, 0);
         ws.curveX = new float[]{0f, 1f};
         ws.curveY = new float[]{0f, 1f};   // 恒等（新建默认即此）：不入链、不进包
-        f.graph().connections.removeIf(c -> c.toId == f.audioOut().id);
+        f.graph().removeConnectionsIf(c -> c.toId == f.audioOut().id);
         assertTrue(f.graph().addConnection(f.amp().id, 0, ws.id, 0));
         assertTrue(f.graph().addConnection(ws.id, 0, f.audioOut().id, 0));
         f.ev().evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
@@ -257,7 +257,7 @@ class AudioNodesEvalTest {
         GraphNode ch = f.graph().addNode(NodeType.CHANNEL, 400, 0); // 默认 STEREO → l/r
         ch.ensureChannelBands();             // 派生布局引脚表 / derive the layout pin table
         // 断开 amp→audioOut，改走 amp→WSHAPE→CHANNEL(l)→audioOut
-        f.graph().connections.removeIf(c -> c.toId == f.audioOut().id);
+        f.graph().removeConnectionsIf(c -> c.toId == f.audioOut().id);
         assertTrue(f.graph().addConnection(f.amp().id, 0, ws.id, 0));
         assertTrue(f.graph().addConnection(ws.id, 0, ch.id, 0));
         assertTrue(f.graph().addConnection(ch.id, 0, f.audioOut().id, 0));
