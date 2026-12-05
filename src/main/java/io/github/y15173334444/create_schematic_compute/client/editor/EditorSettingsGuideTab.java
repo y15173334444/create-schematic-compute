@@ -4,6 +4,7 @@ import io.github.y15173334444.create_schematic_compute.client.editor.EditorSetti
 import io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsGuideIndex.Kind;
 import io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsGuideIndex.Row;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeCategory;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.gui.Font;
@@ -15,6 +16,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsChrome.*;
@@ -64,6 +66,8 @@ final class EditorSettingsGuideTab {
     private NodeType target;
     /** 节点样例的展开/收起（本次访问期间记住）。 / The node sample expand/collapse state (kept for this visit). */
     private boolean sampleExpanded = true;
+    /** 样例节点的编辑区展开（本次访问期间记住）。 / The sample node edit-area state (kept for this visit). */
+    private boolean sampleEditExpanded = false;
     private int scroll, detailScroll;
     private boolean dragging;
     private float dragY;
@@ -146,11 +150,15 @@ final class EditorSettingsGuideTab {
         }
         search.setFocused(false);
         if (open && mx >= paneX) {
-            // 样例行点击 = 展开/收起；其余点击归详情面板吞掉。 / A sample-row click toggles it;
-            // the pane swallows every other click.
-            if (target != null && !undrawable.contains(target)
-                && my >= h.cy() + 6 && my < h.cy() + 6 + SAMPLE_TOGGLE_H) {
+            // 样例行 / 编辑区行点击 = 展开/收起；其余点击归详情面板吞掉。 / A sample or edit-area row
+            // click toggles it; the pane swallows every other click.
+            int ty = h.cy() + 6;
+            if (target != null && !undrawable.contains(target) && my >= ty && my < ty + SAMPLE_TOGGLE_H) {
                 sampleExpanded = !sampleExpanded;
+                detailScroll = 0;
+            } else if (target != null && sampleExpanded && target != NodeType.COMMENT
+                && my >= ty + SAMPLE_TOGGLE_H + 2 && my < ty + 2 * SAMPLE_TOGGLE_H + 2) {
+                sampleEditExpanded = !sampleEditExpanded;
                 detailScroll = 0;
             }
             return;
@@ -327,6 +335,7 @@ final class EditorSettingsGuideTab {
         // 样例：本次访问里画不出的类型退回纯文字、不再重试。 / The sample: a type that cannot be
         // drawn falls back to text only and is not retried during this visit.
         GraphNode sample = null;
+        GraphEditor.EditState editSt = null;
         float zoom = 1f;
         int sampleH = 0;
         if (!undrawable.contains(target)) {
@@ -334,10 +343,16 @@ final class EditorSettingsGuideTab {
                 sample = new GraphNode(1, target, 0, 0);
                 if (target == NodeType.COMMENT) sample.displayText = name(target);
                 zoom = Math.min(1f, (paneW - 20f) / Math.max(1, NodeRenderer.nw(sample)));
-                sampleH = sampleExpanded ? Math.round(NodeRenderer.nh(sample) * zoom) + 8 : 0;
+                int editH = 0;
+                if (sampleExpanded && sampleEditExpanded && target != NodeType.COMMENT) {
+                    editSt = NodeEditStateFactory.createIdlePreview(new NodeGraph(), sample);
+                    editH = Math.round(EditPanel.calcRenderHeight(sample, zoom, editSt) * zoom);
+                }
+                sampleH = sampleExpanded ? Math.round(NodeRenderer.nh(sample) * zoom) + editH + 8 : 0;
             } catch (RuntimeException | LinkageError e) {
                 undrawable.add(target);
                 sample = null;
+                editSt = null;
             }
         }
         int y = top + 6;
@@ -346,6 +361,13 @@ final class EditorSettingsGuideTab {
             triangle(g, paneX + 8, y + 3, !sampleExpanded, hover ? text() : textMuted());
             label(g, font, I18n.get(S + "guide.sample"), paneX + 16, y + 2, paneW - 30, hover ? text() : textMuted());
             y += SAMPLE_TOGGLE_H + 2;
+            if (sampleExpanded && target != NodeType.COMMENT) {
+                boolean hoverEdit = mx >= paneX && mx < paneX + paneW && my >= y && my < y + SAMPLE_TOGGLE_H;
+                triangle(g, paneX + 8, y + 3, !sampleEditExpanded, hoverEdit ? text() : textMuted());
+                label(g, font, I18n.get(S + "guide.sample_edit"), paneX + 16, y + 2, paneW - 30,
+                    hoverEdit ? text() : textMuted());
+                y += SAMPLE_TOGGLE_H + 2;
+            }
         }
         var lines = guideDescLines(target, paneW - 30);
         int textH = 12 + 12 + (target.paramNames.length > 0 ? 12 : 0) + 6 + lines.size() * 11 + 4;
@@ -360,7 +382,11 @@ final class EditorSettingsGuideTab {
         if (sample != null && sampleExpanded) {
             int originY = cy + 2;
             float sampleZoom = zoom; // lambda 要求实际上的最终 / the lambda needs an effectively-final capture
-            NodeRenderer.renderPreviewNodes(g, v -> tx + v * sampleZoom, v -> originY + v * sampleZoom, sampleZoom, List.of(sample), null);
+            var editMap = editSt != null
+                ? Map.<Integer, GraphEditor.EditState>of(sample.id, editSt)
+                : Map.<Integer, GraphEditor.EditState>of();
+            NodeRenderer.renderPreviewNodes(g, v -> tx + v * sampleZoom, v -> originY + v * sampleZoom,
+                sampleZoom, List.of(sample), null, editMap);
             cy += sampleH;
         }
         g.drawString(font, name(target), tx, cy, accentBright(), false);

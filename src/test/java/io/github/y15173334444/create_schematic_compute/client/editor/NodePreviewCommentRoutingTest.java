@@ -27,7 +27,7 @@ class NodePreviewCommentRoutingTest {
         String src = Files.readString(Path.of(RENDERER));
         int preview = src.indexOf("static void renderPreviewNodes");
         assertTrue(preview >= 0, "renderPreviewNodes is gone?");
-        int end = src.indexOf("\n    }", preview);
+        int end = src.indexOf("EXPAND_INDICATOR_TYPES", preview); // 两个重载都在这段里 / both overloads live in this slice
         String body = src.substring(preview, end);
         assertTrue(body.contains("NodeType.COMMENT"),
             "renderPreviewNodes must special-case COMMENT / 预览必须特判 COMMENT");

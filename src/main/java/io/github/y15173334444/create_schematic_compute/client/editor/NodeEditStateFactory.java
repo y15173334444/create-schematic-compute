@@ -817,11 +817,11 @@ final class NodeEditStateFactory {
         }
     }
 
-    /** 仅供待机演示绘制：字段不接输入、提交或网络操作。
-     *  Render-only idle fields; no input routing, commit actions or network operations. */
+    /** 只读预览字段：待机演示与节点指南样例共用。字段不接输入、提交或网络操作；无 graph 时
+     *  跳过接线判定。 / Render-only preview fields, shared by the idle showcase and the node-guide
+     *  sample: no input routing, commit actions or network operations; a null graph skips the
+     *  wiring checks. */
     static GraphEditor.EditState createIdlePreview(NodeGraph graph, GraphNode node) {
-        if (node.type != NodeType.CONST && node.type != NodeType.FORMULA && node.type != NodeType.DEBUG_PROBE)
-            throw new IllegalArgumentException("Unsupported idle preview node: " + node.type);
         var s = new GraphEditor.EditState();
         s.graph = graph;
         var mc = Minecraft.getInstance();
@@ -854,7 +854,7 @@ final class NodeEditStateFactory {
                 || node.type == NodeType.FORMULA) continue;
             // 接线驱动参数时保留引脚并阻止折叠。 / A wired parameter keeps its pin visible and blocks collapse.
             int pinIdx = node.paramPinIndex(i);
-            if (node.type.editableParamCount() > 0 && s.graph.hasInputConnection(node.id, pinIdx)) {
+            if (node.type.editableParamCount() > 0 && s.graph != null && s.graph.hasInputConnection(node.id, pinIdx)) {
                 s.blockCollapse = true;
             }
             var b = new EditBox(mc.font, 0, 0, 60, 16, Component.literal(""));

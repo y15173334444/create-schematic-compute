@@ -376,12 +376,27 @@ public class NodeRenderer {
         }
     }
 
-    /** 设置页复用收起态节点绘制，不接入图、编辑态或鼠标。 / Reuse the collapsed-node pass in settings, with no graph, edit state or mouse. */
+    /** 设置页复用节点绘制，不接入图、编辑态或鼠标。 / Reuse the node pass in settings, with no
+     *  graph, edit state or mouse. */
     static void renderPreviewNodes(GuiGraphics g, CoordMapper c2sX, CoordMapper c2sY, float zoom,
                                    List<GraphNode> nodes, GraphNode selected) {
-        // 只调用 drawNode；屏幕尺寸及交互组件仅属于常规编辑器入口。
-        // Call only drawNode; screen dimensions and interactive components belong to the editor entry points.
+        renderPreviewNodes(g, c2sX, c2sY, zoom, nodes, selected, Map.of());
+    }
+
+    /** 同上；带只读编辑态的节点展开编辑区（节点指南样例用：EditState 由 {@link
+     *  NodeEditStateFactory#createIdlePreview} 构造，无输入 / 提交 / 网络）。
+     *  Same, expanding the edit area for nodes with a read-only edit state (the node-guide sample;
+     *  states come from {@link NodeEditStateFactory#createIdlePreview}: no input, commit or network). */
+    static void renderPreviewNodes(GuiGraphics g, CoordMapper c2sX, CoordMapper c2sY, float zoom,
+                                   List<GraphNode> nodes, GraphNode selected,
+                                   Map<Integer, io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.EditState> editStates) {
+        // 只调用 drawNode 与注释门面；屏幕尺寸及交互组件仅属于常规编辑器入口。COMMENT 在
+        // drawNode 里整体早退（编辑器走 A=1 的 renderCommentNodes），预览必须走同一门面才画得出来。
+        // Call only drawNode and the comment facade; screen dimensions and interactive components
+        // belong to the editor entry points. COMMENT returns early from drawNode (the editor draws
+        // it at A=1 via renderCommentNodes), so previews must ride the same facade to show at all.
         var renderer = new NodeRenderer(c2sX, c2sY, null);
+        renderer.nodeEditStatesById = editStates != null ? editStates : Map.of();
         for (var node : nodes) {
             if (node.type == NodeType.COMMENT) {
                 // COMMENT 在 drawNode 里整体早退（编辑器走 A=1 的注释门面）；预览必须走同一门面。
@@ -392,7 +407,8 @@ public class NodeRenderer {
                     Integer.MIN_VALUE, Integer.MIN_VALUE, Map.of(), Map.of());
                 continue;
             }
-            renderer.drawNode(g, node, null, node == selected, node == selected, false,
+            boolean expanded = renderer.nodeEditStatesById.containsKey(node.id);
+            renderer.drawNode(g, node, null, node == selected, node == selected, expanded,
                 0, 0, zoom, Integer.MIN_VALUE, Integer.MIN_VALUE, Map.of(), Map.of());
         }
     }
