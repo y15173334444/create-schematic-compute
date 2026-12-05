@@ -67,8 +67,9 @@ final class PixelEditorToolRail {
     // Trio adoption (2026-10-31 ruling: reuse existing slots) — button bg / hover / selected
     // map onto insetBg/hover/accent (the NBS adoption's shape: selected→accent); the
     // source-anchor test pins against regression.
-    private static final int C_TXT_BRIGHT = 0xFFFFFFFF;
-    private static final int C_TXT_DIM = 0xFFCCCCCC;
+    /** 亮文字 / 暗文字：实时取系统主题。 / Bright / dim text: read live from the system theme. */
+    private static int txtBright() { return EditorTheme.get().textBright(); }
+    private static int txtDim() { return EditorTheme.get().textMuted(); }
     private static final int C_CANVAS = 0xFF14120E;                   // 画布区底 / canvas area bg
     private static final int C_OPACITY = 0xFF8A9A5A;                  // 透明度滑杆填充 / opacity fill
 
@@ -144,12 +145,12 @@ final class PixelEditorToolRail {
                 int tw = f.width(tip), tx = c[0] + c[2] + 6, ty = c[1];
                 g.fill(tx, ty, tx + tw + 10, ty + 15, EditorTheme.get().panelBg());
                 g.renderOutline(tx, ty, tw + 10, 15, EditorTheme.get().panelBorder());
-                g.drawString(f, tip, tx + 5, ty + 4, C_TXT_DIM, false);
+                g.drawString(f, tip, tx + 5, ty + 4, txtDim(), false);
             }
         }
         if (SHOW_BRUSH_CONTROLS) {
             // ── 笔刷大小 / brush size ──
-            g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_brush_size") + ":", leftPad + 2, brushSectionY(), C_TXT_DIM, false);
+            g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_brush_size") + ":", leftPad + 2, brushSectionY(), txtDim(), false);
             for (int s = 1; s <= 5; s++) {
                 int bx = leftPad + 2 + (s - 1) * BA_PITCH, by = brushBtnY();
                 boolean hov = hit(mx, my, bx, by, BA_SIZE, BA_SIZE);
@@ -157,19 +158,19 @@ final class PixelEditorToolRail {
                     : hov ? EditorTheme.get().hover() : EditorTheme.get().insetBg());
                 g.renderOutline(bx, by, BA_SIZE, BA_SIZE, EditorTheme.get().panelBorder());
                 int d = Math.min(12, s * 2 + 1);
-                g.fill(bx + BA_SIZE / 2 - d / 2, by + BA_SIZE / 2 - d / 2, bx + BA_SIZE / 2 - d / 2 + d, by + BA_SIZE / 2 - d / 2 + d, C_TXT_DIM);
+                g.fill(bx + BA_SIZE / 2 - d / 2, by + BA_SIZE / 2 - d / 2, bx + BA_SIZE / 2 - d / 2 + d, by + BA_SIZE / 2 - d / 2 + d, txtDim());
             }
             // ── 透明度滑杆 / opacity slider ──
-            g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_opacity") + ":", leftPad + 2, opacityLabelY(), C_TXT_DIM, false);
+            g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_opacity") + ":", leftPad + 2, opacityLabelY(), txtDim(), false);
             int[] os = opacitySliderGeom();
             g.fill(os[0], os[1], os[0] + os[2], os[1] + os[3], C_CANVAS);
             g.renderOutline(os[0], os[1], os[2], os[3], EditorTheme.get().panelBorder());
             g.fill(os[0], os[1], os[0] + (int) (os[2] * host.brushOpacity()), os[1] + os[3], C_OPACITY);
             int thumbX = os[0] + (int) (os[2] * host.brushOpacity()) - 3;
-            g.fill(thumbX, os[1] - 2, thumbX + 6, os[1] + os[3] + 2, C_TXT_DIM);
-            g.drawString(f, "§7" + Math.round(host.brushOpacity() * 100) + "%", leftPad + 2, opacitySliderY() + 9, C_TXT_DIM, false);
+            g.fill(thumbX, os[1] - 2, thumbX + 6, os[1] + os[3] + 2, txtDim());
+            g.drawString(f, "§7" + Math.round(host.brushOpacity() * 100) + "%", leftPad + 2, opacitySliderY() + 9, txtDim(), false);
             // ── 当前色 + 笔刷预览 / current color + brush preview ──
-            g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_current_color") + ":", leftPad + 2, previewY(), C_TXT_DIM, false);
+            g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_current_color") + ":", leftPad + 2, previewY(), txtDim(), false);
             int sw = 26;
             g.fill(leftPad + 2, previewY() + 12, leftPad + 2 + sw, previewY() + 12 + sw, host.selectedColor());
             g.renderOutline(leftPad + 2, previewY() + 12, sw, sw, EditorTheme.get().panelBorder());
@@ -177,7 +178,8 @@ final class PixelEditorToolRail {
     }
 
     private void drawToolIcon(GuiGraphics g, int x, int y, Tool t) {
-        int P = 0xFFD8D8D8, A = 0xFF8A8A8A;   // 主体亮色 / 描边暗色 (primary / accent)
+        // 图标主体 / 描边：实时取系统主题。 / Icon body / outline: read live from the system theme.
+        int P = EditorTheme.get().iconIdle(), A = EditorTheme.get().menuText();
         switch (t) {
             case BRUSH -> {
                 // 斜向画笔：手柄(accent) 下行到左下的亮色笔尖 / diagonal brush, handle then bright bristle

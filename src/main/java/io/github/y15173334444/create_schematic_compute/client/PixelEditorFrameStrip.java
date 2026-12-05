@@ -115,22 +115,22 @@ final class PixelEditorFrameStrip {
         boolean pH = hit(mx, my, fl + 8, by, 18, FS_BTN);
         g.fill(fl + 8, by, fl + 26, by + FS_BTN, pH ? EditorTheme.get().hover() : EditorTheme.get().insetBg());
         g.renderOutline(fl + 8, by, 18, FS_BTN, EditorTheme.get().panelBorder());
-        g.drawString(f, "§7◀", fl + 13, by + 3, C_TXT_DIM, false);
+        g.drawString(f, "§7◀", fl + 13, by + 3, txtDim(), false);
         boolean nH = hit(mx, my, fl + 30, by, 18, FS_BTN);
         g.fill(fl + 30, by, fl + 48, by + FS_BTN, nH ? EditorTheme.get().hover() : EditorTheme.get().insetBg());
         g.renderOutline(fl + 30, by, 18, FS_BTN, EditorTheme.get().panelBorder());
-        g.drawString(f, "§7▶", fl + 35, by + 3, C_TXT_DIM, false);
-        g.drawString(f, "§7" + (frameIndex + 1) + "/" + n, fl + 54, by + 3, C_TXT_DIM, false);
+        g.drawString(f, "§7▶", fl + 35, by + 3, txtDim(), false);
+        g.drawString(f, "§7" + (frameIndex + 1) + "/" + n, fl + 54, by + 3, txtDim(), false);
         // 新建 / +New
         boolean newH = hit(mx, my, fl + 94, by, 44, FS_BTN);
         g.fill(fl + 94, by, fl + 138, by + FS_BTN, newH ? EditorTheme.get().hover() : EditorTheme.get().insetBg());
         g.renderOutline(fl + 94, by, 44, FS_BTN, EditorTheme.get().panelBorder());
-        g.drawString(f, "§a" + I18n.get("gui.create_schematic_compute.monitor.pixel_new"), fl + 100, by + 3, C_TXT_DIM, false);
+        g.drawString(f, "§a" + I18n.get("gui.create_schematic_compute.monitor.pixel_new"), fl + 100, by + 3, txtDim(), false);
         // 删除 / delete
         boolean delH = hit(mx, my, fl + 146, by, 48, FS_BTN);
         g.fill(fl + 146, by, fl + 194, by + FS_BTN, delH ? EditorTheme.get().error() : EditorTheme.get().insetBg());
         g.renderOutline(fl + 146, by, 48, FS_BTN, 0xFF8A5A4A);
-        g.drawString(f, "§c" + I18n.get("gui.create_schematic_compute.monitor.pixel_delete"), fl + 150, by + 3, C_TXT_DIM, false);
+        g.drawString(f, "§c" + I18n.get("gui.create_schematic_compute.monitor.pixel_delete"), fl + 150, by + 3, txtDim(), false);
         // 缩略图 / thumbnails（高度固定、宽度随宽高比动态；去边框，选中帧用底色高亮）
         int tx = host.thumbStartX();
         int tw = thumbW();
@@ -159,14 +159,14 @@ final class PixelEditorFrameStrip {
             float sbThumbW = Math.max(18, (float) maxVisibleThumbs() / n * sbW);
             float thumbX = sbX + (float) scroll / maxScroll * (sbW - sbThumbW);
             g.fill(sbX, host.height() - 5, sbX + sbW, host.height() - 3, EditorTheme.get().insetBg());
-            g.fill((int) thumbX, host.height() - 5, (int) (thumbX + sbThumbW), host.height() - 3, 0xFF8A7A5A);
+            g.fill((int) thumbX, host.height() - 5, (int) (thumbX + sbThumbW), host.height() - 3, EditorTheme.get().scrollThumb());
         }
         // 新建菜单（Blank / From current）最后画，浮在缩略图条上方 / draw the "+New" menu last so it floats above the strip.
         if (frameMenuOpen) {
             g.fill(fl + 94, by + 18, fl + 184, by + 40, EditorTheme.get().panelBg());
             g.renderOutline(fl + 94, by + 18, 90, 22, EditorTheme.get().panelBorder());
-            g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_blank"), fl + 100, by + 20, C_TXT_DIM, false);
-            g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_from_current"), fl + 100, by + 30, C_TXT_DIM, false);
+            g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_blank"), fl + 100, by + 20, txtDim(), false);
+            g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_from_current"), fl + 100, by + 30, txtDim(), false);
         }
     }
 
@@ -434,7 +434,8 @@ final class PixelEditorFrameStrip {
     // Trio adoption (2026-10-31 ruling: reuse existing slots) — button bg / hover / destructive
     // map onto insetBg/hover/error (selected frame→accent, dragged frame→hover to stay
     // distinguishable from selection); the source-anchor test pins against regression.
-    private static final int C_TXT_DIM = 0xFFCCCCCC;
+    /** 暗文字：实时取系统主题。 / Dim text: read live from the system theme. */
+    private static int txtDim() { return EditorTheme.get().textMuted(); }
 
     private static boolean hit(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;

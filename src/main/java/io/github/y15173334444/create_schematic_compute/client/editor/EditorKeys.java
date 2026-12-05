@@ -288,7 +288,7 @@ public final class EditorKeys {
      *  Factory trigger sequences: pan = left-drag, menu = right-click (single mouse
      *  steps), delete-wire = Tab → left-click (the legacy chord); the other keyboard
      *  actions = the old hardcode single-step sequences. */
-    private static java.util.List<Step> defaultSequence(Action a) {
+    public static java.util.List<Step> defaultSequence(Action a) {
         return switch (a) {
             case PAN -> java.util.List.of(new Step(mouseStepKey(0), 0));            // 左键拖动图 / left-drag pan
             case CONTEXT_MENU -> java.util.List.of(new Step(mouseStepKey(1), 0));   // 右键菜单 / right-click menu
@@ -638,6 +638,57 @@ public final class EditorKeys {
         return seq.size() == 1 && seq.get(0).key() >= 0;
     }
 
+    /** 校验结论的类别。 / Why a sequence was refused. */
+    public enum Status { OK, EMPTY, TOO_MANY, PAN_SINGLE, MOUSE_NOT_ALLOWED, PAN_KEY_TAKEN, PREFIX_CLASH }
+
+    /**
+     * 一次绑定校验的结论：类别，以及被挡下时占着位的那个动作——前缀冲突 = 与它歧义的动作；
+     * PAN 键独占 = PAN，或占了键的那个图作用域动作。
+     * A validation verdict: the category, and when refused the action in the way — the ambiguous
+     * binding on a prefix clash; PAN, or the graph-scope action holding the key, on a PAN-key clash.
+     *
+     * @param status 结论类别 / the verdict category
+     * @param clash 占位的动作，没有则为 null / the action in the way, or null
+     */
+    public record Verdict(Status status, Action clash) {
+        /** 是否通过。 / Whether the sequence is accepted. */
+        public boolean ok() { return status == Status.OK; }
+    }
+
+    /** 校验一条序列能否成为该动作的触发器（规则见 {@link #setSequence}），不动任何数据。
+     *  设置页据此点名冲突的动作。 / Whether a sequence may become the action's trigger (the rules
+     *  are listed on {@link #setSequence}); touches no data. The settings page uses it to name the
+     *  action in the way. */
+    public static Verdict validate(Action a, java.util.List<Step> seq) {
+        if (seq == null || seq.isEmpty()) return new Verdict(Status.EMPTY, null);
+        if (seq.size() > MAX_STEPS) return new Verdict(Status.TOO_MANY, null);
+        if (a == Action.PAN && seq.size() != 1) return new Verdict(Status.PAN_SINGLE, null);
+        if (hasMouseStep(seq) && !mouseStepAllowed(a)) return new Verdict(Status.MOUSE_NOT_ALLOWED, null);
+        // PAN 抓图键独占（双向、同作用域序列的键步——拦截只发生在图编辑器屏幕内，
+        // 其他作用域的键照常进引擎） / PAN grab-key exclusivity (both ways, the key steps
+        // of same-scope sequences — the interception only happens on the graph-editor
+        // screen; other scopes' keys reach the engine freely)
+        int panKey = panHoldKey();
+        if (a != Action.PAN && a.scope == Scope.GRAPH && panKey >= 0) {
+            for (var st : seq) if (st.key() == panKey) return new Verdict(Status.PAN_KEY_TAKEN, Action.PAN);
+        } else if (a == Action.PAN) {
+            for (var other : Action.values()) {
+                if (other == a || other.scope != Scope.GRAPH) continue;
+                for (var st : sequence(other)) if (st.key() == seq.get(0).key()) return new Verdict(Status.PAN_KEY_TAKEN, other);
+            }
+        }
+        // 同作用域同域前缀歧义（跨作用域各绑各的；跨域事件流不同、可共存）
+        // Same-scope, same-domain prefix ambiguity (cross-scope binds freely; the pure-key
+        // and mixed domains validate separately and coexist)
+        boolean mixed = hasMouseStep(seq);
+        for (var other : Action.values()) {
+            if (other == a || other.scope != a.scope || sequence(other).isEmpty()
+                || hasMouseStep(sequence(other)) != mixed) continue;
+            if (prefixAmbiguous(seq, sequence(other))) return new Verdict(Status.PREFIX_CLASH, other);
+        }
+        return new Verdict(Status.OK, null);
+    }
+
     /** 替换动作的触发序列（该动作的唯一触发，整体替换）。校验：步数 1..
      *  {@value #MAX_STEPS}（PAN 恒单步）；鼠标步仅 {@link #mouseStepAllowed} 动作
      *  可用；PAN 抓图键对<b>所有</b>序列的键步独占（双向——该键被手势拦截、不进引擎，
@@ -652,33 +703,10 @@ public final class EditorKeys {
      *  prefix ambiguity refused (the pure-key and mixed domains validate separately;
      *  cross-domain event streams coexist — the factory BOX_SELECT=Tab in the key
      *  domain and DELETE_WIRE=Tab → left-click in the mixed domain ship side by side).
-     *  Data untouched on refusal. */
+     *  Data untouched on refusal. The rules themselves live in {@link #validate}.
+     *  拒绝时数据不动；规则本体在 {@link #validate}。 */
     public static boolean setSequence(Action a, java.util.List<Step> seq) {
-        if (seq == null || seq.isEmpty() || seq.size() > MAX_STEPS) return false;
-        if (a == Action.PAN && seq.size() != 1) return false;
-        if (hasMouseStep(seq) && !mouseStepAllowed(a)) return false;
-        // PAN 抓图键独占（双向、同作用域序列的键步——拦截只发生在图编辑器屏幕内，
-        // 其他作用域的键照常进引擎） / PAN grab-key exclusivity (both ways, the key steps
-        // of same-scope sequences — the interception only happens on the graph-editor
-        // screen; other scopes' keys reach the engine freely)
-        int panKey = panHoldKey();
-        if (a != Action.PAN && a.scope == Scope.GRAPH && panKey >= 0) {
-            for (var st : seq) if (st.key() == panKey) return false;
-        } else if (a == Action.PAN) {
-            for (var other : Action.values()) {
-                if (other == a || other.scope != Scope.GRAPH) continue;
-                for (var st : sequence(other)) if (st.key() == seq.get(0).key()) return false;
-            }
-        }
-        // 同作用域同域前缀歧义（跨作用域各绑各的；跨域事件流不同、可共存）
-        // Same-scope, same-domain prefix ambiguity (cross-scope binds freely; the pure-key
-        // and mixed domains validate separately and coexist)
-        boolean mixed = hasMouseStep(seq);
-        for (var other : Action.values()) {
-            if (other == a || other.scope != a.scope || sequence(other).isEmpty()
-                || hasMouseStep(sequence(other)) != mixed) continue;
-            if (prefixAmbiguous(seq, sequence(other))) return false;
-        }
+        if (!validate(a, seq).ok()) return false;
         sequences.set(a.ordinal(), java.util.List.copyOf(seq));
         buffer.clear();
         mouseBuffer.clear();

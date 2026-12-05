@@ -50,7 +50,10 @@ final class NodeCommentRenderer {
                                     Map<Integer, String> lockedNodes) {
         expandedNodeIds = editNodeIds != null ? editNodeIds : java.util.Collections.emptySet();
         nodeEditStatesById = editStates != null ? editStates : java.util.Collections.emptyMap();
-        int w = screen.width, h = screen.height;
+        // 预览入口没有屏幕（renderPreviewNodes 传 null）：跳过视锥剔除。
+        // The preview entry has no screen (renderPreviewNodes passes null): skip the cull.
+        int w = screen != null ? screen.width : Integer.MAX_VALUE;
+        int h = screen != null ? screen.height : Integer.MAX_VALUE;
         float margin = 50;
         for (var n : nodes) {
             if (n.type != NodeType.COMMENT) continue;

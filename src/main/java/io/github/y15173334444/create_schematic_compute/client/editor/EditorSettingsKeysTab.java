@@ -1,88 +1,344 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorKeys.Action;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorKeys.Scope;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorKeys.Step;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.function.IntFunction;
+
+import static io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsChrome.*;
 
 /**
- * 键位绑定 tab：动作列表 + 屏幕虚拟键盘 + 键序录入（自 {@link EditorSettingsScreen} 拆分，
- * docs/gui-decomposition-plan.md 步骤 3 最后一刀）。
- * The key-bindings tab: the action list, the on-screen virtual keyboard and the
- * key-sequence recording, split out of {@link EditorSettingsScreen} (the last cut of
- * roadmap step 3).
+ * 键位绑定页。收起态 = 当前作用域的动作列表（名称 + 说明 + 键帽样式的现值），一次只看一个作用域。
+ * 点击一行即展开屏幕键盘并<b>开始监听物理按键</b>：按下的键追加为一步（等同点它的键帽），修饰键先挂起，
+ * 鼠标步仍点右侧的鼠标键。整条序列经「确定绑定」才提交，冲突提示点名占用者。
+ * The key-bindings page. Collapsed, it lists the current scope's actions (name, description and
+ * the binding as keycaps), one scope at a time. Clicking a row opens the on-screen keyboard and
+ * <b>starts listening to the physical keyboard</b>: pressed keys append steps exactly as clicking
+ * their caps would, modifiers latch first, and mouse steps still come from the chips on the right.
+ * Nothing commits until Bind, and a clash message names the action in the way.
  *
- * <p><b>行为零变更</b>：实现逐字搬迁，只有隐式外层访问改为经 {@link EditorSettingsHost} 取得；
- * 本 tab 自己的状态（录入目标 / 录入序列 / 挂起修饰 / 列表滚动与滚动条拖拽 / 冲突提示）随实现
- * 搬入，屏幕的输入分发经访问器读写。序列 / 键码的可读文本随 {@code seqText}/{@code keyName}
- * 下沉 {@link EditorKeys}（原屏幕静态助手，搬迁时仅本 tab 使用）。
- * <b>Behaviour-preserving</b>: the implementation moved verbatim and the implicit outer-class
- * accesses now go through {@link EditorSettingsHost}. This tab's own state (the rebind target /
- * pending sequence / latched modifiers / list scroll and scrollbar drag / clash message) moved
- * with it, and the screen's input dispatch reaches it through accessors. The sequence/keycode
- * formatting sank into {@link EditorKeys} as {@code seqText}/{@code keyName} (formerly static
- * screen helpers whose only caller was this tab).</p>
+ * <p>规则与语义都在 {@link EditorKeys}；本类只做录入状态机（不依赖 I18n，可无头测）和绘制。
+ * The rules and semantics live in {@link EditorKeys}; this class is only the recording state
+ * machine (I18n-free, headless-testable) plus the drawing.</p>
  */
 final class EditorSettingsKeysTab {
 
+    private static final String P = "gui.create_schematic_compute.";
+    private static final String S = P + "settings.";
+    /** 行高、作用域开关下方留白、收起按钮高度、滚动条与列表右缘的间距。
+     *  Row height, the gap under the scope switch, the collapse button height, the scrollbar strip. */
+    static final int ROW_H = 22, SCOPE_GAP = 8, COLLAPSE_H = 16, SCROLL_STRIP = 10;
+    /** 鼠标键列宽（渲染与命中共用）。 / Mouse-chip column width (shared by rendering and hit-testing). */
+    static final int CHIPS_W = 72;
+    /** 展开态（键盘 + 鼠标键）并排、导航仍可见时需要的最小内容宽（键帽单位约 8、窄列列表约 140）。
+     *  窗口去掉导航与左右边距后不到这个宽度，才收起导航。
+     *  Minimum content width for the expanded keyboard layout with the navigation still visible
+     *  (keycap unit about 8, list column about 140); below it the navigation hides. */
+    static final int MIN_EXPANDED_W = 410;
+    private static final String ARROW = "→";
+    private static final Scope[] SCOPES = Scope.values();
+    private static final IntFunction<String> MOUSE_NAMES = b -> I18n.get(P + "editorkeys.mouse." + b);
+
+    /** 录入问题的类别；渲染时才翻译成文字。 / The kind of recording problem; translated to text at render time. */
+    enum Problem { MAX_STEPS, PAN_SINGLE, KEY_ONLY, RESERVED_KEY, CLASH }
+
     private final EditorSettingsHost h;
 
-    // ── 键位状态（原 EditorSettingsScreen 字段）/ keys state (moved from the screen) ──
+    private Scope scope = Scope.GRAPH;
+    /** 当前作用域下的动作（枚举序）。 / The current scope's actions, in enum order. */
+    private final ArrayList<Action> actions = new ArrayList<>();
+    /** 录入目标（actions 里的下标），-1 = 未选中 / 已收起。 / The action being rebound (an index into actions), -1 = none. */
+    private int target = -1;
+    /** 录入中的队列（打开时预填当前绑定）。 / The sequence being recorded (pre-filled with the current binding). */
+    private final ArrayList<Step> pending = new ArrayList<>();
+    /** 挂起的修饰开关（随下一步入列后复位）。 / Latched modifiers (cleared when the next step is recorded). */
+    private int latchedMods;
+    private Problem problem;
+    /** 冲突的对方动作（problem == CLASH 时）。 / The other action in a clash (when problem == CLASH). */
+    private Action clash;
+    private int scroll;
+    private boolean dragging;
+    private float dragY;
+    private int dragOffset;
+    /** 物理录入：仍按着的键——按住不放只算一步。 / Physical recording: keys still held — a held key counts once. */
+    private final Set<Integer> held = new java.util.HashSet<>();
+    /** 这一帧的悬停提示。 / This frame's hover tooltip. */
+    private String tooltip;
 
-    /** 展开虚拟键盘后正在设置的动作 ordinal，-1 = 未选中/收起。
-     *  Keys tab: the action being set while the virtual keyboard is open, -1 = none/collapsed. */
-    private int keybindTarget = -1;
-    /** 录入中的序列（打开键盘时预填当前绑定，点键帽追加步骤）。
-     *  The sequence being recorded (pre-filled with the current binding on open; cap clicks append steps). */
-    private final java.util.ArrayList<EditorKeys.Step> pendingSeq = new java.util.ArrayList<>();
-    /** 挂起的修饰开关（点键帽随步骤入列后自动复位）。
-     *  Latched modifier toggles (cleared automatically when a step is recorded). */
-    private int latchedMods = 0;
-    /** 键位列表滚动偏移（行数）与滚动条拖拽状态（颜色列表同款交互）。
-     *  Key-list scroll offset (rows) and scrollbar drag state (same interaction as the colors list). */
-    private int keysScroll = 0;
-    private boolean keysScrollbarDrag = false;
-    private float keysScrollbarDragStartY = 0f;
-    private int keysScrollbarDragStartOff = 0;
-    /** 重绑冲突提示（显示在内容区底部，非空即显示）。 / rebind clash message shown at the content bottom when non-null. */
-    private String rebindConflict;
-
-    EditorSettingsKeysTab(EditorSettingsHost h) { this.h = h; }
-
-    // ── 访问器：屏幕输入分发读写 / accessors used by the screen's input dispatch ──
-    int keysScroll() { return keysScroll; }
-    void setKeysScroll(int v) { keysScroll = v; }
-    boolean keysScrollbarDrag() { return keysScrollbarDrag; }
-    void setKeysScrollbarDrag(boolean v) { keysScrollbarDrag = v; }
-    void setKeysScrollbarDragStart(float y, int off) { keysScrollbarDragStartY = y; keysScrollbarDragStartOff = off; }
-    int keybindTarget() { return keybindTarget; }
-    void setLatchedMods(int v) { latchedMods = v; }
-    void setRebindConflict(String v) { rebindConflict = v; }
-    java.util.ArrayList<EditorKeys.Step> pendingSeq() { return pendingSeq; }
-
-    /** 收起重绑区：清空录入目标 / 序列 / 挂起修饰（屏幕 collapseExpanded 的键位部分；
-     *  展开态标志 expanded 归屏幕，由屏幕自己复位）。
-     *  Collapse the rebind flow: clear the target / pending sequence / latched mods
-     *  (the keys half of the screen's collapseExpanded; the expanded flag itself stays
-     *  on the screen, which resets it). */
-    void collapseRebind() {
-        keybindTarget = -1;
-        pendingSeq.clear();
-        latchedMods = 0;
+    EditorSettingsKeysTab(EditorSettingsHost h) {
+        this.h = h;
+        loadScope();
     }
 
-    /** 虚拟键帽：label 显示文本、code GLFW 键码（0 = 纯修饰开关）、w 宽度（键帽单位）、
-     *  modBit 非零 = 修饰开关（点击翻转该修饰位，不进主键槽）。
-     *  A virtual keycap: label, GLFW code (0 = pure modifier toggle), width in keycap
-     *  units, modBit != 0 = modifier toggle (clicks flip the bit, never the main-key slot). */
+    // ── 不依赖实例的规则 / rules that need no instance ──
+
+    /** 某作用域下的动作（枚举序）。 / The actions of one scope, in enum order. */
+    static List<Action> actionsFor(Scope scope) {
+        var out = new ArrayList<Action>();
+        for (var a : Action.values()) if (a.scope == scope) out.add(a);
+        return out;
+    }
+
+    /** 物理修饰键对应的修饰位（左右不分、共用一位）；不是修饰键则为 0。
+     *  The modifier bit of a physical modifier key (left and right share one bit); 0 for other keys. */
+    static int modifierBit(int key) {
+        return switch (key) {
+            case GLFW.GLFW_KEY_LEFT_CONTROL, GLFW.GLFW_KEY_RIGHT_CONTROL -> EditorKeys.MOD_CTRL;
+            case GLFW.GLFW_KEY_LEFT_SHIFT, GLFW.GLFW_KEY_RIGHT_SHIFT -> EditorKeys.MOD_SHIFT;
+            case GLFW.GLFW_KEY_LEFT_ALT, GLFW.GLFW_KEY_RIGHT_ALT -> EditorKeys.MOD_ALT;
+            default -> 0;
+        };
+    }
+
+    /** 不可绑定的物理键：Esc（取消）与 F 行。 / Physical keys that cannot be bound: Esc (cancel) and the F row. */
+    static boolean reservedKey(int key) {
+        return key == GLFW.GLFW_KEY_ESCAPE || key >= GLFW.GLFW_KEY_F1 && key <= GLFW.GLFW_KEY_F25;
+    }
+
+    static Problem problemOf(EditorKeys.Verdict verdict) {
+        return switch (verdict.status()) {
+            case TOO_MANY -> Problem.MAX_STEPS;
+            case PAN_SINGLE -> Problem.PAN_SINGLE;
+            case MOUSE_NOT_ALLOWED -> Problem.KEY_ONLY;
+            case PAN_KEY_TAKEN, PREFIX_CLASH -> Problem.CLASH;
+            case EMPTY, OK -> null;
+        };
+    }
+
+    /** 一条序列逐步的键帽文字（Ctrl+Z、左键……）。 / The keycap label of every step in a sequence. */
+    static List<String> stepLabels(List<Step> seq) {
+        var out = new ArrayList<String>(seq.size());
+        for (var st : seq) {
+            out.add(st.key() < 0 ? MOUSE_NAMES.apply(EditorKeys.stepMouseButton(st))
+                : EditorKeys.modsText(st.mods()) + EditorKeys.keyName(st.key()));
+        }
+        return out;
+    }
+
+    // ── 录入状态机 / the recording state machine ──
+
+    /** 是否正在录入（屏幕键盘展开）。 / Whether a recording is open (the on-screen keyboard is showing). */
+    boolean recording() { return target >= 0; }
+
+    /** 物理按键录入：修饰键挂起；其余键追加为一步，等同点它的键帽。按住不放只算一步；Esc 与 F 行不可绑。
+     *  Physical key recording: modifiers latch; every other key appends a step exactly as clicking
+     *  its cap would. A held key counts once; Esc and the F row cannot be bound. */
+    void recordKey(int key, int mods) {
+        if (target < 0) return;
+        int bit = modifierBit(key);
+        if (bit != 0) { latchedMods |= bit; return; }
+        if (!held.add(key)) return;
+        if (reservedKey(key)) { problem = Problem.RESERVED_KEY; clash = null; return; }
+        append(new Step(key, latchedMods | mods));
+    }
+
+    /** 物理键松开：之后再次按下才算新的一步。 / A physical key was released: the next press is a new step. */
+    void releaseKey(int key) { held.remove(key); }
+
+    private void append(Step step) {
+        Action action = actions.get(target);
+        if (action == Action.PAN && !pending.isEmpty()) { problem = Problem.PAN_SINGLE; clash = null; return; }
+        if (pending.size() >= EditorKeys.MAX_STEPS) { problem = Problem.MAX_STEPS; clash = null; return; }
+        pending.add(step);
+        latchedMods = 0; // 修饰随步骤入列复位 / mods clear with the recorded step
+        problem = null;
+        clash = null;
+    }
+
+    /** 确定绑定：把录入队列整条提交；空队列 + 确定 = 解除绑定。成功后预填当前生效触发。
+     *  Bind: commit the recording wholesale; an empty queue + Bind unbinds. On success the live
+     *  trigger pre-fills the recording. */
+    void confirm() {
+        if (target < 0) return;
+        Action action = actions.get(target);
+        if (pending.isEmpty()) {
+            EditorKeys.clearSequence(action);
+            problem = null;
+            clash = null;
+            return;
+        }
+        var verdict = EditorKeys.validate(action, pending);
+        if (!verdict.ok()) { problem = problemOf(verdict); clash = verdict.clash(); return; }
+        EditorKeys.setSequence(action, List.copyOf(pending));
+        pending.clear();
+        pending.addAll(EditorKeys.sequence(action));
+        problem = null;
+        clash = null;
+    }
+
+    private void capClicked(Keycap c) {
+        if (c.modBit() != 0) { latchedMods ^= c.modBit(); return; }
+        if (c.code() == GLFW.GLFW_KEY_ESCAPE) {
+            pending.clear();
+            latchedMods = 0;
+            problem = null;
+            clash = null;
+            return;
+        }
+        append(new Step(c.code(), latchedMods));
+    }
+
+    /** 鼠标键点击 = 把该按钮作为鼠标步加入队列；队列里已有它则移除最后一处（再次点击取消）。
+     *  A mouse-chip click adds that button as a mouse step, or removes its last occurrence when it
+     *  is already queued (a second click cancels). */
+    private void chipClicked(int button) {
+        if (!EditorKeys.mouseStepAllowed(actions.get(target))) { problem = Problem.KEY_ONLY; clash = null; return; }
+        for (int i = pending.size() - 1; i >= 0; i--) {
+            if (pending.get(i).key() < 0 && -1 - pending.get(i).key() == button) {
+                pending.remove(i);
+                problem = null;
+                clash = null;
+                return;
+            }
+        }
+        pending.add(new Step(EditorKeys.mouseStepKey(button), latchedMods));
+        latchedMods = 0;
+        problem = null;
+        clash = null;
+    }
+
+    /** 操作条：删一步 / 默认 / 清除 / 确定绑定。 / The action bar: step back / default / clear / bind. */
+    private void barClicked(int index) {
+        switch (index) {
+            case 0 -> { if (!pending.isEmpty()) pending.removeLast(); problem = null; clash = null; }
+            case 1 -> EditorKeys.resetToDefault(actions.get(target));
+            case 2 -> { pending.clear(); latchedMods = 0; problem = null; clash = null; }
+            case 3 -> confirm();
+            default -> { }
+        }
+    }
+
+    /** 选中动作行并展开屏幕键盘：预填该动作当前触发序列，所见即所改。
+     *  Select an action row and open the keyboard, pre-filled with its current trigger. */
+    void selectRow(int index) {
+        if (index < 0 || index >= actions.size()) return;
+        target = index;
+        pending.clear();
+        pending.addAll(EditorKeys.sequence(actions.get(index)));
+        latchedMods = 0;
+        problem = null;
+        clash = null;
+        held.clear();
+        h.setExpanded(true);
+    }
+
+    /** 收起录入：清空目标 / 队列 / 挂起修饰 / 按住的键。 / Collapse the recording: clear the target, the queue, the latched modifiers and the held keys. */
+    void collapse() {
+        target = -1;
+        pending.clear();
+        latchedMods = 0;
+        problem = null;
+        clash = null;
+        held.clear();
+        dragging = false;
+    }
+
+    int minExpandedWidth() { return MIN_EXPANDED_W; }
+
+    // 录入状态的只读视图与操作条入口（包内：测试驱动状态机用）。
+    // Read-only views of the recording state and the bar entry point (package-private: tests drive the state machine).
+    List<Step> pending() { return List.copyOf(pending); }
+    Problem problem() { return problem; }
+    Action clash() { return clash; }
+    void pressBar(int index) { if (target >= 0) barClicked(index); }
+
+    // ── 列表滚动 / list scrolling ──
+
+    private int listTop() { return h.cy() + EditorSettingsSegments.HEIGHT + SCOPE_GAP; }
+    private int listBottom() { return h.h() - 8 - 24; }
+    int visibleRows() { return Math.max(1, (listBottom() - listTop()) / ROW_H); }
+    int maxScroll() { return Math.max(0, actions.size() - visibleRows()); }
+
+    void wheel(double dy) { scroll = EditorSettingsScroll.clamp(scroll - (int) Math.signum(dy), maxScroll()); }
+    boolean dragging() { return dragging; }
+    void stopDrag() { dragging = false; }
+
+    void dragTo(double my) {
+        int max = maxScroll();
+        int travel = (listBottom() - listTop()) - thumbHeight();
+        if (!dragging || max <= 0 || travel <= 0) return;
+        scroll = EditorSettingsScroll.clamp(dragOffset + Math.round((float) (my - dragY) * max / travel), max);
+    }
+
+    private int thumbHeight() { return Math.max(12, (listBottom() - listTop()) * visibleRows() / actions.size()); }
+
+    /** 滚动条滑块 {x, y, w, h}；渲染、命中、拖拽共用。 / Scrollbar thumb {x, y, w, h}; shared by rendering, hit-testing and dragging. */
+    private int[] thumb(int listRight) {
+        int track = listBottom() - listTop(), thumbH = thumbHeight(), max = maxScroll();
+        int y = listTop() + (max > 0 ? (track - thumbH) * scroll / max : 0);
+        return new int[]{listRight - SCROLL_STRIP + 2, y, EditorSettingsScroll.WIDTH, thumbH};
+    }
+
+    // ── 几何 / geometry ──
+
+    private int listWidth(int left, int right) {
+        return Math.max(76, Math.min(260, (right - left) / 3));
+    }
+
+    private int chipsX(int right) { return right - CHIPS_W; }
+
+    /** 键帽单位尺寸：可用宽度 ÷ 最宽行（≈15.5 单位），钳制 6..24。
+     *  Keycap unit: usable width ÷ the widest row (~15.5 units), clamped to 6..24. */
+    private float unit(int left, int right) {
+        int avail = (right - left) - 14 - listWidth(left, right) - 12 - CHIPS_W - 12 - 24;
+        return Math.max(6f, Math.min(24f, (avail - 14) / 15.75f));
+    }
+
+    /** 键帽间距：小键帽缩到 1px 省宽。 / Cap gap: 1px for small caps. */
+    static float gap(float unit) { return unit < 13f ? 1f : 2f; }
+
+    /** 键盘网格总宽（像素，含键帽间距）。 / Keyboard grid width in pixels, gaps included. */
+    static float gridWidth(float unit) {
+        float gap = gap(unit), max = 0;
+        for (var row : KEY_ROWS) {
+            float w = 0;
+            for (var c : row) w += c.w() * unit + gap;
+            max = Math.max(max, w - gap);
+        }
+        return max;
+    }
+
+    private float keyboardLeft(int left, int right) { return chipsX(right) - 12 - gridWidth(unit(left, right)); }
+
+    /** 操作栏：键盘下方一行；左缘不足或太靠下时停靠在列表下方并缩短按钮。
+     *  The action bar: one row under the keyboard; when its left edge would not fit or it would fall
+     *  off the bottom, it docks under the list with shorter buttons. */
+    private KeyBar barGeometry(float keyboardBottom, int left, int listRight, int right) {
+        int y = (int) keyboardBottom + 20;
+        if (right - 254 < listRight + 6 || y + 16 > h.h() - 8) {
+            int width = Math.min(59, Math.max(1, (right - left - 70 - 12) / 4));
+            return new KeyBar(right - 4 * width - 12, listBottom() + 4, width, 4);
+        }
+        return new KeyBar(right - 254, y, 59, 6);
+    }
+
+    private record KeyBar(int left, int y, int width, int gap) {
+        int x(int i) { return left + i * (width + gap); }
+        boolean hit(int i, double mx, double my) {
+            return mx >= x(i) && mx < x(i) + width && my >= y && my < y + 16;
+        }
+    }
+
+    /** 虚拟键帽：显示文本、GLFW 键码（0 = 纯修饰开关）、宽度（键帽单位）、修饰位（非零 = 修饰开关）。
+     *  A virtual keycap: label, GLFW code (0 = pure modifier toggle), width in keycap units, and the
+     *  modifier bit (nonzero = a modifier toggle). */
     record Keycap(String label, int code, float w, int modBit) { }
 
     private static Keycap cap(String label, int code, float w, int modBit) { return new Keycap(label, code, w, modBit); }
 
-    /** 无 F 行紧凑配列：Esc + 数字行 + 三行字母 + 底部修饰行，右缘塞下 Home 与方向键。
-     *  Esc 键帽 = 清空当前选择（Esc 是编辑器保留键，不可绑）；L/R 修饰键帽共用同一开关位。
-     *  No-F-row compact layout. The Esc cap clears the selection (Esc is a reserved
-     *  editor key, not bindable); the L/R modifier caps share one toggle bit. */
+    /** 无 F 行紧凑配列：Esc + 数字行 + 三行字母 + 底部修饰行，右缘塞下 Home 与方向键。Esc 键帽 = 清空当前选择
+     *  （Esc 是编辑器保留键，不可绑）；左右修饰键帽共用同一开关位。
+     *  No-F-row compact layout. The Esc cap clears the selection (Esc is a reserved editor key, not
+     *  bindable); the left/right modifier caps share one toggle bit. */
     static final Keycap[][] KEY_ROWS = {
         { cap("Esc", 256, 1, 0), cap("`", 96, 1, 0), cap("1", 49, 1, 0), cap("2", 50, 1, 0), cap("3", 51, 1, 0),
           cap("4", 52, 1, 0), cap("5", 53, 1, 0), cap("6", 54, 1, 0), cap("7", 55, 1, 0), cap("8", 56, 1, 0),
@@ -101,327 +357,228 @@ final class EditorSettingsKeysTab {
           cap("◀", 263, 1, 0), cap("▼", 264, 1, 0), cap("▶", 262, 1, 0) },
     };
 
-    /** 键位 tab 展开态：动作列表窄列宽 / 鼠标键列宽。 / expanded keys tab: narrow list width / mouse-column width. */
-    int keysListW() { return Math.max(76, Math.min(260, h.w() / 3)); }
+    // ── 输入 / input ──
 
-    // ── 键位列表几何（渲染 / 命中 / 拖拽共用单一来源） ──
-    // ── Key-list geometry (single source shared by render, hit-testing and dragging) ──
-
-    /** 列表顶部 y。 / list top y. */
-    int keysListTop() { return h.cy() + 2; }
-    /** 列表底部 y（内容区底再上提 24px，给「收起」按钮留固定位置）。 / list bottom y (24px above the content bottom, reserving a fixed slot for the Collapse button). */
-    int keysListBot() { return h.h() - 8 - 24; }
-    int keysVisibleRows() { return Math.max(1, (keysListBot() - keysListTop()) / KEY_ROW_H); }
-    int keysMaxScroll() { return Math.max(0, EditorKeys.Action.values().length - keysVisibleRows()); }
-    /** 鼠标键列宽（渲染与命中共用）。 / mouse-chip column width (shared by render and hit-testing). */
-    static final int KEYS_CHIPS_W = 72;
-
-    /** 键帽单位尺寸：可用宽度 ÷ 最宽行（≈15.5 单位），钳制 6..24（窄窗口自动缩小）。 / keycap unit: available width ÷ the widest row (~15.5 units), clamped 6..24. */
-    float keysUnit() {
-        int avail = h.w() - 14 - keysListW() - 12 - KEYS_CHIPS_W - 12 - 24;
-        return Math.max(6f, Math.min(24f, (avail - 14) / 15.75f));
-    }
-
-    /** 键帽间距：小键帽缩到 1px 省宽（渲染与命中共用同一规则）。 / cap gap: 1px for small caps (shared by render and hit-testing). */
-    static float keysGap(float u) { return u < 13f ? 1f : 2f; }
-
-    /** 键盘网格总宽（像素，含键帽间距）。 / keyboard grid width in pixels (gaps included). */
-    static float keysGridW(float u) {
-        float gap = keysGap(u);
-        float max = 0;
-        for (var row : KEY_ROWS) {
-            float w = 0;
-            for (var c : row) w += c.w() * u + gap;
-            max = Math.max(max, w - gap);
-        }
-        return max;
-    }
-
-    /** 键位 tab 渲染：收起态为全宽动作列表；点击行后界面左滑（展开态）—— 左侧窄列列表 +
-     *  右侧虚拟键盘 + 鼠标三键。选择语义：修饰键帽 = 开关可多选，非修饰键帽 = 主键单选槽；
-     *  底部实时预览，点「确定绑定」才落绑定（冲突检查）；选中动作的现值键帽描边显示。
-     *  Keys tab rendering: collapsed = full-width action list; clicking a row slides the
-     *  UI left (expanded) into a narrow list + virtual keyboard + three mouse buttons.
-     *  Modifier caps are toggles, non-modifier caps fill the single main-key slot; the
-     *  bottom bar previews live and only Bind commits (clash-checked); the action's
-     *  current binding caps are outlined. */
-    void renderKeysTab(GuiGraphics g, int mx, int my, int cx, int cy,
-                               int contentRight, int contentBottom) {
-        var actions = EditorKeys.Action.values();
-        int listRight = h.expanded() ? cx + keysListW() : contentRight;
-        int listTop = keysListTop(), listBot = keysListBot();
-        int maxScroll = keysMaxScroll();
-        if (keysScroll < 0) keysScroll = 0;
-        if (keysScroll > maxScroll) keysScroll = maxScroll;
-        for (int i = keysScroll; i < actions.length; i++) {
-            int ry = listTop + (i - keysScroll) * KEY_ROW_H;
-            if (ry + KEY_ROW_H > listBot) break;
-            var a = actions[i];
-            boolean selected = h.expanded() && keybindTarget == i;
-            boolean hov = !selected && mx >= cx && mx <= listRight - 10 && my >= ry && my <= ry + KEY_ROW_H - 2;
-            EditorSettingsChrome.panel(g, cx, ry, listRight - cx - 10, KEY_ROW_H - 2, selected, hov);
-            // 行文本 = 该动作唯一触发（统一序列，鼠标步照渲染）：Ctrl+Z、右键、
-            // Tab → 左键、Tab → 左键 → A → 右键，未绑为「—」。
-            // Row text = the action's single trigger (the unified sequence, mouse steps
-            // rendered as-is): Ctrl+Z, right-click, Tab → left-click,
-            // Tab → left-click → A → right-click; "—" when unbound.
-            String cur = EditorKeys.seqText(EditorKeys.sequence(a), EditorKeysTabMouseNames);
-            // 动作名 + 当前绑定，超宽按窄列截断（预留滚动条条带；展开态列表变窄时防压进键盘区）。
-            // Action name + current binding, truncated to the narrowed list width (reserving
-            // the scrollbar strip).
-            String text = I18n.get("gui.create_schematic_compute." + a.langKey) + ":  " + cur;
-            text = h.font().plainSubstrByWidth(text, listRight - (cx + 6) - 14);
-            g.drawString(h.font(), text, cx + 6, ry + 7, 0xFFCCCCCC, false);
-        }
-        // 滚动条（thumb 可拖拽）——几何与命中/拖拽共用 keysScrollbarThumb。
-        // Scrollbar (draggable thumb) — geometry shared with hit-testing/dragging.
-        if (maxScroll > 0) {
-            int[] sb = keysScrollbarThumb(listRight);
-            g.fill(sb[0], listTop, sb[0] + sb[2], listBot, EditorSettingsChrome.SURFACE); // 滚动条轨道 = 内凹井 / track = inset well
-            g.fill(sb[0] + 1, sb[1], sb[0] + sb[2] - 1, sb[1] + sb[3], EditorSettingsChrome.LINE);
-        }
-        // 冲突提示：收起态在列表底部；展开态移到操作条下方（contentBottom-12 处会被
-        // 「收起」按钮盖住 —— 按钮后画）。
-        // Clash message: list bottom when collapsed; below the bar when expanded (at
-        // contentBottom-12 it is painted over by the Collapse button, which draws later).
-        if (rebindConflict != null && !h.expanded())
-            g.drawString(h.font(), "§c" + rebindConflict, cx, contentBottom - 12, 0xFFFFFFFF, false);
-        if (!h.expanded() || keybindTarget < 0) return;
-
-        // ── 展开态：右侧虚拟键盘 + 鼠标三键 + 底部 预览/默认/清除/确定 ──
-        // Expanded: virtual keyboard + mouse buttons on the right, preview/default/clear/bind bar.
-        float u = keysUnit();
-        int chipsX = h.w() - 14 - KEYS_CHIPS_W;
-        var target = actions[keybindTarget];
-
-        // 鼠标三键（竖排；点击 = 鼠标步进/出录入队列，与键帽步骤自由交错）。
-        // 仅 mouseStepAllowed 动作显示；当前触发/待录含该按钮时绿描边（与键帽现值描边同语义）。
-        // Mouse buttons (vertical; a click moves the button in/out of the recording
-        // queue, interleaving freely with keycap steps). Shown for mouseStepAllowed
-        // actions only; green outline when the live trigger or the pending queue holds
-        // the button, same semantics as the keycaps.
-        if (EditorKeys.mouseStepAllowed(target)) {
-            for (int m = 0; m < 3; m++) {
-                int btn = m; // lambda 捕获需实际最终变量 / lambdas need an effectively-final copy
-                int chy = cy + 2 + m * 24;
-                boolean chov = mx >= chipsX && mx <= chipsX + KEYS_CHIPS_W && my >= chy && my <= chy + 20;
-                // 绿描边 = 当前触发或待录队列含有该按钮的鼠标步（待录与现值同语义高亮，
-                // 再次点击取消）。
-                // Green outline = the live trigger or the pending queue holds a mouse
-                // step of this button (pending highlights like the live value; a second
-                // click cancels it).
-                boolean bound = EditorKeys.sequence(target).stream().anyMatch(s -> s.key() < 0 && -1 - s.key() == btn)
-                    || pendingSeq.stream().anyMatch(s -> s.key() < 0 && -1 - s.key() == btn);
-                g.fill(chipsX, chy, chipsX + KEYS_CHIPS_W, chy + 20, chov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE);
-                g.renderOutline(chipsX, chy, KEYS_CHIPS_W, 20, bound ? 0xFF5A8A3A : EditorSettingsChrome.LINE);
-                g.drawString(h.font(), I18n.get("gui.create_schematic_compute.editorkeys.mouse." + m),
-                    chipsX + 8, chy + 6, bound ? 0xFFCCFFCC : EditorSettingsChrome.BRASS, false);
+    void click(double mx, double my, int left, int right) {
+        boolean open = target >= 0;
+        int listRight = open ? left + listWidth(left, right) : right;
+        int scopeHit = EditorSettingsSegments.hit(left, h.cy(), listRight - left, SCOPES.length, mx, my);
+        if (scopeHit >= 0) {
+            if (scope != SCOPES[scopeHit]) {
+                collapse();
+                h.setExpanded(false);
+                scope = SCOPES[scopeHit];
+                loadScope();
+                scroll = 0;
             }
-        }
-
-        // 键盘（行左对齐，宽键向右伸出，真实配列观感）。
-        // Keyboard rows left-aligned with wide keys overhanging right, like a real board.
-        // 修饰键帽点亮 = 挂起开关 ∪ 已录末步的修饰 —— 只看挂起开关的话，打开键盘预填
-        // 现绑定（如 Ctrl+Z）时 Ctrl 不亮、追加步骤后（修饰随步入列）又立刻熄灭。
-        // Modifier caps light up = latched toggles ∪ the last recorded step's mods —
-        // latched alone would leave Ctrl dark on prefill (Ctrl+Z) and right after a
-        // step absorbs the latched mods.
-        int shownMods = latchedMods;
-        if (!pendingSeq.isEmpty()) shownMods |= pendingSeq.get(pendingSeq.size() - 1).mods();
-        float kx0 = chipsX - 12 - keysGridW(u);
-        float ky = cy + 2;
-        float gap = keysGap(u);
-        for (var row : KEY_ROWS) {
-            float kx = kx0;
-            for (var c : row) {
-                float w = c.w() * u;
-                boolean hov = mx >= kx && mx <= kx + w && my >= ky && my <= ky + u;
-                int bg = hov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE;
-                if (c.modBit() != 0 && (shownMods & c.modBit()) != 0) bg = EditorSettingsChrome.ACTIVE; // 挂起/末步修饰点亮 / latched or last-step mods lit
-                g.fill((int) kx, (int) ky, (int) (kx + w), (int) (ky + u), bg);
-                // 录入中序列的键帽绿描边（打开时预填 = 现绑定，录入后 = 已录步骤）。
-                // Caps of the recorded sequence get the green outline (pre-filled with the
-                // current binding on open, then the recorded steps).
-                boolean inSeq = c.code() > 0;
-                if (inSeq) {
-                    inSeq = false;
-                    for (var st : pendingSeq) if (st.key() == c.code()) { inSeq = true; break; }
-                }
-                g.renderOutline((int) kx, (int) ky, (int) w, (int) u, inSeq ? 0xFF5A8A3A : EditorSettingsChrome.LINE);
-                g.drawString(h.font(), c.label(), (int) (kx + w / 2 - h.font().width(c.label()) / 2), (int) (ky + u / 2 - 4), 0xFFCCCCCC, false);
-                kx += w + gap;
-            }
-            ky += u + 3;
-        }
-
-        // 预览行（键盘下方独立一行）：录入中的队列（键步/鼠标步交错，「绑定：
-        // Tab → 左键 → A → 右键」）；挂起修饰以 … 收尾提示「下一步将带上」。
-        // Preview line under the keyboard: the recording queue (key/mouse steps
-        // interleaved, "Bind: Tab → left-click → A → right-click"); latched mods trail
-        // with an ellipsis ("the next step will carry them").
-        int previewY = (int) ky + 6;
-        String preview = I18n.get("gui.create_schematic_compute.settings.bind_label") + ": " + EditorKeys.seqText(pendingSeq, EditorKeysTabMouseNames)
-            + (latchedMods != 0 ? (pendingSeq.isEmpty() ? "" : " → ") + EditorKeys.modsText(latchedMods) + "…" : "");
-        g.drawString(h.font(), "§e" + preview, (int) kx0, previewY, 0xFFFFFFFF, false);
-        var bar = keysBarGeometry(ky, cx, listRight);
-        String[] actionsText = {"bind_step_back", "reset_default", "bind_clear", "bind_confirm"};
-        for (int i = 0; i < actionsText.length; i++) {
-            int bx = bar.x(i);
-            EditorSettingsChrome.panel(g, bx, bar.y(), bar.width(), 16, i == 3, bar.hit(i, mx, my));
-            EditorSettingsChrome.label(g, h.font(), I18n.get("gui.create_schematic_compute.settings." + actionsText[i]),
-                bx + 4, bar.y() + 4, bar.width() - 8, EditorSettingsChrome.TEXT);
-        }
-        // 展开态冲突提示：紧跟操作条下方（键盘区左缘），不与「收起」按钮同域。
-        // Expanded clash message: right below the bar at the keyboard's left edge.
-        if (rebindConflict != null)
-            g.drawString(h.font(), "§c" + rebindConflict, (int) kx0, bar.y() + 18, 0xFFFFFFFF, false);
-
-        // 收起按钮（列表列底部，与颜色 tab 的收起同款样式） / collapse button (list column bottom)
-        int clY = keysListBot() + 4; // 列表下方固定位，不随行数增长 / fixed below the list
-        boolean clHov = mx >= cx && mx <= cx + 64 && my >= clY && my <= clY + 16;
-        g.fill(cx, clY, cx + 64, clY + 16, clHov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE);
-        g.renderOutline(cx, clY, 64, 16, EditorSettingsChrome.LINE);
-        g.drawString(h.font(), "§f" + I18n.get("gui.create_schematic_compute.settings.collapse"), cx + 16, clY + 4, 0xFFFFFFFF, false);
-    }
-
-    /** 键帽点击：修饰键帽翻转挂起开关；Esc 键帽清空整条录入队列（键序 + 鼠标末步）；
-     *  其余追加为下一步（挂起修饰随步骤入列）。菜单键步、鼠标步皆可（键序触发已
-     *  恢复）；PAN 是按住抓图组合键，录满一步后再点键帽提示单步上限。
-     *  Keycap click: modifier caps flip the latched toggles; the Esc cap clears the
-     *  whole recording queue (key steps + the pending mouse step); everything else
-     *  appends the next step (mods latch with the step). The menu takes key and mouse
-     *  steps (its key-sequence trigger is back); PAN is a hold-grab combo — a cap
-     *  click past the first step hints the single-step cap. */
-    void handleKeycapClick(Keycap c) {
-        if (c.modBit() != 0) { latchedMods ^= c.modBit(); return; }
-        if (c.code() == 256) { pendingSeq.clear(); latchedMods = 0; rebindConflict = null; return; }
-        var a = EditorKeys.Action.values()[keybindTarget];
-        if (a == EditorKeys.Action.PAN && !pendingSeq.isEmpty()) {
-            rebindConflict = I18n.get("gui.create_schematic_compute.editorkeys.pan_hold_single");
             return;
         }
-        if (pendingSeq.size() >= EditorKeys.MAX_STEPS) { rebindConflict = I18n.get("gui.create_schematic_compute.settings.bind_max_steps"); return; }
-        pendingSeq.add(new EditorKeys.Step(c.code(), latchedMods));
-        latchedMods = 0; // 修饰随步骤入列复位 / mods clear with the recorded step
-    }
-
-    /** 鼠标键点击 = 把该按钮作为<b>鼠标步</b>加入录入队列——队列里已有该按钮的
-     *  鼠标步则<b>移除最后一处</b>（再次点击取消），否则追加到队尾；键帽步骤与鼠标步
-     *  可自由交错（Tab → 左键 → A → 右键），挂起修饰随步入列。像素动作与 BOX_SELECT
-     *  独占鼠标，拒绝。真正的绑定在「确定绑定」时整条提交。
-     *  Mouse-chip click = add the button as a <b>mouse step</b> to the recording
-     *  queue — if the queue already holds a mouse step of this button, <b>remove the
-     *  last one</b> (a second click cancels), else append at the tail; key steps and
-     *  mouse steps interleave freely (Tab → left-click → A → right-click) and latched
-     *  mods ride with the step. The pixel actions and BOX_SELECT own the mouse and
-     *  refuse. The actual binding is committed wholesale by Bind. */
-    void handleChipClick(EditorKeys.Action a, int button) {
-        if (!EditorKeys.mouseStepAllowed(a)) { rebindConflict = I18n.get("gui.create_schematic_compute.editorkeys.rebind_key_only"); return; }
-        for (int i = pendingSeq.size() - 1; i >= 0; i--) {
-            if (pendingSeq.get(i).key() < 0 && -1 - pendingSeq.get(i).key() == button) {
-                pendingSeq.remove(i);
-                rebindConflict = null;
+        int top = listTop(), listBot = listBottom();
+        if (open) {
+            // 键盘区先于动作行：鼠标键 / 键帽 / 操作条。 / The keyboard area comes before the rows: chips / caps / bar.
+            if (EditorKeys.mouseStepAllowed(actions.get(target))) {
+                for (int m = 0; m < 3; m++) {
+                    int chy = h.cy() + 2 + m * 24;
+                    if (mx >= chipsX(right) && mx < chipsX(right) + CHIPS_W && my >= chy && my < chy + 20) { chipClicked(m); return; }
+                }
+            }
+            float unit = unit(left, right), kx0 = keyboardLeft(left, right), ky = h.cy() + 2, gap = gap(unit);
+            for (var row : KEY_ROWS) {
+                float kx = kx0;
+                for (var c : row) {
+                    float w = c.w() * unit;
+                    if (mx >= kx && mx < kx + w && my >= ky && my < ky + unit) { capClicked(c); return; }
+                    kx += w + gap;
+                }
+                ky += unit + 3;
+            }
+            var bar = barGeometry(ky, left, listRight, right);
+            for (int i = 0; i < 4; i++) if (bar.hit(i, mx, my)) { barClicked(i); return; }
+        }
+        if (maxScroll() > 0) {
+            int[] sb = thumb(listRight);
+            if (mx >= sb[0] && mx < sb[0] + sb[2] && my >= top && my < listBot) {
+                if (my < sb[1]) scroll = Math.max(0, scroll - 3);
+                else if (my >= sb[1] + sb[3]) scroll = Math.min(maxScroll(), scroll + 3);
+                else { dragging = true; dragY = (float) my; dragOffset = scroll; }
                 return;
             }
         }
-        pendingSeq.add(new EditorKeys.Step(EditorKeys.mouseStepKey(button), latchedMods));
-        latchedMods = 0; // 修饰随步入列复位 / mods clear with the recorded step
-    }
-
-    /** 「确定绑定」：把录入队列整条落为该动作的唯一触发（统一序列——键步/鼠标步
-     *  任意交错，纯键序、纯鼠标、键鼠组合、四步交错都是同一种东西）；PAN 恒单步
-     *  （键步=按住抓图、鼠标步=按钮拖动，混录或多步提示）。前缀歧义 / 同域按钮冲突 /
-     *  能力越界拒绝。成功后预填当前生效触发（所见即所改）。
-     *  Bind: commit the recording queue wholesale as the action's single trigger (the
-     *  unified sequence — key/mouse steps interleave freely; a pure key sequence, a
-     *  pure mouse gesture, a key+mouse combo and a 4-step interleave are all the same
-     *  thing); PAN is always single-step (a key step = the hold-grab, a mouse step =
-     *  button-drag; mixing or multi-step is hinted). Prefix ambiguity / same-domain
-     *  button clashes / capability overruns are refused. On success the live trigger
-     *  pre-fills the recording (what you see is what you bound). */
-    void confirmKeybind() {
-        var a = EditorKeys.Action.values()[keybindTarget];
-        if (pendingSeq.isEmpty()) {
-            // 空队列 + 确定 = 解除绑定（「绑定空键」）：NBS 多数动作出厂未绑，也需要能改回
-            // 未绑（清除 → 确定），而不是被「需要按键」拒之门外。
-            // Empty queue + Bind = unbind (the empty-key binding): most NBS actions ship
-            // unbound and must be returnable to unbound (clear → bind) instead of being
-            // refused with "need a key".
-            EditorKeys.clearSequence(a);
-            rebindConflict = null;
+        if (mx >= left && mx < listRight - SCROLL_STRIP && my >= top && my < Math.min(listBot, top + visibleRows() * ROW_H)) {
+            selectRow(scroll + (int) ((my - top) / ROW_H));
             return;
         }
-        if (a == EditorKeys.Action.PAN && pendingSeq.size() > 1) {
-            rebindConflict = I18n.get("gui.create_schematic_compute.editorkeys.pan_hold_single");
-            return;
-        }
-        rebindConflict = EditorKeys.setSequence(a, List.copyOf(pendingSeq))
-            ? null : I18n.get("gui.create_schematic_compute.editorkeys.conflict");
-        if (rebindConflict == null) {
-            pendingSeq.clear();
-            pendingSeq.addAll(EditorKeys.sequence(a));
+        if (open && mx >= left && mx < left + 64 && my >= listBot + 4 && my < listBot + 4 + COLLAPSE_H) {
+            collapse();
+            h.setExpanded(false);
         }
     }
 
-    /** 选中动作行并展开虚拟键盘：预填该动作当前触发序列（含鼠标步），所见即所改。
-     *  Select an action row and open the keyboard, pre-filled with the current trigger
-     *  sequence (mouse steps included). */
-    void selectKeybindRow(int idx) {
-        keybindTarget = idx;
-        var a = EditorKeys.Action.values()[idx];
-        pendingSeq.clear();
-        pendingSeq.addAll(EditorKeys.sequence(a));
-        latchedMods = 0;
-        rebindConflict = null;
-        h.setExpanded(true);
-    }
+    // ── 渲染 / rendering ──
 
-    /** 键位列表行高。 / key-list row height. */
-    static final int KEY_ROW_H = 22;
+    void render(GuiGraphics g, int mx, int my, int left, int right, int bottom) {
+        Font font = h.font();
+        boolean open = target >= 0;
+        int listRight = open ? left + listWidth(left, right) : right;
+        int top = listTop(), listBot = Math.min(listBottom(), bottom);
+        tooltip = null;
+        if (scroll > maxScroll()) scroll = maxScroll();
 
-    /** 键位列表滚动条 thumb {x, y, w, h}（x 依赖当次列表右缘；渲染与拖拽共用几何）。
-     *  Key-list scrollbar thumb {x, y, w, h} (x depends on the current list right edge;
-     *  geometry shared by render and dragging). */
-    int[] keysScrollbarThumb(int listRight) {
-        int trackH = keysListBot() - keysListTop();
-        int thumbH = Math.max(12, trackH * keysVisibleRows() / EditorKeys.Action.values().length);
-        int maxScroll = keysMaxScroll();
-        int thumbY = keysListTop() + (maxScroll > 0 ? (trackH - thumbH) * keysScroll / maxScroll : 0);
-        return new int[]{listRight - 8, thumbY, 6, thumbH};
-    }
+        // 作用域分段开关。 / The scope switch.
+        segments(g, font, left, h.cy(), listRight - left, scopeLabels(), scope.ordinal(),
+            EditorSettingsSegments.hit(left, h.cy(), listRight - left, SCOPES.length, mx, my));
 
-    /** 拖拽推进键位列表：thumb 相对增量换算为行偏移（颜色列表同款）。 / Advance the key list by the dragged thumb delta (colors-list style). */
-    void applyKeysScrollbarDrag(double my) {
-        int maxScroll = keysMaxScroll();
-        if (maxScroll <= 0) return;
-        int trackH = keysListBot() - keysListTop();
-        int thumbH = Math.max(12, trackH * keysVisibleRows() / EditorKeys.Action.values().length);
-        if (trackH - thumbH <= 0) return;
-        float delta = (float) (my - keysScrollbarDragStartY) / (trackH - thumbH);
-        int newOff = keysScrollbarDragStartOff + Math.round(delta * maxScroll);
-        keysScroll = Math.max(0, Math.min(maxScroll, newOff));
-    }
-
-    /** 操作栏左缘不足时停靠底部并缩短按键。 / Dock and shorten the buttons when space is tight. */
-    KeyBar keysBarGeometry(float ky, int cx, int listRight) {
-        int right = h.w() - 14;
-        int y = (int) ky + 20;
-        if (right - 254 < listRight + 6 || y + 16 > h.h() - 8) {
-            int width = Math.min(59, Math.max(1, (right - cx - 70 - 12) / 4));
-            return new KeyBar(right - 4 * width - 12, keysListBot() + 4, width, 4);
+        // 动作行：收起态带说明与键帽，展开态只留名称（其余在右侧录入）。
+        // Action rows: name + description + keycaps when collapsed, names only while recording.
+        int rowsRight = listRight - SCROLL_STRIP;
+        g.enableScissor(left, top, listRight, listBot);
+        for (int i = scroll; i < actions.size(); i++) {
+            int ry = top + (i - scroll) * ROW_H;
+            if (ry + ROW_H > listBot) break;
+            Action action = actions.get(i);
+            boolean selected = open && i == target;
+            boolean hover = mx >= left && mx < rowsRight && my >= ry && my < ry + ROW_H - 2;
+            panel(g, left, ry, rowsRight - left, ROW_H - 2, selected, hover);
+            String name = name(action);
+            if (open) {
+                label(g, font, name, left + 8, ry + 7, rowsRight - left - 16, selected ? textBright() : hover ? text() : textMuted());
+                continue;
+            }
+            boolean modified = !EditorKeys.sequence(action).equals(EditorKeys.defaultSequence(action));
+            drawBinding(g, font, action, left, ry, rowsRight, modified);
+            if (hover) {
+                tooltip = name + " — " + description(action) + (modified ? "  ·  " + I18n.get(S + "keys.modified") : "");
+            }
         }
-        return new KeyBar(right - 254, y, 59, 6);
+        g.disableScissor();
+
+        if (maxScroll() > 0) {
+            int[] sb = thumb(listRight);
+            scrollbar(g, sb[0], top, listBot - top, sb[1], sb[3], mx >= sb[0] && mx < sb[0] + sb[2] && my >= sb[1] && my < sb[1] + sb[3]);
+        }
+
+        String problemText = problemText();
+        if (!open) {
+            if (problemText != null) label(g, font, problemText, left, Math.min(bottom - 12, listBottom() + 6), right - left, error());
+        } else {
+            drawRecorder(g, font, mx, my, left, listRight, right);
+            boolean collapseHover = mx >= left && mx < left + 64 && my >= listBottom() + 4 && my < listBottom() + 4 + COLLAPSE_H;
+            button(g, font, left, listBottom() + 4, 64, COLLAPSE_H, I18n.get(S + "collapse"), ButtonState.NORMAL, collapseHover);
+            if (problemText != null) {
+                label(g, font, problemText, (int) keyboardLeft(left, right), hintY(left, listRight, right), right - (int) keyboardLeft(left, right), error());
+            }
+        }
+        if (tooltip != null) g.renderTooltip(font, Component.literal(tooltip), mx, my);
     }
 
-    record KeyBar(int left, int y, int width, int gap) {
-        int x(int i) { return left + i * (width + gap); }
-        boolean hit(int i, double mx, double my) {
-            return mx >= x(i) && mx < x(i) + width && my >= y && my < y + 16;
+    /** 收起态的一行：名称、说明，右侧键帽样式的现值（放不下时退回单行文字），以及「已改默认」小点。
+     *  A collapsed row: the name, the description, the binding as keycaps on the right (plain text
+     *  when they do not fit) and a dot when the binding differs from the factory one. */
+    private void drawBinding(GuiGraphics g, Font font, Action action, int left, int ry, int right, boolean modified) {
+        var seq = EditorKeys.sequence(action);
+        List<String> labels = stepLabels(seq);
+        int group = 0;
+        for (int i = 0; i < labels.size(); i++) group += (i > 0 ? font.width(ARROW) + 2 : 0) + keycapWidth(font, labels.get(i));
+        int capRight = right - (modified ? 12 : 5);
+        String name = name(action), desc = description(action);
+        int textX = left + 8, descX = textX + font.width(name) + 8, descRight = seq.isEmpty() || group == 0 ? capRight : capRight - group - 8;
+        if (seq.isEmpty()) {
+            label(g, font, I18n.get(S + "keys.unbound"), descX, ry + 7, Math.max(0, capRight - descX), textFaint());
+        } else if (group + 8 <= (right - left) / 2 && descRight - descX >= font.width("…")) {
+            int x = capRight - group;
+            for (int i = 0; i < labels.size(); i++) {
+                if (i > 0) {
+                    g.drawString(font, ARROW, x, ry + 8, textMuted(), false);
+                    x += font.width(ARROW) + 2;
+                }
+                x += keycap(g, font, x, ry + 3, labels.get(i), false, false);
+            }
+            label(g, font, desc, descX, ry + 7, Math.max(0, descRight - descX), textMuted());
+        } else {
+            // 太窄：键帽组放不下，退回单行文字。 / Too narrow for the keycaps: fall back to one text line.
+            label(g, font, EditorKeys.seqText(seq, MOUSE_NAMES), descX, ry + 7, Math.max(0, capRight - descX), text());
+        }
+        g.drawString(font, name, textX, ry + 7, textBright(), false);
+        if (modified) g.fill(right - 8, ry + 8, right - 5, ry + 12, accent());
+    }
+
+    /** 展开态右侧：鼠标三键、屏幕键盘、预览行、操作条。 / The right side while recording: mouse chips, the on-screen keyboard, the preview line and the bar. */
+    private void drawRecorder(GuiGraphics g, Font font, int mx, int my, int left, int listRight, int right) {
+        Action action = actions.get(target);
+        float unit = unit(left, right), kx0 = keyboardLeft(left, right), gap = gap(unit);
+        // 鼠标三键（竖排；仅支持鼠标步的动作显示）。 / Mouse chips (vertical; only for actions that take mouse steps).
+        if (EditorKeys.mouseStepAllowed(action)) {
+            for (int m = 0; m < 3; m++) {
+                int chy = h.cy() + 2 + m * 24;
+                boolean hover = mx >= chipsX(right) && mx < chipsX(right) + CHIPS_W && my >= chy && my < chy + 20;
+                boolean bound = mouseQueued(m);
+                keycap(g, font, chipsX(right), chy, CHIPS_W, 20, MOUSE_NAMES.apply(m), bound, hover);
+            }
+        }
+        // 修饰键帽点亮 = 挂起开关 ∪ 已录末步的修饰。 / Modifier caps light up from the latched toggles ∪ the last recorded step's mods.
+        int shownMods = latchedMods;
+        if (!pending.isEmpty()) shownMods |= pending.getLast().mods();
+        float ky = h.cy() + 2;
+        for (var row : KEY_ROWS) {
+            float kx = kx0;
+            for (var c : row) {
+                float w = c.w() * unit;
+                boolean hover = mx >= kx && mx < kx + w && my >= ky && my < ky + unit;
+                boolean pressed = c.modBit() != 0 ? (shownMods & c.modBit()) != 0
+                    : c.code() != GLFW.GLFW_KEY_ESCAPE && pending.stream().anyMatch(st -> st.key() == c.code());
+                keycap(g, font, (int) kx, (int) ky, (int) w, (int) unit, c.label(), pressed, hover);
+                kx += w + gap;
+            }
+            ky += unit + 3;
+        }
+        // 预览行：录入中的队列；挂起修饰以 … 收尾提示「下一步将带上」。
+        // Preview line: the recording queue; latched modifiers trail with an ellipsis.
+        String preview = I18n.get(S + "bind_label") + ": " + EditorKeys.seqText(pending, MOUSE_NAMES)
+            + (latchedMods != 0 ? (pending.isEmpty() ? "" : " → ") + EditorKeys.modsText(latchedMods) + "…" : "");
+        label(g, font, preview, (int) kx0, (int) ky + 6, right - (int) kx0, accentBright());
+        var bar = barGeometry(ky, left, listRight, right);
+        String[] barLabels = {"bind_step_back", "reset_default", "bind_clear", "bind_confirm"};
+        for (int i = 0; i < barLabels.length; i++) {
+            button(g, font, bar.x(i), bar.y(), bar.width(), 16, I18n.get(S + barLabels[i]),
+                i == 3 ? ButtonState.PRIMARY : ButtonState.NORMAL, bar.hit(i, mx, my));
         }
     }
 
-    /** seqText 的鼠标步显示名解析器（按钮索引 → I18n 标签：左键/右键/中键）。
-     *  The mouse-step label resolver for seqText (button index → I18n label). */
-    private static final java.util.function.IntFunction<String> EditorKeysTabMouseNames =
-        b -> I18n.get("gui.create_schematic_compute.editorkeys.mouse." + b);
+    /** 冲突提示的 y：操作条下方，不与收起按钮同域。 / Where the clash message goes: right under the bar, clear of the collapse button. */
+    private int hintY(int left, int listRight, int right) {
+        float unit = unit(left, right);
+        return (int) (h.cy() + 2 + KEY_ROWS.length * (unit + 3)) + 20 + 18;
+    }
+
+    private boolean mouseQueued(int button) {
+        var live = EditorKeys.sequence(actions.get(target));
+        for (var st : live) if (st.key() < 0 && -1 - st.key() == button) return true;
+        for (var st : pending) if (st.key() < 0 && -1 - st.key() == button) return true;
+        return false;
+    }
+
+    private String problemText() {
+        if (problem == null) return null;
+        return switch (problem) {
+            case MAX_STEPS -> I18n.get(S + "bind_max_steps");
+            case PAN_SINGLE -> I18n.get(P + "editorkeys.pan_hold_single");
+            case KEY_ONLY -> I18n.get(P + "editorkeys.rebind_key_only");
+            case RESERVED_KEY -> I18n.get(S + "bind_reserved_key");
+            case CLASH -> I18n.get(S + "bind_conflict_with", I18n.get(P + clash.langKey));
+        };
+    }
+
+    private void loadScope() {
+        actions.clear();
+        actions.addAll(actionsFor(scope));
+    }
+
+    private static String[] scopeLabels() {
+        String[] out = new String[SCOPES.length];
+        for (int i = 0; i < SCOPES.length; i++) out[i] = I18n.get(S + "keys.scope." + SCOPES[i].name().toLowerCase(java.util.Locale.ROOT));
+        return out;
+    }
+
+    private static String name(Action action) { return I18n.get(P + action.langKey); }
+    private static String description(Action action) { return I18n.get(P + action.langKey + ".desc"); }
 }

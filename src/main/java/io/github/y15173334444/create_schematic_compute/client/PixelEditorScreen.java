@@ -87,8 +87,9 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     // Trio adoption (2026-10-31 ruling: reuse existing slots) — button bg / hover / selected /
     // destructive map onto insetBg/hover/accent/error (the NBS adoption's shape: selected→accent);
     // the source-anchor test pins against regression.
-    private static final int C_TXT_BRIGHT = 0xFFFFFFFF;
-    private static final int C_TXT_DIM = 0xFFCCCCCC;
+    /** 亮文字 / 暗文字：实时取系统主题，换种子才跟。 / Bright / dim text: read live from the system theme. */
+    private static int txtBright() { return EditorTheme.get().textBright(); }
+    private static int txtDim() { return EditorTheme.get().textMuted(); }
     private static final int C_CANVAS = 0xFF14120E;            // 画布区底 / canvas area bg
     private static final int C_CELL = 0xFF3A3830;              // 单元格描边 / cell outline
     private static final int C_OPACITY = 0xFF8A9A5A;           // 透明度滑杆填充 / opacity fill
@@ -445,14 +446,14 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         int[] r = guideRect();
         int x = r[0], y = r[1], w = r[2], h = r[3];
         var f = Minecraft.getInstance().font;
-        g.fill(x, y, x + w, y + h, 0xF02A2822);
+        g.fill(x, y, x + w, y + h, EditorTheme.withAlpha(EditorTheme.get().panelBg(), 0xF0));
         g.renderOutline(x, y, w, h, EditorTheme.get().panelBorder());
         g.renderOutline(x + 1, y + 1, w - 2, h - 2, 0xFF444444);
         g.fill(x, y, x + w, y + 18, EditorTheme.get().panelHeader());
-        g.drawString(f, "§e" + I18n.get("gui.create_schematic_compute.monitor.pixel_guide_title"), x + 8, y + 5, C_TXT_BRIGHT, false);
-        g.drawString(f, "§7✕", x + w - 16, y + 5, C_TXT_DIM, false);
+        g.drawString(f, "§e" + I18n.get("gui.create_schematic_compute.monitor.pixel_guide_title"), x + 8, y + 5, txtBright(), false);
+        g.drawString(f, "§7✕", x + w - 16, y + 5, txtDim(), false);
         int cy = y + 26;
-        for (String ln : guideLines()) { g.drawString(f, ln, x + 10, cy, C_TXT_DIM, false); cy += 12; }
+        for (String ln : guideLines()) { g.drawString(f, ln, x + 10, cy, txtDim(), false); cy += 12; }
     }
 
     /** 操作指南内容行：纯当前语言（随语言切换，只显示对应语言）；键位部分**动态读取
@@ -524,7 +525,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         if (isSeq()) fb.append("  F").append(frameStrip.frameIndex() + 1).append("/").append(node.imageSequenceFrames.size());
         fb.append("  ").append(gridGeom()[2]).append("px");
         fb.append("  ").append(showGrid ? "Grid" : "No grid");
-        g.drawString(f, fitRowText(f, fb.toString(), statusMaxW), 10, 20, C_TXT_DIM, false);
+        g.drawString(f, fitRowText(f, fb.toString(), statusMaxW), 10, 20, txtDim(), false);
         renderBrushSizeSlider(g, mx, my);
     }
 
@@ -565,15 +566,15 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         String label = "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_brush_size") + ":";
         String val = "§e" + brushSize;
         int lx = brushSliderLabelLeft();   // 标签+数值右对齐到轨道左侧 / label+value right-aligned before the track
-        g.drawString(f, label, lx, ty - 1, C_TXT_DIM, false);
-        g.drawString(f, val, lx + f.width(label) + 4, ty - 1, C_TXT_BRIGHT, false);
+        g.drawString(f, label, lx, ty - 1, txtDim(), false);
+        g.drawString(f, val, lx + f.width(label) + 4, ty - 1, txtBright(), false);
         boolean hov = hit(mx, my, tx - 3, ty - 3, tw + 6, th + 6);
         g.fill(tx, ty, tx + tw, ty + th, hov ? 0xFF2A2A24 : C_CANVAS);
         g.renderOutline(tx, ty, tw, th, EditorTheme.get().panelBorder());
         float t = (brushSize - BRUSH_MIN) / (float)(BRUSH_MAX - BRUSH_MIN);
         int fx = tx + Math.round(tw * t);
         g.fill(tx, ty, fx, ty + th, C_OPACITY);
-        g.fill(fx - 2, ty - 2, fx + 3, ty + th + 2, C_TXT_DIM);
+        g.fill(fx - 2, ty - 2, fx + 3, ty + th + 2, txtDim());
     }
 
     /** 从鼠标 x 设置笔刷大小（1..32 线性映射）。/ set brush size from mouse x (linear 1..32). */
@@ -597,7 +598,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         int total = f.width(txt) + gap + sw;
         int x = (titleRight + availEnd) / 2 - total / 2;
         if (x < titleRight + 4) x = titleRight + 4;
-        g.drawString(f, txt, x, 3, 0xFFD0D0D0, false);
+        g.drawString(f, txt, x, 3, EditorTheme.get().text(), false);
         int cxx = x + f.width(txt) + gap;
         g.fill(cxx, 4, cxx + sw, 4 + sw, selectedColor);
         g.renderOutline(cxx, 4, sw, sw, EditorTheme.get().panelBorder());
@@ -620,7 +621,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         g.fill(x, y, x + w, y + h, bg);
         g.renderOutline(x, y, w, h, EditorTheme.get().panelBorder());
         var f = Minecraft.getInstance().font;
-        g.drawString(f, "§7" + label, x + (w - f.width("§7" + label)) / 2, y + (h - f.lineHeight) / 2, C_TXT_DIM, false);
+        g.drawString(f, "§7" + label, x + (w - f.width("§7" + label)) / 2, y + (h - f.lineHeight) / 2, txtDim(), false);
     }
 
     private void renderCanvas(GuiGraphics g, int mx, int my) {
@@ -729,14 +730,14 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         g.renderOutline(x, y, w, h, EditorTheme.get().panelBorder());
         g.renderOutline(x + 1, y + 1, w - 2, h - 2, EditorTheme.get().panelBorder());
         var f = Minecraft.getInstance().font;
-        g.drawString(f, "§e" + I18n.get("gui.create_schematic_compute.monitor.pixel_size_title"), x + 10, y + 8, C_TXT_BRIGHT, false);
+        g.drawString(f, "§e" + I18n.get("gui.create_schematic_compute.monitor.pixel_size_title"), x + 10, y + 8, txtBright(), false);
         int fx = x + 10, fieldW = 44;
         // W 行 / W row
-        g.drawString(f, "W:", fx, y + 30, C_TXT_DIM, false);
+        g.drawString(f, "W:", fx, y + 30, txtDim(), false);
         sizeWField.setX(fx + 18); sizeWField.setY(y + 28); sizeWField.setWidth(fieldW);
         sizeWField.render(g, mx, my, 0);
         // H 行 / H row
-        g.drawString(f, "H:", fx, y + 54, C_TXT_DIM, false);
+        g.drawString(f, "H:", fx, y + 54, txtDim(), false);
         sizeHField.setX(fx + 18); sizeHField.setY(y + 52); sizeHField.setWidth(fieldW);
         sizeHField.render(g, mx, my, 0);
         // 按钮 / buttons
@@ -745,12 +746,12 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         boolean apH = hit(mx, my, bx, btnY, bw, 20);
         g.fill(bx, btnY, bx + bw, btnY + 20, apH ? EditorTheme.get().hover() : EditorTheme.get().insetBg());
         g.renderOutline(bx, btnY, bw, 20, EditorTheme.get().panelBorder());
-        g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_apply"), bx + (bw - f.width("§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_apply"))) / 2, btnY + 5, C_TXT_DIM, false);
+        g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_apply"), bx + (bw - f.width("§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_apply"))) / 2, btnY + 5, txtDim(), false);
         int cx = bx + bw + 6;
         boolean cnH = hit(mx, my, cx, btnY, bw, 20);
         g.fill(cx, btnY, cx + bw, btnY + 20, cnH ? EditorTheme.get().hover() : EditorTheme.get().insetBg());
         g.renderOutline(cx, btnY, bw, 20, EditorTheme.get().panelBorder());
-        g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_cancel"), cx + (bw - f.width("§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_cancel"))) / 2, btnY + 5, C_TXT_DIM, false);
+        g.drawString(f, "§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_cancel"), cx + (bw - f.width("§7" + I18n.get("gui.create_schematic_compute.monitor.pixel_cancel"))) / 2, btnY + 5, txtDim(), false);
     }
 
     // ══════════════ 输入 / input ══════════════

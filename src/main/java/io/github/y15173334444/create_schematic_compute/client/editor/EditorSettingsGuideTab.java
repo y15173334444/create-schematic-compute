@@ -1,114 +1,426 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsGuideIndex.Group;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsGuideIndex.Kind;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsGuideIndex.Row;
+import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.NodeCategory;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsChrome.*;
 
 /**
- * 节点指南 tab（渲染/命中几何/详情面板），自 {@link EditorSettingsScreen} 拆分。
- * The node-guide tab (render, hit geometry and detail pane), split out of
- * {@link EditorSettingsScreen} (docs/gui-decomposition-plan.md step 3).
+ * 节点指南页。列表按 {@link NodeCategory} 分组（组头可折叠、带数量），顶部有搜索框（名称 / 枚举名 / 说明，
+ * 边输边筛；聚焦时不触发页面快捷键，Esc 清空并失焦）。点击条目在右侧展开详情：顶部是该节点的真实样例
+ * （复用节点渲染，用默认参数构造、不建图不发包不求值），下面是名称、枚举名、入出、参数与说明。
+ * 画不出样例的类型退回纯文字。分组、搜索与可见行的规则在 {@link EditorSettingsGuideIndex}。
+ * The node guide page. The list is grouped by {@link NodeCategory} (collapsible headers with
+ * counts) under a search box (name / enum id / description, filtered as you type; while it has
+ * focus no page shortcut fires and Esc clears it). Clicking an item opens the detail pane on the
+ * right: the node's real sample on top (reusing the node renderer with default parameters — no
+ * graph, packets or evaluation), then the name, enum id, pins, parameters and description. Types
+ * whose sample cannot be drawn fall back to text only. Grouping, search and visible-row rules live
+ * in {@link EditorSettingsGuideIndex}.
  *
- * <p><b>行为零变更</b>：实现逐字搬迁，只有隐式外层访问改为经 {@link EditorSettingsHost} 取得；
- * 本 tab 自己的状态（滚动/选中/滚动条拖拽）随实现搬入，屏幕的输入分发经访问器读写。
- * <b>Behaviour-preserving</b>: the implementation moved verbatim; implicit outer-class accesses now
- * go through {@link EditorSettingsHost}. This tab's own state moved with it and the screen's
- * input dispatch reaches it through accessors.</p>
+ * <p>详情面板的宽度按「导航右缘到窗口右缘」的可用宽度算，所以导航保持可见时列表仍放得下。
+ * The detail pane's width is worked out from the usable width between the navigation and the window
+ * edge, so the list still fits while the navigation stays visible.</p>
  */
 final class EditorSettingsGuideTab {
 
-    private final EditorSettingsHost h;
+    private static final String P = "gui.create_schematic_compute.";
+    private static final String S = P + "settings.";
+    /** 行高、搜索框的高与宽、搜索框下方留白、底部提示行高、收起按钮高度、滚动条条带。
+     *  Row height, the search box's height and width, the gap under it, the bottom hint height, the
+     *  collapse button height and the scrollbar strip. */
+    static final int ROW_H = 16, SEARCH_H = 18, SEARCH_W = 180, SEARCH_GAP = 8, HINT_H = 18, COLLAPSE_H = 16;
+    private static final int SCROLL_STRIP = 10;
+    /** 列表最小宽、详情面板最大宽、面板两侧留白与列表间隔之和、面板最窄时的宽度。
+     *  The list floor, the pane's maximum width, the pane padding plus the list gap, and the pane's narrowest width. */
+    private static final int LIST_FLOOR = 172, PANE_MAX_W = 520, PANE_RESERVE = 38, PANE_NARROWEST = 210;
+    /** 展开详情、导航仍可见时需要的最小内容宽：可用宽度（导航右缘到窗口右缘）恰好让列表拿到下限。
+     *  Minimum content width for the expanded detail with the navigation still visible: the usable
+     *  width (navigation edge to window edge) then gives the list exactly its floor. */
+    static final int MIN_EXPANDED_W = LIST_FLOOR + PANE_RESERVE + PANE_NARROWEST - 26;
 
-    // ── 指南状态（原 EditorSettingsScreen 字段）/ guide state (moved from the screen) ──
-    private int scroll = 0;
-    private int target = -1;
-    private int detailScroll = 0;
-    private boolean scrollbarDrag = false;
-    private float scrollbarDragStartY = 0f;
-    private int scrollbarDragStartOff = 0;
+    private final EditorSettingsHost h;
+    private final List<Group> groups = EditorSettingsGuideIndex.groups(List.of(NodeType.values()));
+    /** 本次打开期间折叠的分类。 / Categories collapsed during this visit. */
+    private final Set<NodeCategory> collapsed = EnumSet.noneOf(NodeCategory.class);
+    /** 画不出样例的类型：退回纯文字，本次打开期间不再重试。 / Types whose sample cannot be drawn:
+     *  text only, not retried during this visit. */
+    private final Set<NodeType> undrawable = EnumSet.noneOf(NodeType.class);
+    /** 选中的节点（null = 未展开）。 / The selected node (null = not expanded). */
+    private NodeType target;
+    /** 样例节点的编辑区展开态——由节点自带的 ▶/▼ 按钮切换（本次访问期间记住）。
+     *  The sample node expanded-edit-area state — toggled by the node's own ▶/▼ button (kept for
+     *  this visit). */
+    private boolean sampleEditExpanded = false;
+    /** 节点自带展开钮的命中区（绘制时登记：x、y、边长；null = 该类型没有钮）。
+     *  The node's own expand-button hit rect, recorded while drawing (x, y, size; null when the
+     *  type has no button). */
+    private int[] indicator;
+    private int scroll, detailScroll;
+    private boolean dragging;
+    private float dragY;
+    private int dragOffset;
+    /** 搜索框（懒创建：字体在屏幕 init 之后才可用）。 / The search box (lazy — the font exists only after screen init). */
+    private EditBox search;
 
     EditorSettingsGuideTab(EditorSettingsHost h) { this.h = h; }
 
-    // ── 访问器：屏幕输入分发读写 / accessors used by the screen's input dispatch ──
-    int scroll() { return scroll; }
-    void setScroll(int v) { scroll = v; }
-    int target() { return target; }
-    void setTarget(int v) { target = v; }
-    int detailScroll() { return detailScroll; }
-    void setDetailScroll(int v) { detailScroll = v; }
-    boolean scrollbarDrag() { return scrollbarDrag; }
-    void setScrollbarDrag(boolean v) { scrollbarDrag = v; }
-    void setScrollbarDragStart(float y, int off) { scrollbarDragStartY = y; scrollbarDragStartOff = off; }
+    // ── 几何 / geometry ──
 
-    /** 指南行高。 / guide row height. */
-    /** 指南行高（父类输入命中测试也要用，故为包级）。 / guide row height (package-level: the screen hit-test needs it too). */
-    static final int GUIDE_ROW_H = 16;
-
-    /** 列表顶部 y（提示行下方）。 / list top y (below the hint line). */
-    int guideListTop() { return h.cy() + 18; }
-    /** 列表底部 y。 / list bottom y. */
-    int guideListBot() { return h.h() - 8 - 18; }
-    int guideVisibleRows() { return Math.max(1, (guideListBot() - guideListTop()) / GUIDE_ROW_H); }
-    int guideMaxScroll() { return Math.max(0, NodeType.values().length - guideVisibleRows()); }
-
-    /** 行区右缘：展开态止于详情面板左侧（互不压叠），收起态到内容区右缘（预留滚动条条带）。
-     *  Row right edge: expanded stops before the detail pane (no overlap); collapsed
-     *  reaches the content right edge (minus the scrollbar strip). */
-    int guideRowRight() {
-        return h.expanded() ? paneX() - 12 : h.w() - 14 - h.slide() - 12;
+    /** 详情面板宽：可用宽度（导航右缘到窗口右缘）的一半与「可用宽度减去列表下限与留白」取大，封顶 520。
+     *  Pane width: the larger of half the usable width and the usable width minus the list floor and
+     *  padding, capped at 520. */
+    static int paneWidth(int usable) {
+        return Math.min(PANE_MAX_W, Math.max(usable / 2, usable - LIST_FLOOR - PANE_RESERVE));
     }
 
-    /** 右侧详情面板宽度（随窗口自适应，钳制 300..520）。 / detail-pane width (window-adaptive, clamped 300..520). */
-    private int guidePaneW() { return Math.min(520, Math.max(h.w() / 2, h.w() - 210)); }
-    /** 面板左缘：屏幕右侧锚定（与调色板 / 虚拟键盘停靠同一约定）。 / pane left edge: right-anchored like the palette/keyboard. */
-    int paneX() { return h.w() - 14 - guidePaneW(); }
-    /** 面板内说明文本的换行宽度。 / wrapped-text width inside the pane. */
-    private int paneTextW() { return guidePaneW() - 30; }
-    /** 面板内容顶部 y。 / pane content top y. */
-    private int paneTop() { return h.cy() + 4; }
-    /** 面板内容底部 y。 / pane content bottom y. */
-    private int paneBot() { return h.h() - 8; }
+    /** 导航右缘到窗口右缘的可用宽度。 / Usable width from the navigation's edge to the window's right edge. */
+    private static int usable(int left, int right) { return right - left + 26; }
 
-    /** 指南列表滚动条 thumb {x, y, w, h}（轨道纵跨列表，几何与渲染/命中/拖拽共用）。
-     *  Guide-list scrollbar thumb {x, y, w, h} (track spans the list; shared by render,
-     *  hit-testing and dragging). */
-    int[] guideScrollbarThumb(int rowRight) {
-        int trackH = guideListBot() - guideListTop();
-        int thumbH = Math.max(12, trackH * guideVisibleRows() / NodeType.values().length);
-        int maxScroll = guideMaxScroll();
-        int thumbY = guideListTop() + (maxScroll > 0 ? (trackH - thumbH) * scroll / maxScroll : 0);
-        return new int[]{rowRight - 8, thumbY, 6, thumbH};
+    private int paneX(int left, int right) { return right - paneWidth(usable(left, right)); }
+
+    private int listTop() { return h.cy() + SEARCH_H + SEARCH_GAP; }
+
+    private int listBottom(int bottom) { return bottom - (target != null ? COLLAPSE_H + 6 : HINT_H); }
+
+    private int visibleCount(int height) { return Math.max(1, height / ROW_H); }
+
+    /** 展开详情时需要的最小内容宽；窗口去掉导航与左右边距后不到这个宽度，才收起导航。
+     *  Minimum content width for the expanded detail; below it the navigation hides. */
+    int minExpandedWidth() { return MIN_EXPANDED_W; }
+
+    // ── 列表内容 / list content ──
+
+    private List<Row> visibleRows(String query) {
+        return EditorSettingsGuideIndex.rows(groups, query, collapsed,
+            type -> EditorSettingsGuideIndex.matches(type, query, EditorSettingsGuideTab::name, EditorSettingsGuideTab::description));
     }
 
-    /** 拖拽推进指南列表：thumb 相对增量换算为行偏移（颜色/键位列表同款）。 / Advance the guide list by the dragged thumb delta. */
-    void applyGuideScrollbarDrag(double my) {
-        int maxScroll = guideMaxScroll();
-        if (maxScroll <= 0) return;
-        int trackH = guideListBot() - guideListTop();
-        int thumbH = Math.max(12, trackH * guideVisibleRows() / NodeType.values().length);
-        if (trackH - thumbH <= 0) return;
-        float delta = (float) (my - scrollbarDragStartY) / (trackH - thumbH);
-        scroll = Math.max(0, Math.min(maxScroll, scrollbarDragStartOff + Math.round(delta * maxScroll)));
+    private int maxScroll() {
+        ensureSearch();
+        return Math.max(0, visibleRows(search.getValue()).size() - visibleCount(listBottom(h.h() - 8) - listTop()));
     }
 
-    /** 收起指南详情：退出展开态并清空选中/说明滚动。 / Collapse the guide detail: leave the expanded form, clear selection and description scroll. */
-    void guideCollapse() {
-        h.setExpanded(false);
-        target = -1;
+    boolean dragging() { return dragging; }
+
+    void stopDrag() { dragging = false; }
+
+    void dragTo(double my) {
+        int max = maxScroll();
+        int track = listBottom(h.h() - 8) - listTop(), thumbH = thumbHeight();
+        if (!dragging || max <= 0 || track - thumbH <= 0) return;
+        scroll = EditorSettingsScroll.clamp(dragOffset + Math.round((float) (my - dragY) * max / (track - thumbH)), max);
+    }
+
+    private int thumbHeight() {
+        int rows = visibleRows(search.getValue()).size();
+        int track = listBottom(h.h() - 8) - listTop();
+        return Math.max(12, track * visibleCount(track) / Math.max(1, rows));
+    }
+
+    private int[] thumb(int rowRight, int listTop, int listBot) {
+        int track = listBot - listTop, thumbH = thumbHeight(), max = Math.max(0, visibleRows(search.getValue()).size() - visibleCount(track));
+        int y = listTop + (max > 0 ? (track - thumbH) * scroll / max : 0);
+        return new int[]{rowRight + 2, y, EditorSettingsScroll.WIDTH, thumbH};
+    }
+
+    // ── 输入 / input ──
+
+    void click(double mx, double my, int left, int right, int bottom) {
+        ensureSearch();
+        boolean open = target != null;
+        int paneX = paneX(left, right), listRight = open ? paneX - 12 : right;
+        int boxW = Math.min(SEARCH_W, listRight - left);
+        if (boxW > 0 && mx >= left && mx < left + boxW && my >= h.cy() && my < h.cy() + SEARCH_H) {
+            search.setFocused(true);
+            search.mouseClicked(mx, my, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+            return;
+        }
+        search.setFocused(false);
+        if (open && mx >= paneX) {
+            // 点节点自带的 ▶/▼ = 展开/收起编辑区；其余点击归详情面板吞掉。 / The node's own ▶/▼
+            // expands/collapses the edit area; the pane swallows every other click.
+            if (indicator != null && mx >= indicator[0] && mx < indicator[0] + indicator[2]
+                && my >= indicator[1] && my < indicator[1] + indicator[2]) {
+                sampleEditExpanded = !sampleEditExpanded;
+                detailScroll = 0;
+            }
+            return;
+        }
+        int listTop = listTop(), listBot = listBottom(bottom);
+        var rows = visibleRows(search.getValue());
+        int max = Math.max(0, rows.size() - visibleCount(listBot - listTop));
+        if (max > 0) {
+            int[] sb = thumb(listRight - SCROLL_STRIP, listTop, listBot);
+            if (mx >= sb[0] && mx < sb[0] + sb[2] && my >= listTop && my < listBot) {
+                if (my < sb[1]) scroll = Math.max(0, scroll - 3);
+                else if (my >= sb[1] + sb[3]) scroll = Math.min(max, scroll + 3);
+                else { dragging = true; dragY = (float) my; dragOffset = scroll; }
+                return;
+            }
+        }
+        if (mx >= left && mx < listRight - SCROLL_STRIP && my >= listTop && my < listBot) {
+            int index = scroll + (int) ((my - listTop) / ROW_H);
+            if (index < rows.size()) {
+                Row row = rows.get(index);
+                if (row.kind() == Kind.HEADER) {
+                    EditorSettingsGuideIndex.toggle(collapsed, row.group());
+                } else {
+                    target = row.type(); // 点击条目 = 选中并展开详情 / an item click selects it and opens the detail
+                    detailScroll = 0;
+                    h.setExpanded(true);
+                }
+                return;
+            }
+        }
+        if (open && mx >= left && mx < left + 64 && my >= listBot + 2 && my < listBot + 2 + COLLAPSE_H) {
+            collapse();
+            h.setExpanded(false);
+        }
+    }
+
+    /** 滚轮：展开态光标在详情面板内 = 滚动说明；其余一律滚动左侧列表。
+     *  Wheel: over the detail pane (expanded) it scrolls the description; everywhere else the list. */
+    void wheel(double mx, double my, double sy, int left, int right) {
+        int direction = (int) Math.signum(sy);
+        if (target != null && mx >= paneX(left, right)) detailScroll -= direction * 12; // 像素步进，渲染时钳制 / pixel steps, clamped when drawn
+        else scroll = EditorSettingsScroll.clamp(scroll - direction, maxScroll());
+    }
+
+    /** 收起详情：清空选中与说明滚动。 / Collapse the detail: clear the selection and the description scroll. */
+    void collapse() {
+        target = null;
         detailScroll = 0;
-        scrollbarDrag = false;
+        dragging = false;
     }
 
-    /** 选中节点的说明文本逐行换行行。 / the selected node's description wrapped into lines. */
-    private java.util.List<String> guideDescLines(NodeType t) {
-        String descKey = "gui.create_schematic_compute.guide." + t.name();
-        String raw = I18n.exists(descKey) ? I18n.get(descKey)
-            : I18n.get("gui.create_schematic_compute.settings.guide_missing");
+    // ── 搜索框 / the search box ──
+
+    private void ensureSearch() {
+        if (search != null) return;
+        search = new EditBox(h.font(), 0, 0, 100, SEARCH_H, Component.literal("guide_search"));
+        search.setBordered(false);
+        search.setMaxLength(64);
+        search.setResponder(text -> scroll = 0); // 改了搜索词就回到列表顶部 / a new query starts the list at the top
+    }
+
+    boolean boxFocused() { return search != null && search.isFocused(); }
+
+    /** Esc：清空搜索并失焦。 / Esc: clear the search and drop focus. */
+    void clearSearch() {
+        ensureSearch();
+        search.setValue("");
+        search.setFocused(false);
+    }
+
+    /** 搜索框聚焦时的按键；一律消费，不落到页面快捷键或背后的世界。
+     *  Keys while the search box has focus; always consumed, never reaching a page shortcut or the world behind. */
+    boolean boxKeyPressed(int key, int sc, int mod) {
+        if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) search.setFocused(false);
+        else search.keyPressed(key, sc, mod);
+        return true;
+    }
+
+    boolean boxCharTyped(char ch, int mod) { return search != null && search.charTyped(ch, mod); }
+
+    // ── 渲染 / rendering ──
+
+    void render(GuiGraphics g, int mx, int my, int left, int right, int bottom) {
+        Font font = h.font();
+        ensureSearch();
+        boolean open = target != null;
+        int paneX = paneX(left, right), listRight = open ? paneX - 12 : right;
+        int rowRight = listRight - SCROLL_STRIP, listTop = listTop(), listBot = listBottom(bottom);
+        String query = search.getValue();
+        var rows = visibleRows(query);
+        int max = Math.max(0, rows.size() - visibleCount(listBot - listTop));
+        if (scroll > max) scroll = max;
+
+        // 搜索框。 / The search box.
+        int boxW = Math.min(SEARCH_W, listRight - left), boxY = h.cy();
+        boolean focused = search.isFocused();
+        if (boxW > 0) {
+            boolean hover = mx >= left && mx < left + boxW && my >= boxY && my < boxY + SEARCH_H;
+            g.fill(left, boxY, left + boxW, boxY + SEARCH_H, focused ? panelHeader() : insetBg());
+            g.renderOutline(left, boxY, boxW, SEARCH_H, focused ? accentBright() : hover ? hoverOutline() : sysBorder());
+            search.setX(left + 5);
+            search.setY(boxY + (SEARCH_H - 8) / 2); // 无边框时 EditBox 把文字画在恰好 getY()，故整体下移居中
+            search.setWidth(boxW - 10);
+            search.setHeight(SEARCH_H);
+            search.setTextColor(textBright());
+            if (query.isEmpty() && !focused) {
+                label(g, font, I18n.get(S + "guide.search_hint"), left + 5, boxY + (SEARCH_H - 8) / 2, boxW - 10, textFaint());
+            }
+            search.render(g, mx, my, 0f);
+        }
+
+        // 列表：组头 + 条目。 / The list: headers and items.
+        NodeType hovered = null;
+        g.enableScissor(left, listTop, listRight, listBot);
+        for (int i = scroll; i < rows.size(); i++) {
+            int ry = listTop + (i - scroll) * ROW_H;
+            if (ry + ROW_H > listBot) break;
+            Row row = rows.get(i);
+            boolean hover = mx >= left && mx < rowRight && my >= ry && my < ry + ROW_H;
+            if (row.kind() == Kind.HEADER) {
+                boolean folded = EditorSettingsGuideIndex.folded(row.group(), query, collapsed);
+                g.fill(left, ry, rowRight, ry + ROW_H, panelHeader());
+                if (row.group().category() != null) triangle(g, left + 6, ry + 6, folded, hover ? accentBright() : textBright());
+                label(g, font, groupName(row.group()), left + 18, ry + 4, rowRight - left - 44, hover ? textBright() : text());
+                String count = String.valueOf(shownCount(row.group(), query));
+                g.drawString(font, count, rowRight - 6 - font.width(count), ry + 4, textMuted(), false);
+            } else {
+                NodeType type = row.type();
+                boolean selected = open && type == target;
+                panel(g, left, ry, rowRight - left, ROW_H, selected, hover && !selected);
+                int width = rowRight - left, textX = left + (selected ? 10 : 8);
+                label(g, font, name(type), textX, ry + 4, (width > 240 ? 150 : width) - (selected ? 18 : 16), selected ? textBright() : text());
+                if (width > 240) {
+                    String pins = I18n.get(P + "guide.inputs") + " " + type.inputs + " → " + I18n.get(P + "guide.outputs") + " " + type.outputs;
+                    label(g, font, pins, left + 150, ry + 4, width - 158, textMuted());
+                }
+                if (type.paramNames.length > 0 && width > 340) {
+                    label(g, font, String.join(", ", type.paramNames), left + 250, ry + 4, width - 258, textFaint());
+                }
+                if (hover) hovered = type;
+            }
+        }
+        g.disableScissor();
+        if (rows.isEmpty()) {
+            label(g, font, I18n.get(S + "guide.no_results"), left + 6, listTop + 4, rowRight - left - 12, textMuted());
+        }
+        if (max > 0) {
+            int[] sb = thumb(rowRight, listTop, listBot);
+            boolean onThumb = mx >= sb[0] && mx < sb[0] + sb[2] && my >= sb[1] && my < sb[1] + sb[3];
+            scrollbar(g, sb[0], listTop, listBot - listTop, sb[1], sb[3], onThumb);
+        }
+
+        if (!open) {
+            // 底部一行：悬停行的说明；没悬停时给操作提示。 / Bottom line: the hovered node's description, or the usage hint.
+            String line = hovered != null && I18n.exists(descriptionKey(hovered)) ? description(hovered) : I18n.get(S + "guide_hint");
+            label(g, font, line, left, bottom - HINT_H + 5, right - left, textMuted());
+        } else {
+            boolean collapseHover = mx >= left && mx < left + 64 && my >= listBot + 2 && my < listBot + 2 + COLLAPSE_H;
+            button(g, font, left, listBot + 2, 64, COLLAPSE_H, I18n.get(S + "collapse"), ButtonState.NORMAL, collapseHover);
+            drawPane(g, paneX, paneWidth(usable(left, right)), bottom, mx, my);
+        }
+    }
+
+    /** 详情面板：可折叠的节点样例 + 名称 / 枚举名 / 入出 / 参数 + 换行说明，样例与文字共用一个
+     *  滚动区（高样例不再挤掉文字）。 / The detail pane: a collapsible node sample plus name /
+     *  enum id / pins / parameters and the wrapped description, all in one scroll area (a tall
+     *  sample no longer squeezes the text out). */
+    private void drawPane(GuiGraphics g, int paneX, int paneW, int bottom, int mx, int my) {
+        Font font = h.font();
+        int top = h.cy(), tx = paneX + 10, innerRight = paneX + paneW - 10;
+        g.fill(paneX, top, paneX + paneW, bottom, insetBg());
+        g.renderOutline(paneX, top, paneW, bottom - top, sysBorder());
+        int innerBot = bottom - 8;
+        // 样例：本次访问里画不出的类型退回纯文字、不再重试。 / The sample: a type that cannot be
+        // drawn falls back to text only and is not retried during this visit.
+        GraphNode sample = null;
+        GraphEditor.EditState editSt = null;
+        float zoom = 1f;
+        int sampleH = 0;
+        if (!undrawable.contains(target)) {
+            try {
+                sample = new GraphNode(1, target, 0, 0);
+                if (target == NodeType.COMMENT) sample.displayText = name(target);
+                zoom = Math.min(1f, (paneW - 20f) / Math.max(1, NodeRenderer.nw(sample)));
+                int editH = 0;
+                if (sampleEditExpanded && target != NodeType.COMMENT) {
+                    editSt = NodeEditStateFactory.createIdlePreview(new NodeGraph(), sample);
+                    editH = Math.round(EditPanel.calcRenderHeight(sample, zoom, editSt) * zoom);
+                }
+                sampleH = Math.round(NodeRenderer.nh(sample) * zoom) + editH + 8;
+            } catch (RuntimeException | LinkageError e) {
+                undrawable.add(target);
+                sample = null;
+                editSt = null;
+            }
+        }
+        int y = top + 6;
+        indicator = null;
+        var lines = guideDescLines(target, paneW - 30);
+        int textH = 12 + 12 + (target.paramNames.length > 0 ? 12 : 0) + 6 + lines.size() * 11 + 4;
+        int contentH = sampleH + textH;
+        int viewH = innerBot - y;
+        int max = Math.max(0, contentH - viewH);
+        if (detailScroll < 0) detailScroll = 0;
+        if (detailScroll > max) detailScroll = max;
+
+        g.enableScissor(paneX + 1, y, paneX + paneW - 1, innerBot);
+        int cy = y - detailScroll;
+        if (sample != null) {
+            int originY = cy + 2;
+            float sampleZoom = zoom; // lambda 要求实际上的最终 / the lambda needs an effectively-final capture
+            var editMap = editSt != null
+                ? Map.<Integer, GraphEditor.EditState>of(sample.id, editSt)
+                : Map.<Integer, GraphEditor.EditState>of();
+            NodeRenderer.renderPreviewNodes(g, v -> tx + v * sampleZoom, v -> originY + v * sampleZoom,
+                sampleZoom, List.of(sample), null, editMap);
+            // 节点自带 ▶/▼ 的命中区（与 GraphHitTester 同几何：节点右上 (nw-22, 2) 起 12px 见方）。
+            // The node's own ▶/▼ hit rect (same geometry as GraphHitTester: top-right of the node
+            // body at (nw-22, 2), 12px square).
+            if (target != NodeType.COMMENT && NodeRenderer.hasExpandIndicator(target)) {
+                indicator = new int[]{
+                    tx + Math.round((NodeRenderer.nw(sample) - 22) * sampleZoom),
+                    originY + Math.round(2 * sampleZoom),
+                    Math.max(4, Math.round(12 * sampleZoom)),
+                };
+            }
+            cy += sampleH;
+        }
+        g.drawString(font, name(target), tx, cy, accentBright(), false);
+        String id = target.name();
+        g.drawString(font, id, innerRight - font.width(id), cy, textFaint(), false);
+        cy += 12;
+        String meta = I18n.get(P + "guide.inputs") + " " + target.inputs + "    " + I18n.get(P + "guide.outputs") + " " + target.outputs;
+        g.drawString(font, meta, tx, cy, textMuted(), false);
+        cy += 12;
+        if (target.paramNames.length > 0) {
+            String params = I18n.get(S + "guide_params") + " " + String.join(", ", target.paramNames);
+            g.drawString(font, font.plainSubstrByWidth(params, paneW - 36), tx, cy, textFaint(), false);
+            cy += 12;
+        }
+        rule(g, paneX + 6, cy, paneX + paneW - 6);
+        cy += 6;
+        for (String line : lines) {
+            g.drawString(font, line, tx, cy, text(), false);
+            cy += 11;
+        }
+        g.disableScissor();
+        if (max > 0) {
+            int track = viewH, thumbH = Math.max(10, track * viewH / Math.max(1, contentH));
+            int thumbY = y + (track - thumbH) * detailScroll / max;
+            g.fill(innerRight + 3, y, innerRight + 5, innerBot, insetBg());
+            g.fill(innerRight + 3, thumbY, innerRight + 5, thumbY + thumbH, scrollThumb());
+        }
+    }
+
+    /** 说明文字逐行换行；缺说明时用占位文案。 / The description wrapped into lines, with the
+     *  placeholder when it is missing. */
+    private List<String> guideDescLines(NodeType type, int width) {
         var out = new java.util.ArrayList<String>();
-        String remaining = raw;
-        int w = paneTextW();
-        while (!remaining.isEmpty()) {
-            String chunk = h.font().plainSubstrByWidth(remaining, w);
+        String remaining = description(type);
+        while (!remaining.isEmpty() && width > 0) {
+            String chunk = h.font().plainSubstrByWidth(remaining, width);
             if (chunk.isEmpty()) break;
             out.add(chunk);
             if (chunk.length() >= remaining.length()) break;
@@ -117,128 +429,37 @@ final class EditorSettingsGuideTab {
         return out;
     }
 
-    /** 指南 tab 渲染：收起态 = 全宽节点列表，悬停行在底部显示一行截断说明；
-     *  点击行左滑展开 —— 左侧节点栏 + 可拖拽滚动条，右侧详情面板（元信息 + 换行说明）。
-     *  文案走 guide.<TYPE> lang 键；缺键时显示占位文案。
-     *  Guide tab: collapsed = full-width node list (hover shows a truncated one-line
-     *  description); a row click slides the UI left — node bar with a draggable
-     *  scrollbar left, a detail pane right (metadata + wrapped description). Copy from
-     *  guide.<TYPE> lang keys, with a placeholder when a key is missing. */
-    void renderGuideTab(GuiGraphics g, int mx, int my, int cx, int contentBottom) {
-        var types = NodeType.values();
-        int rowH2 = GUIDE_ROW_H;
-        int listTop = guideListTop(), listBot = guideListBot();
-        int rowRight = guideRowRight();
-        int maxScroll = guideMaxScroll();
-        if (scroll < 0) scroll = 0;
-        if (scroll > maxScroll) scroll = maxScroll;
-        if (rowRight <= cx || listBot <= listTop) { if (h.expanded()) renderGuidePane(g, types); return; }
-        EditorSettingsChrome.label(g, h.font(), I18n.get("gui.create_schematic_compute.settings.guide_hint"), cx, h.cy(), rowRight - cx, EditorSettingsChrome.MUTED);
-
-        NodeType hoveredGuide = null;
-        g.enableScissor(cx, listTop, rowRight, listBot);
-        for (int i = scroll; i < types.length; i++) {
-            int ry = listTop + (i - scroll) * rowH2;
-            if (ry + rowH2 > listBot) break;
-            var t = types[i];
-            boolean selected = h.expanded() && target == i;
-            if (selected) g.fill(cx, ry, rowRight, ry + rowH2, EditorSettingsChrome.ACTIVE); // 选中行 = 悬停高亮 / selected row = hover highlight
-            else if (i % 2 == 0) g.fill(cx, ry, rowRight, ry + rowH2, EditorSettingsChrome.SURFACE);
-            if (mx >= cx && mx <= rowRight && my >= ry && my <= ry + rowH2) hoveredGuide = t;
-            String name = I18n.get(t.displayName);
-            if (h.expanded()) {
-                // 展开态只显示名称（右侧面板承载其余信息），超宽截断。
-                // Expanded rows show only the name, truncated; the pane carries the rest.
-                g.drawString(h.font(), "§e" + name, cx + 4, ry + 4, selected ? EditorSettingsChrome.BRASS : 0xFFCCCCCC, false);
-                continue;
-            }
-            g.drawString(h.font(), "§e" + name, cx + 4, ry + 4, 0xFFCCCCCC, false);
-            String pins = I18n.get("gui.create_schematic_compute.guide.inputs") + t.inputs
-                + " → " + I18n.get("gui.create_schematic_compute.guide.outputs") + t.outputs;
-            g.drawString(h.font(), "§7" + pins, cx + 170, ry + 4, 0xFF999999, false);
-            if (t.paramNames.length > 0 && cx + 260 < rowRight - 12) {
-                String params = String.join(", ", t.paramNames);
-                params = h.font().plainSubstrByWidth("§8" + params, rowRight - (cx + 260) - 8);
-                g.drawString(h.font(), params, cx + 260, ry + 4, 0xFF888888, false);
-            }
-        }
-        g.disableScissor();
-
-        // 收起态：悬停行在底部给一行截断说明；展开态由右侧面板呈现完整文案。
-        // Collapsed: hovering shows a truncated one-line description at the bottom;
-        // expanded shows the full copy in the detail pane instead.
-        if (!h.expanded() && hoveredGuide != null) {
-            String descKey = "gui.create_schematic_compute.guide." + hoveredGuide.name();
-            if (I18n.exists(descKey)) {
-                String desc = h.font().plainSubstrByWidth(I18n.get(descKey), rowRight - cx);
-                g.drawString(h.font(), "§7" + desc, cx, contentBottom - 12, 0xFFCCCCCC, false);
-            }
-        }
-        // 滚动条（thumb 可拖拽）/ scrollbar (draggable thumb)
-        if (maxScroll > 0) {
-            int[] sb = guideScrollbarThumb(rowRight);
-            g.fill(sb[0], listTop, sb[0] + sb[2], listBot, EditorSettingsChrome.SURFACE); // 滚动条轨道 = 内凹井 / track = inset well
-            g.fill(sb[0] + 1, sb[1], sb[0] + sb[2] - 1, sb[1] + sb[3], EditorSettingsChrome.LINE);
-        }
-        // 展开态：列表下方收起按钮 + 右侧详情面板 / expanded: collapse button under the list + the detail pane
-        if (h.expanded()) {
-            int clY = guideListBot() + 2;
-            boolean clHov = mx >= cx && mx <= cx + 64 && my >= clY && my <= clY + 16;
-            g.fill(cx, clY, cx + 64, clY + 16, clHov ? EditorSettingsChrome.ACTIVE : EditorSettingsChrome.SURFACE);
-            g.renderOutline(cx, clY, 64, 16, EditorSettingsChrome.LINE);
-            g.drawString(h.font(), "§f" + I18n.get("gui.create_schematic_compute.settings.collapse"), cx + 16, clY + 4, 0xFFFFFFFF, false);
-            renderGuidePane(g, types);
+    /** 组头的折叠箭头：折叠时指向右，展开时指向下。 / The header arrow: pointing right when folded, down when open. */
+    private static void triangle(GuiGraphics g, int x, int y, boolean folded, int color) {
+        if (folded) {
+            g.fill(x, y, x + 1, y + 5, color);
+            g.fill(x + 1, y + 1, x + 2, y + 4, color);
+            g.fill(x + 2, y + 2, x + 3, y + 3, color);
+        } else {
+            g.fill(x, y, x + 5, y + 1, color);
+            g.fill(x + 1, y + 1, x + 4, y + 2, color);
+            g.fill(x + 2, y + 2, x + 3, y + 3, color);
         }
     }
 
-    /** 右侧详情面板：选中节点名 + 元信息（入/出/参数）+ 换行详述（超长可滚）。
-     *  Detail pane: node name + metadata (in/out/params) + wrapped description (scrollable). */
-    private void renderGuidePane(GuiGraphics g, NodeType[] types) {
-        if (target < 0 || target >= types.length) return;
-        NodeType t = types[target];
-        int px = paneX(), pw = guidePaneW(), pb = paneBot();
-        int top = paneTop();
-        g.fill(px, top - 4, px + pw, pb, EditorSettingsChrome.SURFACE); // 详情面板底 = 内凹井 / detail pane bg = inset well
-        g.renderOutline(px, top - 4, pw, pb - (top - 4), EditorSettingsChrome.LINE);
-        int tx = px + 10;
-        g.drawString(h.font(), "§6" + I18n.get(t.displayName), tx, top, 0xFFFFFFFF, false);
-        g.drawString(h.font(), "§8" + t.name(), px + pw - 10 - h.font().width(t.name()), top, 0xFF888888, false);
-        int y = top + 12;
-        String meta = I18n.get("gui.create_schematic_compute.guide.inputs") + " " + t.inputs
-            + "    " + I18n.get("gui.create_schematic_compute.guide.outputs") + " " + t.outputs;
-        g.drawString(h.font(), "§7" + meta, tx, y, 0xFFCCCCCC, false);
-        y += 12;
-        if (t.paramNames.length > 0) {
-            String params = I18n.get("gui.create_schematic_compute.settings.guide_params") + " "
-                + h.font().plainSubstrByWidth(String.join(", ", t.paramNames), pw - 36);
-            g.drawString(h.font(), "§7" + params, tx, y, 0xFF999999, false);
-            y += 12;
+    /** 这一组里当前命中搜索的类型数。 / How many of the group's types currently match the search. */
+    private int shownCount(Group group, String query) {
+        int count = 0;
+        for (var type : group.types()) {
+            if (EditorSettingsGuideIndex.matches(type, query, EditorSettingsGuideTab::name, EditorSettingsGuideTab::description)) count++;
         }
-        g.fill(px + 6, y, px + pw - 6, y + 1, EditorSettingsChrome.SURFACE); // 分区细线 = 面板底高光细线 / section rule = panel-bg hairline
-        y += 6;
-        var lines = guideDescLines(t);
-        int innerRight = px + pw - 10;
-        int innerBot = pb - 4;
-        int visible = Math.max(1, (innerBot - y) / 11);
-        int maxScroll = Math.max(0, lines.size() - visible);
-        if (detailScroll < 0) detailScroll = 0;
-        if (detailScroll > maxScroll) detailScroll = maxScroll;
-        if (innerBot <= y || innerRight <= tx) return;
-        g.enableScissor(tx, y, innerRight, innerBot);
-        int ly = y - detailScroll * 11;
-        for (String ln : lines) {
-            g.drawString(h.font(), "§7" + ln, tx, ly, 0xFFCCCCCC, false);
-            ly += 11;
-            if (ly > innerBot + 11) break;
-        }
-        g.disableScissor();
-        // 说明文本滚动指示条（滚轮滚动）/ description scroll indicator (wheel-scrolled)
-        if (maxScroll > 0) {
-            int trackH = innerBot - y;
-            float thumbH = Math.max(10, trackH * (float) visible / lines.size());
-            float thumbY = y + (trackH - thumbH) * detailScroll / maxScroll;
-            g.fill(px + pw - 8, y, px + pw - 4, innerBot, EditorSettingsChrome.SURFACE); // 滚动条轨道 = 内凹井 / track = inset well
-            g.fill(px + pw - 7, (int) thumbY, px + pw - 5, (int) (thumbY + thumbH), EditorSettingsChrome.LINE);
-        }
+        return count;
+    }
+
+    private static String groupName(Group group) {
+        return group.category() == null ? I18n.get(S + "guide.group_other") : I18n.get(group.category().langKey);
+    }
+
+    private static String descriptionKey(NodeType type) { return P + "guide." + type.name(); }
+
+    private static String name(NodeType type) { return I18n.get(type.displayName); }
+
+    private static String description(NodeType type) {
+        return I18n.exists(descriptionKey(type)) ? I18n.get(descriptionKey(type)) : I18n.get(S + "guide_missing");
     }
 }

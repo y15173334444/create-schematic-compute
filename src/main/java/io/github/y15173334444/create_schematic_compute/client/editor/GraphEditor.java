@@ -2781,14 +2781,14 @@ public class GraphEditor {
             g.drawString(mc.font, modeText, r[0], r[1] - 22, overLimit ? 0xFFFF6666 : 0xFFFFCC88, false);
             if (overLimit) {
                 String warn = net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.encap_node_limit");
-                g.drawString(mc.font, warn, r[0], r[1] - 11, 0xFFFF4444, false);
+                g.drawString(mc.font, warn, r[0], r[1] - 11, NodeRenderer.ERR(), false);
             }
             boolean hovBack = mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3];
             g.fill(r[0], r[1], r[0] + r[2], r[1] + r[3], hovBack ? EditorTheme.get().hover() : EditorTheme.get().panelBg());
             g.renderOutline(r[0], r[1], r[2], r[3], EditorTheme.get().sysBorder());
             String backLabel = "← " + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.back");
             int btw = mc.font.width(backLabel);
-            g.drawString(mc.font, backLabel, r[0] + (r[2] - btw) / 2, r[1] + 6, 0xFFCCCCCC, false);
+            g.drawString(mc.font, backLabel, r[0] + (r[2] - btw) / 2, r[1] + 6, EditorTheme.get().textMuted(), false);
             return;
         }
         // —— 主图：图名编辑（生命周期块自原 renderTopBar 逐字搬入）——
@@ -2837,7 +2837,7 @@ public class GraphEditor {
 
         int[] nr = sidebar.nameRowRect();
         String label = I18n.get("gui.create_schematic_compute.topbar.name");
-        g.drawString(mc.font, label, nr[0], nr[1] + 6, 0xFF888888, false);
+        g.drawString(mc.font, label, nr[0], nr[1] + 6, NodeRenderer.CMN(), false);
         int bx = nr[0] + 4 + mc.font.width(label);
         int bw = nr[0] + nr[2] - bx;
         topBarNameEdit.setX(bx);
