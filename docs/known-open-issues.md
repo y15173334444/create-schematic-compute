@@ -1325,12 +1325,14 @@ topoVersion + 重建 inputCache」，只有 `addNode`/`removeNode`/`addConnectio
 ### 状态 / Status
 
 ✅ 已实施（2026-12-05 `bddb1497`，**最小形态**=两个直改族收尾显式补
-`invalidateTopo() + bumpGeneration()`——ACK 改号 1 处 + 域外 `connections.removeIf` 7 处；
+`invalidateTopo() + bumpGeneration()`——ACK 改号 1 处 + 域外 `connections.removeIf` 7 处
+（登记的第 8 处由拆分项 2 的变更口封装闭合，非本笔遗漏）；
 `invalidateTopo` 公开为版本信号拓扑半边，内含输入缓存重建）。回归锚
 `GraphChangeSignalTest` 4 例（改号复现正/负对照 + 直改族与改号两把源码锁）。
 封装形态已随条目 45 的拆分项 2–4 全部落地：只读视图 + 变更口（`2b4cf3e3`）、端点 final +
 改号换对象（`cbdb7d7f`）、图变更信号单一出口 `signalGraphChange()`（`e7daf9ab`——「只刷
-一半」的半补同批收敛，源码锁禁绝复活）。
+一半」的半补同批收敛，源码锁禁绝复活；`rebuildInputCache`/`rebuildNodeMap` 收成包内
+可见，跨包半补编译期封死）。
 
 **取证已证实（2026-12-05 无头复现锚）**：复刻 ACK 重映射三步（nodeMap 换键 + `node.id` 改写 +
 连接端点原地改写）与其只补 `rebuildInputCache` 的收尾，三段对照——改号前 topoOrder=[1,2]、
@@ -1396,7 +1398,8 @@ DELAY/触发器/PID），客户端代际一变整批重建编辑态（拖动/选
 **遗留注记**：① 原批两症状的根因最终未定罪——嫌疑①（换对象孤儿化 hitConn）与②（只读
 视图）已由拆分项 3/2 的同形态实机排除，嫌疑③（信号统一的失效/重建频率）机制已取证
 （见「机制」节补记）并由拆分项 4 的「代际逐点等价」收口规避；若两症状日后复现，从
-嫌疑③的残余面（rebuildInputCache 条件增量随重建的时序）继续查。② 停住栈
+嫌疑③的残余面（rebuildInputCache 条件增量随重建的时序；以及 removeConnectionsIf
+「真摘除才发」与形状尾同手势的条件叠发面——拆分项 2 引入、实机已验）继续查。② 停住栈
 `csc-remap-rework-poc`@`3690da33` 已按用户显式指令删除（2026-12-05：分支删除、
 worktree 已退役），治本批与两轮修复尝试的取证以本条「机制」节与 bisect 记录留档。
 
