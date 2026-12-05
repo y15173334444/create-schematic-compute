@@ -55,7 +55,7 @@
 | 38 | CustomNodeEvalTest 梯子测试的墙钟耦合波动（满载翻车一次） | ① 渐进台面 prev=100/budget=5ms 开着破约快车道，「不熔断」靠 spin 200µs<5ms 墙钟假设，满载撑过即提前熔断（expected 21 got 11）；② AudioMixerShapingPerfTest 计时预算断言同族翻车 | ① 台面改 prev=1/budget=0.05ms 关闭快车道 + 墙钟膨胀负例锚（保守方案，不动生产）；② 评估后不动（已自校准，放宽削弱牙口） | 🔶 ① 已实施（2026-11-20，1333 绿）；② 暂缓（2026-11-14 登记，负载敏感波动族非产品缺陷） |
 | 39 | Tok 字节码 16B 布局未收窄（常量池化实测未达门，判定关闭） | Tok 枚举实测 16B，常量池化形态实测未达 +3% 判定门、整体回退，代码零落地 | 同窗抖动分布为唯一可靠判定口径（§五.3）；16B 为当前与可预见形态 | 判定关闭（2026-11-21，csc-rust-perf 线实测；39 号此前漏挂汇总行，本次补记） |
 | 40 | 空公式 NBT 往返丢键（全量同步/存档重载把空公式重置回默认 A+B） | save 把空串/0 值当「默认值」跳键（formula、din）——任何 NBT 往返后空公式弹回 "A+B"、face 弹回 2 | FORMULA 节点恒写 formula 键与 din（含空串与 0） | ✅ 已实施（2026-11-21，`dd2b9deb`；FormulaEmptyRoundTripTest 3 锚，1392 绿） |
-| 41 | 全量同步图实例替换后 stale EditState 绑定（改名回车提交回弹 + 双端输入框不一致） | 同 id 签名恒等 → 旧 EditState 被保留，输入框/响应器/busNode 挂在旧图老节点对象上——编辑落死对象、提交撞 issue #10 守卫回弹；**批 7 补层：#10 dirty 门不追踪权威名挪动，过期草稿跨端提交乒乓** | busNode 提交判定按 id 重取活节点（`liveBusNode` 五路 + commitBusBox）；整图替换保持静默；**busBox 草稿基线门（`draftBaseMoved`）——权威名挪动即静默重载、绝不提交** | ✅ 已实施（2026-11-21，`dd2b9deb`→`85c71210`→`1fe9dd7c` 三层；GraphReplacementQuietTest + GraphBusNameDraftGuardTest，1395 绿；双人实机验证通过） |
+| 41 | 全量同步图实例替换后 stale EditState 绑定（改名回车提交回弹 + 双端输入框不一致） | 同 id 签名恒等 → 旧 EditState 被保留，输入框/响应器/busNode 挂在旧图老节点对象上——编辑落死对象、提交撞 issue #10 守卫回弹；**批 7 补层：#10 dirty 门不追踪权威名挪动，过期草稿跨端提交乒乓**；**批 8 补层：选中表/拖动起点表（身份键）同被替换孤儿化——副本拖不动/点选即丢** | busNode 提交判定按 id 重取活节点（`liveBusNode` 五路 + commitBusBox）；整图替换保持静默；**busBox 草稿基线门（`draftBaseMoved`）**；**替换后选中/拖动态按 id 续命 + 节点拖拽并入替换守卫（`ca869329`）** | ✅ 已实施（2026-11-21 三层 + 2026-12-05 `ca869329` 选中/拖动面；GraphReplacementQuietTest 3 锚；多层实机验证） |
 | 42 | 组合线宿主样板收编（宿主套件批 E 退场留档；合并时自 40 改号） | 三宿主（KineticGauge/CncGearbox/ProgrammableTransmission）各手写约 40 行合约转发样板；套件适配器（`HostGraphAdapter`）已把形态通用化，收编属纯去重但要动现役动力宿主的宿主形态 | 随债务清理线择机另批收编（回归面覆盖 K23 tick 编排、Create `sendData` 互作与读数推送链） | 🔶 暂缓（2026-11-21 波 2 批 E 拍板退场留档） |
 | 43 | GraphSidebar 深双向耦合治理（功能面拆分线收账登记） | GraphSidebar 对 GraphEditor 深双向读写（写 gridSnapEnabled、直呼 unfocusNameEdit/renderPinnedNodeMenu/tryAddMenuClick 等），是功能面拆分线之外最后一个深耦合卫星；九个功能面已各有独立落点，但侧栏新板块仍会经旧耦合面把双向状态长回 GraphEditor | 择机按落点守则同款治理：侧栏板块对宿主收窄为能力查询/门面方法的单向依赖，面板状态收进栏自身 | 🔶 暂缓（2026-11-28 功能面拆分线收账登记） |
 | 44 | 连线直改绕过 invalidateTopo（topoVersion 键缓存盲区） | `NodeGraph.connections` 是公开可变表，8 处 `connections.removeIf` + 1 处 ACK 临时 id 重映射直改不走 `invalidateTopo()`——`transferWiredPins` 与批量段邻域索引同按 topoVersion 失效，直改后继续端陈旧数据 | 连线增删全部收进 NodeGraph 变更口（封装表或补 bump），使 topoVersion 成为唯一失效信号 | ✅ 已实施（2026-12-05 `bddb1497` 最小形态=直改族补版本信号；封装形态随条目 45 拆分项 2–4 推进） |
@@ -1236,6 +1236,9 @@ FORMULA 节点静默失效（无 ERROR 锚点）；每 tick 一次受控异常�
 **↻ 实施形态取代（2026-11-21，`85c71210`，双探针实测定性）**：清指纹形态在双人实机上把「静默换壳」变成「每次替换全面板齐闪」——全量同步按 **40 tick 合并窗周期性到达**（SET_BANDS/改名路径的 `requestFullSync`，实测恰 2.0s 一轮，探针日志「sig null → X」三连铁证），每次都整体替换图实例，清指纹 = 每轮三面板齐闪。撤销清指纹（内容相同的替换走签名快速路径、零重建），stale 绑定改为**源头修**：`busNode` 的五处提交判定（差异检测/频段待同步/频段写回/防抖/失焦提交）+ `commitBusBox` 本体一律按 id 从当前图重取活节点（`liveBusNode` 助手，图节点响应器同款纪律），旧对象上的闭合写随 op 回声自愈。锚 = `GraphReplacementQuietTest`（替换分支双不清 + 五路重取 + commitBusBox findNode）。全量 1393 绿。附带定性：2.0s 全量同步循环本身是 SET_BANDS/改名送非编辑者的**设计形态**（40 tick 合并），非缺陷。
 / Superseded the same day (dual-probe verdict): the fingerprint clear turned the silent wholesale replacement into an all-panel flash per wave — full syncs arrive on the 40-tick coalescing window (exactly 2.0s measured, the "sig null → X" triples being the proof). The clear is reverted (content-identical replacements ride the signature fast path silently) and stale bindings are fixed at the source: all five busNode commit faces plus commitBusBox re-fetch the live node by id (the liveBusNode helper). Anchors in GraphReplacementQuietTest; 1393 green. The 2.0s full-sync loop itself is the designed coalesced delivery to non-editors, not a defect.
 
+**✚ 选中/拖动面续命（2026-12-05，`ca869329`，实机 2026-12-05）**：同一替换孤儿化类的**选中面**——选中表/拖动起点表（HashSet/HashMap 身份键）挂着替换后的旧对象，`selectedNodes.contains(hit)` 失配 → 复制副本拖不动、点选即丢（实机：含 BUS_IN 的多选复制后副本拖不动，直选拖动正常）。触发链 = 复制冲刷的显示类 op（`SET_DISPLAY_LAYOUT` 无条件发；BUS 节点频道名骑 `SET_DISPLAY_TEXT` 还误入服务端 BUS_IN 改名处理——放大器归条目 46）→ `requestFullSync` → 2.0s 后替换落地，而 `isGraphReplaceBlocked` 只挡像素编辑/显示区拖拽、不挡节点拖拽与选中。修 = 替换后 `rebindUiAfterGraphReplace` 按 id 续命（选中表/selectedNode/multiClickedNode/draggingNode/resizingComment/multiDragOrigins/pushedDragNodes，消失 id 剔除）+ 节点拖拽并入替换守卫（`isNodeDragInProgress`，显示区先例同款）。锚 = `GraphReplacementQuietTest` +1。
+/ The same orphaning class on the selection face (in-game 2026-12-05): identity-keyed selection/drag-origin maps kept the dead post-replacement objects, so selectedNodes.contains(hit) missed — copies of a BUS_IN-containing selection became undraggable (plain selection+drag was fine). Trigger chain = the copy flush's display-class ops (SET_DISPLAY_LAYOUT unconditionally; a bus node's channel name riding SET_DISPLAY_TEXT also misfired the server's BUS_IN rename handler — amplifier under entry 46) → requestFullSync → the replacement landed 2.0s later while isGraphReplaceBlocked guarded only pixel editing and display drags. Fix = rebindUiAfterGraphReplace re-fetches by id after the replacement (selection / selectedNode / multiClickedNode / draggingNode / resizingComment / multiDragOrigins / pushedDragNodes — vanished ids drop out) and node drags join the replace guard (isNodeDragInProgress, the display-drag precedent).
+
 **✚ 回弹乒乓闭环补层（2026-11-21，`1fe9dd7c`，三探针实测定性，双人实机验证通过）**：batch-6 后回弹仍复现——服务端 op 轨迹显示旧名被当作新 op 反复提交（'111111'→'111'→'11'→'1' 轮转，初始频段 [band_0, band_1] 随旧名一起回来），client 提交日志实锤 `COMMIT box='11' live='111111'`——**#10 的 dirty 标记只回答「用户敲过键没有」，不追踪权威名在草稿存活期间被挪动没有**；op 回声/收敛/另一端提交挪走权威名后，本端过期草稿照常过门提交，两端 busBox 打乒乓（懒刷新闪帧即此乒乓驱动的面板震荡）。修法 = **草稿基线门**：`EditState.busNameDraftBase` 在面板创建时播种权威名，提交判定（`GraphBusEditor.draftBaseMoved`）在 #10 dirty 之外还要求权威名未挪动——挪动即静默重载权威名并复位基线，绝不提交；基线随提交/拒绝/对齐/门重载四路径刷新。锚 = `GraphBusNameDraftGuardTest`（裁决判定 + 布线源码锚）。全量 1395 绿；双人实机复测回弹/⚠ 刷屏消失，用户确认无问题。
 
 > **条目 7 实测修正（2026-11-21，双人实机）**：封装子图的节点菜单只有 ENCAP_INPUT/OUTPUT——正常玩法在子图里**造不出** BUS_OUT/PRIVATE_OUT，撞号场景菜单不可达。图域修法的现实价值 = **op 注入面加固**：准入门对子图目标按宿主方块的名单作答（BUS_OUT 仍在名单内），改包客户端仍可把发布节点注入子图——owner 键带图域后这条注入路径不再劫持主图同号节点。
@@ -1400,6 +1403,20 @@ displayText / textColor / hotbar / signalBands / 声明类型 / comment / image 
 ctrlPoints / displayLayout / zOrder / expanded——**没有一项携带 `signalName`**，协议面
 也没有 SET_SIGNAL_NAME 这类 op（频道名的正常同步走包面：`BusBandUploadPacket` /
 `PrivateChannelTypePacket`）。复制件的频道名因此只活在客户端，服务端是空。
+
+**放大器（2026-12-05 实机）**：全量同步会让 `displayText == signalName`（服务端的
+SET_DISPLAY_TEXT 应用把两字段一起写），此后复制冲刷的 `SET_DISPLAY_TEXT` 就**意外
+捎带了频道名**——服务端按「BUS_IN 改名」处理（`EditSessionRegistry` 6b：权威
+SET_BANDS 广播 + `requestFullSync`），既是「复制后副本拖不动」（条目 41 选中面）的
+放大器，也让复制件在服务端短暂挂上名不副实的改名语义。根治随本条修复（随件带
+signalName 后不再借道 displayText）。
+/ Amplifier (in-game 2026-12-05): a full sync converges displayText == signalName (the
+server's SET_DISPLAY_TEXT apply writes both fields), after which the copy flush's
+SET_DISPLAY_TEXT accidentally carries the channel name — the server treats it as a
+BUS_IN rename (EditSessionRegistry 6b: authoritative SET_BANDS broadcast +
+requestFullSync), amplifying "copies undraggable" (entry 41's selection face) and
+momentarily giving the copy spurious rename semantics. Cured by this entry's fix
+(copies carrying signalName stop borrowing displayText).
 
 ### 触发条件 / Trigger
 
