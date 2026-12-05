@@ -311,16 +311,13 @@ public class NodeGraph {
                 || !r.signalName.equals(pub.signalName)) continue;
             if (pub.type == NodeType.PRIVATE_OUT && r.type == NodeType.PRIVATE_IN
                 && !r.bandTypes.isEmpty()) {
-                PinType t = pub.bandType(0);
-                if (r.bandType(0) != t) r.bandTypes.set(0, t);
+                applyReaderSlotType(r, 0, pub.bandType(0));
             } else if (pub.type == NodeType.BUS_OUT && r.type == NodeType.BUS_IN
                 && r.signalBands != null && pub.signalBands != null && pub.bandTypes != null) {
                 for (int pi = 0; pi < pub.signalBands.size() && pi < pub.bandTypes.size(); pi++) {
                     int slot = r.signalBands.indexOf(pub.signalBands.get(pi));
-                    if (slot >= 0 && slot < r.bandTypes.size()) {
-                        PinType t = pub.bandType(pi);
-                        if (r.bandType(slot) != t) r.bandTypes.set(slot, t);
-                    }
+                    if (slot >= 0 && slot < r.bandTypes.size())
+                        applyReaderSlotType(r, slot, pub.bandType(pi));
                 }
             }
         }
@@ -371,11 +368,35 @@ public class NodeGraph {
         // cross-graph reader's retype path — "the property rides the channel". An empty
         // upstream leaves the slot alone (the dark-source + manual-declaration semantics;
         // greying rides the mirror / definition-event face).
-        if (t != null && t != PinType.EMPTY && fromNode.bandType(fromPin) != t) {
-            fromNode.bandTypes.set(fromPin, t);
+        if (t != null && t != PinType.EMPTY && applyReaderSlotType(fromNode, fromPin, t)) {
             invalidateTopo();
             bumpGeneration();
         }
+    }
+
+    /** 读方槽改型的统一口（「类型合法性优先于保线」契约）：类型换段重绑 + 对端不匹配
+     *  剪除——与 {@code setPrivatePinType}/{@code reconcileBands} 的改型契约同款（总线面
+     *  改型裁线的既有语义），此前读方镜像只写槽、不裁线不清值（实机 2026-12-05）。
+     *  裁线后下游读默认值即「清值」的可观测形态。
+     *  The reader-slot retype kernel ("type legality wins over keeping wires"): the
+     *  type-segment rebind + the mismatched-peer prune — the same contract as
+     *  {@code setPrivatePinType}/{@code reconcileBands} (the BUS face's existing retype
+     *  semantics); the reader mirrors used to write the slot only, cutting nothing and
+     *  clearing nothing (in-game 2026-12-05). After the cut the downstream reads defaults —
+     *  the observable "value cleared" shape. */
+    private boolean applyReaderSlotType(GraphNode reader, int pin, PinType t) {
+        if (reader == null || t == null || reader.bandTypes == null
+            || pin < 0 || pin >= reader.bandTypes.size()) return false;
+        PinType oldT = reader.bandType(pin);
+        if (oldT == t) return false;
+        String param = reader.type == NodeType.PRIVATE_IN ? "0"
+            : (reader.signalBands != null && pin < reader.signalBands.size()
+                ? reader.signalBands.get(pin) : String.valueOf(pin));
+        var stale = new ArrayList<NodeConnection>();
+        retargetPinId(reader, PinId.format(oldT, param), PinId.format(t, param), true, stale);
+        reader.bandTypes.set(pin, t);
+        if (!stale.isEmpty()) connectionList.removeAll(stale);
+        return true;
     }
 
     /** 定义事件面的读方镜像（跨图读方的连续入口——私有类型包落地时调）：定义改型即改写
@@ -386,21 +407,19 @@ public class NodeGraph {
      *  slots, an empty definition greys them ("upstream disconnect always greys — manual
      *  declarations clear alike", the event semantics). The BUS face's per-band types ride
      *  BusBandSyncPacket's convergence, not this single-type port (private only). */
-    public void lightReadersOfChannel(String channel, PinType t) {
-        if (channel == null || channel.isEmpty() || t == null) return;
+    public boolean lightReadersOfChannel(String channel, PinType t) {
+        if (channel == null || channel.isEmpty() || t == null) return false;
         boolean changed = false;
         for (GraphNode r : nodes) {
             if (r.type != NodeType.PRIVATE_IN || r.bandTypes == null || r.bandTypes.isEmpty()
                 || !channel.equals(r.signalName)) continue;
-            if (r.bandType(0) != t) {
-                r.bandTypes.set(0, t);
-                changed = true;
-            }
+            changed |= applyReaderSlotType(r, 0, t);
         }
         if (changed) {
             invalidateTopo();
             bumpGeneration();
         }
+        return changed;
     }
 
     /** 上游断开自动回灰（一律回灰：无线即空）：被摘线的目标是 BUS_OUT 频段脚 / PRIVATE_OUT

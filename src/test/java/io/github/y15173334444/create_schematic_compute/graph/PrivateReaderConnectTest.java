@@ -404,4 +404,29 @@ class PrivateReaderConnectTest {
         assertTrue(t.contains("privateTypeStamp(n.signalName)"),
             "the follow is stamp-delta gated");
     }
+
+    @Test
+    @DisplayName("a reader slot retype cuts mismatched wires (type legality wins)")
+    void readerRetypeCutsMismatchedWires() {
+        // 实机（2026-12-05）：私有改型后不裁线也不清值（总线无此问题）——总线的改型走
+        // reconcileBands 的「类型换段重绑 + 对端不匹配剪除」，私有镜像只写槽。裁线后
+        // 下游读默认值 = 清值（同总线可观测行为）。
+        // In-game (2026-12-05): a private retype neither cut wires nor cleared values
+        // (BUS has no such problem) — the BUS retype rides reconcileBands' type-segment
+        // rebind + mismatched-peer prune, while the private mirror only wrote the slot.
+        // After the cut the downstream reads defaults = the value clears (the BUS-visible
+        // behaviour).
+        var g = new NodeGraph();
+        var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+        privIn.signalName = "prc-pub-now";
+        privIn.bandTypes = new java.util.ArrayList<>(List.of(PinType.FLOAT));
+        var f = formulaSink(g);
+        assertTrue(g.addConnection(privIn.id, 0, f.id, 0), "the FLOAT wire lands");
+        assertEquals(1, g.connections.size());
+
+        g.lightReadersOfChannel("prc-pub-now", PinType.AUDIO);
+        assertEquals(PinType.AUDIO, privIn.bandType(0), "the slot follows the retype");
+        assertEquals(0, g.connections.size(),
+            "the FLOAT sink's wire is cut (type legality wins over keeping wires)");
+    }
 }

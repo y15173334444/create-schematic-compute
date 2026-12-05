@@ -596,6 +596,15 @@ public class GraphHost {
                         new BusBandSyncPacket(pos(), e.getKey(), e.getValue()));
                 }
             }
+            // 私有读方收敛（convergeBusInBands 的私有面）：读方槽随频道定义，改型按
+            // 「类型换段重绑 + 对端不匹配剪除」裁线（类型合法性优先于保线）——跨图读方的
+            // 服务端权威侧；客户端由 clientTick 的戳跟随同步收敛（两侧同内核）。
+            // The private reader convergence (convergeBusInBands' private face): reader
+            // slots follow the channel definition, retypes cut mismatched wires via the
+            // type-segment rebind (type legality wins over keeping wires) — the server's
+            // authoritative side for cross-graph readers; the client converges through its
+            // clientTick stamp follow (the same kernel on both sides).
+            if (BusChannelHelper.convergePrivateInTypes(graph)) markDirty();
             pushTypeChanges(sl);
         }
     }

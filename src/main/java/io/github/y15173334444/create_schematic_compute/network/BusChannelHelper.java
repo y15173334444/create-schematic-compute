@@ -659,6 +659,31 @@ public final class BusChannelHelper {
         return changed;
     }
 
+    /** 私有读方收敛（{@link #convergeBusInBands} 的私有面）：读方槽随频道定义（改型按
+     *  「类型换段重绑 + 对端不匹配剪除」裁线——类型合法性优先于保线；无定义不动，暗源的
+     *  手动声明语义保留）。返回是否有变更。跨图读方的权威侧；客户端由 clientTick 戳跟随
+     *  用同一内核（{@code NodeGraph.lightReadersOfChannel}）收敛。
+     *  The private reader convergence (the private face of {@link #convergeBusInBands}):
+     *  reader slots follow the channel definition (retypes cut mismatched wires via the
+     *  type-segment rebind — type legality wins over keeping wires; a dark channel never
+     *  touches, keeping the manual-declaration semantics). Returns whether anything
+     *  changed. The authoritative side for cross-graph readers; the client converges
+     *  through its clientTick stamp follow with the same kernel
+     *  ({@code NodeGraph.lightReadersOfChannel}). */
+    public static boolean convergePrivateInTypes(NodeGraph graph) {
+        if (graph == null) return false;
+        var done = new java.util.HashSet<String>();
+        boolean changed = false;
+        for (var n : graph.nodes) {
+            if (n.type != NodeType.PRIVATE_IN || n.signalName == null || n.signalName.isEmpty()
+                || !done.add(n.signalName)) continue;
+            var t = SignalBus.privateType(n.signalName);
+            if (t == io.github.y15173334444.create_schematic_compute.graph.PinType.EMPTY) continue;
+            changed |= graph.lightReadersOfChannel(n.signalName, t);
+        }
+        return changed;
+    }
+
     // ── Tick-time band-change detection / Tick 时刻频段变更检测 ────────────────────
 
     /** 按名册 + 类型表解析逐频段声明类型（缺声明 = FLOAT）。 / Resolve per-band declared
