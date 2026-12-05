@@ -171,9 +171,12 @@ public class NodeGraph {
         return -1;
     }
 
-    /** 重建节点查找映射（在外部修改节点列表后必须调用）。
-     *  Rebuild the node lookup map (required after external node list mutation). */
-    public void rebuildNodeMap() {
+    /** 重建节点查找映射（包内口：外部修改节点列表后修复查找表——如夹具/装载路径；节点
+     *  增删口自身已增量维护 nodeMap）。跨包调用编译期封死（拆分项 4 收尾）。
+     *  Rebuild the node lookup map (package-private: repairs the lookup after an external
+     *  node-list mutation — fixtures / load paths; the add/remove entries maintain nodeMap
+     *  incrementally). Cross-package calls are compile-time dead (split item 4's tail). */
+    void rebuildNodeMap() {
         nodeMap.clear();
         for (var n : nodes) nodeMap.put(n.id, n);
     }
@@ -237,15 +240,19 @@ public class NodeGraph {
 
     /** ACK 改号（变更口，治本批拆分项 3）：节点改号 + 连接**换新对象**——{@code fromId/toId}
      *  是 final，原地改端点编译期封死，改号只能换对象（{@code withEndpointIds} 照传 pinId
-     *  与缓存索引）。节点映射换键、版本信号随发。持有旧连接对象的引用（命中测试的
-     *  {@code hitConn} 等）自此为孤儿——消费侧按条目 41「按 id 重取」纪律兜底。
+     *  与缓存索引）。节点映射换键、版本信号随发。持有旧连接对象的引用自此为孤儿（final
+     *  端点 + 换对象的构造性后果）：现役消费面（命中测试 {@code hitConn} 等）按即时活查取
+     *  线、不缓存跨改号的连接引用，孤儿面在实机不可达；未来若有缓存连接引用的路径，必须
+     *  按条目 41「按 id 重取」续命。
      *  The ACK renumber (change method, split item 3): the node renumbers and the
      *  connections <b>swap in new objects</b> — {@code fromId/toId} are final, so in-place
      *  endpoint rewrites are compile-time dead and a renumber can only swap objects
      *  ({@code withEndpointIds} carries the pinIds and cached indices over). The node map
-     *  rekeys and the version signal follows. References holding the old connection object
-     *  (the hit tester's {@code hitConn} etc.) are orphaned from here on — consumers
-     *  re-fetch by id (entry 41's discipline). */
+     *  rekeys and the version signal follows. Any reference to an old connection object is
+     *  orphaned by construction (final endpoints + object swaps): today's consumers (the hit
+     *  tester's {@code hitConn} etc.) live-query the table and never hold a connection across
+     *  a renumber, so the orphan face is unreachable in practice — a future path that caches
+     *  connection references must re-fetch by id (entry 41's discipline). */
     public void remapNodeId(int oldId, int newId) {
         if (oldId == newId) return;
         GraphNode node = nodeMap.get(oldId);
@@ -666,12 +673,17 @@ public class NodeGraph {
         return topoOrder;
     }
 
-    /** 重建输入缓存（公开方法，供 ACK 的 ID 重映射使用）。
-     *  Resolves stable pinIds to current integer indices and prunes connections
-     *  whose pinIds no longer map to any pin.
-     *  Always bumps generation when any index changes to ensure evaluator recompile.
-     *  Rebuild the input cache (public for ACK-based ID remapping). */
-    public void rebuildInputCache() {
+    /** 重建输入缓存（包内口）：解析稳定 pinId 到当前索引、剪除解析不到的连线；索引变了
+     *  必 bump 代际以强制求值器重编译。图变更宣告走 {@link #signalGraphChange()}（完整）
+     *  或 {@link #invalidateTopo()}（拓扑半边）——本口只在同包装载/拷贝落定与测试夹具里
+     *  直用，跨包半补编译期封死（治本批拆分项 4 收尾：「只刷一半」无处复活）。
+     *  Rebuild the input cache (package-private): resolves stable pinIds to current integer
+     *  indices, prunes unresolvable connections, and always bumps the generation when an
+     *  index changes so the evaluator recompiles. Graph-change announcements go through
+     *  {@link #signalGraphChange()} (full) or {@link #invalidateTopo()} (topology half);
+     *  direct use stays inside the package (load/copy settles, test fixtures) —
+     *  cross-package half-patching is compile-time dead (split item 4's tail). */
+    void rebuildInputCache() {
         // 未知类型码剪线（解析不到即剪的声明侧）：bandTypes 槽位为 null（载入时类型码
         // 解析不到——新版本码/损坏存档）时，该槽位的触点连线剪除——类型合法性优先于
         // 保线。触点判定用**解析后**的引脚索引（pinId 解析环刚把缓存索引刷新过）：

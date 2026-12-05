@@ -9,6 +9,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -198,7 +199,7 @@ class GraphChangeSignalTest {
 
         assertTrue(g.topoVersion() > v0, "the exit bumps topoVersion (the transferWiredPins invalidation key)");
         assertTrue(g.graphGeneration > gen0, "the exit bumps the graph generation (the redraw half)");
-        assertEquals(null, topoOrderField.get(g), "the exit clears the topo-order cache");
+        assertNull(topoOrderField.get(g), "the exit clears the topo-order cache");
     }
 
     @Test
@@ -213,18 +214,29 @@ class GraphChangeSignalTest {
                 if (!inNodeGraph && text.contains(".rebuildInputCache()")) {
                     offenders.add(p + " -> bare rebuildInputCache (the half-patch must converge into the exit)");
                 }
-                // 手搓「对」= 相邻两行 invalidateTopo(); 后跟 bumpGeneration();——收口后只许
-                // 存在于 signalGraphChange 的方法体里（NodeGraph 内恰好一处）。
-                // A hand-rolled pair = adjacent lines invalidateTopo(); then bumpGeneration();
-                // — after the convergence it may only live inside signalGraphChange's body
-                // (exactly one spot in NodeGraph).
+                // 手搓「对」= 代码行 invalidateTopo(); 之后（只许夹空行/注释行）紧跟
+                // bumpGeneration();——收口后只许存在于 signalGraphChange 的方法体里
+                //（NodeGraph 内恰好一处）。注释行不算半边：夹注释的对同样照抓（审查补强）。
+                // A hand-rolled pair = a code-line invalidateTopo(); followed by
+                // bumpGeneration(); with only blank/comment lines in between — after the
+                // convergence it may only live inside signalGraphChange's body (exactly one
+                // spot in NodeGraph). Comment lines are not signal halves: a pair with a
+                // comment wedged between is still caught (review follow-up).
                 String[] lines = text.split("\\R");
                 int pairs = 0;
-                for (int i = 0; i + 1 < lines.length; i++) {
-                    String a = lines[i].trim(), b = lines[i + 1].trim();
-                    if (a.endsWith("invalidateTopo();") && b.endsWith("bumpGeneration();")) {
+                for (int i = 0; i < lines.length; i++) {
+                    String a = lines[i].trim();
+                    if (a.isEmpty() || a.startsWith("//") || a.startsWith("*") || a.startsWith("/*")) continue;
+                    if (!a.endsWith("invalidateTopo();")) continue;
+                    int j = i + 1;
+                    while (j < lines.length) {
+                        String t = lines[j].trim();
+                        if (t.isEmpty() || t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) { j++; continue; }
+                        break;
+                    }
+                    if (j < lines.length && lines[j].trim().endsWith("bumpGeneration();")) {
                         pairs++;
-                        if (!inNodeGraph) offenders.add(p + " -> hand-rolled pair at line " + (i + 1));
+                        if (!inNodeGraph) offenders.add(p + " -> hand-rolled pair near line " + (i + 1));
                     }
                 }
                 if (inNodeGraph && pairs != 1) {
