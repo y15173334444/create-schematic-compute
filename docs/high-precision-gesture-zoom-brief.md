@@ -1,6 +1,7 @@
 # 高精度手势缩放：输入协议与投递通道机制简报
 
 > 目标平台：Minecraft NeoForge 1.21.1 桌面端（GLFW 3.4 via LWJGL 3.3.3，Java 21）。
+> 平台分工：Windows 的投递链与钩子已落地（§2、§3.4）；macOS / Linux 的原生手势通道与接入路径见 §5。
 > 范围：触屏（touchscreen）、数位板（graphics tablet）、触摸板（touchpad，含 Apple Magic Trackpad 2 走 Windows 精密触摸板协议）、旋钮/拨盘（radial controller / dial）。
 > 体例：每条结论标注【确证】（官方文档 / 源码 / 官方反编译产物）或【推断】（社区实测、厂商惯例、由机制外推）；专有名词保留英文。本文只讲机制与协议语义，不含代码。
 
@@ -40,7 +41,7 @@
 2. PTP 捏合与真滚轮的**可分辨**通道（MK_CONTROL 或 PT_TOUCHPAD 原生双指）——需钩子或 Win11 新 PTP API（后者文档仍带预发布声明）。
 3. 数位板笔压/倾角（POINTER_PEN_INFO / Wintab）——需钩子或厂商 SDK。
 4. RadialController 直连（Surface Dial 连续角增量）与 MIDI 旋钮——需 WinRT 互操作 / MIDI 层。
-5. macOS 触摸板捏合（magnify 事件）——GLFW 3.4 无任何手势事件出口（确证·源码），需要 AppKit 层面钩子，超出本次范围（本仓为 Windows 桌面场景）。
+5. macOS 触摸板捏合（magnify 事件）与 Linux 原生捏合——GLFW 无手势出口（确证·源码）；接入路径与协议语义见 §5（macOS=AppKit 本地监视器；Linux X11/XWayland=XInput 2.4；纯 Wayland 等 GLFW PR #2419）。
 
 ---
 
@@ -118,6 +119,8 @@
 - 文档口径：scroll callback 收到「two-dimensional scroll offsets」，未标单位；实现口径（**确证·GLFW 3.4 源码**）：
   - Win32：WM_MOUSEWHEEL 的 delta **除以 WHEEL_DELTA(120)** 作为 yoffset；WM_MOUSEHWHEEL 同理（x 轴取反）。因此 offset = 「传统刻度的分数」：鼠标一格=1.0；PTP 超高精度 delta=1 → **1/120≈0.0083/条**，高频小步长——这就是「分数增量」的物理来源。
   - macOS：scrollWheel 取 scrollingDeltaX/Y；hasPreciseScrollingDeltas 时**乘 0.1** 折算为刻度类单位后投递。
+  - Wayland：`wl_pointer.axis` 的连续值**除以 10** 投递（固定点 → 双精度），分数增量完整保留。
+  - **X11 / XWayland：只有 Button4/5/6/7 → ±1.0（整刻度）**；GLFW 不读 XI2 scroll valuators（XI2 只用于 raw motion），触摸板的平滑滚动在 GLFW 这一层被压回经典滚轮档位。
 - **无高分辨率滚轮特殊通道**：分数性来自「device 发非 120 倍数 delta」+ 除法归一，无 API 分辨 deltaMode。【确证·源码】
 - **触摸/手势转发：不转发（预期确认）**。GLFW 3.4 的输入面只有键盘/鼠标（按钮、光标、滚轮）/joystick/gamepad；Win32 后端源码无任何 WM_GESTURE、WM_TOUCH、WM_POINTER 分支，未处理消息一律走 DefWindowProcW（这正是 §2 合成链能生效的原因）；macOS 后端无 magnify/rotate 处理（捏合根本不进 GLFW）。issue/PR 口径：触摸支持长期挂起（glfw/glfw#42「Touch input」）；社区 PR glfw/glfw#2419「Add macOS & Wayland events for trackpad zoom and rotate gestures」**仍为 OPEN**、且不含 Windows——即官方线至今无捏合事件 API。【确证·源码 + GitHub】
 
@@ -152,6 +155,62 @@
 
 ---
 
+## 5. 跨平台原生手势通道：macOS / Linux（调研 2026-12-06）
+
+> 三平台都有原生捏合通道，但没有一个经过 GLFW（GLFW 的输入面只有键盘/鼠标按钮/滚轮/joystick/gamepad，见 §3.1）。Windows 的 WM_GESTURE 只是「系统愿意把 legacy 手势消息投给窗口」的同类原生通道，已由 GZ-2 钩子收编（§2.4）；其余平台的接入点同样在 GLFW 之下，差别只在钩子形态与比例语义。
+
+### 5.1 总表
+
+| 平台 | 原生机制 | 比例语义 | GLFW 3.4 现状 | 应用侧接入路径 |
+|---|---|---|---|---|
+| Windows | WM_GESTURE `GID_ZOOM` / PTP | 每帧两指间距**比**（ratio） | 不转发，消息落 DefWindowProc | WndProc 钩子（本仓 GZ-2 已落地） |
+| macOS | `NSEventTypeMagnify` | **每事件增量**（加到当前 scale） | cocoa 后端无 magnify 分支；PR #2419 OPEN | AppKit 本地事件监视器 / NSView 子类 |
+| Linux · X11 / XWayland | XInput 2.4 手势事件 | **自手势开始的绝对比例** | 不选手势掩码（可按客户端另选） | 另开 X 连接选 `XI_GesturePinchMask` |
+| Linux · 纯 Wayland | `zwp_pointer_gestures_v1` | 绝对比例（begin=1.0） | Wayland 后端不绑定、无 `wl_display` 出口 | 无（等 GLFW PR #2419） |
+| 触屏 | Windows=WM_GESTURE（已覆盖）；Linux=原始触点自算（`XI_Touch` / `wl_touch`）；macOS=2026-11 起有硬件，默认模拟 magnify+rotate | 同对应行 | — | 同对应行 |
+
+### 5.2 macOS：NSEvent magnify（最干净的一条）
+
+- **语义（确证·Apple）**：`NSEvent.magnification` 是「加到当前缩放上的**变化量**」；事件自带 `phase`（began/changed/ended/cancelled）与 `momentumPhase`（flick 后的惯性衰减事件流）；事件投递给手势开始时刻光标下的 view。与 Windows 的 ratio、Wayland 的绝对比例都不同，接入时按「本事件/上一事件」归一成比例。
+- **锚点**：Apple 没有官方 anchor 定义；业界惯例取手势位置或触点质心（`touches(matching:in:)` 的归一化位置），与 Windows GID_ZOOM 的质心锚点对位。
+- **可用性（确证·源码）**：GLFW 3.4 cocoa 后端只取 `scrollingDeltaX/Y`（`hasPreciseScrollingDeltas` 时 ×0.1，见 §3.1），**没有 magnify 转发**；`glfw/glfw#2419` 的 macOS 部分 2024 年即自称完成，但至今 OPEN（待 review/rebase），且不含 Windows。
+- **接入路径**：`+[NSEvent addLocalMonitorForEventsMatchingMask:handler:]` 在事件派发前截获，不改 GLFW；Java 侧经 JNA 调 objc runtime（block ABI 是主要坑），或把逻辑放进现有 native 库（Rust objc2 更稳）。macOS **不向应用合成 Ctrl+滚轮**，没有 Windows 那类 Ctrl 残留问题。本仓实现没有走本地监视器，而是把 `-[NSWindow sendEvent:]` 的 IMP 换成 JNA 回调（只观察所属窗口/类型/惯性相位，随后原样转交原 IMP）——正是为规避 block ABI；见方案文档 GZ-5 节。
+
+#### 5.2.1 macOS 触屏（2026-11 起）
+
+- **产品（确证·发布报道）**：2026-10-28 发布、11-06 开售的 MacBook Pro「PROLED XDR Display」（14.2"/16.3" OLED，M5 Pro/Max）是首款触屏 Mac；同代 14" M6 款没有触屏。触屏能力随 **macOS 27 Golden Gate** 的系统触摸支持到来——AppKit 新增 `NSEvent.EventType.directTouch` 与 `NSScreen.touchCapabilities.multitouch`，并提供 system gesture APIs 供应用接入。
+- **路由规则（框架/社区文档，高置信）**：直接触摸**只投给 NSGestureRecognizer**，不进 responder chain / `sendEvent:` / NSEvent 本地监视器；应用没有装手势识别器时，AppKit 把触屏输入**转成鼠标/触控板事件**——捏合被模拟成 `magnify` + `rotate`。原始多点（`NSTouchTypeDirect` 触点流）只有走手势识别器才拿得到。
+- **对我们的含义**：macOS 捏合的接法（本地 `magnify` 监视器）**一份就同时覆盖触控板与触屏**——触屏捏合默认就是模拟 magnify；若将来改用 `NSGestureRecognizer` 拿原始触点自算，则触屏走原始触点、触控板仍走 magnify，两条来源必须分开处理（二选一，同一路不能同时拿）。触屏单击/拖动默认转成鼠标，现有 GUI 基本可用；模拟的 `rotate` 可忽略。
+
+### 5.3 Linux · X11 / XWayland：XInput 2.4 手势
+
+- **协议（确证·XI2proto）**：XInput 2.4（2021-09）新增 `XI_GesturePinchBegin/Update/End`（与 Swipe 三件套）；客户端用 `XIQueryVersion` 声明 ≥2.4，并用 `XISelectEvents` 选全 begin/update/end 三件。`scale` 是**自手势开始的绝对比例**（Xwayland 的映射：begin 固定 1.0，update 原样转发 Wayland 的绝对 scale，end 重复最后值）；rotation 是相对上一事件的增量，dx/dy 是手势中心位移，取消由 end 的 cancel 标志表达。
+- **XWayland 转发（确证·xserver 提交，2021-12）**：Xwayland 绑定 `zwp_pointer_gestures_v1`（v1），把 compositor 的 pinch 转成 XI2.4 事件投给 X11 客户端；compositor 不广告该 global 时静默无手势（指点设备本身照常工作）。
+- **GLFW 现状与接入**：GLFW 的 X11 后端不选 gesture 掩码，但 XI2 的事件掩码是**按客户端**的——另开一条 X 连接（JNA libX11+libXi，或 native x11rb）在同一窗口上选 `XI_GesturePinchMask`，在独立线程收事件即可，不需要改 GLFW 的事件循环。
+- **限制**：compositor 覆盖面（Mutter/KWin/Sway/Hyprland/Labwc/Wayfire 等支持；Weston/Cage/GameScope 不支持）；GNOME 可能把三/四指手势留作桌面动作（两指捏合一般会转发）；纯 X11 会话还要求 xserver 含 XI2.4（2021-09 起）与 libinput 驱动链。
+
+### 5.4 Linux · 纯 Wayland：pointer-gestures 协议
+
+- **协议（确证·wayland-protocols）**：`zwp_pointer_gestures_v1` 的 `wl_pointer_gesture_pinch_v1` 提供 begin/update/end；`scale` 是**相对 begin 的绝对比例**（2.0 = 两指间距翻倍），rotation 相对上一事件，dx/dy 为中心位移，end 带 cancelled；hold 手势需接口版本 3。
+- **可用性**：GLFW Wayland 后端不绑定该协议，也不向应用暴露 `wl_display`，应用侧无门；只能等 GLFW 合入 PR #2419 的 Wayland 部分（OPEN）。
+
+### 5.5 触屏（屏幕捏合）
+
+- **Windows（已覆盖，与触摸板同一通道）**：触屏双指捏合由 Windows Touch 手势识别器投成 WM_GESTURE（GID_ZOOM）——GLFW 不注册 raw touch / WM_POINTER，系统按默认路径识别手势；GZ-2 申领 GID_ZOOM 后按两指间距比直驱、锚点=质心，单指拖拽仍走 GID_PAN → 合成滚动。legacy 降级与 Ctrl 残留同 §2 与 GZ-4。注：现有实测样本以 PTP 为主，触屏建议真机冒烟一次（日志的 gesture msg / 质心轨迹可直接核对）。
+- **macOS（2026-11 起有硬件）**：首款触屏 MacBook Pro（PROLED XDR）已上市，macOS 27 Golden Gate 提供 direct-touch 与 `NSScreen.touchCapabilities`；没有装手势识别器的应用，触屏捏合被 AppKit **模拟成 `magnify` + `rotate`**（见 §5.2.1），原始触点只进 `NSGestureRecognizer`。因此既有的「magnify 监视器」方案天然覆盖触屏；模拟的 `rotate` 可丢弃。
+- **Linux（需自算，不是手势事件）**：libinput 明确「does not support gestures on touchscreens」——触摸点原样上抛；`zwp_pointer_gestures_v1` 与 XI2.4 手势事件的语义都是「间接设备（触摸板）」，触屏不会产生。触屏捏合只有两条路：compositor 自己吞成桌面手势，或应用拿原始触点自算——Wayland 是 `wl_touch`，X11/XWayland 是 `XI_TouchBegin/Update/End`（Xwayland 转发 wl_touch）。对 GLFW 应用：GLFW 完全不转发 touch（§3.1）；X11 可另开连接选 XI_Touch 自算两指间距比，Wayland 无入口。
+
+### 5.6 对实现的含义
+
+- **比例归一**：三平台对「手指间距」的表述不同——Windows 给每帧 ratio、macOS 给每事件增量、X11/Wayland 给自 begin 的绝对值；统一成 `scale = current / previous`（首帧以 begin 的 1.0 为基准）后即可复用同一捏合直驱函数。
+- **锚点来源**：macOS 取事件位置/触点质心；X11 取 XI2.4 事件的 root/event 坐标；Windows 已用 GID_ZOOM 质心（锚点语义三平台一致：捏合中心不动）。
+- **滚动通道的默认精度按后端分裂**：Win32（PTP delta=1 → 1/120）、macOS（precise×0.1）、Wayland（axis/10）都**默认**给出分数增量，GZ-1 直接连续；**X11/XWayland 的 GLFW 后端只给 ±1 整刻度**（§3.1），GZ-1 退化为经典每格 ×1.12——这是 GLFW 后端实现缺口，不是 OS 没有平滑滚动。MC 的 `discreteMouseScroll` 开着时任何平台同样被符号化为 ±1。
+- **捏合的默认面**：macOS 触屏在不装手势识别器时由 AppKit 模拟成 `magnify`+`rotate`（GLFW 不处理，所以对 GLFW 应用「行为上等于没投递」，但本地监视器能拿到）；Linux 不订阅手势协议就什么都不投；**Windows 是唯一把未处理捏合降级成 Ctrl+滚轮默认投递的平台**——这既是 GZ-2 能 1:1 捏合的原因，也是 GZ-4 要清合成 Ctrl 残留的原因。
+- **Ctrl 副作用仅 Windows 有**：macOS / Linux 不向应用合成 Ctrl+滚轮（浏览器里的 Ctrl+滚轮缩放是浏览器自己合成的），合成 Ctrl 残留自愈（GZ-4）无需跨平台移植。
+- **优先级**：macOS（事件语义干净、无副作用）> Linux X11/XWayland（协议成熟，但受会话与 compositor 分裂影响）> 纯 Wayland（等 GLFW）。短期不补也不影响 Win/macOS/Wayland 的手感；X11 若要连续滚动，需要自建 XI2 scroll valuator 通道（另议）。
+
+---
+
 ## 来源
 
 **Apple（官方）**
@@ -162,6 +221,8 @@
 - NSEvent.hasPreciseScrollingDeltas: https://developer.apple.com/documentation/appkit/nsevent/hasprecisescrollingdeltas
 - NSEvent.pressure / stage / stageTransition: https://developer.apple.com/documentation/appkit/nsevent/pressure · …/stage · …/stagetransition
 - NSMagnificationGestureRecognizer.magnification: https://developer.apple.com/documentation/appkit/nsmagnificationgesturerecognizer/magnification
+- NSEvent.EventType.directTouch（macOS 27 直触事件类型）: https://developer.apple.com/documentation/appkit/nsevent/eventtype/directtouch
+- NSScreen.touchCapabilities.multitouch（触屏能力查询）: https://developer.apple.com/documentation/appkit/nsscreen/touchcapabilities-swift.struct/multitouch
 - UITouch.force / altitudeAngle / azimuthAngle(in:) / maximumPossibleForce: https://developer.apple.com/documentation/uikit/uitouch/force · …/altitudeangle · …/azimuthangle(in:) · …/maximumpossibleforce
 - Computing the perpendicular force of Apple Pencil: https://developer.apple.com/documentation/uikit/computing-the-perpendicular-force-of-apple-pencil
 - Illustrating the force, altitude, and azimuth properties of touch input: https://developer.apple.com/documentation/uikit/illustrating-the-force-altitude-and-azimuth-properties-of-touch-input
@@ -191,6 +252,19 @@
 - mappings.dev MouseHandler（onScroll/累积字段索引）: https://mappings.dev/1.21.1/net/minecraft/client/MouseHandler.html
 - NeoForge 反编译 MouseHandler（onScroll→Screen.mouseScrolled 链、discreteMouseScroll、mouseWheelSensitivity）: 本机 `~/.gradle/caches/ng_execute/**/output/net/minecraft/client/MouseHandler.java`
 - JEP 442（FFM Third Preview，Java 21）: https://openjdk.org/jeps/442 · JEP 454（Java 22 转正）: https://openjdk.org/jeps/454
+
+**跨平台手势通道（Linux / 跨库参考，§5）**
+- X Input 2 协议规范（XI 2.4 手势事件，2021-09）: https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/specs/XI2proto.txt
+- xserver「xwayland: Implement support for touchpad gestures」（2021-12，`zwp_pointer_gestures_v1` → XI2.4，绝对 scale 原样转发）: https://gitlab.freedesktop.org/xorg/xserver/-/commit/ff2de0b87ee9ab64fe4f07d019a4386f802492ca
+- wayland-protocols `pointer-gestures-unstable-v1.xml`（pinch scale 为相对 begin 的绝对比例、rotation 相对）: https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/unstable/pointer-gestures/pointer-gestures-unstable-v1.xml
+- wayland.app 协议支持表（compositor 覆盖面与版本）: https://wayland.app/protocols/pointer-gestures-unstable-v1
+- libinput Gestures（明确手势仅触摸板/间接设备、触屏不解释手势）: https://wayland.freedesktop.org/libinput/doc/latest/gestures.html
+- GTK4 `gdk/x11: Implement XI2.4 touchpad gesture support`: https://github.com/GNOME/gtk/commit/68bd94fa254ec4488e746d6e0616719a4896ef0d
+- SDL3 pinch 事件提交（x11/wayland/macosx/android 后端，`SDL_EVENT_PINCH_*`）: https://github.com/libsdl-org/SDL/commit/317d2c596a95c022778f4a56125205992c833d05
+- glfw/glfw#90（pinch/gesture API 长期请求，OPEN）: https://github.com/glfw/glfw/issues/90
+- winit#3705（Windows 捏合合成真 Ctrl 按下/抬起的实测日志；GZ-4 的实测依据）: https://github.com/rust-windowing/winit/issues/3705
+- 首款触屏 MacBook Pro 发布（2026-10-28 发布、11-06 开售，macOS 27 Golden Gate 触控增强）: https://9to5mac.com/2026/10/28/apple-announces-redesigned-macbook-pro-its-first-touchscreen-mac/ · https://www.macworld.com/article/3271736/top-features-new-apple-macbook-pro-with-proled-xdr-display.html
+- nucleus/TAO「Direct touch on macOS」框架内部文档（direct touch 只投 gesture recognizer；无识别器时 pinch 模拟成 magnify+rotate）: https://github.com/nucleusframework/nucleus/blob/ef3bdb93136d0ea67effff26b528b343a04f270b/docs/internals/tao-macos-touch.md
 
 **业界惯例**
 - d3-zoom（指数映射滚轮缩放）: https://github.com/d3/d3-zoom（src/zoom.js：k·2^f(delta)，含 deltaMode 与 Ctrl 系数）

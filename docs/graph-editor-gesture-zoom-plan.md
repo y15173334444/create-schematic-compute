@@ -1,7 +1,10 @@
 # 图编辑器高精度手势缩放 / Graph Editor High-Precision Gesture Zoom — 🔶 施工中 / In progress
 
 > **状态 / Status**：GZ-1（连续映射核心）与 GZ-2（捏合直驱，Win32 手势钩子）已落地并
-> **实机验收通过**（2026-11-15：1:1 无极捏合、两指中心锚点）；GZ-3（动量）默认关（精度优先，留开关）。
+> **实机验收通过**（2026-11-15：1:1 无极捏合、两指中心锚点）；GZ-3（动量）默认关（精度优先，留开关）；
+> GZ-4（合成 Ctrl 残留自愈）已落地并**实机验收通过**（2026-12-06，见 GZ-4 节）；
+> GZ-5（macOS 捏合，NSEvent magnify）已落地并**实机验收通过**（2026-12-07，MacBook Pro A1502 /
+> macOS 12.7.4，见 GZ-5 节与 [`gz5-macos-a1502-acceptance.md`](gz5-macos-a1502-acceptance.md)）。
 > **问题 / Problem**：滚轮缩放按「每事件 ±1 刻度 ×1.12」量化（`GraphEditor.mouseScrolled`），
 > `sy` 的大小被无视——高精度触摸板/数位板/旋钮/高分辨率滚轮的**分数增量全部被压成整刻度**，
 > 手势缩放既不连续也不跟手。
@@ -82,6 +85,57 @@
 - 苹果协议的手势相位含动量段（惯性衰减），但**精度编辑器默认不加**（松手继续缩放=不跟手）；
 - 若实测想要：连续源（分数增量）尾部接一段指数衰减续算，常量一键关。
 
+### GZ-4 · 合成 Ctrl 残留自愈（2026-12-06）
+
+- **现象 / Symptom**：捏合缩放用过之后切出客户端，Ctrl 呈「按住」状态（其他应用也按 Ctrl 在按的
+  语义响应：滚动变缩放、点击变多选），用户实际没按该键，**补按一次物理 Ctrl 才复原**。
+- **根因 / Root cause**：Windows 把捏合模拟成**真 Ctrl 按下 + 滚轮流 + 真 Ctrl 抬起**（键消息级，
+  不是仅 MK_CONTROL 标志；winit #3705 实测日志同形）。焦点切换（切出/切回）或本钩子接管手势流
+  （申领 GID_ZOOM / 消化合成滚轮）时抬起消息可能丢失，系统级 Ctrl 一直按住。GLFW 只对
+  Shift / Super 做「系统没发 KEYUP」的轮询自愈，**Ctrl 不在名单里**，所以只有真按一次 Ctrl
+  才能重新同步。
+- **实现 / Fix**：`Win32GestureZoom` 的 WndProc 只**观察** Ctrl 键消息（不消费，GLFW 照常收）；
+  按「消息带注入 cookie（0xFF515700 / 0xFFC3D44F 族）**或** 紧贴缩放手势流前缘（≤150ms 前 /
+  ≤500ms 后）」认定合成按下。keyup 未配对时，在**焦点丢失**或**手势流空闲 1.5s** 补发一次
+  keyup（`keybd_event(VK_CONTROL, KEYEVENTF_KEYUP)`，等价用户手动补按），同时清掉 GLFW 侧
+  可能滞留的键态；物理长按有本窗口 keydown 记账，不会被误清。焦点丢失时另有一条兜底：
+  系统没投任何键消息但手势刚结束而 Ctrl 仍报按下（驱动/手势栈直接置位）→ 同样补发。
+- **日志 / Diagnostics**：`[GZ-2] healed orphaned synthetic Ctrl (why): osDown=…` 与 5s 计数
+  `ctrlHeals=`；前几条 Ctrl 键消息带 `injected=` 标记，用于实机确认本机走哪条注入路。
+- **验收 / Acceptance**：捏合 → 切出客户端，其他应用不再把 Ctrl 当按住；物理 Ctrl+滚轮
+  （注释文本滚动）不受影响；空闲后日志出现一次 healed（无残留时不出现）。**2026-12-06 用户实机确认通过。**
+
+### GZ-5 · macOS 捏合通道（NSEvent magnify，2026-12-06）
+
+- **目标 / Goal**：macOS 触控板与（2026-11 起的 MacBook Pro PROLED XDR）触屏的捏合直驱
+  缩放，语义与 GZ-2 对齐：手指比例 1:1、按帧消化、复用 `applyGestureZoom`。
+- **投递现状 / Delivery**：GLFW 3.4 cocoa 后端只处理 `scrollWheel`，`magnify` 直接丢弃
+  （简报 §3.1）；macOS 27 起触屏在不装手势识别器的应用里被 AppKit 模拟成 `magnify` +
+  `rotate`（简报 §5.2.1），因此**一条 magnify 通道同时覆盖触控板与触屏**。
+- **实现 / Implementation**：`MacGestureZoom` 在 AppKit 事件层把 `-[NSWindow sendEvent:]`
+  的 IMP 换成 JNA 回调（不走 block 版本地监视器，规避 block ABI）：只观察「所属窗口 /
+  事件类型 / 惯性相位」，随后原样转交原 IMP，输入语义零改动。`NSEvent.magnification` 是
+  **每事件增量** → 每事件比例 = 1 + magnification（`ScreenTransform.magnificationFactor`，
+  含非法值/单帧野值过滤与边界 ε）；事件按帧攒进 `pendingScale`，`drain` 在渲染线程乘进
+  相机。惯性段（`momentumPhase != None`）默认丢弃（GZ-3 精度优先），`rotate` 忽略；不在
+  图编辑器族界面时把攒下的比例丢弃（防下次打开跳变）。
+- **已知限制 / Known limits**：锚点用本帧光标——macOS 捏合没有「光标下不动点」的官方语义，
+  读 `event.locationInWindow` 需要 struct 返回（v1 不引入该 ABI 风险）；仅 macOS，非 macOS
+  静默停用；钩子/回调内任何失败只吞不炸。
+- **验收 / Acceptance（三层）**：
+  1. **纯函数**：`ScreenTransformTest`（1+magnification、零/非法/野值、边界 ε、事件链乘法）；
+  2. **绑定层**：`MacGesturePlumbingTest`（libobjc 加载、选择器注册、`sendEvent:` 的
+     Method/IMP 解析与 Function 包装）——非 macOS 自动跳过，CI 的 `macos-latest` job
+     （`pr-test.yml`）真正执行；这是无 Mac 硬件时能自动覆盖的最大面；
+  3. **真机手感**：任意**带触控板的 Mac** 即可（触屏不是必需——触屏走同一条 AppKit
+     模拟 magnify 通道）；远程桌面/云 Mac 通常不转发捏合，只能验启动与日志。
+     **2026-12-07 已在 MacBook Pro A1502 / macOS 12.7.4 / 内建触控板通过**（证据与判读见
+     [`gz5-macos-a1502-acceptance.md`](gz5-macos-a1502-acceptance.md)）。
+- **无 Mac 时的策略**：编译、纯函数、绑定层全自动；运行时失败模式被设计成「只打 warn 并
+  停用」——换 IMP 前先建好原实现转发包装，任何失败都发生在装钩之前或立即回滚，不会崩、
+  不会吞事件，因此未验收路径默认开也是安全的。手感项（锚点/惯性）已在 MacBook Pro A1502
+  （Monterey 12.7.4）上冒烟通过：`[GZ-5] magnify event` / 5s `channels(5s): magnifyEvents=… applied=…`。
+
 ## 三、验收 / Acceptance
 
 | 项 | 方法 |
@@ -90,7 +144,8 @@
 | 分数连续 | sy=0.25/0.5/1/2/3 的映射单调连续，无刻度跳变 |
 | 锚点不动 | 缩放前后光标下图点偏差 <0.5px（含连续多步序列） |
 | 边界 | 0.125/2 钳制（2026-11-21 拍板修订，原 0.25/4）；sy=0 为 no-op |
-| 自动化 | `ScreenTransform.zoomStep/anchorPan*` 纯函数锚；全量测试保持绿 |
+| macOS 捏合 | 真机：触控板捏合 1:1、触屏捏合走同一路（macOS 27 模拟 magnify）；日志 `[GZ-5]` 计数。**2026-12-07 A1502 / Monterey 12.7.4 通过**（见 [`gz5-macos-a1502-acceptance.md`](gz5-macos-a1502-acceptance.md)） |
+| 自动化 | `ScreenTransform.zoomStep/anchorPan*/magnificationFactor` 纯函数锚；全量测试保持绿 |
 
 ## 四、不做的事 / Non-goals
 
