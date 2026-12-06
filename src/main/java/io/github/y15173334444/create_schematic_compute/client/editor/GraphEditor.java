@@ -1596,6 +1596,11 @@ public class GraphEditor {
         // ratio (near-zero cost with no gesture in flight).
         Win32GestureZoom.ensureInstalled();
         Win32GestureZoom.drain(this, mx, my);
+        // GZ-5：macOS 捏合同构通道（NSEvent magnify，AppKit 事件层；非 macOS 静默停用）。
+        // GZ-5: the macOS pinch counterpart (NSEvent magnify at the AppKit event layer;
+        // dormant on non-macOS).
+        MacGestureZoom.ensureInstalled();
+        MacGestureZoom.drain(this, mx, my);
         viewBookmarks.advanceCameraTransition(); // 每帧推进视角过渡动画 / advance camera transition per frame
         var graph = getGraph();
         // 代际比较必须**绑定同一个图实例**：多实例（主图/子图/重载后的新实例）各有自己的计数器，

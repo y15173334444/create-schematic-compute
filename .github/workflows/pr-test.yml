@@ -32,3 +32,30 @@ jobs:
 
       - name: Run unit tests
         run: ./gradlew test --console=plain
+
+  # macOS 绑定层契约（GZ-5）：不开窗口、不注入手势，只验证 JNA/libobjc/NSWindow.sendEvent:
+  # 的解析与包装。这是 macOS 捏合通道里唯一无法用纯函数测试覆盖的环节；非 macOS 上该测试
+  # 自动跳过，所以必须由 macOS runner 真正跑一次。
+  # macOS binding contract (GZ-5): no window, no injected gesture — only JNA/libobjc and
+  # NSWindow.sendEvent: resolution/wrapping. It is the one piece pure-function tests cannot
+  # cover; the test skips elsewhere, so a macOS runner has to execute it for real.
+  macos-plumbing:
+    name: macOS ObjC/JNA plumbing (Java 21)
+    runs-on: macos-latest
+    env:
+      GRADLE_OPTS: -Xmx4g -Dorg.gradle.daemon=false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle (caches dependencies / neoForm outputs)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run the macOS gesture plumbing contract
+        run: ./gradlew test --tests '*MacGesturePlumbingTest*' --console=plain

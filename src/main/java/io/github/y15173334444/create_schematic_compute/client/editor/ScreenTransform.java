@@ -90,6 +90,22 @@ final class ScreenTransform {
         return clampZoom(zoom * (float) scale);
     }
 
+    /** macOS 捏合事件（GZ-5）：`NSEvent.magnification` 是**每事件增量**（加到当前 scale 上），
+     *  故每事件比例 = 1 + magnification。非法值（≤ -1、NaN）与单帧野值（比例 < 0.2 或
+     *  > 5.0，口径同 GZ-2 的防抖）返回 1.0（no-op）。
+     *  macOS magnify event factor (GZ-5): `NSEvent.magnification` is a per-event **increment**
+     *  (added to the current scale), so each event's factor is 1 + magnification. Invalid
+     *  values (≤ -1, NaN) and single-frame outliers (factor < 0.2 or > 5.0, the same guard as
+     *  GZ-2) map to 1.0 (a no-op). */
+    static double magnificationFactor(double magnification) {
+        if (!(magnification > -1.0) || magnification == 0.0) return 1.0;
+        double factor = 1.0 + magnification;
+        // 边界留 ε：1 + (-0.8) 的双精度结果是 0.19999999999999996，不能被当成野值。
+        // Keep an epsilon at the edges: 1 + (-0.8) is 0.19999999999999996 in double and
+        // must not be classified as an outlier.
+        return (factor < 0.2 - 1e-9 || factor > 5.0 + 1e-9) ? 1.0 : factor;
+    }
+
     /** 捏合合成滚轮 → 缩放因子（GZ-2 回退通道）：每 120 滚轮单位（一整刻度）= notchBase 倍，
      *  分数增量连续。 / Synthesized pinch wheel → zoom factor (GZ-2 fallback channel): 120
      *  wheel units (one whole notch) = one notchBase step, fractional deltas stay
