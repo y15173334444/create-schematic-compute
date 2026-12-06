@@ -131,6 +131,13 @@ public class SpatialIndex {
         if (n.type == NodeType.FORMULA) return 240f; // = NodeRenderer.WIDE_NW
         if (n.type == NodeType.DEBUG_SIGNAL_GEN || n.type == NodeType.DEBUG_PROBE) return 240f;
         if (n.isCurveNode()) return 240f; // AMP/WSHAPE：曲线图表宽体 / curve chart wide body
+        // 自定义节点：体部带宽度随 schema 声明（几何单源；提供方缺席回退默认宽）。
+        // Custom nodes: the body-band width rides the schema (geometry single source; a
+        // missing provider falls back to the default width).
+        if (n.type == NodeType.CUSTOM) {
+            var spec = CustomNodeRegistry.get(n.customId);
+            if (spec != null) return 140f + spec.ui().body().extraWidth();
+        }
         return 140f; // = NodeRenderer.NW
     }
 
@@ -140,7 +147,70 @@ public class SpatialIndex {
         if (n.type == NodeType.DEBUG_SIGNAL_GEN) return base + 84f; // XY 图区域 / chart band
         if (n.type == NodeType.DEBUG_PROBE) return base + 64f;       // 数值 + 趋势图
         if (n.isCurveNode()) return base + 84f;                      // AMP/WSHAPE 曲线图区域
+        // 自定义节点：体部带高度随 schema 声明（同上，几何单源）。
+        // Custom nodes: the body-band height rides the schema (same single source).
+        if (n.type == NodeType.CUSTOM) {
+            var spec = CustomNodeRegistry.get(n.customId);
+            if (spec != null) return base + spec.ui().body().extraHeight();
+        }
         return base;
+    }
+
+    /** CUSTOM 编辑区视口上限（图空间像素）：内容超过它时节点高度收口，由编辑区滚动条
+     *  浏览余下内容；只作用于自定义节点（内置节点行为零变化）。
+     *  The CUSTOM edit-area viewport cap (graph-space px): content beyond it caps the node
+     *  height and the edit-area scrollbar browses the rest; custom nodes only.
+     *  Built-in nodes are untouched. */
+    public static final int CUSTOM_EDIT_VIEW_MAX_H = 216;
+
+    /** CUSTOM 编辑区内容高（未收口）：字段行 18 + BOOL 行 16 + ITEM 行 18 + widget 行 18，
+     *  与 EditPanel 绘制、点击命中同一账本。
+     *  The CUSTOM edit-area content height (uncapped): field rows 18 + BOOL rows 16 + ITEM
+     *  rows 18 + widget rows 18 — the same ledger as the EditPanel draw and click hits.
+     *  @param spec 节点 schema（null 时为 0）/ the node schema (0 when null)
+     *  @return 内容高（图空间像素）/ the content height in graph-space px */
+    public static int customEditContentHeight(
+            io.github.y15173334444.create_schematic_compute.api.CustomNodeType spec) {
+        if (spec == null) return 0;
+        int[] rows = customRowCounts(spec);
+        return 6 + rows[0] * 18 + rows[1] * 16 + rows[2] * 18 + spec.ui().widgetCount() * 18;
+    }
+
+    /** CUSTOM 编辑区行数（未计 widget）：{字段行, BOOL 行, ITEM 行}——渲染/命中/高度账本
+     *  共用同一计数（字段行 = NUMBER/TEXT，schema 序）。
+     *  The CUSTOM edit-area row counts (widgets excluded): {field, BOOL, ITEM} — rendering,
+     *  hit-testing and the height ledger share these counts (fields = NUMBER/TEXT, schema order).
+     *  @param spec 节点 schema / the node schema
+     *  @return 三元素计数数组 / a three-element count array */
+    public static int[] customRowCounts(
+            io.github.y15173334444.create_schematic_compute.api.CustomNodeType spec) {
+        int fields = 0, bools = 0, items = 0;
+        if (spec != null) {
+            for (var cp : spec.params()) {
+                if (cp.kind() == io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.BOOL) bools++;
+                else if (cp.kind() == io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.ITEM) items++;
+                else fields++;
+            }
+        }
+        return new int[]{fields, bools, items};
+    }
+
+    /** CUSTOM 编辑区视口高（收口后）：节点实际使用的编辑区高度。
+     *  The CUSTOM edit-area viewport height (capped): the height the node actually uses.
+     *  @param spec 节点 schema / the node schema
+     *  @return 视口高（图空间像素）/ the viewport height in graph-space px */
+    public static int customEditViewHeight(
+            io.github.y15173334444.create_schematic_compute.api.CustomNodeType spec) {
+        return Math.min(customEditContentHeight(spec), CUSTOM_EDIT_VIEW_MAX_H);
+    }
+
+    /** CUSTOM 编辑区是否需要滚动条（内容超视口）。
+     *  Whether the CUSTOM edit area needs a scrollbar (content exceeds the viewport).
+     *  @param spec 节点 schema / the node schema
+     *  @return 内容超视口时为 true / true when the content exceeds the viewport */
+    public static boolean customEditOverflows(
+            io.github.y15173334444.create_schematic_compute.api.CustomNodeType spec) {
+        return customEditContentHeight(spec) > CUSTOM_EDIT_VIEW_MAX_H;
     }
 
     /** 展开编辑区高度（图空间，无 EditState 的静态估算）：与 nwStatic/nhStatic 同为节点
@@ -183,18 +253,11 @@ public class SpatialIndex {
         if (n.type == NodeType.CUSTOM) {
             var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(n.customId);
             if (spec != null) {
-                int fields = 0, bools = 0, items = 0;
-                for (var cp : spec.params()) {
-                    if (cp.kind() == io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.BOOL) bools++;
-                    else if (cp.kind() == io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.ITEM) items++;
-                    else fields++;
-                }
-                // ITEM 槽行（批 D，条目 17①）：每控件一行 18px 槽位（EditPanel 绘制、
-                // GraphEditor 点击段同一账本——e26bf73 全链清点纪律）。
-                // ITEM slot rows (batch D, entry 17①): one 18px slot row per control
-                // (same ledger as the EditPanel draw and the GraphEditor click segment —
-                // the e26bf73 full-chain sweep discipline).
-                h += fields * 18 + bools * 16 + items * 18;
+                // 字段行 + BOOL 行 + ITEM 行 + widget 行；内容超视口则收口到视口高
+                // （滚动条浏览余下内容——节点不再无限增高）。
+                // Field + BOOL + ITEM + widget rows; content beyond the viewport caps the
+                // height (the scrollbar browses the rest — the node stops growing).
+                h = customEditViewHeight(spec);
             }
         }
         // 正/反转按钮（输出指令类）/ forward-reverse toggle (output-command nodes)

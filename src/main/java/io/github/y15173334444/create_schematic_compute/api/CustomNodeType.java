@@ -38,14 +38,37 @@ import java.util.List;
  * @param inputLabels 输入引脚标签（有序，长度 = 输入引脚数，FLOAT 域）/ ordered input-pin labels (length = input count, FLOAT domain).
  * @param outputLabels 输出引脚标签（有序）/ ordered output-pin labels.
  * @param params 声明式参数（编辑器控件；不产生引脚）/ declarative params (editor controls; no pins).
+ * @param ui UI 声明（体部带几何 + 编辑区按钮；null = 无）/ the UI declaration (body-band geometry + edit-area buttons; null = none).
  */
 public record CustomNodeType(
     String id,
     String title,
     List<String> inputLabels,
     List<String> outputLabels,
-    List<CustomParam> params
+    List<CustomParam> params,
+    CustomNodeUi ui
 ) {
+
+    /** 兼容构造（无 UI 声明）：附属旧源码不改也能编。/ Compatibility constructor (no UI declaration):
+     *  earlier provider sources keep compiling unchanged.
+     *  @param id 稳定 id / the stable id
+     *  @param title 标题 / the title
+     *  @param inputLabels 输入标签 / input labels
+     *  @param outputLabels 输出标签 / output labels
+     *  @param params 参数 / params */
+    public CustomNodeType(String id, String title, List<String> inputLabels,
+                          List<String> outputLabels, List<CustomParam> params) {
+        this(id, title, inputLabels, outputLabels, params, CustomNodeUi.NONE);
+    }
+
+    /** 兼容构造（无参数、无 UI）。/ Compatibility constructor (no params, no UI).
+     *  @param id 稳定 id / the stable id
+     *  @param title 标题 / the title
+     *  @param inputLabels 输入标签 / input labels
+     *  @param outputLabels 输出标签 / output labels */
+    public CustomNodeType(String id, String title, List<String> inputLabels, List<String> outputLabels) {
+        this(id, title, inputLabels, outputLabels, List.of(), CustomNodeUi.NONE);
+    }
 
     /** 参数控件描述 / a declarative parameter control.
      *  @param key  控件键（同一 schema 内唯一；求值回调按此键读值）/ the control key (unique
@@ -111,6 +134,23 @@ public record CustomNodeType(
         if (params.size() > MAX_SCHEMA_PARAMS)
             throw new IllegalArgumentException("CustomNodeType " + id + " declares " + params.size()
                 + " params, over the cap " + MAX_SCHEMA_PARAMS);
+        ui = ui == null ? CustomNodeUi.NONE : ui;
+        // 跨字段校验：按钮只能绑定已声明的 NUMBER 参数（值类型只管自身键唯一性，见 CustomNodeUi）。
+        // Cross-field check: a widget must bind a declared NUMBER param (the value type only
+        // guarantees its own key uniqueness; see CustomNodeUi).
+        if (!ui.widgets().isEmpty()) {
+            java.util.Map<String, CustomParam.ParamKind> kinds = new java.util.HashMap<>();
+            for (CustomParam p : params) kinds.put(p.key(), p.kind());
+            for (CustomWidget w : ui.widgets()) {
+                CustomParam.ParamKind kind = kinds.get(w.paramKey());
+                if (kind == null)
+                    throw new IllegalArgumentException("CustomNodeType " + id + " widget binds unknown param '"
+                        + w.paramKey() + "'");
+                if (kind != CustomParam.ParamKind.NUMBER)
+                    throw new IllegalArgumentException("CustomNodeType " + id + " widget must bind a NUMBER param, '"
+                        + w.paramKey() + "' is " + kind);
+            }
+        }
     }
 
     /** 输入引脚数 / the input-pin count.
