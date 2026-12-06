@@ -2548,7 +2548,11 @@ public class GraphEditor {
             || node.type == NodeType.TEXT || node.type == NodeType.IMAGE
             || node.type == NodeType.IMAGE_SEQUENCE || node.type == NodeType.DATA
             || node.type == NodeType.ENCAPSULATION || node.type == NodeType.ENCAP_INPUT
-            || node.type == NodeType.ENCAP_OUTPUT || node.type == NodeType.COMMENT;
+            || node.type == NodeType.ENCAP_OUTPUT || node.type == NodeType.COMMENT
+            // 公开 API 自绘套件：自定义节点的编辑区（schema 控件）随展开打开。
+            // The public-API kit: a custom node's edit area (schema controls) opens with
+            // the expansion.
+            || node.type == NodeType.CUSTOM;
     }
 
     /** 处理鼠标释放——完成拖拽、连线、框选等操作，发送同步 op 并记录撤销。

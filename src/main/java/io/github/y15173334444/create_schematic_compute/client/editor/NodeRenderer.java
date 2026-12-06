@@ -430,7 +430,11 @@ public class NodeRenderer {
         NodeType.TEXT, NodeType.DATA,
         NodeType.ENCAPSULATION, NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT,
         NodeType.COMMENT,
-        NodeType.BUS_IN, NodeType.BUS_OUT);
+        NodeType.BUS_IN, NodeType.BUS_OUT,
+        // 公开 API 自绘套件：自定义节点有编辑区（字段/BOOL/ITEM/组件/面板），必须可展开。
+        // The public-API kit: custom nodes own an edit area (fields/BOOL/ITEM/widgets/pads)
+        // and must be expandable.
+        NodeType.CUSTOM);
 
     /** 该类型是否渲染 ▶/▼ 展开指示器：paramNames>0 兜底（有参数面板的类型）加上
      *  无参数面板类型表。 / Whether this type renders the ▶/▼ expand indicator:
