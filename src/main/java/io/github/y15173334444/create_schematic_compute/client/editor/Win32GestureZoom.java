@@ -52,6 +52,19 @@ import org.slf4j.Logger;
  * Win32 goes through JNA (MC ships the same 5.14.0). Windows only, dormant elsewhere;
  * hook failures never touch the render thread. Diagnostics are bounded (first few per
  * session + 5s channel counts) and release-trimmable.</p>
+ *
+ * <p>合成 Ctrl 残留自愈：Windows 把捏合模拟成「真 Ctrl 按下 + 滚轮 + 真 Ctrl 抬起」，焦点
+ * 切换或本钩子接管手势流时抬起消息可能丢失，系统级 Ctrl 会一直按住（其他应用也当 Ctrl 在
+ * 按），直到用户手动补按一次 Ctrl。钩子只观察 Ctrl 键消息（不消费），按「注入 cookie 或
+ * 紧贴缩放手势流前缘」认定合成按下；keyup 未配对时于焦点丢失 / 手势空闲超时补发一次
+ * keyup（等价用户手动补按），并清 GLFW 侧可能滞留的按键状态。
+ * Synthetic-Ctrl residue self-heal: Windows emulates a pinch as a real Ctrl keydown + wheel
+ * + keyup; a focus switch or this hook taking over the gesture stream can lose the keyup, so
+ * the system-wide Ctrl stays latched (other apps treat it as held) until the user taps Ctrl.
+ * The hook only observes Ctrl key messages (never consumes them) and classifies a keydown as
+ * synthetic when it carries an injection cookie or hugs the zoom stream's leading edge; an
+ * unpaired keyup is then complemented on focus loss / gesture idle timeout (the programmatic
+ * equivalent of the manual tap), which also clears any key state latched on the GLFW side.</p>
  */
 final class Win32GestureZoom {
 
@@ -59,6 +72,11 @@ final class Win32GestureZoom {
 
     private static final int WM_GESTURE = 0x0119;
     private static final int WM_MOUSEWHEEL = 0x020A;
+    private static final int WM_KEYDOWN = 0x0100;
+    private static final int WM_KEYUP = 0x0101;
+    private static final int WM_SYSKEYDOWN = 0x0104;
+    private static final int WM_SYSKEYUP = 0x0105;
+    private static final int WM_KILLFOCUS = 0x0008;
     private static final int GID_BEGIN = 1;
     private static final int GID_END = 2;
     private static final int GID_ZOOM = 3;
@@ -67,6 +85,27 @@ final class Win32GestureZoom {
     private static final int GWLP_WNDPROC = -4;
     private static final int MK_CONTROL = 0x0008;
     private static final int VK_CONTROL = 0x11;
+    private static final int KEYEVENTF_KEYUP = 0x0002;
+
+    /** 注入消息的 extra-info cookie（GetMessageExtraInfo 低 8 位为标志）：SendInput / mouse_event /
+     *  keybd_event 一族为 0xFF515700，触摸/指针注入为 0xFFC3D44F——合成 Ctrl 键消息靠它认。
+     *  Extra-info cookies of injected messages (the low byte is a flag): the SendInput /
+     *  mouse_event / keybd_event family uses 0xFF515700 and touch/pointer injection 0xFFC3D44F
+     *  — this is how synthesized Ctrl key messages are recognized. */
+    private static final long INJECTED_COOKIE = 0xFF515700L;
+    private static final long TOUCH_COOKIE = 0xFFC3D400L;
+    /** 本类自愈注入的 keyup 标记（"CLZG"），回读时只当普通释放处理。
+     *  Marker on our own heal keyup ("CLZG"); read back as a plain release. */
+    private static final long HEAL_COOKIE = 0x475A4C43L;
+    /** 合成 Ctrl 的判定窗：系统在捏合流前缘按下 Ctrl（可略早于首个手势/滚轮帧），
+     *  手势流后缘再宽一点；空闲超过 GESTURE_STREAM_GAP_MS 视为新流。
+     *  Synthetic-Ctrl windows: the system presses Ctrl at the pinch stream's leading edge
+     *  (slightly before the first gesture/wheel frame), with a wider trailing edge; a gap
+     *  over GESTURE_STREAM_GAP_MS starts a new stream. */
+    private static final long SYNTH_CTRL_LEAD_MS = 150;
+    private static final long SYNTH_CTRL_TAIL_MS = 500;
+    private static final long SYNTH_CTRL_IDLE_MS = 1500;
+    private static final long GESTURE_STREAM_GAP_MS = 800;
 
     /** 捏合合成滚轮的每刻度增益（实测调参；比 GZ-1 的 1.12 细，因为合成流是高频整刻度）。
      *  Per-notch gain for synthesized pinch wheel (tuned live; finer than GZ-1's 1.12
@@ -119,6 +158,24 @@ final class Win32GestureZoom {
     private static int diagGiOk, diagStructDumps, diagZoomTraces;
     private static long lastDiagMs;
 
+    // 合成 Ctrl 残留自愈（Windows 把捏合模拟成「真 Ctrl 按下 + 滚轮 + 真 Ctrl 抬起」，
+    // 焦点切换/应用接管手势流时键抬起可能丢失，系统级 Ctrl 就一直按住，需真按一次 Ctrl
+    // 才复原）。状态：Ctrl 键消息未配对、是否注入 cookie、是否已判为合成；活动时间戳
+    // 用于回判（键按下紧邻手势流前缘 = 合成）与超时自愈。
+    // Synthetic-Ctrl residue self-heal (Windows emulates pinch as a real Ctrl keydown + wheel
+    // + keyup; a focus switch or our taking over the gesture stream can drop the keyup, and
+    // the system-wide Ctrl stays latched until a real Ctrl press). State: unpaired Ctrl key
+    // message, whether it carried an injection cookie, whether it has been classified as
+    // synthetic; activity timestamps drive both the classification (a keydown hugging the
+    // gesture stream's leading edge is synthetic) and the idle-timeout heal.
+    private static long ctrlDownMsgMs;
+    private static boolean ctrlDownPending;
+    private static boolean ctrlDownInjected;
+    private static boolean synthCtrlPending;
+    private static long lastActivityMs;
+    private static long streamStartMs;
+    private static int diagCtrlMsgs, diagCtrlHeals;
+
     private Win32GestureZoom() {}
 
     /** user32 的最小 FFI 面（仅本类用；x64）。 / The minimal user32 FFI face (this class
@@ -133,6 +190,8 @@ final class Win32GestureZoom {
         boolean GetGestureInfo(Pointer hGestureInfo, Pointer pGestureInfo);
         boolean CloseGestureInfoHandle(Pointer hGestureInfo);
         short GetAsyncKeyState(int vKey);
+        long GetMessageExtraInfo();
+        void keybd_event(byte bVk, byte bScan, int dwFlags, long dwExtraInfo);
     }
 
     @Structure.FieldOrder({"left", "top", "right", "bottom"})
@@ -191,6 +250,19 @@ final class Win32GestureZoom {
         if (hookProc == null) {
             hookProc = (h, msg, wParam, lParam) -> {
                 try {
+                    // 合成 Ctrl 的记账与自愈：键消息只观察不消费（GLFW 仍需收到），焦点丢失走
+                    // 一次残留清理；其余消息顺带做空闲超时自愈（无残留时近零开销）。
+                    // Synthetic-Ctrl bookkeeping/heal: key messages are observed, never consumed
+                    // (GLFW still needs them); focus loss runs the residue sweep; any other message
+                    // opportunistically runs the idle-timeout heal (near-zero cost without residue).
+                    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+                        if (((int) wParam & 0xFFFF) == VK_CONTROL) onCtrlKeyMessage(true);
+                    } else if (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
+                        if (((int) wParam & 0xFFFF) == VK_CONTROL) onCtrlKeyMessage(false);
+                    } else if (msg == WM_KILLFOCUS) {
+                        healSyntheticCtrlOnFocusLoss();
+                    }
+                    healSyntheticCtrlByTimeout();
                     if (msg == WM_GESTURE) {
                         // 读得出=消化（手势通道）；读不出=放行到滚轮合成保底；未申领=放行
                         // （防吞两指平移）。/ Consumed when a gesture was read; falls through
@@ -279,6 +351,10 @@ final class Win32GestureZoom {
         }
         try {
             if (id == GID_ZOOM) {
+                // 只有缩放帧算手势活动（按压/轻触等 GID_* 不算）：Ctrl 回判靠的就是捏合流。
+                // Only zoom frames count as gesture activity (press/light-touch GID_* do not):
+                // the Ctrl classification rides the pinch stream.
+                noteGestureActivity();
                 // 距离字段=偏移 40（实测转储：@40=973→959→947 逐帧递减=捏合中的两指间距；
                 // @32 恒 0）。32 留兜底（经典布局在此系统之外）。/ The distance lives at
                 // offset 40 (measured dumps: 973→959→947 shrinking per frame = the finger
@@ -345,6 +421,10 @@ final class Win32GestureZoom {
         boolean recentGesture = System.currentTimeMillis() - lastGestureMsgMs < 400;
         if (!ctrlFlagged && !recentGesture) return false; // 真滚轮 / real wheel passes through
         if ((U32.INSTANCE.GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) return false; // 物理 Ctrl=用户在按 / physical Ctrl held
+        // 过了物理 Ctrl 守卫的滚轮＝捏合合成流（含去重让位段），记为手势活动供 Ctrl 回判。
+        // A wheel past the physical-Ctrl guard is a pinch-synthesized stream (dedupe deferral
+        // included); record it as gesture activity for the Ctrl classification.
+        noteGestureActivity();
         // 手势通道活着时让位（双通道去重，GID_ZOOM 1:1 更准）/ defer to the live gesture channel
         if (System.currentTimeMillis() - lastGestureZoomMs < 300) return true;
         short delta = (short) ((wParam >>> 16) & 0xFFFF); // HIWORD=带符号滚轮增量 / signed wheel delta
@@ -353,6 +433,110 @@ final class Win32GestureZoom {
         lastWheelZoomMs = System.currentTimeMillis();
         diagWheelPinches++;
         return true;
+    }
+
+    /** 记录一次手势活动（手势帧或已认定是合成的滚轮）：流首帧开新流；Ctrl 按下若紧贴流前缘
+     *  （系统在捏合前缘按下 Ctrl，允许略早于首帧）或消息本身带注入 cookie，回判为合成按下。
+     *  Records one gesture-activity tick (a gesture frame or a wheel already classified as
+     *  synthesized): the first frame of a stream starts a new stream; a pending Ctrl keydown
+     *  hugging the stream's leading edge (the system presses Ctrl at the pinch's leading edge,
+     *  possibly slightly before the first frame) or carrying an injection cookie is classified
+     *  as synthetic. */
+    private static void noteGestureActivity() {
+        long now = System.currentTimeMillis();
+        if (now - lastActivityMs > GESTURE_STREAM_GAP_MS) streamStartMs = now;
+        lastActivityMs = now;
+        if (!ctrlDownPending) return;
+        boolean huggingEdge = ctrlDownMsgMs >= streamStartMs - SYNTH_CTRL_LEAD_MS
+            && ctrlDownMsgMs <= streamStartMs + SYNTH_CTRL_TAIL_MS;
+        if (ctrlDownInjected || huggingEdge) synthCtrlPending = true;
+    }
+
+    /** Ctrl 键消息记账（只观察，不消费）。正常配对的 keyup 到达即清账；没配对的留待焦点丢失 /
+     *  空闲超时自愈。
+     *  Ctrl key-message bookkeeping (observe only, never consume). A normally paired keyup
+     *  settles the account; an unpaired one waits for the focus-loss / idle-timeout heal. */
+    private static void onCtrlKeyMessage(boolean down) {
+        long now = System.currentTimeMillis();
+        diagCtrlMsgs++;
+        if (down) {
+            // 新一轮按下接管旧账：无论它是用户补按（抬起会正常配对）还是新捏合的合成按下
+            // （随后的手势活动会重新判定），都不在这一次按下头上补发抬起——否则会把刚按下的
+            // Ctrl 立刻放掉。
+            // A fresh keydown takes over the books: whether the user is manually resetting the
+            // residue (their release will pair normally) or a new pinch synthesizes one (the
+            // following activity re-classifies it), never inject a keyup on top of this press —
+            // that would release the Ctrl the user just pressed.
+            synthCtrlPending = false;
+            ctrlDownPending = true;
+            ctrlDownMsgMs = now;
+            ctrlDownInjected = injectedMessage();
+            if (diagCtrlMsgs <= 5) {
+                LOGGER.info("[GZ-2] ctrl keydown (injected={}, pending stream activity={}ms ago)",
+                    ctrlDownInjected, now - lastActivityMs);
+            }
+        } else {
+            if (ctrlDownPending && diagCtrlMsgs <= 5) {
+                LOGGER.info("[GZ-2] ctrl keyup (synthetic pending={})", synthCtrlPending);
+            }
+            ctrlDownPending = false;
+            ctrlDownInjected = false;
+            synthCtrlPending = false; // 正常配对，无残留 / paired normally, no residue
+        }
+    }
+
+    /** 当前消息是否由 SendInput/mouse_event/keybd_event 或触摸注入产生（合成 Ctrl 的认定）。
+     *  Whether the current message came from SendInput/mouse_event/keybd_event or touch
+     *  injection (the synthetic-Ctrl signature). */
+    private static boolean injectedMessage() {
+        long masked = U32.INSTANCE.GetMessageExtraInfo() & 0xFFFFFF00L;
+        return masked == INJECTED_COOKIE || masked == TOUCH_COOKIE;
+    }
+
+    /** 焦点丢失时的残留清扫：①已判合成而 keyup 未到 → 自愈；②系统根本没投键消息、但手势流
+     *  刚结束时 Ctrl 仍报按下（驱动/手势栈直接置位的残留）→ 自愈。物理长按有本窗口的
+     *  keydown 记账（ctrlDownPending），不会被误清。
+     *  Residue sweep on focus loss: (1) classified synthetic with no keyup → heal; (2) no key
+     *  message at all but Ctrl still reads down right after a gesture stream (driver/gesture
+     *  stack set the state directly) → heal. A physical hold has its keydown on the books
+     *  (ctrlDownPending), so it is never swept by mistake. */
+    private static void healSyntheticCtrlOnFocusLoss() {
+        if (synthCtrlPending) {
+            healSyntheticCtrl("focus lost");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        boolean osDown = (U32.INSTANCE.GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        if (!ctrlDownPending && osDown && now - lastActivityMs < SYNTH_CTRL_IDLE_MS) {
+            U32.INSTANCE.keybd_event((byte) VK_CONTROL, (byte) 0, KEYEVENTF_KEYUP, HEAL_COOKIE);
+            diagCtrlHeals++;
+            LOGGER.info("[GZ-2] healed OS-only synthetic Ctrl residue (focus lost)");
+        }
+    }
+
+    /** 空闲超时自愈：已判合成、手势流停止超过 SYNTH_CTRL_IDLE_MS 而 keyup 仍未配对 → 释放。
+     *  Idle-timeout heal: classified synthetic, gesture traffic stopped for
+     *  SYNTH_CTRL_IDLE_MS and no keyup has paired → release. */
+    private static void healSyntheticCtrlByTimeout() {
+        if (!synthCtrlPending) return;
+        if (System.currentTimeMillis() - lastActivityMs < SYNTH_CTRL_IDLE_MS) return;
+        healSyntheticCtrl("idle timeout");
+    }
+
+    /** 释放未配对的合成 Ctrl（等价用户手动补按一次 Ctrl）。即使 OS 侧状态已回抬也照发：
+     *  它同时清掉 GLFW 侧可能滞留的按键状态。
+     *  Releases an unpaired synthetic Ctrl (the programmatic equivalent of the user's manual
+     *  Ctrl tap). Sent even when the OS state already reads up: it also clears any key state
+     *  latched on the GLFW side. */
+    private static void healSyntheticCtrl(String why) {
+        if (!synthCtrlPending) return;
+        synthCtrlPending = false;
+        ctrlDownPending = false;
+        ctrlDownInjected = false;
+        boolean osDown = (U32.INSTANCE.GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        U32.INSTANCE.keybd_event((byte) VK_CONTROL, (byte) 0, KEYEVENTF_KEYUP, HEAL_COOKIE);
+        diagCtrlHeals++;
+        LOGGER.info("[GZ-2] healed orphaned synthetic Ctrl ({}): osDown={}", why, osDown);
     }
 
     /** 质心换算（自闭环）：客户区 = pts − 窗口原点（GetWindowRect 手算，不再依赖会静默失败的
@@ -403,6 +587,7 @@ final class Win32GestureZoom {
      *  Consume the accumulated pinch ratio once per frame (near-zero cost with no gesture).
      *  The anchor prefers the converted centroid, falling back to the frame's mouse coords. */
     static void drain(GraphEditor ed, double mx, double my) {
+        healSyntheticCtrlByTimeout();
         double s = pendingScale;
         if (s != 1.0) {
             pendingScale = 1.0;
@@ -410,12 +595,13 @@ final class Win32GestureZoom {
         }
         long now = System.currentTimeMillis();
         if (now - lastDiagMs > 5000) {
-            if (diagGestureMsgs + diagGiFails + diagGiOk + diagWheelPinches + diagCfgFails > 0) {
-                LOGGER.info("[GZ-2] channels(5s): msgs={} ok={} fails(lastErr={} raw0=0x{} raw8=0x{}) wheelPinches={} cfgFails={}",
+            if (diagGestureMsgs + diagGiFails + diagGiOk + diagWheelPinches + diagCfgFails
+                    + diagCtrlHeals > 0) {
+                LOGGER.info("[GZ-2] channels(5s): msgs={} ok={} fails(lastErr={} raw0=0x{} raw8=0x{}) wheelPinches={} cfgFails={} ctrlHeals={}",
                     diagGestureMsgs, diagGiOk, diagGiFailErr,
                     Long.toHexString(diagRaw0), Long.toHexString(diagRaw8),
-                    diagWheelPinches, diagCfgFails);
-                diagGestureMsgs = diagGiOk = diagGiFails = diagWheelPinches = diagCfgFails = 0;
+                    diagWheelPinches, diagCfgFails, diagCtrlHeals);
+                diagGestureMsgs = diagGiOk = diagGiFails = diagWheelPinches = diagCfgFails = diagCtrlHeals = 0;
             }
             lastDiagMs = now;
         }
