@@ -475,7 +475,8 @@ public class NodeRenderer {
      * must not collapse when painting is absent). A painter exception reverts to the
      * background for this frame and never takes the render thread down.
      */
-    private void paintCustomBand(GuiGraphics g, GraphNode n, int nodeW, int sx, int sy, float zoom,
+    private void paintCustomBand(GuiGraphics g, GraphNode n, io.github.y15173334444.create_schematic_compute.graph.NodeGraph graph,
+                                 int nodeW, int sx, int sy, float zoom,
                                  boolean detail) {
         if (!EditorPerfSettings.customPainters()) return;
         var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(n.customId);
@@ -498,7 +499,7 @@ public class NodeRenderer {
             var bandPose = g.pose();
             bandPose.pushPose();
             bandPose.translate(0, by0, 0); // 带原点 = 引脚行之下（局部坐标）
-            customPaintCtx.bind(n, spec, g, bx1 - bx0, bandH, zoom, detail, evalSnapshot,
+            customPaintCtx.bind(n, spec, graph, g, bx1 - bx0, bandH, zoom, detail, evalSnapshot,
                 System.currentTimeMillis());
             long start = System.nanoTime();
             try {
@@ -695,7 +696,7 @@ public class NodeRenderer {
                         Math.round(sx + nodeW * zoom), Math.round(sy + (editLocalY + viewH) * zoom));
                 }
                 try {
-                    io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.renderAt(g, 0, editLocalY, nodeW, n, editSt, zoom, lmx, lmy, flipflopStates);
+                    io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.renderAt(g, 0, editLocalY, nodeW, n, editSt, zoom, lmx, lmy, flipflopStates, evalSnapshot);
                 } finally {
                     if (clipped) g.disableScissor();
                 }
@@ -716,7 +717,7 @@ public class NodeRenderer {
         // C=3.7: 自定义节点体部带（公开 API 自绘缝，见 docs/addon-node-kit-plan.md §3）
         // C=3.7: custom-node body band (the public-API drawing seam, plan §3)
         if (n.type == NodeType.CUSTOM) {
-            paintCustomBand(g, n, nodeW, sx, sy, zoom, detailText);
+            paintCustomBand(g, n, graph, nodeW, sx, sy, zoom, detailText);
         }
         // C=4: 边框（pose 局部 1px：外框 + 内暗线）——屏幕宽度 = zoom 像素，与编辑区分割线
         // 同比例（用户对照口径 2026-11-14）；缩放过程连续，低缩放自然变细。

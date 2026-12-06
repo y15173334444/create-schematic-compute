@@ -570,6 +570,167 @@ public class GraphEditor {
     int customScrollDragNodeId = -1;
     float customScrollDragLastY;
 
+    /** CUSTOM 滑块/面板拖拽：节点 id、组件序位、是否面板（客户端瞬态；写值经既有
+     *  SET_PARAM op，拖拽期间按 80ms 节流，松手补齐）。/ CUSTOM slider/pad drag: node id,
+     *  widget index, pad flag (client-transient; writes ride the existing SET_PARAM op,
+     *  throttled to 80ms during the drag and flushed on release). */
+    int customWidgetDragNodeId = -1;
+    int customWidgetDragIndex = -1;
+    boolean customWidgetDragPad = false;
+    long customWidgetLastSendMs = 0;
+    float customWidgetLastSentA = Float.NaN;
+    float customWidgetLastSentB = Float.NaN;
+
+    /** 开始拖拽某 CUSTOM 组件（滑块或二维面板）。/ Starts dragging a CUSTOM widget
+     *  (a slider or a 2-D pad).
+     *  @param nodeId 节点 id / the node id
+     *  @param index 组件序位 / the widget/pad index
+     *  @param isPad true = 二维面板 / true = a 2-D pad */
+    void beginCustomWidgetDrag(int nodeId, int index, boolean isPad) {
+        customWidgetDragNodeId = nodeId;
+        customWidgetDragIndex = index;
+        customWidgetDragPad = isPad;
+        customWidgetLastSendMs = 0;
+        customWidgetLastSentA = Float.NaN;
+        customWidgetLastSentB = Float.NaN;
+    }
+
+    /** 拖拽推进：按光标在轨道/面板上的位置更新本地参数并发 SET_PARAM（80ms 节流）。
+     *  Advances the drag: maps the cursor onto the track/pad, updates the local params and
+     *  sends SET_PARAM (80ms throttle).
+     *  @param mx 鼠标屏幕 x / the mouse screen x
+     *  @param my 鼠标屏幕 y / the mouse screen y
+     *  @return 本次拖动被组件消费时为 true / true when a widget consumed this drag */
+    private boolean handleCustomWidgetDrag(double mx, double my) {
+        if (customWidgetDragNodeId < 0) return false;
+        var n = getGraph().findNode(customWidgetDragNodeId);
+        if (n == null) { customWidgetDragNodeId = -1; return false; }
+        var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(n.customId);
+        var st = nodeEditStatesById.get(n.id);
+        if (spec == null || st == null) return true;
+        float sx = ScreenTransform.nodeX(this::c2sX, n), sy = ScreenTransform.nodeY(this::c2sY, n);
+        int lmx = (int) ((mx - sx) / zoom), lmy = (int) ((my - sy) / zoom);
+        int nodeW = Math.round(NodeRenderer.nw(n));
+        int contentRight = EditWidgetGeometry.contentRight(spec, nodeW);
+        int rowBase = EditWidgetGeometry.rowBase(
+            EditAreaGeometry.editAreaTopWithChart(n, zoom), st.customScroll);
+        boolean changed = false;
+        float a = Float.NaN, b = Float.NaN;
+        int aIdx = -1, bIdx = -1;
+        if (customWidgetDragPad) {
+            var pads = spec.ui().pads();
+            if (customWidgetDragIndex < 0 || customWidgetDragIndex >= pads.size()) {
+                customWidgetDragNodeId = -1;
+                return true;
+            }
+            var pad = pads.get(customWidgetDragIndex);
+            int row = EditWidgetGeometry.padRow(spec, customWidgetDragIndex);
+            int ry = EditAreaGeometry.rowY(rowBase, row);
+            int cy0 = ry + 4, cy1 = ry + EditWidgetGeometry.padBlockH() - 4;
+            int xIdx = EditWidgetGeometry.paramIndex(spec, pad.xParamKey());
+            int yIdx = EditWidgetGeometry.paramIndex(spec, pad.yParamKey());
+            if (xIdx < 0 || yIdx < 0 || xIdx >= n.params.length || yIdx >= n.params.length) return true;
+            aIdx = xIdx;
+            bIdx = yIdx;
+            if (!customPinConnected(st, n, pad.xPin())) {
+                a = EditWidgetGeometry.padAxisValue(pad.minX(), pad.maxX(), lmx, 8, contentRight - 4, false);
+                n.params[xIdx] = a;
+                changed |= Float.compare(a, customWidgetLastSentA) != 0;
+            }
+            if (!customPinConnected(st, n, pad.yPin())) {
+                b = EditWidgetGeometry.padAxisValue(pad.minY(), pad.maxY(), lmy, cy0, cy1, true);
+                n.params[yIdx] = b;
+                changed |= Float.compare(b, customWidgetLastSentB) != 0;
+            }
+        } else {
+            var widgets = spec.ui().widgets();
+            if (customWidgetDragIndex < 0 || customWidgetDragIndex >= widgets.size()) {
+                customWidgetDragNodeId = -1;
+                return true;
+            }
+            var widget = widgets.get(customWidgetDragIndex);
+            if (widget.kind() != io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.SLIDER)
+                return true;
+            if (customPinConnected(st, n, widget.pin())) return true;
+            int pIdx = EditWidgetGeometry.paramIndex(spec, widget.paramKey());
+            if (pIdx < 0 || pIdx >= n.params.length) return true;
+            int bw = contentRight - 8;
+            a = EditWidgetGeometry.sliderValueAt(widget, lmx,
+                EditWidgetGeometry.sliderTrackX0(4, bw), EditWidgetGeometry.sliderTrackX1(4, bw));
+            n.params[pIdx] = a;
+            aIdx = pIdx;
+            changed |= Float.compare(a, customWidgetLastSentA) != 0;
+        }
+        if (changed) {
+            long now = System.currentTimeMillis();
+            if (now - customWidgetLastSendMs >= 80) {
+                sendWidgetDragOps(n, aIdx, a, bIdx, b);
+                customWidgetLastSendMs = now;
+            }
+        }
+        return true;
+    }
+
+    /** 松手收尾：把拖拽的最终值补齐到服务端（节流窗口内未发的最后一次）。/ Finishes the
+     *  drag: flushes the final values (the last window the throttle held back).
+     *  @param graph 当前图 / the live graph */
+    void finishCustomWidgetDrag(io.github.y15173334444.create_schematic_compute.graph.NodeGraph graph) {
+        if (customWidgetDragNodeId < 0) return;
+        var n = graph != null ? graph.findNode(customWidgetDragNodeId) : null;
+        var spec = n != null
+            ? io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(n.customId)
+            : null;
+        if (n != null && spec != null) {
+            if (customWidgetDragPad) {
+                var pads = spec.ui().pads();
+                if (customWidgetDragIndex >= 0 && customWidgetDragIndex < pads.size()) {
+                    var pad = pads.get(customWidgetDragIndex);
+                    int xIdx = EditWidgetGeometry.paramIndex(spec, pad.xParamKey());
+                    int yIdx = EditWidgetGeometry.paramIndex(spec, pad.yParamKey());
+                    if (xIdx >= 0 && xIdx < n.params.length
+                        && Float.compare(n.params[xIdx], customWidgetLastSentA) != 0)
+                        sendSetParam(n.id, xIdx, n.params[xIdx]);
+                    if (yIdx >= 0 && yIdx < n.params.length
+                        && Float.compare(n.params[yIdx], customWidgetLastSentB) != 0)
+                        sendSetParam(n.id, yIdx, n.params[yIdx]);
+                }
+            } else {
+                var widgets = spec.ui().widgets();
+                if (customWidgetDragIndex >= 0 && customWidgetDragIndex < widgets.size()) {
+                    int pIdx = EditWidgetGeometry.paramIndex(spec, widgets.get(customWidgetDragIndex).paramKey());
+                    if (pIdx >= 0 && pIdx < n.params.length
+                        && Float.compare(n.params[pIdx], customWidgetLastSentA) != 0)
+                        sendSetParam(n.id, pIdx, n.params[pIdx]);
+                }
+            }
+        }
+        customWidgetDragNodeId = -1;
+        customWidgetDragIndex = -1;
+        customWidgetDragPad = false;
+    }
+
+    private void sendWidgetDragOps(GraphNode n, int aIdx, float a, int bIdx, float b) {
+        if (aIdx >= 0 && Float.isFinite(a)) {
+            sendSetParam(n.id, aIdx, a);
+            customWidgetLastSentA = a;
+        }
+        if (bIdx >= 0 && Float.isFinite(b)) {
+            sendSetParam(n.id, bIdx, b);
+            customWidgetLastSentB = b;
+        }
+    }
+
+    private void sendSetParam(int nodeId, int paramIdx, float value) {
+        var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
+            host.getBlockPos(), ownerNodeId(), nodeId, paramIdx, value, host.getPlayerUUID());
+        sendOp(op);
+        recordOp(op, 0, 0, 0, null);
+    }
+
+    private static boolean customPinConnected(GraphEditor.EditState st, GraphNode n, int pin) {
+        return pin >= 0 && st.graph != null && st.graph.hasInputConnection(n.id, pin);
+    }
+
     /** 开始拖拽某节点的编辑区滚动条（局部 y 由点击侧给出）。/ Starts dragging a node's
      *  edit-area scrollbar (the click side supplies the local y).
      *  @param nodeId 节点 id / the node id
@@ -2402,6 +2563,9 @@ public class GraphEditor {
         // CUSTOM 编辑区滚动条拖拽收尾（纯视口，无 op/无 NBT）。
         // The CUSTOM edit-area scrollbar drag ends here (pure viewport; no op, no NBT).
         customScrollDragNodeId = -1;
+        // CUSTOM 滑块/面板拖拽收尾：补齐最后一次 SET_PARAM。
+        // The CUSTOM slider/pad drag ends here: flush the final SET_PARAM.
+        finishCustomWidgetDrag(graph);
         // 清除 DEBUG_SIGNAL_GEN 控制点拖拽状态 — 若有变更则同步
         chart.finishCtrlPointDrag(graph);
         // 清除 DEBUG_SIGNAL_GEN x 标记拖拽状态 — 同步 inputX 参数
@@ -2840,6 +3004,9 @@ public class GraphEditor {
         // The CUSTOM edit-area scrollbar drag beats canvas dragging (pure viewport state,
         // no op).
         if (handleCustomScrollDrag(my)) return true;
+        // CUSTOM 滑块/二维面板拖拽（写入经 SET_PARAM，80ms 节流）。
+        // Custom slider/pad drags (writes ride SET_PARAM, throttled to 80ms).
+        if (handleCustomWidgetDrag(mx, my)) return true;
         // 雷达设置页：滑块拖动与预览转轨先于画布拖拽消费。
         // Radar pages: slider drags and the preview orbit beat canvas dragging.
         if (sidebar.radarDrag(mx, my, btn, dx, dy)) return true;

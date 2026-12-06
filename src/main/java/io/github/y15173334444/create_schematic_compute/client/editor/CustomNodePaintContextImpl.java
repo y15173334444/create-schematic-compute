@@ -31,6 +31,7 @@ final class CustomNodePaintContextImpl implements CustomNodePaintContext {
     private final NodeCanvasImpl canvas = new NodeCanvasImpl();
     private GraphNode node;
     private CustomNodeType spec;
+    private io.github.y15173334444.create_schematic_compute.graph.NodeGraph graph;
     private int bandWidth;
     private int bandHeight;
     private float zoom;
@@ -39,10 +40,12 @@ final class CustomNodePaintContextImpl implements CustomNodePaintContext {
     private long millis;
     private GuiGraphics graphics;
 
-    void bind(GraphNode node, CustomNodeType spec, GuiGraphics graphics, int bandWidth, int bandHeight,
+    void bind(GraphNode node, CustomNodeType spec, io.github.y15173334444.create_schematic_compute.graph.NodeGraph graph,
+              GuiGraphics graphics, int bandWidth, int bandHeight,
               float zoom, boolean detail, EvalSnapshot snapshot, long millis) {
         this.node = node;
         this.spec = spec;
+        this.graph = graph;
         this.graphics = graphics;
         this.bandWidth = bandWidth;
         this.bandHeight = bandHeight;
@@ -104,6 +107,20 @@ final class CustomNodePaintContextImpl implements CustomNodePaintContext {
     @Override public float output(int index) {
         if (snapshot == null || node == null || index < 0 || index >= outputCount()) return 0f;
         return snapshot.get(node.id, index);
+    }
+
+    /** 输入值：上游输出 + 当前图连线（与求值侧同源；无图/无快照 = 0）。/ the input value:
+     *  the upstream output plus the live graph's wire (the same source as evaluation;
+     *  no graph/snapshot = 0). */
+    @Override public float input(int index) {
+        if (graph == null || node == null || snapshot == null || index < 0) return 0f;
+        return graph.getInputValue(node.id, index, snapshot.outputs());
+    }
+
+    /** 接入判定：当前图里该输入引脚是否有连线。 / the connected verdict: whether the pin
+     *  has a wire in the live graph. */
+    @Override public boolean inputConnected(int index) {
+        return graph != null && node != null && index >= 0 && graph.hasInputConnection(node.id, index);
     }
 
     @Override public NodeCanvas canvas() { return canvas; }

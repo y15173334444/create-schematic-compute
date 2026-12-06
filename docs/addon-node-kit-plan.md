@@ -447,3 +447,27 @@ public final class CustomNodePainters {
 - `docs/adr/0008-client-consumes-eval-snapshot-only.md`：客户端读值唯一入口。
 - `docs/file-topology-split-review-2026-10-11.md`：NodeCharts/EditPanel 切口（本稿的接线位置）。
 - 附属仓 README：`csc-example-addon`（示例/路线）、`csc-electric-push`（真实接入参照）。
+
+---
+
+## 10. 扩展批：滑块 / 二维面板 / 接入只读 / 字段行（2026-12-07）
+
+首个真实航空附属（`csc-aviation`，周期变距）暴露出三处表达能力缺口，按「API 仍 0.1.0、
+实验期面可变」的口径就地扩展（用户 2026-12-07 拍板）：
+
+1. **滑块（`CustomWidget.Kind.SLIDER`）**：`min`/`max`/`step` 三个新字段（`step` 兼作量化步长），
+   拖动拇指/点轨道经既有 `SET_PARAM` 写入；拖拽 80ms 节流、松手补齐。
+2. **二维面板（`api.CustomPad`）**：双轴各绑定一个 NUMBER 参数；占 4 行账本（72px），
+   x 右增、y 上增；`CustomNodeUi` 增 `pads` 列表（2 参兼容构造保留）。
+3. **接入只读（`pin` 绑定）**：组件可绑定输入引脚；该引脚有连线时组件只读并显示反馈值。
+   服务端 `CustomNodeContext.inputConnected(pin)`（默认 false）供求值分流；客户端反馈值由
+   「上游输出 + 当前图连线」解析（`EditState.graph` + `EvalSnapshot`），与求值同源、不重算。
+   画笔上下文同批开放 `input(pin)` / `inputConnected(pin)`。
+4. **字段行收编（`CustomParam.fieldRow`）**：控件已完整呈现的 NUMBER 参数可置 false，
+   编辑区不再重复渲染原始 EditBox；false 必须被某个 widget/pad 呈现（构造期跨字段校验）。
+
+几何单源仍在 `EditWidgetGeometry`：`sliderTrackX0/X1`、`sliderValueAt`、`sliderKnobX`、
+`padRow`、`padBlockH`、`padAxisValue`、`padAxisCoord`、`quantize`；行序号 `padRow`（pad 在
+字段/BOOL/ITEM 行之后、widget 行之前）与 `widgetRowWithPads` 同时被 `EditPanel` 绘制、
+`GraphEditAreaClicks` 命中、`GraphEditor` 拖拽三处引用。锚：`WidgetKitExtensionTest`
+（声明面/拒绝面/跨字段）、`WidgetKitGeometryTest`（账本/映射/互逆/量化守卫）。

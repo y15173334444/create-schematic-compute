@@ -58,7 +58,7 @@ class CustomNodePaintContextTest {
         var ctx = new CustomNodePaintContextImpl();
         var snapshot = new EvalSnapshot(Map.of(7, new float[]{1.25f, -3f}),
             Map.of(), Map.of(), Map.of(), Map.of());
-        ctx.bind(node(), spec, null, 100, 40, 1.5f, true, snapshot, 42L);
+        ctx.bind(node(), spec, null, null, 100, 40, 1.5f, true, snapshot, 42L);
 
         assertEquals(ID, ctx.nodeId());
         assertEquals(100, ctx.bandWidth());
@@ -86,7 +86,7 @@ class CustomNodePaintContextTest {
     @DisplayName("无快照时输出归零 / outputs read 0 without a snapshot")
     void outputsWithoutSnapshot() {
         var ctx = new CustomNodePaintContextImpl();
-        ctx.bind(node(), spec, null, 100, 40, 1f, false, null, 0L);
+        ctx.bind(node(), spec, null, null, 100, 40, 1f, false, null, 0L);
         assertFalse(ctx.detail());
         assertEquals(0f, ctx.output(0));
     }

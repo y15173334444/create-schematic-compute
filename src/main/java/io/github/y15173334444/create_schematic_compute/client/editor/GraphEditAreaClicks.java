@@ -197,24 +197,73 @@ final class GraphEditAreaClicks {
                     }
                     itemRow++; itemIdx++;
                 }
-                // CUSTOM 编辑区按钮（步进/循环）：参数绑定，写入走既有 SET_PARAM op；
-                // 行在 ITEM 行之后，几何与绘制同取 EditWidgetGeometry.widgetRow。
-                // Custom edit-area buttons (stepper/cycler): param-bound, writes ride the
-                // existing SET_PARAM op; rows follow the ITEM rows and share
-                // EditWidgetGeometry.widgetRow with drawing.
+                // CUSTOM 二维面板：字段/BOOL/ITEM 行之后、widget 行之前；点击/拖动改两轴
+                // （接入轴只读，不发 op）。几何与 EditPanel 绘制同取 EditWidgetGeometry。
+                // Custom 2-D pads: after the field/BOOL/ITEM rows and before the widget rows;
+                // a press/drag moves both axes (a connected axis is read-only and sends no
+                // op). The geometry matches the EditPanel draw via EditWidgetGeometry.
+                int padRowIndex = fieldRows + boolRow + itemRow;
+                for (int pi = 0; pi < spec.ui().pads().size(); pi++) {
+                    var pad = spec.ui().pads().get(pi);
+                    int rowLocalY = EditAreaGeometry.rowY(rowBase, padRowIndex);
+                    int padBottom = rowLocalY + EditWidgetGeometry.padBlockH();
+                    if (lmx >= 4 && lmx <= contentRight && lmy >= rowLocalY && lmy <= padBottom) {
+                        int xIdx = EditWidgetGeometry.paramIndex(spec, pad.xParamKey());
+                        int yIdx = EditWidgetGeometry.paramIndex(spec, pad.yParamKey());
+                        if (xIdx < 0 || yIdx < 0 || xIdx >= en.params.length || yIdx >= en.params.length)
+                            return true;
+                        boolean xAuto = padPinConnected(ed, en, pad.xPin());
+                        boolean yAuto = padPinConnected(ed, en, pad.yPin());
+                        int cx0 = 8, cx1 = contentRight - 4;
+                        int cy0 = rowLocalY + 4, cy1 = padBottom - 4;
+                        if (!xAuto) {
+                            float vx = EditWidgetGeometry.padAxisValue(
+                                pad.minX(), pad.maxX(), lmx, cx0, cx1, false);
+                            en.params[xIdx] = vx;
+                            var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
+                                ed.host.getBlockPos(), ed.ownerNodeId(), en.id, xIdx, vx, ed.host.getPlayerUUID());
+                            ed.sendOp(op); ed.recordOp(op, 0, 0, 0, null);
+                        }
+                        if (!yAuto) {
+                            float vy = EditWidgetGeometry.padAxisValue(
+                                pad.minY(), pad.maxY(), lmy, cy0, cy1, true);
+                            en.params[yIdx] = vy;
+                            var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
+                                ed.host.getBlockPos(), ed.ownerNodeId(), en.id, yIdx, vy, ed.host.getPlayerUUID());
+                            ed.sendOp(op); ed.recordOp(op, 0, 0, 0, null);
+                        }
+                        if (!xAuto || !yAuto) ed.beginCustomWidgetDrag(en.id, pi, true);
+                        return true;
+                    }
+                    padRowIndex += io.github.y15173334444.create_schematic_compute.api.CustomPad.PAD_ROWS;
+                }
+                // CUSTOM 编辑区组件（步进/循环/滑块）：参数绑定，写入走既有 SET_PARAM op；
+                // 行在 pad 块之后，几何与绘制同取 EditWidgetGeometry.widgetRowWithPads。
+                // 已接入（绑定的引脚有连线）时只读：吃掉点击、不发 op。
+                // Custom edit-area widgets (stepper/cycler/slider): param-bound, writes ride
+                // the existing SET_PARAM op; rows follow the pad blocks and share
+                // EditWidgetGeometry.widgetRowWithPads with drawing. A connected widget (its
+                // bound pin has a wire) is read-only: the click is consumed with no op.
                 for (int wi = 0; wi < spec.ui().widgets().size(); wi++) {
                     var widget = spec.ui().widgets().get(wi);
-                    int rowLocalY = EditAreaGeometry.rowY(rowBase, EditWidgetGeometry.widgetRow(spec, wi));
+                    int rowLocalY = EditAreaGeometry.rowY(rowBase, EditWidgetGeometry.widgetRowWithPads(spec, wi));
                     if (lmx < 4 || lmx > contentRight || lmy < rowLocalY || lmy > rowLocalY + 16) continue;
                     int pIdx = EditWidgetGeometry.paramIndex(spec, widget.paramKey());
                     if (pIdx < 0 || pIdx >= en.params.length) return true;
+                    if (padPinConnected(ed, en, widget.pin())) return true; // 接入只读 / read-only
                     float cur = en.params[pIdx];
                     float next;
                     if (widget.kind() == io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.STEPPER) {
                         int mid = (4 + contentRight) / 2;
                         next = EditWidgetGeometry.stepNext(cur, lmx < mid ? -widget.step() : widget.step());
-                    } else {
+                    } else if (widget.kind() == io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.CYCLER) {
                         next = EditWidgetGeometry.cycleNext(cur, widget.states());
+                    } else {
+                        int bw = contentRight - 8;
+                        next = EditWidgetGeometry.sliderValueAt(widget, lmx,
+                            EditWidgetGeometry.sliderTrackX0(4, bw),
+                            EditWidgetGeometry.sliderTrackX1(4, bw));
+                        ed.beginCustomWidgetDrag(en.id, wi, false);
                     }
                     en.params[pIdx] = next;
                     var wOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
@@ -759,6 +808,16 @@ final class GraphEditAreaClicks {
      *  Handle DEBUG_SIGNAL_GEN mode-toggle clicks (implementation extracted to NodeEditStateFactory). */
     void handleModeToggleClick(GraphNode node, GraphEditor.EditState st, String hit) {
         NodeEditStateFactory.handleModeToggleClick(ed, node, st, hit);
+    }
+
+    /** 组件绑定的输入引脚是否有连线（「接入 = 只读」的客户端判定）。/ Whether a widget's
+     *  bound input pin has a wire (the client side of "connected = read-only").
+     *  @param ed 编辑器 / the editor
+     *  @param en 节点 / the node
+     *  @param pin 输入引脚序号（-1 = 不绑定）/ the input-pin index (-1 = unbound)
+     *  @return 有连线时为 true / true when the pin has a wire */
+    private static boolean padPinConnected(GraphEditor ed, GraphNode en, int pin) {
+        return pin >= 0 && ed.getGraph() != null && ed.getGraph().hasInputConnection(en.id, pin);
     }
 
 }

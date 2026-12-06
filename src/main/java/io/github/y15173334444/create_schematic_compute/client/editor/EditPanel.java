@@ -96,6 +96,29 @@ public class EditPanel {
     public static void renderAt(GuiGraphics g, int px, int py, int pw, GraphNode node,
                                  io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.EditState st,
                                  float zoom, int mx, int my, Map<Integer, Boolean> flipflopStates) {
+        renderAt(g, px, py, pw, node, st, zoom, mx, my, flipflopStates,
+            io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY);
+    }
+
+    /** 同上，带求值快照：CUSTOM 组件的「接入只读」反馈值由「上游输出 + 当前图连线」解析
+     *  （与求值侧同源，不重算）。/ As above with the evaluation snapshot: the custom
+     *  widgets' read-only feedback resolves from the upstream output plus the live graph's
+     *  wire (the same source as evaluation — never recomputed locally).
+     *  @param g 绘制上下文 / the draw context
+     *  @param px 节点局部 x / node-local x
+     *  @param py 节点局部 y / node-local y
+     *  @param pw 节点宽 / the node width
+     *  @param node 节点 / the node
+     *  @param st 编辑状态 / the edit state
+     *  @param zoom 缩放 / the zoom
+     *  @param mx 鼠标局部 x / the node-local mouse x
+     *  @param my 鼠标局部 y / the node-local mouse y
+     *  @param flipflopStates 触发器状态 / trigger states
+     *  @param snapshot 求值快照 / the evaluation snapshot */
+    public static void renderAt(GuiGraphics g, int px, int py, int pw, GraphNode node,
+                                 io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.EditState st,
+                                 float zoom, int mx, int my, Map<Integer, Boolean> flipflopStates,
+                                 io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot snapshot) {
         if (node == null || st == null) return;
         var font = Minecraft.getInstance().font;
         int row = 0;
@@ -521,28 +544,80 @@ public class EditPanel {
                     itemIdx++;
                     row++;
                 }
-                // CUSTOM 编辑区按钮（步进/循环，公开 API 自绘套件）：参数绑定，点击走既有
-                // SET_PARAM；行在 ITEM 行之后，几何与命中同取 EditWidgetGeometry.widgetRow。
-                // Custom edit-area buttons (stepper/cycler, the public-API kit): param-bound,
-                // clicks ride the existing SET_PARAM; rows follow the ITEM rows and share
-                // EditWidgetGeometry.widgetRow with hit-testing.
+                // CUSTOM 二维面板（公开 API 自绘套件）：字段/BOOL/ITEM 行之后、widget 行之前，
+                // 每个面板占 PAD_ROWS 行；已接入的轴只读并显示连线来的反馈值。
+                // Custom 2-D pads (the public-API kit): after the field/BOOL/ITEM rows and
+                // before the widget rows, each pad occupying PAD_ROWS rows; a connected axis
+                // is read-only and shows the wire value.
+                for (int pi = 0; pi < spec.ui().pads().size(); pi++) {
+                    var pad = spec.ui().pads().get(pi);
+                    int xIdx = EditWidgetGeometry.paramIndex(spec, pad.xParamKey());
+                    int yIdx = EditWidgetGeometry.paramIndex(spec, pad.yParamKey());
+                    boolean xAuto = widgetReadOnly(node, st, pad.xPin());
+                    boolean yAuto = widgetReadOnly(node, st, pad.yPin());
+                    float vx = xAuto ? widgetFeedback(node, st, pad.xPin(), snapshot)
+                        : (xIdx >= 0 && xIdx < node.params.length ? node.params[xIdx] : 0f);
+                    float vy = yAuto ? widgetFeedback(node, st, pad.yPin(), snapshot)
+                        : (yIdx >= 0 && yIdx < node.params.length ? node.params[yIdx] : 0f);
+                    int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
+                    int bw = contentW - 8, bh = EditWidgetGeometry.padBlockH();
+                    g.fill(bx, by, bx + bw, by + bh, NodeRenderer.PINS());
+                    g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
+                    int cx0 = bx + 4, cx1 = bx + bw - 4, cy0 = by + 4, cy1 = by + bh - 4;
+                    int midX = (cx0 + cx1) / 2, midY = (cy0 + cy1) / 2;
+                    g.fill(cx0, midY, cx1, midY + 1, NodeRenderer.CSB());
+                    g.fill(midX, cy0, midX + 1, cy1, NodeRenderer.CSB());
+                    int dotX = EditWidgetGeometry.padAxisCoord(pad.minX(), pad.maxX(), vx, cx0, cx1, false);
+                    int dotY = EditWidgetGeometry.padAxisCoord(pad.minY(), pad.maxY(), vy, cy0, cy1, true);
+                    g.fill(dotX - 2, dotY - 2, dotX + 3, dotY + 3,
+                        xAuto || yAuto ? NodeRenderer.CD : NodeRenderer.ACC());
+                    g.drawString(font, "x " + EditWidgetGeometry.formatValue(vx) + "  y "
+                            + EditWidgetGeometry.formatValue(vy), bx + 4, by + bh - 12,
+                        xAuto || yAuto ? NodeRenderer.CD : EditorTheme.get().textBright(), false);
+                    row += io.github.y15173334444.create_schematic_compute.api.CustomPad.PAD_ROWS;
+                }
+                // CUSTOM 编辑区组件（步进/循环/滑块，公开 API 自绘套件）：参数绑定，点击/拖动
+                // 走既有 SET_PARAM；行在 pad 块之后，几何与命中同取
+                // EditWidgetGeometry.widgetRowWithPads。已接入（绑定的引脚有连线）时只读：
+                // 显示连线来的值、不吃点击。
+                // Custom edit-area widgets (stepper/cycler/slider, the public-API kit):
+                // param-bound, clicks/drags ride the existing SET_PARAM; rows follow the pad
+                // blocks and share EditWidgetGeometry.widgetRowWithPads with hit-testing. A
+                // connected widget (its bound pin has a wire) is read-only: it shows the wire
+                // value and ignores clicks.
                 for (int wi = 0; wi < spec.ui().widgets().size(); wi++) {
                     var widget = spec.ui().widgets().get(wi);
                     int pIdx = EditWidgetGeometry.paramIndex(spec, widget.paramKey());
-                    float value = pIdx >= 0 && pIdx < node.params.length ? node.params[pIdx] : 0f;
+                    boolean auto = widgetReadOnly(node, st, widget.pin());
+                    float value = auto ? widgetFeedback(node, st, widget.pin(), snapshot)
+                        : (pIdx >= 0 && pIdx < node.params.length ? node.params[pIdx] : 0f);
                     int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
                     int bw = contentW - 8, bh = 16;
-                    g.fill(bx, by, bx + bw, by + bh, NodeRenderer.HOV());
+                    g.fill(bx, by, bx + bw, by + bh, auto ? NodeRenderer.PINS() : NodeRenderer.HOV());
                     g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
                     g.renderOutline(bx + 1, by + 1, bw - 2, bh - 2, NodeRenderer.PINS());
+                    int textColor = auto ? NodeRenderer.CD : EditorTheme.get().textBright();
                     if (widget.kind() == io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.STEPPER) {
-                        g.drawString(font, "§7−", bx + 5, by + 4, NodeRenderer.CD, false);
-                        g.drawString(font, "§e+", bx + bw - 11, by + 4, NodeRenderer.CD, false);
+                        if (!auto) {
+                            g.drawString(font, "§7−", bx + 5, by + 4, NodeRenderer.CD, false);
+                            g.drawString(font, "§e+", bx + bw - 11, by + 4, NodeRenderer.CD, false);
+                        }
                         g.drawString(font, widget.paramKey() + ": " + EditWidgetGeometry.formatValue(value),
-                            bx + 18, by + 4, EditorTheme.get().textBright(), false);
-                    } else {
+                            bx + 18, by + 4, textColor, false);
+                    } else if (widget.kind() == io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.CYCLER) {
                         g.drawString(font, widget.paramKey() + ": " + EditWidgetGeometry.formatValue(value)
-                            + "  §8▸", bx + 6, by + 4, EditorTheme.get().textBright(), false);
+                            + (auto ? "" : "  §8▸"), bx + 6, by + 4, textColor, false);
+                    } else {
+                        int tx0 = EditWidgetGeometry.sliderTrackX0(bx, bw);
+                        int tx1 = EditWidgetGeometry.sliderTrackX1(bx, bw);
+                        int midY = by + bh / 2;
+                        g.fill(tx0, midY - 1, tx1, midY + 1, NodeRenderer.CSB());
+                        int knob = EditWidgetGeometry.sliderKnobX(widget, value, tx0, tx1);
+                        g.fill(knob - 2, midY - 4, knob + 3, midY + 5,
+                            auto ? NodeRenderer.CD : NodeRenderer.ACC());
+                        g.drawString(font, widget.paramKey(), bx + 4, by + 4, NodeRenderer.CMN(), false);
+                        String vs = EditWidgetGeometry.formatValue(value);
+                        g.drawString(font, vs, bx + bw - 4 - font.width(vs), by + 4, textColor, false);
                     }
                     row++;
                 }
@@ -996,6 +1071,33 @@ public class EditPanel {
         };
         int tw = Minecraft.getInstance().font.width(txt);
         g.drawString(Minecraft.getInstance().font, txt, x + (w - tw) / 2, y + (h - 8) / 2 + 1, 0xFFEAEAEA, false);
+    }
+
+    /** 组件是否处于只读反馈（绑定的输入引脚有连线）。/ Whether a widget is read-only
+     *  feedback (its bound input pin has a wire).
+     *  @param node 节点 / the node
+     *  @param st 编辑状态（携带当前图）/ the edit state (carries the live graph)
+     *  @param pin 绑定的输入引脚序号（-1 = 不绑定）/ the bound input-pin index (-1 = unbound)
+     *  @return 只读时为 true / true when read-only */
+    private static boolean widgetReadOnly(GraphNode node,
+                                          io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.EditState st,
+                                          int pin) {
+        return pin >= 0 && st.graph != null && st.graph.hasInputConnection(node.id, pin);
+    }
+
+    /** 只读反馈值：上游输出 + 当前图连线（与求值侧同源）。/ The read-only feedback value:
+     *  the upstream output plus the live graph's wire (the same source as evaluation).
+     *  @param node 节点 / the node
+     *  @param st 编辑状态 / the edit state
+     *  @param pin 输入引脚序号 / the input-pin index
+     *  @param snapshot 求值快照 / the evaluation snapshot
+     *  @return 连线来的值；无图/无快照为 0 / the wire value; 0 without a graph/snapshot */
+    private static float widgetFeedback(GraphNode node,
+                                        io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.EditState st,
+                                        int pin,
+                                        io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot snapshot) {
+        if (pin < 0 || st.graph == null || snapshot == null) return 0f;
+        return st.graph.getInputValue(node.id, pin, snapshot.outputs());
     }
 
 }
