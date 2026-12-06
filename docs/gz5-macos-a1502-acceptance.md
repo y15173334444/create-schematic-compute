@@ -122,9 +122,38 @@ export JAVA_HOME=~/jdk/jdk-21.0.13.1+2/Contents/Home
 grep -a "\[GZ-5\]" ~/csc/runclient.log
 ```
 
-## 八、结论 / Conclusion
+## 八、正式安装环境复核 / Production-install check
+
+前面的验收跑在开发态（`runClient`，模组由源码挂载）。2026-12-07 追加了一次**正式安装环境**
+复核：用 NeoForge 官方安装器装出 1.21.1 客户端，把**发布 jar**（`./gradlew jar` 的产物，不是
+`-all`）连同 Create/Flywheel/Ponder/Sable 一起丢进 `mods/`，用 `BootstrapLauncher` 直启。
+
+结果与开发态一致：
+
+```
+[GZ-5] swizzled -[NSWindow sendEvent:] (prev=0x7ff81e73fb92, installedPrev=0x7ff81e73fb92, ours=0x15d31e010)
+[GZ-5] magnify event: magnification=-0.2509002685546875 pending=0.748356758384034
+[GZ-5] channels(5s): magnifyEvents=27 applied=17
+```
+
+`macOS gesture hook disabled` 无命中，资源管理器列表里出现 `mod/create_schematic_compute`。
+
+这次复核定下两件事：
+
+1. **JNA 不要嵌进发布件。** MC 1.21.1 的原版库清单里已有
+   `net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar`（`Automatic-Module-Name: com.sun.jna`）。
+   曾试过用 jarJar 再嵌一份，结果是模块层出现两个 `com.sun.jna`，启动即
+   `ModuleLayerHandler: Error while resolving modules. java.lang.module.ResolutionException:
+   Module com.sun.jna reads another module named com.sun.jna`，游戏在模组加载前退出。
+   故 `build.gradle` 保持 `compileOnly` + `runtimeOnly`。
+2. **NeoForge 安装器的 `--installClient` 只装 NeoForge 侧依赖**（按 `inheritsFrom` 认为原版库
+   已由启动器装好）。在没有既有启动器安装的机器上手动直启时，需要补下原版库（本文一次补了
+   85 个，LWJGL 全族在内），并给 JVM 加 macOS 必需的 `-XstartOnFirstThread`。
+
+## 九、结论 / Conclusion
 
 GZ-5 的 macOS 捏合通道在本机（A1502 / Monterey 12.7.4 / 内建触控板）**通过真机验收**：装钩、
-事件捕获、攒量与按帧应用、与既有下游的复用均按设计工作，且失败路径保持静默降级。结合
+事件捕获、攒量与按帧应用、与既有下游的复用均按设计工作，且失败路径保持静默降级。开发态
+（`runClient`）与**正式安装环境**（发布 jar + `mods/`）各验一次，结果一致。结合
 `ScreenTransformTest`（纯函数）与 `MacGesturePlumbingTest`（绑定层契约，CI `macos-latest` 执行），
 三层验收闭环。剩余未覆盖项均为「需要另一台硬件或另一条输入路径」才能触达的边界，不影响本项交付。
