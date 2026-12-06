@@ -458,6 +458,64 @@ public class NodeRenderer {
         return zoom >= 0.25f || editing;
     }
 
+    /** 体部带画笔的上下文（跨帧复用；画笔不得持有它）。/ the band painter's context
+     *  (reused across frames; painters must not hold it). */
+    private final CustomNodePaintContextImpl customPaintCtx = new CustomNodePaintContextImpl();
+
+    /** 画笔异常每 id 每会话只记一次。/ painter errors log once per id per session. */
+    private final java.util.Set<String> paintErrorsWarned = new java.util.HashSet<>();
+
+    /**
+     * 画自定义节点的体部带（公开 API 自绘缝）：背景 → 画笔（裁剪到带内）→ 边框/引脚随后
+     * 覆盖其上。无画笔 / 提供方缺席 / 性能开关关闭 → 只画背景（带是 schema 声明的形状，
+     * 不因绘制缺席而塌陷）。画笔异常只让本帧回退背景，不把渲染线程带崩。
+     * Paints a custom node's body band (the public-API drawing seam): background → painter
+     * (clipped to the band) → the frame/pins draw over it afterwards. No painter / missing
+     * provider / perf toggle off → background only (the band is schema-declared shape and
+     * must not collapse when painting is absent). A painter exception reverts to the
+     * background for this frame and never takes the render thread down.
+     */
+    private void paintCustomBand(GuiGraphics g, GraphNode n, int nodeW, int sx, int sy, float zoom,
+                                 boolean detail) {
+        if (!EditorPerfSettings.customPainters()) return;
+        var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(n.customId);
+        if (spec == null) return;
+        int bandH = spec.ui().body().extraHeight();
+        if (bandH <= 0) return;
+        int base = HH + PH * (n.functionalInputs() + n.outputs());
+        int bx0 = 2, by0 = base, bx1 = nodeW - 2, by1 = base + bandH;
+        g.fill(bx0, by0, bx1, by1, PINS());
+        var painter = CustomNodePainterRegistry.painter(n.customId);
+        if (painter == null) return;
+        // 屏幕矩形（scissor 用）：低缩放退化为零面积时不付裁剪/调用成本。
+        // Screen rect (for the scissor): a zero-area band at low zoom skips clipping and
+        // the painter call entirely.
+        int x0 = Math.round(sx + bx0 * zoom), y0 = Math.round(sy + by0 * zoom);
+        int x1 = Math.round(sx + bx1 * zoom), y1 = Math.round(sy + by1 * zoom);
+        if (x1 <= x0 || y1 <= y0) return;
+        g.enableScissor(x0, y0, x1, y1);
+        try {
+            var bandPose = g.pose();
+            bandPose.pushPose();
+            bandPose.translate(0, by0, 0); // 带原点 = 引脚行之下（局部坐标）
+            customPaintCtx.bind(n, spec, g, bx1 - bx0, bandH, zoom, detail, evalSnapshot,
+                System.currentTimeMillis());
+            long start = System.nanoTime();
+            try {
+                painter.paint(customPaintCtx);
+            } catch (Exception e) {
+                if (paintErrorsWarned.add(n.customId))
+                    LOGGER.error("Custom node painter '{}' threw; the band falls back to its "
+                        + "background for this frame", n.customId, e);
+            } finally {
+                CustomNodePainterRegistry.notePaint(System.nanoTime() - start, n.customId);
+                bandPose.popPose();
+            }
+        } finally {
+            g.disableScissor();
+        }
+    }
+
     private void drawNode(GuiGraphics g, GraphNode n, NodeGraph graph, boolean selected, boolean isPrimary, boolean editing,
                            float camX, float camY, float zoom, int mx, int my,
                            Map<Integer, Boolean> flipflopStates,
@@ -623,7 +681,24 @@ public class NodeRenderer {
                 // position wrong for any node not near the screen's top-left; surfaced by the
                 // sequential-state batch).
                 int lmx = (int) ((mx - sx) / zoom), lmy = (int) ((my - sy) / zoom);
-                io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.renderAt(g, 0, editLocalY, nodeW, n, editSt, zoom, lmx, lmy, flipflopStates);
+                // CUSTOM 溢出编辑区：裁剪到视口（行内容随滚动偏移上移，带外不可见）。
+                // Custom overflowing edit area: clip to the viewport (rows move with the scroll
+                // offset; nothing paints outside).
+                var editSpec = n.type == NodeType.CUSTOM
+                    ? io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(n.customId)
+                    : null;
+                boolean clipped = editSpec != null
+                    && io.github.y15173334444.create_schematic_compute.graph.SpatialIndex.customEditOverflows(editSpec);
+                if (clipped) {
+                    int viewH = io.github.y15173334444.create_schematic_compute.graph.SpatialIndex.customEditViewHeight(editSpec);
+                    g.enableScissor(sx, Math.round(sy + (editLocalY + 4) * zoom),
+                        Math.round(sx + nodeW * zoom), Math.round(sy + (editLocalY + viewH) * zoom));
+                }
+                try {
+                    io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.renderAt(g, 0, editLocalY, nodeW, n, editSt, zoom, lmx, lmy, flipflopStates);
+                } finally {
+                    if (clipped) g.disableScissor();
+                }
             }
         }
         // C=3.5: 调试节点图表区域（graph space，坐标相对于节点左上角）——实现已拆至 NodeCharts
@@ -637,6 +712,11 @@ public class NodeRenderer {
                 : NodeCharts.renderCurveChart(g, n, nodeW);
         } else if (n.type == NodeType.DEBUG_PROBE) {
             NodeCharts.renderDebugProbeChart(g, n, nodeW);
+        }
+        // C=3.7: 自定义节点体部带（公开 API 自绘缝，见 docs/addon-node-kit-plan.md §3）
+        // C=3.7: custom-node body band (the public-API drawing seam, plan §3)
+        if (n.type == NodeType.CUSTOM) {
+            paintCustomBand(g, n, nodeW, sx, sy, zoom, detailText);
         }
         // C=4: 边框（pose 局部 1px：外框 + 内暗线）——屏幕宽度 = zoom 像素，与编辑区分割线
         // 同比例（用户对照口径 2026-11-14）；缩放过程连续，低缩放自然变细。

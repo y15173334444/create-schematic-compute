@@ -36,6 +36,7 @@ public final class EditorPerfSettings {
     static boolean textLod = true;
     static boolean cullWorld = false;
     static boolean cullFp = false;
+    static boolean customPainters = true;
 
     static {
         load(defaultPath());
@@ -46,6 +47,9 @@ public final class EditorPerfSettings {
     public static boolean textLod() { return textLod; }
     public static boolean cullWorld() { return cullWorld; }
     public static boolean cullFp() { return cullFp; }
+    /** 自定义节点的体部带画笔总开关（默认开；关 = 第三方绘制零调用）。/ the master switch for
+     *  custom-node body-band painters (default on; off = zero third-party drawing). */
+    public static boolean customPainters() { return customPainters; }
 
     // ── 生效门（mixin 调用）/ the active gates (called from the mixins) ──
 
@@ -64,6 +68,7 @@ public final class EditorPerfSettings {
     public static void setTextLod(boolean v) { textLod = v; save(defaultPath()); }
     public static void setCullWorld(boolean v) { cullWorld = v; save(defaultPath()); }
     public static void setCullFp(boolean v) { cullFp = v; save(defaultPath()); }
+    public static void setCustomPainters(boolean v) { customPainters = v; save(defaultPath()); }
 
     // ── 持久化（grid_snap 同款读取-合并-写回）/ persistence (the grid_snap read-merge-write pattern) ──
 
@@ -75,7 +80,7 @@ public final class EditorPerfSettings {
         // 先落默认再读文件：文件缺失/损坏时状态确定性地等于默认值（无前态残留）。
         // Defaults land first, then the file reads: a missing/corrupt file deterministically
         // yields the defaults with no residue from prior state.
-        textLod = true; cullWorld = false; cullFp = false;
+        textLod = true; cullWorld = false; cullFp = false; customPainters = true;
         try {
             if (!java.nio.file.Files.exists(path)) return;
             var props = new java.util.Properties();
@@ -83,6 +88,7 @@ public final class EditorPerfSettings {
             textLod = Boolean.parseBoolean(props.getProperty("perf.text_lod", "true"));
             cullWorld = Boolean.parseBoolean(props.getProperty("perf.cull_world", "false"));
             cullFp = Boolean.parseBoolean(props.getProperty("perf.cull_fp", "false"));
+            customPainters = Boolean.parseBoolean(props.getProperty("perf.custom_painters", "true"));
         } catch (Exception e) {
             LOGGER.error("Failed to load editor perf settings", e);
         }
@@ -96,6 +102,7 @@ public final class EditorPerfSettings {
             props.setProperty("perf.text_lod", String.valueOf(textLod));
             props.setProperty("perf.cull_world", String.valueOf(cullWorld));
             props.setProperty("perf.cull_fp", String.valueOf(cullFp));
+            props.setProperty("perf.custom_painters", String.valueOf(customPainters));
             try (var os = java.nio.file.Files.newOutputStream(path)) { props.store(os, null); }
         } catch (Exception e) {
             LOGGER.error("Failed to save editor perf settings", e);

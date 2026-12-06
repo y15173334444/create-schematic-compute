@@ -192,6 +192,8 @@
   "gui.create_schematic_compute.perf.cull_world.desc": "While the editor is open the world render is skipped entirely (hand included) and the backdrop becomes the opaque theme base - the whole frame budget goes to the canvas; mutually exclusive with the transparent backdrop.",
   "gui.create_schematic_compute.perf.cull_fp": "Cull the first-person view (F1-equivalent)",
   "gui.create_schematic_compute.perf.cull_fp.desc": "While the editor is open the hand and the vanilla HUD (crosshair / hotbar / ...) are hidden while the world still renders - watch the world through the transparent backdrop uncluttered.",
+  "gui.create_schematic_compute.perf.custom_painters": "Custom node painters (third-party body drawing)",
+  "gui.create_schematic_compute.perf.custom_painters.desc": "Draws the body band of custom nodes through their registered painters. Turn off if a third-party painter costs frame time or misbehaves; the node falls back to the plain band background.",
   "gui.create_schematic_compute.perf.on": "On",
   "gui.create_schematic_compute.perf.off": "Off",
   "gui.create_schematic_compute.budget.title": "Formula Budget",

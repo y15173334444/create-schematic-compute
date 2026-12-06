@@ -8,25 +8,25 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Edit
 import static net.minecraft.client.resources.language.I18n.get;
 
 /**
- * 设置页「性能」tab：三项开关（文字 LOD / 剔除世界 / 剔除第一人称显示），行式布局——渲染时记录行几何，
+ * 设置页「性能」tab：四项开关（文字 LOD / 剔除世界 / 剔除第一人称显示 / 自定义节点绘制），行式布局——渲染时记录行几何，
  * 命中测试同源；点击即切换并落盘（{@link EditorPerfSettings}，无确定钮）。开关用套件的动画滑块：切换后
  * 170ms ease-out 滑到新位置。
- * The settings screen's Performance tab: three switches (text LOD / cull world / cull the first-person
- * view). Row geometry is recorded while drawing and is the single source for hit-testing; a click
- * toggles and persists at once through {@link EditorPerfSettings} (no confirm button). The switches
- * use the kit's animated knob: 170 ms ease-out to the new position after a toggle.
+ * The settings screen's Performance tab: four switches (text LOD / cull world / cull the first-person
+ * view / custom-node painters). Row geometry is recorded while drawing and is the single source for
+ * hit-testing; a click toggles and persists at once through {@link EditorPerfSettings} (no confirm
+ * button). The switches use the kit's animated knob: 170 ms ease-out to the new position after a toggle.
  */
 final class EditorSettingsPerfTab {
 
     private final EditorSettingsHost h;
 
     /** 卡片含换行描述，绘制与命中共用边界。 / Wrapped cards share their render and hit bounds. */
-    private final int[] rowY = new int[3];
-    private final int[] rowHeight = new int[3];
+    private final int[] rowY = new int[4];
+    private final int[] rowHeight = new int[4];
     /** 滑块缓动：每张卡片的动画起点与起始进度（起点 0 = 没有进行中的动画）。 / Knob easing: each card's
      *  animation start and starting progress (start 0 = no animation running). */
-    private final long[] knobStart = new long[3];
-    private final float[] knobFrom = new float[3];
+    private final long[] knobStart = new long[4];
+    private final float[] knobFrom = new float[4];
     private int rowX, rowW, viewportTop, viewportBottom;
     private int scroll, maxScroll;
 
@@ -46,6 +46,8 @@ final class EditorSettingsPerfTab {
             EditorPerfSettings::cullWorld, EditorPerfSettings::setCullWorld),
         new Row("perf.cull_fp", "perf.cull_fp.desc",
             EditorPerfSettings::cullFp, EditorPerfSettings::setCullFp),
+        new Row("perf.custom_painters", "perf.custom_painters.desc",
+            EditorPerfSettings::customPainters, EditorPerfSettings::setCustomPainters),
     };
 
     // ── 渲染 / rendering ──
