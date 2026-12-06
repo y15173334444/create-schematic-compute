@@ -47,7 +47,7 @@ final class GraphSidebar {
     /** 板块：NONE=面板收起（图标条仍在）。书签/设置/直控不入板块枚举。
      *  Sections: NONE = panel collapsed (the rail stays). Bookmarks/settings/toggles
      *  are not sections. */
-    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, MONITOR, TERMINAL }
+    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, BLOCK_PANEL, MONITOR, TERMINAL }
 
     /** 图标条项目（自上而下；设置沉底）。
      *  Rail items (top to bottom; settings docked at the bottom). */
@@ -86,6 +86,10 @@ final class GraphSidebar {
     /** 雷达设置页（页内草稿；离开即丢弃）。 / Radar pages (in-page drafts; leaving discards them). */
     private RadarVisualPanel radarVisual;
     private RadarScanPanel radarScan;
+    /** 第三方「方块」设置页（API 注册；离开即丢弃页对象）。 / A third-party Block settings
+     *  page (API-registered; the page object drops on leaving). */
+    private BlockSettingsPage blockSettingsPage;
+    private String blockSettingsTitle = "";
 
     GraphSidebar(GraphEditor ed) { this.ed = ed; }
 
@@ -104,7 +108,17 @@ final class GraphSidebar {
             radarVisual = null;
             radarScan = null;
         }
+        if (open != s && open == Section.BLOCK_PANEL) {
+            blockSettingsPage = null;
+            blockSettingsTitle = "";
+        }
         open = s;
+        if (s == Section.BLOCK_PANEL && blockSettingsPage == null) {
+            // 页对象缺席 = 直接进页的非法路径；退回「方块」板块（页只能经行点击打开）。
+            // A missing page object means an illegal direct entry; fall back to the Block
+            // section (pages only open through a row click).
+            open = Section.GRAPH;
+        }
         if (s == Section.RADAR_VISUAL || s == Section.RADAR_SCAN) {
             RadarSettingsSource source = ed.host.radarSettingsSource();
             if (source == null) {
@@ -260,6 +274,20 @@ final class GraphSidebar {
         return new int[]{p[0] + 8, top + i * BLOCK_ROW_PITCH, PANEL_W - 16, BLOCK_ROW_H};
     }
 
+    /** 第三方方块设置页入口行（API 注册；渲染与命中同用）：排在雷达机制行之后（无雷达
+     *  时紧跟图名/返回键）。/ Third-party Block settings entry rows (API-registered; shared
+     *  by render + hit): after the radar mechanic rows, or right under the name/back row on
+     *  hosts without radar pages.
+     *  @param i 面板序位 / the panel index
+     *  @return 行矩形 / the row rect */
+    int[] blockPanelRowRect(int i) {
+        int[] p = panelRect();
+        int top = ed.host.supportsRadarSettings()
+            ? blockToggleTop() + 3 * BLOCK_ROW_PITCH
+            : blockToggleTop();
+        return new int[]{p[0] + 8, top + i * BLOCK_ROW_PITCH, PANEL_W - 16, BLOCK_ROW_H};
+    }
+
     /** 建点落位：钉住菜单添加的节点统一落在**可见画布中心**——浮窗左侧空档的中点、
      *  高度取一半。不再追随最近瞄准点：那个点常常正好在被浮窗盖住的区域，节点加完看不见。
      *  Placement point for pinned-menu adds: the centre of the visible canvas (midway of
@@ -274,7 +302,7 @@ final class GraphSidebar {
      *  left edge when none is open. */
     private int flyoutLeft() {
         int rx = railX();
-        if (open == Section.GRAPH || open == Section.FILES) return rx - PANEL_W;
+        if (open == Section.GRAPH || open == Section.FILES || open == Section.BLOCK_PANEL) return rx - PANEL_W;
         if (open == Section.MONITOR) return rx - PerfMonitorLayout.width(rx);
         if (open == Section.TERMINAL) return rx - TERM_W;
         if (open == Section.NODES) return (int) (rx - 2 - Math.max(ed.renderer.menuWidth(), 161));
@@ -337,6 +365,7 @@ final class GraphSidebar {
         if (open == Section.GRAPH) renderGraphPanel(g, mx, my);
         if (open == Section.RADAR_VISUAL) renderRadarPanel(g, mx, my, true);
         if (open == Section.RADAR_SCAN) renderRadarPanel(g, mx, my, false);
+        if (open == Section.BLOCK_PANEL) renderBlockSettingsPanel(g, mx, my);
         if (open == Section.FILES) renderFilesPanel(g, mx, my);
         if (open == Section.MONITOR) renderMonitorPanel(g, mx, my);
         if (open == Section.TERMINAL) renderTerminalPanel(g, mx, my);
@@ -370,7 +399,8 @@ final class GraphSidebar {
     private boolean railItemLit(RailItem item) {
         return switch (item) {
             case NODES -> open == Section.NODES;
-            case GRAPH -> open == Section.GRAPH || open == Section.RADAR_VISUAL || open == Section.RADAR_SCAN;
+            case GRAPH -> open == Section.GRAPH || open == Section.RADAR_VISUAL
+                || open == Section.RADAR_SCAN || open == Section.BLOCK_PANEL;
             case BOOKMARKS -> ed.viewBookmarks.panelVisible();
             case SNAP -> ed.gridSnapEnabled;
             case FILES -> open == Section.FILES;
@@ -750,24 +780,36 @@ final class GraphSidebar {
         g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
         g.drawString(mc.font, "§l" + railLabel(RailItem.GRAPH), p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
         ed.renderGraphPanelBody(g, mx, my);
-        if (!ed.host.supportsRadarSettings()) return;
-        RadarSettingsSource source = ed.host.radarSettingsSource();
-        if (source != null) {
-            drawBlockRow(g, mx, my, blockToggleRect(0), I18n.get(source.scanMode() == 1
-                ? "gui.create_schematic_compute.radar.mode_single"
-                : "gui.create_schematic_compute.radar.mode_multi"), 0, false, false);
-            drawBlockRow(g, mx, my, blockToggleRect(1), I18n.get(source.lockMode() == 1
-                ? "gui.create_schematic_compute.radar.lock_manual"
-                : "gui.create_schematic_compute.radar.lock_auto"), 1, false, false);
-            drawBlockRow(g, mx, my, blockFilterRect(0), I18n.get("gui.create_schematic_compute.radar.show_players"),
-                2, true, source.showPlayers());
-            drawBlockRow(g, mx, my, blockFilterRect(1), I18n.get("gui.create_schematic_compute.radar.show_mobs"),
-                3, true, source.showMobs());
-            drawBlockRow(g, mx, my, blockFilterRect(2), I18n.get("gui.create_schematic_compute.radar.show_sable"),
-                4, true, source.showSable());
+        if (ed.host.supportsRadarSettings()) {
+            RadarSettingsSource source = ed.host.radarSettingsSource();
+            if (source != null) {
+                drawBlockRow(g, mx, my, blockToggleRect(0), I18n.get(source.scanMode() == 1
+                    ? "gui.create_schematic_compute.radar.mode_single"
+                    : "gui.create_schematic_compute.radar.mode_multi"), 0, false, false);
+                drawBlockRow(g, mx, my, blockToggleRect(1), I18n.get(source.lockMode() == 1
+                    ? "gui.create_schematic_compute.radar.lock_manual"
+                    : "gui.create_schematic_compute.radar.lock_auto"), 1, false, false);
+                drawBlockRow(g, mx, my, blockFilterRect(0), I18n.get("gui.create_schematic_compute.radar.show_players"),
+                    2, true, source.showPlayers());
+                drawBlockRow(g, mx, my, blockFilterRect(1), I18n.get("gui.create_schematic_compute.radar.show_mobs"),
+                    3, true, source.showMobs());
+                drawBlockRow(g, mx, my, blockFilterRect(2), I18n.get("gui.create_schematic_compute.radar.show_sable"),
+                    4, true, source.showSable());
+            }
+            drawBlockRow(g, mx, my, blockRowRect(0), I18n.get("gui.create_schematic_compute.radar.visual_effects"), 5, false, false);
+            drawBlockRow(g, mx, my, blockRowRect(1), I18n.get("gui.create_schematic_compute.radar.settings_title"), 6, false, false);
         }
-        drawBlockRow(g, mx, my, blockRowRect(0), I18n.get("gui.create_schematic_compute.radar.visual_effects"), 5, false, false);
-        drawBlockRow(g, mx, my, blockRowRect(1), I18n.get("gui.create_schematic_compute.radar.settings_title"), 6, false, false);
+        // 第三方方块设置页入口（API 注册；全部宿主可见）。
+        // Third-party Block settings entries (API-registered; visible on every host).
+        drawAddonPanelRows(g, mx, my);
+    }
+
+    /** 画出当前方块已注册的第三方设置页入口行。/ Draws the registered third-party
+     *  settings entry rows for the current block. */
+    private void drawAddonPanelRows(GuiGraphics g, int mx, int my) {
+        var panels = BlockSettingsPanelRegistry.panelsFor(ed.host.blockId());
+        for (int i = 0; i < panels.size(); i++)
+            drawBlockRow(g, mx, my, blockPanelRowRect(i), panels.get(i).title(), 7 + i, false, false);
     }
 
     /** 方块机制行：悬停提亮 + 按下短促提亮（120ms）；过滤开关开/关用填充与文字区分。
@@ -820,6 +862,33 @@ final class GraphSidebar {
             return 0f;
         }
         return 1f - (float) dt / BLOCK_PRESS_MS;
+    }
+
+    /** 第三方「方块」设置页：页框/标题由侧栏画，控件与滚动在页对象里（API 注册）。
+     *  A third-party Block settings page: the sidebar draws the frame/title; controls and
+     *  scrolling live in the page object (API-registered).
+     *  @param g 画布 / the canvas
+     *  @param mx 鼠标 x / mouse x
+     *  @param my 鼠标 y / mouse y */
+    private void renderBlockSettingsPanel(GuiGraphics g, double mx, double my) {
+        int[] p = panelRect();
+        g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
+        g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
+        g.drawString(Minecraft.getInstance().font, "§l" + blockSettingsTitle,
+            p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+        var mc = Minecraft.getInstance();
+        if (blockSettingsPage != null)
+            blockSettingsPage.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my, 0f);
+    }
+
+    /** 打开某第三方设置页：建页对象 → 切版块（离开时页对象随版块清理丢弃）。
+     *  Opens a third-party settings page: builds the page object, then switches the
+     *  section (the object drops with the section on leaving).
+     *  @param panel 面板 / the panel */
+    private void openBlockSettings(io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsPanel panel) {
+        blockSettingsPage = new BlockSettingsPage(panel, this::backToBlockSection);
+        blockSettingsTitle = panel.title();
+        setSection(Section.BLOCK_PANEL);
     }
 
     /** 雷达设置页：页框 + 标题交给侧栏，草稿与控件都在页对象里；关闭回「方块」页。
@@ -1279,6 +1348,14 @@ final class GraphSidebar {
      *  the Block page, Enter commits, everything else (Tab cycling, text fields, arrow
      *  stepping) belongs to the page object. */
     boolean radarKey(int key, int sc, int mod) {
+        // 第三方方块设置页（API）：Esc 回「方块」，Enter 结束输入，其余归页对象。
+        // Third-party Block settings pages (API): Esc returns to Block, Enter ends
+        // editing, everything else belongs to the page.
+        if (open == Section.BLOCK_PANEL) {
+            if (key == 256) { backToBlockSection(); return true; }
+            if (blockSettingsPage != null) blockSettingsPage.keyPressed(key, sc, mod);
+            return true;
+        }
         if (open != Section.RADAR_VISUAL && open != Section.RADAR_SCAN) return false;
         if (key == 256) { backToBlockSection(); return true; } // Esc = 返回 / Back
         if (key == 257) { // Enter = 应用/保存 / Apply / Save
@@ -1294,6 +1371,8 @@ final class GraphSidebar {
     /** 雷达设置页字符输入（输入框聚焦时全归框）。 / Radar-page character input (the
      *  focused field takes everything). */
     boolean radarChar(char ch, int mod) {
+        if (open == Section.BLOCK_PANEL && blockSettingsPage != null)
+            return blockSettingsPage.charTyped(ch, mod);
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             radarVisual.charTyped(ch, mod);
             return true;
@@ -1308,6 +1387,8 @@ final class GraphSidebar {
     /** 雷达设置页拖动（滑块与预览转轨）。返回是否有页在消费。 / Radar-page dragging
      *  (sliders and the preview orbit); true when a page consumes it. */
     boolean radarDrag(double mx, double my, int btn, double dx, double dy) {
+        if (open == Section.BLOCK_PANEL && blockSettingsPage != null)
+            return blockSettingsPage.mouseDragged(mx, my, btn, dx, dy);
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             return radarVisual.mouseDragged(mx, my, btn, dx, dy);
         }
@@ -1319,6 +1400,8 @@ final class GraphSidebar {
 
     /** 雷达设置页拖动结束。 / Radar-page drag end. */
     boolean radarRelease(double mx, double my, int btn) {
+        if (open == Section.BLOCK_PANEL && blockSettingsPage != null)
+            return blockSettingsPage.mouseReleased(mx, my, btn);
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             return radarVisual.mouseReleased(mx, my, btn);
         }
@@ -2146,6 +2229,20 @@ final class GraphSidebar {
         if (open == Section.GRAPH) {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                // 第三方方块设置页入口（API 注册；所有宿主都查）。
+                // Third-party Block settings entries (API-registered; checked on every host).
+                if (btn == 0) {
+                    var addonPanels = BlockSettingsPanelRegistry.panelsFor(ed.host.blockId());
+                    for (int i = 0; i < addonPanels.size(); i++) {
+                        if (inRect(blockPanelRowRect(i), mx, my)) {
+                            pressBlockRow(7 + i);
+                            ed.unfocusNameEdit();
+                            ed.commitFocusedEnterActions();
+                            openBlockSettings(addonPanels.get(i));
+                            return true;
+                        }
+                    }
+                }
                 // 图名下的直控（多目标/自动/玩家/生物/结构）：立即发包。
                 // The direct toggles under the name (multi/single, auto/manual, filters) ship immediately.
                 if (ed.host.supportsRadarSettings() && btn == 0) {
@@ -2192,6 +2289,13 @@ final class GraphSidebar {
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
                 if (open == Section.RADAR_VISUAL && radarVisual != null) radarVisual.mouseClicked(mx, my, btn);
                 if (open == Section.RADAR_SCAN && radarScan != null) radarScan.mouseClicked(mx, my, btn);
+                return true;
+            }
+        }
+        if (open == Section.BLOCK_PANEL) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (blockSettingsPage != null) blockSettingsPage.mouseClicked(mx, my, btn);
                 return true;
             }
         }
@@ -2243,6 +2347,13 @@ final class GraphSidebar {
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
                 if (open == Section.RADAR_VISUAL && radarVisual != null) radarVisual.scrollWheel(mx, my, sy);
                 else if (open == Section.RADAR_SCAN && radarScan != null) radarScan.scrollWheel(mx, my, sy);
+                return true;
+            }
+        }
+        if (open == Section.BLOCK_PANEL) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (blockSettingsPage != null) blockSettingsPage.scrollWheel(mx, my, sy);
                 return true;
             }
         }

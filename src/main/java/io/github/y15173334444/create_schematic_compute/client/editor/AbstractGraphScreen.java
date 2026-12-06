@@ -444,6 +444,16 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     // ── GraphEditor.Host 多人协作 / multiplayer collaboration ──
 
     @Override public BlockPos getBlockPos() { return blockPos; }
+
+    /** 宿主方块注册名（侧栏第三方设置页按它匹配；客户端未上屏时 null）。
+     *  The host block's registry name (sidebar third-party settings pages match on it; null
+     *  before the client screen attaches).
+     *  @return {@code "modid:block"} 或 null / "modid:block" or null */
+    @Override public String blockId() {
+        if (minecraft == null || minecraft.level == null) return null;
+        return net.minecraft.core.registries.BuiltInRegistries.BLOCK
+            .getKey(minecraft.level.getBlockState(blockPos).getBlock()).toString();
+    }
     @Override public java.util.Map<Integer, Boolean> peekSubStateFlipflops(int encapNodeId) {
         // 反向包边解环 2026-10-31：编辑器经 Host 查询取子图触发器徽标状态，本类答自
         // getBE() 窄视图（blocks.GraphBlockEntity 实现同名方法）。 / Reverse package-edge

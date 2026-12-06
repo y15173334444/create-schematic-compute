@@ -1,0 +1,88 @@
+package io.github.y15173334444.create_schematic_compute.client.editor;
+
+import io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsPanel;
+import io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsUi;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 侧栏第三方设置页注册表的回归锚：按方块 id 归属、同 id 标题唯一、id/标题校验、
+ * 未知方块返回空表。
+ * Regression anchors for the sidebar third-party settings registry: ownership by block id,
+ * title uniqueness per id, id/title validation, and an empty list for unknown blocks.
+ */
+class BlockSettingsPanelRegistryTest {
+
+    private static final BlockSettingsPanel PANEL = new BlockSettingsPanel() {
+        @Override public String title() { return "Adjust"; }
+        @Override public void build(BlockSettingsUi ui) { }
+    };
+
+    @BeforeEach
+    void reset() {
+        BlockSettingsPanelRegistry.resetForTests();
+    }
+
+    @Test
+    @DisplayName("归属与查表 / ownership and lookup")
+    void ownershipAndLookup() {
+        BlockSettingsPanelRegistry.register("minecraft:stone", PANEL);
+        assertEquals(1, BlockSettingsPanelRegistry.panelsFor("minecraft:stone").size());
+        assertSame(PANEL, BlockSettingsPanelRegistry.panelsFor("minecraft:stone").get(0));
+        assertTrue(BlockSettingsPanelRegistry.panelsFor("minecraft:dirt").isEmpty());
+        assertTrue(BlockSettingsPanelRegistry.panelsFor(null).isEmpty());
+    }
+
+    @Test
+    @DisplayName("同 id 标题唯一 / titles are unique per block id")
+    void duplicateTitleRefused() {
+        BlockSettingsPanelRegistry.register("minecraft:stone", PANEL);
+        var sameTitle = new BlockSettingsPanel() {
+            @Override public String title() { return "Adjust"; }
+            @Override public void build(BlockSettingsUi ui) { }
+        };
+        assertThrows(IllegalStateException.class,
+            () -> BlockSettingsPanelRegistry.register("minecraft:stone", sameTitle));
+        // 不同方块 id 下同名允许 / the same title under a different block id is fine
+        BlockSettingsPanelRegistry.register("minecraft:dirt", sameTitle);
+        assertEquals(1, BlockSettingsPanelRegistry.panelsFor("minecraft:dirt").size());
+    }
+
+    @Test
+    @DisplayName("id/面板/标题校验 / id, panel and title validation")
+    void validation() {
+        assertThrows(IllegalArgumentException.class,
+            () -> BlockSettingsPanelRegistry.register("NoNamespace", PANEL));
+        assertThrows(IllegalArgumentException.class,
+            () -> BlockSettingsPanelRegistry.register("Minecraft:Stone", PANEL));
+        assertThrows(IllegalArgumentException.class,
+            () -> BlockSettingsPanelRegistry.register("minecraft:stone", null));
+        var emptyTitle = new BlockSettingsPanel() {
+            @Override public String title() { return ""; }
+            @Override public void build(BlockSettingsUi ui) { }
+        };
+        assertThrows(IllegalArgumentException.class,
+            () -> BlockSettingsPanelRegistry.register("minecraft:stone", emptyTitle));
+    }
+
+    @Test
+    @DisplayName("多个面板按登记序 / multiple panels keep registration order")
+    void multiplePanels() {
+        var second = new BlockSettingsPanel() {
+            @Override public String title() { return "Second"; }
+            @Override public void build(BlockSettingsUi ui) { }
+        };
+        BlockSettingsPanelRegistry.register("minecraft:stone", PANEL);
+        BlockSettingsPanelRegistry.register("minecraft:stone", second);
+        var panels = BlockSettingsPanelRegistry.panelsFor("minecraft:stone");
+        assertEquals(2, panels.size());
+        assertEquals("Adjust", panels.get(0).title());
+        assertEquals("Second", panels.get(1).title());
+    }
+}

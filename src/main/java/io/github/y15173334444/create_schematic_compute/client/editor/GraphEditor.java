@@ -164,6 +164,12 @@ public class GraphEditor {
         /** 雷达设置页的数据缝；null = 宿主不支持（侧栏页不打开）。
          *  The radar pages' data seam; null = unsupported host (the sidebar pages stay shut). */
         default RadarSettingsSource radarSettingsSource() { return null; }
+        /** 当前宿主方块的注册名（{@code "modid:block"}；侧栏第三方设置页按它匹配）。
+         *  默认 null = 不参与第三方设置页匹配；方块屏由 {@code AbstractGraphScreen} 覆写。
+         *  The host block's registry name ("modid:block"; sidebar third-party settings pages
+         *  match on it). Default null = no third-party page matching; block screens override
+         *  it in {@code AbstractGraphScreen}. */
+        default String blockId() { return null; }
         /** 当前封装子图的触发器状态（服务端同步，徽标渲染用）；null = 无。
          *  Sub-graph flipflop states for the current encapsulation (synced, badge rendering);
          *  null = none. */
