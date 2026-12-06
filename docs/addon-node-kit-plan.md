@@ -6,8 +6,8 @@
 > 口径 / Scope：机制级描述、类名为引用锚；本文覆盖两半——**主仓公开 API 的自绘缝**（§3，体部带 +
 > 编辑区组件）与**编辑区组件/工具类**（§4，滚动条与按钮）。
 > 关系 / Relation：本文对《1.3.0 公开 API 探索与拍板》**D4（第三方自绘 UI 否决）**做范围收敛后的
-> 反转（2026-12-06 用户确认「V1 反转」），理由与边界见 §3.1 与 §5 V1；其余决策不动。API 版本按
-> D9 纪律以「新增向后兼容面」升 0.3.0（§5 V9）。
+> 反转（2026-12-06 用户确认「V1 反转」），理由与边界见 §3.1 与 §5 V1；其余决策不动。**API 版本保持
+> 0.1.0**——API 尚未正式发布，公开发布前的全部面同属 0.1.0 experimental，不累计升版（§5 V9）。
 
 ---
 
@@ -309,7 +309,7 @@ public final class CustomNodePainters {
 | V6 | 故障与性能 | **逐节点异常隔离 + 性能页全局开关 + 独立耗时桶** | 第三方代码在渲染线程，必须可关、可观测 |
 | V7 | 编辑区组件集 | **五类**：滚动条、步进、循环、开关、物品槽；按钮全部参数绑定、走既有 op | 零协议新增；撤销/协作/回执自动继承 |
 | V8 | 滚动条范围与手势 | **CUSTOM 专属、内容超 216px 自动出现、拇指拖拽 + 轨道翻页、不抢滚轮**；偏移瞬态不持久化 | 不破坏滚轮=缩放的既有习惯；内置节点零变化 |
-| V9 | API 版本 | **0.2.0 → 0.3.0**（y = 新功能） | D9 纪律；0.x 实验期签名可变 |
+| V9 | API 版本 | **保持 0.1.0，不升版**（2026-12-06 用户口径） | API 尚未正式发布；公开发布前全部面同属 0.1.0 experimental，不累计升版。0.2.0 的波 2 升版同步回退；电推仓的 `isAtLeast(0,2,0)` 门需在其仓另行下调 |
 | V10 | 「调用节点跟工具类」词义 | **已澄清 = 编辑区滚动条与按钮**（closed） | 原 Java 调用工厂/共享子图两读均被否（§1.2） |
 | V11 | 动作按钮（服务端回调） | **v1 不做**，按真实需求另批 | 需新 op + 提供方回调 + 撤销/准入语义，超出「组件化」范围 |
 
@@ -320,10 +320,33 @@ public final class CustomNodePainters {
 | 波 | 内容 | 触及面 | 交付判据 |
 |---|---|---|---|
 | 0 | 本稿定稿 + 决策拍板 | `docs/` | 拍板记录回写本文件 |
-| 1 | **主仓自绘缝**：`CustomNodeUi`/`NodeBodySpec`/`CustomWidget` + `api.client` 四件 + `NodeRenderer` 画笔接线 + `SpatialIndex` 几何 + **编辑区组件**（滚动条/步进/循环 + 工具类 + 三方差账）+ 性能开关/耗时桶 + dist 守卫 | `api/`、`api/client/`、`client/editor/`（NodeRenderer、EditPanel、GraphEditor、GraphEditAreaClicks、EditorPerfSettings、GraphPerfScene）、`graph/SpatialIndex` | 通用节点外观与交互零变化；无画笔时逐帧零调用；专用服务器可启动；单测绿；API 0.3.0 |
+| 1 | **主仓自绘缝**：`CustomNodeUi`/`NodeBodySpec`/`CustomWidget` + `api.client` 四件 + `NodeRenderer` 画笔接线 + `SpatialIndex` 几何 + **编辑区组件**（滚动条/步进/循环 + 工具类 + 三方差账）+ 性能开关/耗时桶 + dist 守卫 | `api/`、`api/client/`、`client/editor/`（NodeRenderer、EditPanel、GraphEditor、GraphEditAreaClicks、EditorPerfSettings、GraphPerfScene）、`graph/SpatialIndex` | 通用节点外观与交互零变化；无画笔时逐帧零调用；专用服务器可启动；单测绿；API 保持 0.1.0 |
 | 2 | **附属示范**：示例仓自绘画笔 + 步进/循环按钮 + 多参数滚动条演示 + README | `csc-example-addon` | 实机闭环：signal 节点带实时信号条；一个 20+ 参数节点可滚动、按钮可步进 |
 | 3 | **真实附属迁移**：电推仓按需换用组件（无新 API 依赖则仅文档对齐） | `csc-electric-push` | 实机：电推节点行为不变 |
 | 4（可选） | 动作按钮（V11）与更丰富原语（sprite 等），按真实需求另批 | `api/` | 另立批 |
+
+### 波 1 实施注记（2026-12-06，工作树 `csc-addon-node-api`）
+
+- **批 A（schema）**：`NodeBodySpec`（上限 320/400）、`CustomWidget`（STEPPER/CYCLER，工厂 +
+  拒绝面）、`CustomNodeUi`（body + widgets，同键唯一）；`CustomNodeType` 追加第 6 组件 `ui`，
+  保留 5 参与 4 参兼容构造，跨字段校验「按钮只绑已声明的 NUMBER 参数」。
+- **批 B（几何）**：`SpatialIndex.nwStatic/nhStatic` 读 schema 体部带（提供方缺席回退默认）；
+  `customRowCounts` 单源（字段/BOOL/ITEM），`customEditContentHeight/ViewHeight/Overflows`
+  同源；CUSTOM `editHeight` 收口到视口上限 `CUSTOM_EDIT_VIEW_MAX_H = 216`。
+- **批 C（画笔）**：`api.client` 四件（Painter/Context/Canvas/Painters）+ 实现侧
+  `CustomNodePainterRegistry`/`CustomNodePaintContextImpl`；`NodeRenderer` 在图表带槽位画体部带
+  （scissor 裁剪、逐节点异常隔离、耗时告警）；性能页新增「自定义节点绘制」开关（默认开，
+  `perf.custom_painters`）；`ApiClientDistGuardTest` 钉死 common 零引用。异常/耗时日志与注册表
+  计数可测（上下文数据面在无 GUI 下可单测）。
+- **批 D（编辑区组件）**：`EditWidgetGeometry` 几何单源（轨道/拇指/内容右缘/widget 行/值推进）；
+  滚动条 = 拖拇指 + 轨道翻页，**不抢滚轮**，偏移住 `EditState.customScroll`（瞬态）；
+  `EditPanel` 行内容随偏移上移并由 `NodeRenderer` 包裹 `renderAt` 做视口裁剪；步进/循环按钮
+  点击走既有 `SET_PARAM`；滚动条只在 CUSTOM 溢出时出现，内置节点零变化。
+- **落地口径偏差**：滚动条宽 8px（右缘留白 4px）、步进按钮左右半区点击、视口上限 216px；
+  文档 §4 的「10px」按实现为准。
+- **测试**：1738 绿（新增 schema/几何/画笔/上下文/组件几何/dist 守卫六组锚；旧账本字符串锚
+  随 `customRowCounts` 单源改写）。
+- **未做**：附属示范与实机验收（波 2）；`sprite` 原语与动作按钮（V11）按需另批。
 
 ---
 

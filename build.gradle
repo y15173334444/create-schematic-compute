@@ -322,3 +322,13 @@ tasks.named('sourcesJar') {
         rename('LICENSE', 'LICENSE.txt')
     }
 }
+
+// Javadoc targets the public API surface only (`api/**`, the documented contract face) and
+// reads UTF-8 sources: without the encoding pin javadoc falls back to the platform encoding
+// (GBK on a Chinese Windows) and dies on the Chinese comments. The full-tree scope is
+// deliberately not documented here — unmatched record @param errors in internal packages
+// are pre-existing and unrelated to the API contract; the api face must stay doclint-clean.
+tasks.named('javadoc') {
+    options.encoding = 'UTF-8'
+    source = sourceSets.main.allJava.matching { include '**/api/**' }
+}
