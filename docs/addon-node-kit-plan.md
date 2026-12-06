@@ -300,7 +300,8 @@ public final class CustomNodePainters {
 用户追加需求：**侧栏「方块」分类也开放 API**，附属能在其中放置自己的调整参数区域。
 
 - **API（`api.client`，客户端专用）**：`BlockSettingsPanels.register(blockId, panel)`；
-  `BlockSettingsPanel` = `title()` + `build(BlockSettingsUi)`；`BlockSettingsUi` 提供六类行：
+  `BlockSettingsPanel` = `title()` + `build(BlockSettingsContext, BlockSettingsUi)`
+  （上下文给宿主坐标 + 客户端方块实体，附属据此读写自己的设备）；`BlockSettingsUi` 提供六类行：
   滑块（min/max/step）、开关、数值输入、文本输入、整行按钮、留白。
 - **归属**：按**方块注册名**（`modid:block`）匹配当前打开编辑器所处方块；一个方块可登记
   多个面板（同 id 标题唯一，重复启动即炸），「方块」板块按登记序列出入口行，点击打开

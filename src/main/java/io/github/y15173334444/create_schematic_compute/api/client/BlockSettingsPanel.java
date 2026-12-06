@@ -27,6 +27,8 @@ public interface BlockSettingsPanel {
     /** 构建控件树；页面打开、尺寸变化与滚动时都会重调（闭包应捕获附属状态）。
      *  Builds the control tree; re-invoked on open, size change and scroll (closures should
      *  capture the addon's state).
+     *  @param context 宿主方块上下文（坐标 + 客户端方块实体）/ the host block context
+     *                 (position + client block entity)
      *  @param ui 控件声明面 / the control declaration face */
-    void build(BlockSettingsUi ui);
+    void build(BlockSettingsContext context, BlockSettingsUi ui);
 }

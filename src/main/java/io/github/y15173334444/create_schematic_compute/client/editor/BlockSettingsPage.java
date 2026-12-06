@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsContext;
 import io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsPanel;
 import io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsUi;
 import net.minecraft.client.gui.Font;
@@ -40,6 +41,7 @@ final class BlockSettingsPage {
     private record Label(String text, int x, int y) {}
 
     private final BlockSettingsPanel panel;
+    private final BlockSettingsContext context;
     private final Runnable close;
     private final List<AbstractWidget> widgets = new ArrayList<>();
     private final List<EditBox> fields = new ArrayList<>();
@@ -55,8 +57,9 @@ final class BlockSettingsPage {
     private double sbStartY;
     private int sbStartOffset;
 
-    BlockSettingsPage(BlockSettingsPanel panel, Runnable close) {
+    BlockSettingsPage(BlockSettingsPanel panel, BlockSettingsContext context, Runnable close) {
         this.panel = panel;
+        this.context = context;
         this.close = close;
         this.back = new BlockSettingsControls.Action(0, 0, 10, 18,
             Component.translatable("gui.create_schematic_compute.back"), false, b -> close.run());
@@ -175,7 +178,7 @@ final class BlockSettingsPage {
                 cy += 8;
             }
         };
-        panel.build(ui);
+        panel.build(context, ui);
         return measureHeight(startY);
     }
 

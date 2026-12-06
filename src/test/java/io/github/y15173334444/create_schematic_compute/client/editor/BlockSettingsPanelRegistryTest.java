@@ -21,7 +21,7 @@ class BlockSettingsPanelRegistryTest {
 
     private static final BlockSettingsPanel PANEL = new BlockSettingsPanel() {
         @Override public String title() { return "Adjust"; }
-        @Override public void build(BlockSettingsUi ui) { }
+        @Override public void build(io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsContext ctx, BlockSettingsUi ui) { }
     };
 
     @BeforeEach
@@ -45,7 +45,7 @@ class BlockSettingsPanelRegistryTest {
         BlockSettingsPanelRegistry.register("minecraft:stone", PANEL);
         var sameTitle = new BlockSettingsPanel() {
             @Override public String title() { return "Adjust"; }
-            @Override public void build(BlockSettingsUi ui) { }
+            @Override public void build(io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsContext ctx, BlockSettingsUi ui) { }
         };
         assertThrows(IllegalStateException.class,
             () -> BlockSettingsPanelRegistry.register("minecraft:stone", sameTitle));
@@ -65,7 +65,7 @@ class BlockSettingsPanelRegistryTest {
             () -> BlockSettingsPanelRegistry.register("minecraft:stone", null));
         var emptyTitle = new BlockSettingsPanel() {
             @Override public String title() { return ""; }
-            @Override public void build(BlockSettingsUi ui) { }
+            @Override public void build(io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsContext ctx, BlockSettingsUi ui) { }
         };
         assertThrows(IllegalArgumentException.class,
             () -> BlockSettingsPanelRegistry.register("minecraft:stone", emptyTitle));
@@ -76,7 +76,7 @@ class BlockSettingsPanelRegistryTest {
     void multiplePanels() {
         var second = new BlockSettingsPanel() {
             @Override public String title() { return "Second"; }
-            @Override public void build(BlockSettingsUi ui) { }
+            @Override public void build(io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsContext ctx, BlockSettingsUi ui) { }
         };
         BlockSettingsPanelRegistry.register("minecraft:stone", PANEL);
         BlockSettingsPanelRegistry.register("minecraft:stone", second);

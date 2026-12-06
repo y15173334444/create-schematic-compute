@@ -886,7 +886,14 @@ final class GraphSidebar {
      *  section (the object drops with the section on leaving).
      *  @param panel 面板 / the panel */
     private void openBlockSettings(io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsPanel panel) {
-        blockSettingsPage = new BlockSettingsPage(panel, this::backToBlockSection);
+        var pos = ed.host.getBlockPos();
+        var level = Minecraft.getInstance().level;
+        var be = level != null ? level.getBlockEntity(pos) : null;
+        var context = new io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsContext() {
+            @Override public net.minecraft.core.BlockPos pos() { return pos; }
+            @Override public net.minecraft.world.level.block.entity.BlockEntity blockEntity() { return be; }
+        };
+        blockSettingsPage = new BlockSettingsPage(panel, context, this::backToBlockSection);
         blockSettingsTitle = panel.title();
         setSection(Section.BLOCK_PANEL);
     }
