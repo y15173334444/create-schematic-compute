@@ -228,6 +228,27 @@ class ScreenTransformTest {
     }
 
     @Test
+    @DisplayName("macOS 捏合增量 → 比例：1+magnification、零/非法/野值 no-op / macOS magnify increment → factor: 1+magnification, no-op for zero/invalid/outliers")
+    void magnificationFactorMapsIncrementsAndRejectsOutliers() {
+        // 增量语义：+0.1 = ×1.1，-0.5 = ×0.5 / increment semantics: +0.1 = ×1.1, -0.5 = ×0.5
+        assertEquals(1.1, ScreenTransform.magnificationFactor(0.1), 1e-9);
+        assertEquals(0.5, ScreenTransform.magnificationFactor(-0.5), 1e-9);
+        // 零增量与非法值（≤ -1、NaN）都是 no-op / zero and invalid values (≤ -1, NaN) are no-ops
+        assertEquals(1.0, ScreenTransform.magnificationFactor(0.0), 1e-9);
+        assertEquals(1.0, ScreenTransform.magnificationFactor(-1.0), 1e-9);
+        assertEquals(1.0, ScreenTransform.magnificationFactor(-1.7), 1e-9);
+        assertEquals(1.0, ScreenTransform.magnificationFactor(Double.NaN), 1e-9);
+        // 单帧野值过滤（比例 < 0.2 或 > 5.0）与边界 / single-frame outlier drop (< 0.2 or > 5.0) with edges
+        assertEquals(1.0, ScreenTransform.magnificationFactor(9.0), 1e-9);
+        assertEquals(1.0, ScreenTransform.magnificationFactor(-0.9), 1e-9);
+        assertEquals(0.2, ScreenTransform.magnificationFactor(-0.8), 1e-9);
+        assertEquals(5.0, ScreenTransform.magnificationFactor(4.0), 1e-9);
+        // 事件链乘法性（与帧切分无关）/ multiplicative event chain (frame-split invariant)
+        double chain = ScreenTransform.magnificationFactor(0.12) * ScreenTransform.magnificationFactor(-0.07);
+        assertEquals(1.12 * 0.93, chain, 1e-9);
+    }
+
+    @Test
     @DisplayName("合成滚轮刻度因子：整刻度=底数倍、分数连续、反向对称 / synthesized wheel notch factor: whole notch = the base, fractional continuous, symmetric")
     void wheelNotchFactorMapsWholeAndFractionalNotches() {
         assertEquals(1.05, ScreenTransform.wheelNotchFactor(120, 1.05), 1e-9);
