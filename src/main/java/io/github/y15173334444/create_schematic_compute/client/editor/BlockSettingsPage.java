@@ -56,6 +56,12 @@ final class BlockSettingsPage {
     private boolean sbDrag;
     private double sbStartY;
     private int sbStartOffset;
+    /** 本次按下命中的控件（滑动条/输入框）；拖动只送给它——不是「任何拖动都广播给所有
+     *  控件」（否则画布拖动会顺手改滑动条，雷达页同款门控）。
+     *  The widget hit by this press (slider/field); drags go to it alone — never broadcast
+     *  every drag to all widgets (otherwise a canvas drag also moves a slider; the radar
+     *  pages' gate). */
+    private AbstractWidget dragged;
 
     BlockSettingsPage(BlockSettingsPanel panel, BlockSettingsContext context, Runnable close) {
         this.panel = panel;
@@ -229,6 +235,7 @@ final class BlockSettingsPage {
     // ── 交互 / interaction ──
 
     boolean mouseClicked(double mx, double my, int btn) {
+        dragged = null;
         if (back.mouseClicked(mx, my, btn)) return true;
         if (scrollMax > 0) {
             int rh = Math.max(8, viewportH * viewportH / Math.max(1, contentH));
@@ -246,7 +253,10 @@ final class BlockSettingsPage {
             }
         }
         for (AbstractWidget widget : widgets)
-            if (widget.mouseClicked(mx, my, btn)) return true;
+            if (widget.mouseClicked(mx, my, btn)) {
+                dragged = widget;
+                return true;
+            }
         return false;
     }
 
@@ -259,19 +269,24 @@ final class BlockSettingsPage {
             layout(font, x, y, w, h);
             return true;
         }
-        for (AbstractWidget widget : widgets)
-            if (widget.mouseDragged(mx, my, btn, dx, dy)) return true;
+        // 只喂本次按下命中的控件：画布上的拖动（背景平移）不得顺带挪滑动条。
+        // Feed only the widget this press hit: a canvas drag (background pan) must not
+        // move a slider on the way.
+        if (dragged != null) {
+            dragged.mouseDragged(mx, my, btn, dx, dy);
+            return true;
+        }
         return false;
     }
 
     boolean mouseReleased(double mx, double my, int btn) {
-        if (sbDrag) {
-            sbDrag = false;
-            return true;
+        boolean consumed = sbDrag || dragged != null;
+        sbDrag = false;
+        if (dragged != null) {
+            dragged.mouseReleased(mx, my, btn);
+            dragged = null;
         }
-        for (AbstractWidget widget : widgets)
-            if (widget.mouseReleased(mx, my, btn)) return true;
-        return false;
+        return consumed;
     }
 
     boolean scrollWheel(double mx, double my, double sy) {
