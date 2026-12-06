@@ -1,13 +1,13 @@
-# 附属节点套件：自绘节点 API 与调用节点/工具类组件 规划 / Addon Node Kit Plan
+# 附属节点套件：自绘节点 API 与编辑区组件 规划 / Addon Node Kit Plan
 
 > 日期 / Date：2026-12-06
-> 状态 / Status：📝 规划稿（未拍板）——决策点见 §5，拍板后再动代码。
+> 状态 / Status：📝 规划稿（V1 反转已确认；其余决策待拍板）——决策点见 §5，拍板后再动代码。
 > 基线 / Base：`main` @ `f2e3889f`（规划工作树 `csc-addon-node-api`，与并发施工面隔离）。
-> 口径 / Scope：机制级描述、类名为引用锚；本文覆盖两半——**主仓公开 API 的自绘缝**（§3）与
-> **附属仓的调用节点/工具类组件**（§4）。
-> 关系 / Relation：本文对《1.3.0 公开 API 探索与拍板》**D4（第三方自绘 UI 否决）**提出范围收敛后的
-> 反转，理由与替代约束见 §3.1 与 §5 V1；其余决策不动。API 版本按 D9 纪律以「新增向后兼容面」升
-> 0.3.0（§6）。
+> 口径 / Scope：机制级描述、类名为引用锚；本文覆盖两半——**主仓公开 API 的自绘缝**（§3，体部带 +
+> 编辑区组件）与**编辑区组件/工具类**（§4，滚动条与按钮）。
+> 关系 / Relation：本文对《1.3.0 公开 API 探索与拍板》**D4（第三方自绘 UI 否决）**做范围收敛后的
+> 反转（2026-12-06 用户确认「V1 反转」），理由与边界见 §3.1 与 §5 V1；其余决策不动。API 版本按
+> D9 纪律以「新增向后兼容面」升 0.3.0（§5 V9）。
 
 ---
 
@@ -20,34 +20,33 @@
 拆成两件要规划的东西：
 
 1. **附属模组自绘节点 API**：第三方（附属）模组的自定义节点，不再只吃本模组内置的通用外观，
-   而是在编辑器里画出自己的节点体（图标、仪表、波形、状态图等）。
-2. **调用节点跟工具类的组件**：附属仓的组织形态——节点是「调用方」，逻辑住在「工具类」里；
-   规划这套组件的分层、契约与样板。
+   而是在编辑器里画出自己的节点体，并在编辑区使用可交互控件。
+2. **调用节点跟工具类的组件**：用户 2026-12-06 澄清——**就是节点编辑区的滚动条与按钮**（以及
+   支撑它们的工具类）。即：编辑区控件层的组件化，不是 Java 函数调用工厂。
 
-### 1.2 采用的解读与备选 / Chosen reading and alternatives
+### 1.2 采用的解读 / Chosen reading
 
-**采用解读 A（本稿展开）**：
+**解读 A（本稿展开，用户已确认）**：
 
-- 自绘 = 主仓公开 API 增一条**客户端渲染缝**，附属按节点 id 注册「体部带画笔」；
-- 调用节点 = 附属仓里**薄适配节点**（schema + 行为 = 读参数/输入 → 调工具类纯函数 → 写输出），
-  工具类 = 不依赖图域类型的纯函数工具（寻址解析、钳制、单位换算、检查点打包等）。
+- 自绘 = 主仓公开 API 增一条**客户端渲染缝**：附属按节点 id 注册「体部带画笔」；
+- 编辑区组件 = 引擎绘制的**滚动条与按钮**，附属经 schema 声明使用（参数绑定的步进/循环按钮 +
+  自动滚动条），点击走**现成 op 通道**；支撑工具类（布局/命中/拖拽/几何单源）收编为契约。
 
-**备选解读 B**：主仓完全不开渲染缝，只在附属仓内做「好看的节点」——不可能：节点体由
-`NodeRenderer` 统一绘制，附属代码没有任何绘制入口，此解读等于不做事，不满足需求。
+**被否的解读（留档）**：
 
-**备选解读 C**：调用节点 = 图内「调用共享子图/函数图」的节点（图语言的 function call），
-工具类 = 可复用的「工具图」。这与本稿的 Java 工具类不同域，属独立主仓特性（内置已有
-ENCAPSULATION 内嵌子图，但无「按名引用共享子图」的调用语义）。**本稿不展开**，若用户本意是 C，
-需另立批；§9 风险表列了识别信号（V10）。
+- **Java 函数调用工厂**（`CallNodes` + `util` 纯函数）：不是本意；附属逻辑仍在
+  `CustomNodeBehavior` 回调里，样板问题另行处理，不在本稿范围。
+- **调用共享子图/函数图**（图语言的 function call）：不是本意；内置已有 ENCAPSULATION 内嵌子图，
+  按名引用共享子图的调用语义属独立主仓特性，若将来需要另立批。
 
 **术语表**：
 
 | 术语 | 本文含义 |
 |---|---|
-| 自绘节点 / custom-drawn node | 节点体部带由提供方注册的画笔绘制，标题/引脚/参数/编辑区仍归本模组 |
+| 自绘节点 / custom-drawn node | 节点体部带由提供方注册的画笔绘制；标题/引脚/参数/编辑区仍归本模组 |
 | 体部带 / body band | 节点引脚行之下、边框之内的矩形区域（与内置调试节点的图表带同槽位） |
-| 调用节点 / call node | 附属仓的薄节点：schema 声明 + 把求值委托给工具类函数 |
-| 工具类 / utility class | 附属仓的纯函数工具类：无图域类型、fail-closed、可无头测试 |
+| 编辑区组件 / edit-area widget | 引擎绘制的可交互控件：滚动条、按钮（步进/循环/开关/物品槽） |
+| 工具类 / utility class | 组件与几何的支撑类：视口、行账本、命中、拖拽状态（单源、可单测） |
 
 ---
 
@@ -60,8 +59,9 @@ ENCAPSULATION 内嵌子图，但无「按名引用共享子图」的调用语义
    客户端绘制入口。内置「特殊体部」（AMP/WSHAPE 曲线、DEBUG_SIGNAL_GEN 波形、DEBUG_PROBE 趋势）
    由 `NodeCharts` 以类型分支直调——那正是自绘缝要落的位置。
 2. **节点几何是单源**：宽高唯一权威是 `SpatialIndex.nwStatic/nhStatic`，渲染、裁剪、命中索引、
-   连线根共用。CUSTOM 现落默认宽 140、高 = 标题行 + 引脚行；**体部带需要几何声明进入同一处**，
-   否则渲染与命中必然漂移（登记册同族教训：几何手抄第二份 = 漂移源）。
+   连线根共用。CUSTOM 的活动高度另有 `SpatialIndex.editHeight` 三方差账（编辑区渲染 / 点击 /
+   裁剪），任何新行都必须全链清点（e26bf73 教训）。**体部带与编辑区控件行的尺寸必须进同一账本**，
+   否则渲染与命中必然漂移。
 3. **客户端读值唯一入口是求值快照**：ADR-0008（客户端只消费 `EvalSnapshot`）。快照按节点 id 携带
    输出引脚值（`outputs`）。**输入引脚值不在客户端快照里**——画笔的数据面只能承诺「参数 + 上一
    tick 输出 + 自己的动画时基」。
@@ -69,59 +69,80 @@ ENCAPSULATION 内嵌子图，但无「按名引用共享子图」的调用语义
    （专用服务器启动约束）。现 `api` 只含纯值/接口，没有任何 MC 客户端类型。
 5. **D4 原判**：2026-10-31 拍板「声明式 schema + 通用渲染器；**自绘 UI 否决**——第三方代码不进
    客户端渲染路径」。理由：性能与状态卫生不可控、dist 域风险、实验期面越少越好。
-6. **附属仓已有「调用节点 + 工具类」的雏形**：电推仓的 `ElectricPushNodes`（schema + 行为）+
-   `NodeInputs`（`parsePos`/`resolveTarget`/`clampRatio` 纯函数）；示例仓把 `parsePos` 复制了一份
-   （`ExampleNodes` 私有方法）。形态已被两个附属实证，缺的是统一契约与样板收编。
-7. **参数面客户端齐全**：数值参数在 `GraphNode.params`、文本在 `customTextParams`、物品在
+6. **编辑区已有控件行但无通用滚动**：CUSTOM 的 NUMBER/TEXT 字段行、BOOL 开关行、ITEM 物品槽行
+   依次渲染，行高账本由 `EditAreaGeometry`（18px 行 / 4px 间距）与 `SpatialIndex.editHeight`
+   同步；编辑区**只随内容无限增高**，没有视口上限与滚动条（唯一滚动条是公式多行输入框右侧那条）。
+   典型 32 参数节点的编辑区会高到接近整屏。
+7. **滚轮语义被画布缩放占用**：`GraphEditor.mouseScrolled` 的普通滚轮 = 缩放画布，Ctrl+滚轮 =
+   注释文本滚动。编辑区组件若想用滚轮，必须显式处理优先级——这是一个不能踩的既有习惯。
+8. **参数面客户端齐全**：数值参数在 `GraphNode.params`、文本在 `customTextParams`、物品在
    `itemParams`，schema 键到存储位的映射已有单一实现（`paramIndex`/`itemSlotIndex` 同源）；
-   画笔上下文可以零新增存储地读到四类参数。
+   编辑区组件与画笔都能零新增存储地读写四类参数。
+9. **附属仓已有按钮式交互的雏形**：CUSTOM BOOL 行是整行按钮（点击发 `TOGGLE_BOOL`），ITEM 槽是
+   选中式按钮（热栏弹窗 + `SET_HOTBAR_ITEM`）。「编辑区按钮」= 把这类交互抽成通用组件，而不是
+   从零发明。
 
 ---
 
 ## 3. 自绘节点 API 设计 / Custom-drawn node API
 
-### 3.1 边界：只开「体部带」，不开整节点 / Band-only, never the whole node
+### 3.1 边界：体部带自绘 + 编辑区组件化 / Band painter plus componentized edit area
 
-- 开放对象 = 节点体部带（引脚行之下、边框之内）的**像素绘制**；标题栏、引脚、连线、参数控件、
-  编辑区、命中与交互**全部仍归本模组**。画笔不能改变节点语义、不能接管点击、不能画到带外。
-- D4 反转的理由：节点视觉表达是附属的**真实需求**（仪表/波形/状态图是图计算的可观测面），而
-  通用渲染器把第三方节点压成同款色块；「不进客户端渲染路径」的原意是**不可控的渲染接管**，
-  体部带 + 窄画布 + 故障隔离可以在不接管渲染路径的前提下满足需求。
-- 实验期（0.x）内形态可变；若实践证否，回收成本 = 删一个客户端子包与一处分支，不触持久化。
+- **开放**：
+  1. 节点体部带（引脚行之下、边框之内）的像素绘制——画笔自由画；
+  2. 编辑区**组件化控件**——滚动条与按钮由引擎绘制与命中，附属经 schema 声明使用（§4）。
+- **不开放**：标题栏、引脚、连线、编辑区**任意绘制/任意交互接管**、命中语义、op 协议。
+  画笔不能改变节点语义，不能画到带外；按钮的写入仍走既有 op 通道并由执行器校验。
+- D4 反转的理由：节点视觉表达与编辑区交互是附属的真实需求（仪表/波形/状态图/参数步进）；
+  「不进客户端渲染路径」的原意是**不可控的渲染接管**，体部带 + 窄画布 + 组件化编辑区可以在
+  不接管渲染路径的前提下满足需求。
+- 实验期（0.x）内形态可变；若实践证否，回收成本 = 删一个客户端子包与几处分支，不触持久化。
 
 ### 3.2 包位置与 dist 纪律 / Package location and dist discipline
 
 - 新客户端子包 `api.client`（`io.github.y15173334444.create_schematic_compute.api.client`），
   只含画笔契约与注册门面；**任何 common/服务端类不得引用它**。
-- `api.client` 的类可以引用 MC 客户端类型（`GuiGraphics` 的包装、`Minecraft` 字体等），但
-  **公开签名不出现图域类型**（延续约束 10 的值级口径）。
+- `api.client` 的类可以引用 MC 客户端类型（字体、绘制上下文包装），但**公开签名不出现图域类型**
+  （延续约束 10 的值级口径）。
 - 注册只发生在客户端初始化（NeoForge `FMLClientSetupEvent` / `@EventBusSubscriber(Dist.CLIENT)`
   一类）；专用服务器永不加载该包。测试面加一条**引用守卫**（common 包到 `api.client` 的引用为零），
   沿网络包边纪律守卫的既有做法。
+- 编辑区组件**不需要客户端子包**：schema 声明是 common 值类型，绘制全在本模组内部。
 
-### 3.3 几何声明：进 schema，不进画笔 / Geometry declared in the schema
+### 3.3 schema 扩展：一个 `ui` 组件收编几何与控件 / One `ui` component
 
-体部带尺寸是**节点形状**的一部分，不是绘制细节，所以进 `CustomNodeType`：
+体部带尺寸是**节点形状**，组件是**控件声明**，二者都是节点形态的一部分，进 `CustomNodeType`：
 
 ```java
-/** 体部带声明（值类型，零图域）：在通用体（标题行 + 引脚行）之下追加的绘制带。
- *  extraWidth 加在整节点宽度上；extraHeight 加在节点高度上。 */
+/** 节点 UI 声明（值类型，零图域）：体部带尺寸 + 编辑区控件。 */
+public record CustomNodeUi(NodeBodySpec body, List<CustomWidget> widgets) {
+    public static final CustomNodeUi NONE = new CustomNodeUi(NodeBodySpec.NONE, List.of());
+}
+
+/** 体部带声明：在通用体（标题行 + 引脚行）之下追加的绘制带。 */
 public record NodeBodySpec(int extraWidth, int extraHeight) {
     public static final NodeBodySpec NONE = new NodeBodySpec(0, 0);
 }
+
+/** 编辑区按钮声明（参数绑定）：步进或循环，写入经既有 SET_PARAM op。 */
+public record CustomWidget(String paramKey, WidgetKind kind, float step, int states) {
+    public enum WidgetKind { STEPPER, CYCLER }
+}
 ```
 
-- `CustomNodeType` 追加第 6 个组件 `body`；**保留 5 参兼容构造**（record 加字段用兼容构造收编，
-  附属旧源码不改也能编）。
-- 校验：`extraWidth ∈ [0, 320]`、`extraHeight ∈ [0, 400]`，超限抛 `IllegalArgumentException`
-  （与 `MAX_SCHEMA_PARAMS` 同款启动即炸）。
-- `SpatialIndex.nwStatic/nhStatic` 对 CUSTOM 读注册表 schema 的 body：宽 = 默认宽 + extraWidth，
+- `CustomNodeType` 追加第 6 个组件 `ui`；**保留 5 参兼容构造**（`ui = NONE`）——record 加字段用
+  兼容构造收编，附属旧源码不改也能编。
+- 校验（构造期启动即炸，与 `MAX_SCHEMA_PARAMS` 同款）：
+  - `extraWidth ∈ [0, 320]`、`extraHeight ∈ [0, 400]`；
+  - widget 的 `paramKey` 必须指向 schema 中已声明的 NUMBER 参数（否则抛）；
+  - `STEPPER.step` 有限且非零；`CYCLER.states ∈ [2, 64]`；
+  - 同一 paramKey 至多一个 widget。
+- `SpatialIndex.nwStatic/nhStatic` 对 CUSTOM 读 schema 的 body：宽 = 默认宽 + extraWidth，
   高 = 通用体高 + extraHeight。渲染、裁剪、命中、连线根因此**自动同步**。
 - 提供方缺席（schema 未解析）→ 回退默认几何（占位壳）；提供方回归后节点变大——实验期接受，
   CHANGELOG 明示。
-- 体部带局部矩形（节点局部坐标）：`x ∈ [2, nodeW-2]`，`y ∈ [HH + PH*rows, HH + PH*rows + extraHeight]`。
 
-### 3.4 契约类型族 / The contract family
+### 3.4 画笔契约类型族 / The painter contract family
 
 ```java
 // api.client
@@ -137,8 +158,8 @@ public interface CustomNodePaintContext {
     int bandWidth();               // 体部带宽（节点局部像素）
     int bandHeight();              // 体部带高
     float zoom();                  // 当前画布缩放
-    boolean detail();              // LOD 判定（与内置次要文字同口径；false 时画笔应跳过细字/密线）
-    long millis();                 // 仅供动画相位（墙钟，非游戏刻；不承诺与服务端 tick 对齐）
+    boolean detail();              // LOD 判定（与内置次要文字同口径；false 时跳过细字/密线）
+    long millis();                 // 仅供动画相位（墙钟，非游戏刻）
 
     float numberParam(String key); // 四类参数按 schema 键读取（与求值侧同源映射）
     String textParam(String key);
@@ -159,7 +180,7 @@ public interface NodeCanvas {
     void text(String text, int x, int y, int argb);
 }
 
-/** 注册门面。 */
+/** 注册门面：客户端初始化期调用。 */
 public final class CustomNodePainters {
     public static void register(String nodeId, CustomNodePainter painter);
 }
@@ -168,31 +189,27 @@ public final class CustomNodePainters {
 设计取舍（可否决，见 §5）：
 
 - **不交出 `GuiGraphics`**：窄画布挡住批次/姿态/裁剪状态被第三方改写；四个原语覆盖仪表、波形、
-  状态图、图标（图标走 `text` 的字形或后续 `sprite` 扩展）。需要更强表达时再按需求扩原语。
-- **数据面只含参数 + 输出**：输入值不在客户端快照（事实 3），不承诺；提供方要展示输入可在图里
-  接一个派生节点（或后续把输入值补进快照，那是图域契约变更，另议）。
-- **`millis()` 而非游戏刻**：画笔不能读世界（渲染线程），动画相位只承诺墙钟；与游戏逻辑无关。
-- **物品参数**：客户端节点副本已有 `itemParams` 与键映射（事实 7），一并开放，免得画笔为展示
-  物品再自建通道。
+  状态图、图标（图标走 `text` 字形或后续 `sprite` 扩展）。需要更强表达时再按需求扩原语。
+- **数据面只含参数 + 输出**：输入值不在客户端快照（事实 3），不承诺；要展示输入可在图里接派生
+  节点（或后续把输入值补进快照，那是图域契约变更，另议）。
+- **`millis()` 而非游戏刻**：画笔不能读世界（渲染线程），动画相位只承诺墙钟。
+- **物品参数**：客户端节点副本已有 `itemParams` 与键映射（事实 8），一并开放。
 
 ### 3.5 注册与生命周期 / Registration and lifecycle
 
 - **只许客户端初始化期注册**；重复 id 抛 `IllegalStateException`（与 `CustomNodes.register` 同款）。
-- **不在注册时强校验 id 已在注册表**：跨模组初始化顺序不受控（节点类型常在 common 构造期注册，
-  画笔在 client setup 期注册），强校验会依赖偶然顺序。改为**首帧校验**：id 未注册时 WARN 一次
-  （带 modid + id），该画笔自然永不生效。
+- **不在注册时强校验 id 已在注册表**：跨模组初始化顺序不受控；改为**首帧校验**：id 未注册时
+  WARN 一次（带 modid + id），该画笔自然永不生效。
 - 画笔随提供方模组卸载/重载不需要注销钩子：节点 id 的 schema 缺席时画笔不会被找到。
-- **缺席回退**：无画笔 / 提供方缺席 → 通用外观（与今天完全一致）；已保存的体部带几何按 schema
-  声明走（§3.3），因此提供方缺席时节点回落到默认尺寸。
+- **缺席回退**：无画笔 / 提供方缺席 → 通用外观（与今天完全一致）；几何按 schema 声明走（§3.3）。
 
-### 3.6 绘制序、裁剪与命中原语 / Draw order, clipping, hit-testing
+### 3.6 绘制序、裁剪与命中 / Draw order, clipping, hit-testing
 
 - 绘制序：标题 → 引脚标签 → 体部带 → 边框 → 引脚（引脚永远在带之上）→ 选中高亮。体部带与内置
-  图表带**同槽位同层级**，因此与调试节点观感一致。
-- **裁剪**：引擎在调用画笔前把裁剪矩形设为体部带的屏幕矩形（scissor），返回后恢复——画笔越界
-  绘制不可见，第三方也不能污染带外。只有带画笔的节点付这份状态切换成本。
-- **命中与交互不变**：体部带不产生任何交互原语（不可点击、不可展开）；命中测试仍按节点整体矩形
-  走既有 `GraphHitTester`，与几何单源一致。
+  图表带**同槽位同层级**。
+- **裁剪**：引擎调用画笔前把裁剪矩形设为体部带的屏幕矩形（scissor），返回后恢复——画笔越界绘制
+  不可见。只有带画笔的节点付这份状态切换成本。
+- **命中与交互不变**：体部带不产生任何交互原语；命中测试仍按节点整体矩形走既有 `GraphHitTester`。
 - **低缩放**：`detail()` 为 false 时建议画笔退化为色块/几何；引擎不替画笔决定。整节点在画布外
   （裁剪剔除）时画笔根本不被调用。
 
@@ -201,104 +218,82 @@ public final class CustomNodePainters {
 - **异常隔离**：画笔抛异常 → 该节点本帧回退通用外观，日志按 `modid:node_id` 每会话只记一次；
   绝不让第三方代码把渲染线程带崩（信任模型不变的护栏）。
 - **调用预算**：每可见节点每帧一次；开销进性能监视器的独立桶（`customPaint` ms），超阈值
-  （建议单节点 0.5ms/帧）WARN 一次并带 id。不给画笔开线程、不允许它触发世界访问。
+  （建议单节点 0.5ms/帧）WARN 一次并带 id。不给画笔开线程、不允许世界访问。
 - **全局开关**：性能设置页新增「自定义节点绘制」开关（默认开），关闭后画笔零调用（计数可断言）；
   与文字 LOD 开关同款落盘机制。
-- **无跨帧持有**：上下文与画布对象跨帧复用（池化）；画笔**不得**缓存上下文引用（契约明文，
-  不做防御性复制）。
+- **无跨帧持有**：上下文与画布对象跨帧复用（池化）；画笔**不得**缓存上下文引用（契约明文）。
 
 ### 3.8 不做清单 / Non-goals
 
-- 不做第三方**整节点**呈现（标题栏/引脚/编辑区不可换）；
-- 不做第三方**交互**（点击/拖拽/弹窗）；
+- 不做第三方**整节点**呈现（标题栏/引脚/编辑区不可换肤）；
+- 不做第三方**任意交互**（只能使用 §4 的组件集；不能自定义命中/弹窗）；
 - 不做服务端侧绘制或数据推送（画笔只读客户端快照）；
 - 不开放 `GuiGraphics`/RenderSystem 直通；
 - 不改求值、准入、持久化语义（体部带纯表现）。
 
 ---
 
-## 4. 调用节点与工具类组件 / Call nodes and utility-class components
+## 4. 编辑区组件与工具类 / Edit-area components and utilities
 
-### 4.1 分层与包布局 / Layering and package layout
+### 4.1 组件集 / The component set
 
-附属仓（示例仓先行，电推仓随后迁移）统一三包：
+| 组件 | 形态 | 写入通道 | 备注 |
+|---|---|---|---|
+| 滚动条 | 编辑区右缘 10px 竖条（与公式多行框同宽），仅在内容超高时出现 | 无（纯视口，客户端瞬态） | 拖拇指/点轨道翻页；**不抢滚轮** |
+| 步进按钮 | 一行「[-] 数值 [+ ]」，左右半区点击 | 既有 `SET_PARAM` op（paramIndex = schema 序位） | `CustomWidget.STEPPER`，步长声明在 schema |
+| 循环按钮 | 一行「参数名: 当前标签 ▸」，点击循环 | 既有 `SET_PARAM` op | `CustomWidget.CYCLER`，状态数声明在 schema |
+| 开关按钮 | 整行开关（已有） | 既有 `TOGGLE_BOOL` op | 继续作为 BOOL 参数的标准呈现 |
+| 物品槽按钮 | 槽位 + 热栏弹窗（已有） | 既有 `SET_HOTBAR_ITEM` op | 继续作为 ITEM 参数的标准呈现 |
 
-```
-<addon>/node/    调用节点声明（schema + 行为，薄）
-<addon>/util/    工具类（纯函数，无图域类型，可无头测试）
-<addon>/render/  自绘画笔（仅 client 包，实现 api.client 契约）
-```
+要点：
 
-规则：
+- **不新增 op 类型、不新增服务端校验面**——步进/循环只是 NUMBER 参数的另一种呈现，执行器按
+  现有 `SET_PARAM` 校验（序位/有限性）即可；撤销、协作、回执语义全部自动继承。
+- **滚动条是引擎组件**，不注册、不声明；触发条件是 CUSTOM 编辑区内容高度超过视口上限
+  （建议 `MAX_CUSTOM_EDIT_VIEW_H = 216`，≈12 行）。内置节点不受影响（范围锁在 CUSTOM）。
+- **滚轮不抢**：滚轮仍是画布缩放（事实 7）；滚动只走拇指拖动与轨道点击。若将来要滚轮滚动，
+  需单独拍板优先级（§5 V8）。
 
-- 节点类**只做三件事**：声明 schema、读参数/输入、调 `util` 并把返回值包成 `CustomNodeResult`；
-  出现分支/换算/解析逻辑即下沉 `util`。
-- `util` 不 import 图域类型；要读写世界时签名显式带 `（ServerLevel, BlockPos）`，由节点从
-  `ctx.level()/ctx.hostPos()` 传入；纯函数不得持有静态可变状态。
-- 所有入口 fail-closed：畸形输入返回安全值/NULL，不抛异常（与既有 `NodeInputs` 口径一致）。
+### 4.2 声明面与行账本 / Declaration and the row ledger
 
-### 4.2 调用节点契约 / The call-node contract
+- 行序固定：字段行（NUMBER/TEXT）→ BOOL 行 → ITEM 行 → widget 行（按 schema 声明序）。
+- 高度账本三处同源：`EditPanel` 绘制、`GraphEditor` 点击段、`SpatialIndex.editHeight`。
+  widget 行计入总行数；**超视口时 `editHeight` 收口到视口上限 + 滚动条内边距**（节点不再无限
+  增高），滚动只改变内容偏移，不改变节点尺寸。
+- 视口状态：`nodeId → scrollOffset` 的客户端瞬态表（打开编辑器时建、关闭时清），**不持久化、
+  不参与协作同步**——滚动是观察行为，不是图数据。
+- 标签：`STEPPER`/`CYCLER` 的显示名 = 参数键（与字段行同口径，实验期不做 i18n 键约定）；数值
+  居中显示，点击半区判定按行矩形均分。
 
-样板收编为一个工厂（位于示例仓 `node/CallNodes`，先作**可复制参考实现**）：
+### 4.3 工具类 / Utility classes
 
-```java
-public final class CallNodes {
-    /** 同步调用：fn 返回输出数组；抛异常 = 本次空转（框架捕获并空转，不熔断升级）。 */
-    public static CustomNodeType register(String id, String title, Spec spec);
+| 类（`client/editor`） | 职责 |
+|---|---|
+| `EditAreaViewport` | 内容高/视口高/偏移的纯几何：钳制、翻页、`visibleRange()` |
+| `EditWidgetGeometry` | 行账本之上的矩形推导：widget 行、步进左右半区、滚动条拇指/轨道（唯一拼写） |
+| `EditWidgetHit` | 命中测试唯一实现：绘制与点击共用，防「画的地方点不到」 |
+| `EditAreaGeometry`（已有） | 行账本常量与行 Y；本批只加 widget 行序号推导，不改既有行距 |
 
-    public record Spec(
-        List<String> inputLabels,
-        List<String> outputLabels,
-        List<CustomNodeType.CustomParam> params,
-        Function fn) {}
+纪律：矩形推导**只许**在 `EditWidgetGeometry` 出现一次（渲染与点击各算一份是几何漂移同族陷阱）；
+滚动条拇指尺寸 = 视口/内容比例 × 轨道长，带最小拇指长（可拖）。
 
-    @FunctionalInterface public interface Function { float[] eval(Args a); }
+### 4.4 交互流水 / Interaction flow
 
-    public interface Args {
-        float in(int i);
-        float number(String key); String text(String key); boolean bool(String key);
-        CompoundTag state();
-        ServerLevel level(); BlockPos hostPos(); long tick();
-        boolean sliceExpired();
-    }
-
-    /** 可恢复调用：工具类以「步进器」形式暴露，框架负责检查点打包/挂起/完成。 */
-    public static CustomNodeType registerResumable(String id, String title, Spec spec, Stepper step);
-}
-```
-
-- 同步形态覆盖绝大多数调用节点（示例的 signal、电推的 push_ratio）；
-- 可恢复形态把「循环边界检查 `sliceExpired()` → 打包检查点 → `suspended`」的样板收进框架，
-  工具类只写「推进一段」的步进函数（示例 heavy 节点迁到此形态）；
-- 工厂内部仍走官方 `CustomNodeBehavior` 契约，**不新增主仓 API**（见 §5 V8）。
-
-### 4.3 工具类契约 / Utility-class contract
-
-示例工具集（示例仓 `util/` 起步，电推仓按需复制/依赖）：
-
-| 工具类 | 职责 | 备注 |
-|---|---|---|
-| `NodeInputs` | `parsePos` / `resolveTarget` / `clamp01` / `finiteOr` | 收编电推仓已有的同名实现与示例仓的私有副本 |
-| `NodeMath` | RPM↔rad/s、tick↔秒、安全除法、死区、线性插值 | 纯函数，无 MC 类型 |
-| `Checkpoints` | `CompoundTag` 游标读写（缺键默认值） | 只做样板，不藏状态 |
-
-纪律：工具类的每个函数应能**无头单测**（不启动 MC）；涉及 `ServerLevel` 的函数用接口/显式参数
-隔离，节点层负责 null 检查与降级（与公开 API 的 `ctx.level()` 约定同款）。
-
-### 4.4 示例与真实附属的迁移 / Migration of the examples
-
-1. 示例仓：`signal` → `CallNodes.register` + `NodeInputs`；`heavy` → `registerResumable`；
-   新增一个自绘示例（signal 节点的体部带画实时信号条）。
-2. 电推仓：`pushRatioSchema/Behavior` → `CallNodes.register`，`NodeInputs` 换用同一份契约
-   （复制或后续抽出共享小库——先不建发布物，见 V8）。
-3. 两仓各写一条「同一工具类在两边行为一致」的测试，证明契约不是示例仓专属。
+1. **点击**：`GraphEditAreaClicks` 的 CUSTOM 段先问 `EditWidgetHit`——命中按钮 → 本地乐观更新
+   + 发 op（沿 BOOL 行既有路径）；命中滚动条拇指 → 进入拖拽；命中轨道 → 翻一页。
+2. **拖拽**：`GraphEditor` 的鼠标拖动分派新增「编辑区滚动」优先于节点拖动（仅当起点是拇指）；
+   拖拽只改瞬态偏移，不发 op、不写 NBT。
+3. **滚轮**：不进编辑区组件（保持缩放）；`Ctrl+滚轮` 仍归注释文本。
+4. **失焦/关闭**：偏移表随编辑器销毁清空；重开回顶。
+5. **协作**：他人对参数的写入经既有图同步替换节点数据，按钮显示随即更新；滚动偏移不跨玩家同步。
 
 ### 4.5 边界 / Bounds
 
-- **显式注册**，不做反射/注解扫描：schema 必须可读、初始化期即定，扫描会引入类加载顺序与
-  dist 风险（v1 不做，v2 再议）。
-- 调用节点不改变准入/预算语义：普通节点仍受 µs 义务与处置梯子，重调用仍走可恢复契约。
-- 工具类不得越过公开 API 摸主仓内部类（那会回到「靠 internal 面存活」的老路）。
+- v1 不做「动作按钮」（点击调用提供方服务端回调）：那需要新 op + 提供方回调契约 + 撤销/准入
+  语义，按真实需求另批（§5 V11）。
+- 不做编辑区任意绘制/任意控件（只此五类）。
+- 不改内置节点的编辑区行为（滚动范围锁在 CUSTOM）。
+- 不做滚轮滚动（V8）。
 
 ---
 
@@ -306,16 +301,17 @@ public final class CallNodes {
 
 | # | 决策 | 建议 | 理由 / 代价 |
 |---|---|---|---|
-| V1 | 是否反转 D4 | **是，范围收敛到体部带** | 需求真实（可视观测面）；边界=不带交互、不开整节点、窄画布 + 故障隔离；实验期可回收 |
-| V2 | 几何归属 | **进 schema（`NodeBodySpec`）**，不进画笔 | 几何单源（渲染/裁剪/命中/连线）是硬约束；画笔自报会漂移 |
-| V3 | 画布形态 | **窄画布四原语**，不交 `GuiGraphics` | 状态卫生与跨版本稳定；表达力靠按需扩原语 |
-| V4 | 数据面 | **参数 + 上一 tick 输出 + zoom/detail + millis** | 客户端快照只有输出（ADR-0008）；输入值不承诺 |
-| V5 | 注册时机/校验 | **客户端初始化注册；首帧校验 id，不强依赖注册顺序** | 跨模组 init 顺序不可控 |
+| V1 | 是否反转 D4 | **是，范围收敛到体部带 + 编辑区组件**（2026-12-06 用户确认反转） | 需求真实；边界=组件化、不接管渲染/交互/协议 |
+| V2 | 几何归属 | **进 schema（`CustomNodeUi`/`NodeBodySpec`，一个 `ui` 组件）**，不进画笔 | 几何单源是硬约束；画笔自报会漂移 |
+| V3 | 画布形态 | **窄画布四原语**，不交 `GuiGraphics` | 状态卫生与跨版本稳定；表达力按需扩原语 |
+| V4 | 画笔数据面 | **参数 + 上一 tick 输出 + zoom/detail + millis** | 客户端快照只有输出（ADR-0008）；输入值不承诺 |
+| V5 | 注册时机/校验 | **客户端初始化注册；首帧校验 id** | 跨模组 init 顺序不可控 |
 | V6 | 故障与性能 | **逐节点异常隔离 + 性能页全局开关 + 独立耗时桶** | 第三方代码在渲染线程，必须可关、可观测 |
-| V7 | 调用节点工厂归属 | **先落示例仓作参考实现**，电推仓迁移验证 | 不新增主仓 API；第二消费者实证后再收编（沿「组合线样板收编暂缓」先例） |
-| V8 | 是否抽共享发布物 | **v1 不抽**（复制参考实现），两仓稳定后再说 | 避免为两个仓维护第三个 artifact；与「不另拆 artifact」口径一致 |
+| V7 | 编辑区组件集 | **五类**：滚动条、步进、循环、开关、物品槽；按钮全部参数绑定、走既有 op | 零协议新增；撤销/协作/回执自动继承 |
+| V8 | 滚动条范围与手势 | **CUSTOM 专属、内容超 216px 自动出现、拇指拖拽 + 轨道翻页、不抢滚轮**；偏移瞬态不持久化 | 不破坏滚轮=缩放的既有习惯；内置节点零变化 |
 | V9 | API 版本 | **0.2.0 → 0.3.0**（y = 新功能） | D9 纪律；0.x 实验期签名可变 |
-| V10 | 「调用节点」词义 | **按 Java 工具类调用解读**；若本意是「调用共享子图」则本稿 §4 不适用 | 见 §1.2 备选 C；识别信号=用户提到「函数图/共享子图/复用图」 |
+| V10 | 「调用节点跟工具类」词义 | **已澄清 = 编辑区滚动条与按钮**（closed） | 原 Java 调用工厂/共享子图两读均被否（§1.2） |
+| V11 | 动作按钮（服务端回调） | **v1 不做**，按真实需求另批 | 需新 op + 提供方回调 + 撤销/准入语义，超出「组件化」范围 |
 
 ---
 
@@ -324,10 +320,10 @@ public final class CallNodes {
 | 波 | 内容 | 触及面 | 交付判据 |
 |---|---|---|---|
 | 0 | 本稿定稿 + 决策拍板 | `docs/` | 拍板记录回写本文件 |
-| 1 | **主仓自绘缝**：`NodeBodySpec` + `api.client` 四件（Painters/Painter/Context/Canvas）+ `NodeRenderer` 接线 + `SpatialIndex` 几何 + 性能开关/耗时桶 + dist 守卫 | `api/`、`api/client/`、`client/editor/`（NodeRenderer、EditorPerfSettings、GraphPerfScene）、`graph/SpatialIndex` | 通用节点外观零变化；无画笔时逐帧零调用；专用服务器可启动；单测绿；API 0.3.0 |
-| 2 | **附属示范**：示例仓自绘画笔 + `CallNodes`/`util` 收编 + 两节点迁移 + README | `csc-example-addon` | 实机闭环：signal 节点带实时信号条，heavy 走可恢复工厂 |
-| 3 | **真实附属迁移**：电推仓换用同一契约；两仓一致性测试 | `csc-electric-push` | 实机：电推节点行为不变，代码量下降 |
-| 4（可选） | 主仓收编：若第二消费者证明样板稳定，将 `CallNodes`/工具类提炼进公开 API | `api/` | 另立批，按新功能升版本 |
+| 1 | **主仓自绘缝**：`CustomNodeUi`/`NodeBodySpec`/`CustomWidget` + `api.client` 四件 + `NodeRenderer` 画笔接线 + `SpatialIndex` 几何 + **编辑区组件**（滚动条/步进/循环 + 工具类 + 三方差账）+ 性能开关/耗时桶 + dist 守卫 | `api/`、`api/client/`、`client/editor/`（NodeRenderer、EditPanel、GraphEditor、GraphEditAreaClicks、EditorPerfSettings、GraphPerfScene）、`graph/SpatialIndex` | 通用节点外观与交互零变化；无画笔时逐帧零调用；专用服务器可启动；单测绿；API 0.3.0 |
+| 2 | **附属示范**：示例仓自绘画笔 + 步进/循环按钮 + 多参数滚动条演示 + README | `csc-example-addon` | 实机闭环：signal 节点带实时信号条；一个 20+ 参数节点可滚动、按钮可步进 |
+| 3 | **真实附属迁移**：电推仓按需换用组件（无新 API 依赖则仅文档对齐） | `csc-electric-push` | 实机：电推节点行为不变 |
+| 4（可选） | 动作按钮（V11）与更丰富原语（sprite 等），按真实需求另批 | `api/` | 另立批 |
 
 ---
 
@@ -335,21 +331,30 @@ public final class CallNodes {
 
 **自绘缝（主仓）**
 
-1. **几何同步**：对带体部带的自定义节点，渲染宽高 ≡ `SpatialIndex.nwStatic/nhStatic` ≡ 命中
-   矩形（纯函数锚，同既有多处几何单源测试口径）。
-2. **绘制越界不可见**：测试画笔画满带外，截图/像素断言只落在带内（或 scissor 状态断言）。
-3. **异常隔离**：抛异常画笔 → 本帧通用外观、后续帧仍不崩、日志只一次。
-4. **缺席语义**：无画笔 / 无提供方 → 与今天逐像素一致（回归截图或几何断言）。
+1. **几何同步**：带体部带的自定义节点，渲染宽高 ≡ `SpatialIndex.nwStatic/nhStatic` ≡ 命中矩形
+   （纯函数锚，沿既有几何单源测试口径）。
+2. **绘制越界不可见**：画笔涂出带外，像素断言只落在带内（或 scissor 状态断言）。
+3. **异常隔离**：抛异常画笔 → 本帧通用外观、后续帧不崩、日志只一次。
+4. **缺席语义**：无画笔 / 无提供方 → 与今天逐像素一致。
 5. **dist 守卫**：common/服务端包对 `api.client` 的引用为零；专用服务器启动冒烟。
 6. **开关**：性能页关掉后画笔调用计数为零；开着时计数 = 可见带画笔节点数。
 7. **javadoc/doclint**：api 与 api.client 双语 javadoc，`gradle javadoc` 零告警。
 
-**调用节点/工具类（附属仓）**
+**编辑区组件（主仓）**
 
-8. 工具类无头单测（寻址/钳制/换算/检查点）全绿。
-9. 同步调用节点的异常输入 fail-closed（不抛、输出安全值）。
-10. 可恢复调用节点跨 tick 推进、`/cscperf` 可见耗时、与 FORMULA 池互不挤压（沿波 1 验收②）。
-11. 两仓同契约行为一致（同一组输入 → 同一输出）。
+8. **账本三方一致**：widget 行/滚动视口下，`EditPanel` 行矩形 ≡ `GraphEditAreaClicks` 命中矩形
+   ≡ `SpatialIndex.editHeight` 推导（含超视口收口）。
+9. **滚动条触发**：内容 ≤ 上限不出现；超限出现且节点高度被收口；拇指拖拽/轨道翻页只改瞬态偏移
+   （无 op、无 NBT 变化）；关闭编辑器后偏移清零。
+10. **按钮写入**：步进/循环点击发出 `SET_PARAM`（序位与钳制正确），撤销/协作路径与 BOOL 行同款；
+    连续点击不产生额外协议面。
+11. **滚轮回归**：编辑区上滚轮仍是缩放（锚死既有习惯）；`Ctrl+滚轮` 仍是注释滚动。
+12. **内置零变化**：非 CUSTOM 节点的编辑区行为逐像素/逐交互不变（回归）。
+
+**附属（示例仓）**
+
+13. 演示节点：画笔 + 步进/循环按钮 + 滚动条在同一节点共存；实机可操作。
+14. 缺席语义：去掉附属后旧档可加载、节点降级为通用外观、图不损。
 
 ---
 
@@ -357,16 +362,18 @@ public final class CallNodes {
 
 | 风险 | 影响 | 处置 |
 |---|---|---|
-| 自绘变成「半个 GUI 框架」 | 范围膨胀、跨版本维护 | V1 边界锁死；新原语按真实需求逐条批 |
-| 渲染线程被画笔拖慢 | 帧率 | 全局开关 + 耗时桶 + 单节点阈值告警；必要时升级为「按绘制耗时自动降级」 |
+| 自绘/组件变成「半个 GUI 框架」 | 范围膨胀、跨版本维护 | §3.1/§4.5 边界锁死；新原语按真实需求逐条批 |
+| 渲染线程被画笔拖慢 | 帧率 | 全局开关 + 耗时桶 + 单节点阈值告警；必要时自动降级 |
 | 专用服务器误加载客户端类 | 启动崩溃 | 包纪律 + 引用守卫 + 服务器冒烟（测试 5） |
-| 体部带改变存档观感 | 旧图节点变宽/变高 | 实验期接受，CHANGELOG 明示；几何只在 schema 提供时生效 |
-| 注册顺序竞态 | 画笔静默不生效 | 首帧 WARN + 文档写明从 client setup 注册 |
-| 画笔想展示输入值 | 表达受限 | V4 明示不承诺；后续把输入值补进快照是图域契约变更，另议 |
-| 「调用节点」词义分歧 | §4 整体方向错 | V10 识别信号；确认后若为共享子图则本文 §4 撤下另立批 |
+| 行账本/命中漂移 | 点不到、画错位 | 矩形推导单源（`EditWidgetGeometry`）+ 三方差账测试（测试 8） |
+| 滚轮优先级被误改 | 缩放习惯被破坏 | V8 明示不抢滚轮；测试 11 锚死 |
+| 滚动偏移状态泄漏 | 重开位置错乱/内存 | 瞬态表随编辑器销毁；不持久化、不同步 |
+| 视口收口改变旧节点高度 | 观感变化 | 只对超限 CUSTOM 生效；CHANGELOG 明示 |
+| 动作按钮呼声 | 需求外溢 | V11 暂缓，收集真实用例后另批 |
 
-**未决问题**：自绘是否需要 `sprite`（纹理）原语？体部带是否需要「折叠时也绘制」的开关？
-画笔是否需要只读的「本节点是否被选中/悬停」标志（v1 建议不给，保持纯数据面）？
+**未决问题**：自绘是否需要 `sprite`（纹理）原语？体部带是否需要「折叠时也绘制」开关？
+画笔是否给「本节点是否被选中/悬停」标志（v1 建议不给，保持纯数据面）？滚动条是否允许
+「轨道双击跳顶/底」（v1 不做）？
 
 ---
 
@@ -376,4 +383,5 @@ public final class CallNodes {
 - `docs/code-architecture.md`：GraphEditor/NodeRenderer 渲染分层与几何单源。
 - `docs/known-open-issues.md`：观测面板/性能面相关条目（画笔耗时桶沿既有观测设施）。
 - `docs/adr/0008-client-consumes-eval-snapshot-only.md`：客户端读值唯一入口。
+- `docs/file-topology-split-review-2026-10-11.md`：NodeCharts/EditPanel 切口（本稿的接线位置）。
 - 附属仓 README：`csc-example-addon`（示例/路线）、`csc-electric-push`（真实接入参照）。
