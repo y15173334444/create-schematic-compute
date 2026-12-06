@@ -558,6 +558,42 @@ public class GraphEditor {
     public float dragOffX, dragOffY;
     /** 是否正在平移视图 / whether view is being panned */
     public boolean panning=false;
+    /** CUSTOM 编辑区滚动条拖拽：节点 id（-1 = 无）与上次的节点局部 y（客户端瞬态）。
+     *  CUSTOM edit-area scrollbar drag: the node id (-1 = none) and the last node-local y
+     *  (client-transient). */
+    int customScrollDragNodeId = -1;
+    float customScrollDragLastY;
+
+    /** 开始拖拽某节点的编辑区滚动条（局部 y 由点击侧给出）。/ Starts dragging a node's
+     *  edit-area scrollbar (the click side supplies the local y).
+     *  @param nodeId 节点 id / the node id
+     *  @param localY 节点局部 y / the node-local y */
+    void beginCustomScrollDrag(int nodeId, float localY) {
+        customScrollDragNodeId = nodeId;
+        customScrollDragLastY = localY;
+    }
+
+    /** 滚动条拖拽推进：内容随拇指位移按「内容/视口」比例滚动，钳制到两端。
+     *  Advances the scrollbar drag: content scrolls by the thumb delta scaled by
+     *  content/viewport and clamps at both ends.
+     *  @param my 鼠标屏幕 y / the mouse screen y
+     *  @return 本次拖动被滚动条消费时为 true / true when the scrollbar consumed this drag */
+    private boolean handleCustomScrollDrag(double my) {
+        if (customScrollDragNodeId < 0) return false;
+        var n = getGraph().findNode(customScrollDragNodeId);
+        if (n == null) { customScrollDragNodeId = -1; return false; }
+        var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(n.customId);
+        var st = nodeEditStatesById.get(n.id);
+        if (spec == null || st == null) return true;
+        float localY = (float) ((my - ScreenTransform.nodeY(this::c2sY, n)) / zoom);
+        int contentH = io.github.y15173334444.create_schematic_compute.graph.SpatialIndex.customEditContentHeight(spec);
+        int viewH = Math.max(1, io.github.y15173334444.create_schematic_compute.graph.SpatialIndex.customEditViewHeight(spec));
+        int delta = Math.round((localY - customScrollDragLastY) * (float) contentH / viewH);
+        st.customScroll = EditWidgetGeometry.clampScroll(spec, st.customScroll + delta);
+        customScrollDragLastY = localY;
+        return true;
+    }
+
     /** 平移起始鼠标坐标 / pan start mouse position */
     public float panLastX, panLastY;
     /** 本次平移由 PAN 按住组合键启动（非鼠标拖动）——keyReleased 负责结束，
@@ -612,6 +648,10 @@ public class GraphEditor {
          *  (c)3). */
         public final java.util.List<String> fieldLabels = new java.util.ArrayList<>();
         public int freqSlotSelected = -1; // -1 = none; REDSTONE = 0/1 slot; CUSTOM = itemParams index (batch D)
+        /** CUSTOM 编辑区滚动偏移（客户端瞬态：不持久化、不参与协作同步；关闭编辑器即丢弃）。
+         *  CUSTOM edit-area scroll offset (client-transient: not persisted, not synced; dropped
+         *  when the editor closes). */
+        public int customScroll = 0;
         public boolean listeningForKey = false;
         public NodeGraph graph;
         /** 有参数引脚连线时阻止折叠（值由连线决定，编辑区已隐藏） (Block collapse when param pin has a connection — value is connection-driven, edit field hidden) */
@@ -2348,6 +2388,9 @@ public class GraphEditor {
         if (colorPicker.isVisible()) { colorPicker.mouseReleased(mx, my, btn); return; }
         var graph = getGraph();
         editBoxDragNodeId = -1;
+        // CUSTOM 编辑区滚动条拖拽收尾（纯视口，无 op/无 NBT）。
+        // The CUSTOM edit-area scrollbar drag ends here (pure viewport; no op, no NBT).
+        customScrollDragNodeId = -1;
         // 清除 DEBUG_SIGNAL_GEN 控制点拖拽状态 — 若有变更则同步
         chart.finishCtrlPointDrag(graph);
         // 清除 DEBUG_SIGNAL_GEN x 标记拖拽状态 — 同步 inputX 参数
@@ -2782,6 +2825,10 @@ public class GraphEditor {
      *  @return true 如果事件被消费 / true if consumed */
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (colorPicker.isVisible()) return colorPicker.mouseDragged(mx, my, btn, dx, dy);
+        // CUSTOM 编辑区滚动条拖拽先于画布拖拽消费（纯视口状态，不发 op）。
+        // The CUSTOM edit-area scrollbar drag beats canvas dragging (pure viewport state,
+        // no op).
+        if (handleCustomScrollDrag(my)) return true;
         // 雷达设置页：滑块拖动与预览转轨先于画布拖拽消费。
         // Radar pages: slider drags and the preview orbit beat canvas dragging.
         if (sidebar.radarDrag(mx, my, btn, dx, dy)) return true;

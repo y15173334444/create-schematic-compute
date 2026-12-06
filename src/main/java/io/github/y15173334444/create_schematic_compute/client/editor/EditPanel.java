@@ -99,6 +99,21 @@ public class EditPanel {
         if (node == null || st == null) return;
         var font = Minecraft.getInstance().font;
         int row = 0;
+        // CUSTOM 编辑区组件：内容超视口时行内容整体上移 scroll（行账本 base 为负偏移），
+        // 内容右缘让出滚动条；非 CUSTOM 节点这两项恒为 0，行为零变化。
+        // Custom edit-area components: once the content overflows the viewport the rows move
+        // up by the scroll offset (a negatively shifted row base) and the content's right
+        // edge yields to the scrollbar; both stay 0 for non-custom nodes (zero change).
+        int editTopBeforeScroll = py;
+        var customSpec = node.type == NodeType.CUSTOM
+            ? io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(node.customId)
+            : null;
+        int customOverflowPad = EditWidgetGeometry.overflowRightPad(customSpec);
+        if (customOverflowPad > 0) {
+            st.customScroll = EditWidgetGeometry.clampScroll(customSpec, st.customScroll);
+            py = EditWidgetGeometry.rowBase(py, st.customScroll);
+        }
+        int contentW = pw - customOverflowPad;
 
         // KEYBOARD / GAMEPAD_BUTTON 节点：绑定UI
         if (node.type == NodeType.KEYBOARD || node.type == NodeType.GAMEPAD_BUTTON) {
@@ -388,7 +403,7 @@ public class EditPanel {
                 int lw = Minecraft.getInstance().font.width(label) + 6;
                 int ex = px + (hasParamPin ? 16 : 4) + lw;
                 int ey = EditAreaGeometry.rowY(py, row);
-                int ew = pw - lw - (hasParamPin ? 22 : 8);
+                int ew = contentW - lw - (hasParamPin ? 22 : 8);
                 b.setX(ex); b.setY(ey); b.setWidth(ew);
                 manualEditBox(g, b, ex, ey, ew, 16);
             }
@@ -467,7 +482,7 @@ public class EditPanel {
                     if (params.get(bi).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.BOOL) continue;
                     boolean on = bi < node.params.length && node.params[bi] > 0.5f;
                     int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
-                    int bw = pw - 8, bh = 16;
+                    int bw = contentW - 8, bh = 16;
                     g.fill(bx, by, bx + bw, by + bh, on ? 0xFF3A5A2A : NodeRenderer.HOV());
                     g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
                     g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
@@ -506,6 +521,45 @@ public class EditPanel {
                     itemIdx++;
                     row++;
                 }
+                // CUSTOM 编辑区按钮（步进/循环，公开 API 自绘套件）：参数绑定，点击走既有
+                // SET_PARAM；行在 ITEM 行之后，几何与命中同取 EditWidgetGeometry.widgetRow。
+                // Custom edit-area buttons (stepper/cycler, the public-API kit): param-bound,
+                // clicks ride the existing SET_PARAM; rows follow the ITEM rows and share
+                // EditWidgetGeometry.widgetRow with hit-testing.
+                for (int wi = 0; wi < spec.ui().widgets().size(); wi++) {
+                    var widget = spec.ui().widgets().get(wi);
+                    int pIdx = EditWidgetGeometry.paramIndex(spec, widget.paramKey());
+                    float value = pIdx >= 0 && pIdx < node.params.length ? node.params[pIdx] : 0f;
+                    int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
+                    int bw = contentW - 8, bh = 16;
+                    g.fill(bx, by, bx + bw, by + bh, NodeRenderer.HOV());
+                    g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
+                    g.renderOutline(bx + 1, by + 1, bw - 2, bh - 2, NodeRenderer.PINS());
+                    if (widget.kind() == io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.STEPPER) {
+                        g.drawString(font, "§7−", bx + 5, by + 4, NodeRenderer.CD, false);
+                        g.drawString(font, "§e+", bx + bw - 11, by + 4, NodeRenderer.CD, false);
+                        g.drawString(font, widget.paramKey() + ": " + EditWidgetGeometry.formatValue(value),
+                            bx + 18, by + 4, EditorTheme.get().textBright(), false);
+                    } else {
+                        g.drawString(font, widget.paramKey() + ": " + EditWidgetGeometry.formatValue(value)
+                            + "  §8▸", bx + 6, by + 4, EditorTheme.get().textBright(), false);
+                    }
+                    row++;
+                }
+            }
+            // 滚动条（内容超视口）：轨道 + 拇指；只在 CUSTOM 溢出的编辑区出现，纯视口状态。
+            // Scrollbar (content overflows the viewport): rail + thumb; custom overflowing
+            // edit areas only, pure viewport state.
+            if (customOverflowPad > 0) {
+                int viewH = io.github.y15173334444.create_schematic_compute.graph.SpatialIndex.customEditViewHeight(spec);
+                int contentH = io.github.y15173334444.create_schematic_compute.graph.SpatialIndex.customEditContentHeight(spec);
+                int rx0 = EditWidgetGeometry.railX0(pw), rx1 = EditWidgetGeometry.railX1(pw);
+                int ry0 = EditWidgetGeometry.railY0(editTopBeforeScroll);
+                int ry1 = EditWidgetGeometry.railY1(editTopBeforeScroll, viewH);
+                int thumbH = EditWidgetGeometry.thumbHeight(ry0, ry1, viewH, contentH);
+                int thumbY = EditWidgetGeometry.thumbY0(ry0, ry1, thumbH, viewH, contentH, st.customScroll);
+                g.fill(rx0, ry0, rx1, ry1, NodeRenderer.PINS());
+                g.fill(rx0, thumbY, rx1, thumbY + thumbH, NodeRenderer.ACC());
             }
         }
         // 正/反转：独立 rev 开关（不改数值 EditBox——数值可被引脚覆盖）。

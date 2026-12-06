@@ -115,24 +115,51 @@ final class GraphEditAreaClicks {
                 ed.host.getBlockPos(), ed.ownerNodeId(), en.id, ed.host.getPlayerUUID());
             ed.sendOp(tOp); ed.recordOp(tOp, 0, 0, 0, null);
             return true; }}
-        // CUSTOM BOOL 控件行点击（公开 API 波 1 批 C）：几何与 EditPanel 绘制、
-        // SpatialIndex.editHeight 同一账本（字段行后的连续 16px 行）；paramIndex 承载
-        // 目标控件序位（执行器按 schema 校验 kind==BOOL）。
-        // CUSTOM BOOL row clicks (wave 1 batch C): geometry shares the ledger with the
-        // EditPanel draw and SpatialIndex.editHeight (consecutive 16px rows after the
-        // fields); paramIndex carries the target control slot (the executor validates
-        // kind==BOOL against the schema).
+        // CUSTOM 控件行点击（公开 API 波 1 批 C/批 D + 自绘套件）：几何与 EditPanel 绘制、
+        // SpatialIndex.editHeight 同一账本（字段行 → BOOL 行 → ITEM 行 → widget 行）；
+        // 内容超视口时行基线上移 scroll（纯客户端瞬态），滚动条优先于内容命中。
+        // CUSTOM control-row clicks (wave 1 batches C/D + the drawing kit): the same ledger as
+        // the EditPanel draw and SpatialIndex.editHeight (field → BOOL → ITEM → widget rows);
+        // once the content overflows, the row base shifts up by the client-transient scroll,
+        // and the scrollbar's hit-test wins over the content.
         if (en.type == NodeType.CUSTOM) {
             var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(en.customId);
             if (spec != null) {
                 var cst = ed.nodeEditStatesById.get(en.id);
                 int fieldRows = cst != null ? cst.fields.size() : 0;
+                int nodeW = Math.round(NodeRenderer.nw(en));
+                int contentRight = EditWidgetGeometry.contentRight(spec, nodeW);
+                int scroll = EditWidgetGeometry.clampScroll(spec, cst != null ? cst.customScroll : 0);
+                if (cst != null) cst.customScroll = scroll;
+                int rowBase = EditWidgetGeometry.rowBase(editLocalY, scroll);
+
+                // 滚动条先命中：拇指起拖，轨道点击翻一页（不发 op、不写 NBT）。
+                // The scrollbar hits first: a thumb press starts a drag, a rail click pages
+                // (no op, no NBT write).
+                if (EditWidgetGeometry.overflowRightPad(spec) > 0) {
+                    int viewH = io.github.y15173334444.create_schematic_compute.graph.SpatialIndex.customEditViewHeight(spec);
+                    int contentH = io.github.y15173334444.create_schematic_compute.graph.SpatialIndex.customEditContentHeight(spec);
+                    int rx0 = EditWidgetGeometry.railX0(nodeW), rx1 = EditWidgetGeometry.railX1(nodeW);
+                    int ry0 = EditWidgetGeometry.railY0(editLocalY), ry1 = EditWidgetGeometry.railY1(editLocalY, viewH);
+                    if (lmx >= rx0 && lmx <= rx1 && lmy >= ry0 && lmy <= ry1) {
+                        int thumbH = EditWidgetGeometry.thumbHeight(ry0, ry1, viewH, contentH);
+                        int thumbY = EditWidgetGeometry.thumbY0(ry0, ry1, thumbH, viewH, contentH, scroll);
+                        if (lmy >= thumbY && lmy < thumbY + thumbH) {
+                            ed.beginCustomScrollDrag(en.id, lmy);
+                        } else if (cst != null) {
+                            cst.customScroll = EditWidgetGeometry.clampScroll(spec,
+                                scroll + (lmy < thumbY ? -viewH : viewH));
+                        }
+                        return true;
+                    }
+                }
+
                 int boolRow = 0;
                 var params = spec.params();
                 for (int bi = 0; bi < params.size(); bi++) {
                     if (params.get(bi).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.BOOL) continue;
-                    int rowLocalY = EditAreaGeometry.rowY(editLocalY, (fieldRows + boolRow));
-                    if (lmx >= 4 && lmx <= NodeRenderer.NW - 4 && lmy >= rowLocalY && lmy <= rowLocalY + 16) {
+                    int rowLocalY = EditAreaGeometry.rowY(rowBase, (fieldRows + boolRow));
+                    if (lmx >= 4 && lmx <= contentRight && lmy >= rowLocalY && lmy <= rowLocalY + 16) {
                         if (bi < en.params.length) en.params[bi] = en.params[bi] > 0.5f ? 0 : 1;
                         var tOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                             io.github.y15173334444.create_schematic_compute.graph.OpType.TOGGLE_BOOL,
@@ -146,19 +173,14 @@ final class GraphEditAreaClicks {
                 }
                 // CUSTOM ITEM 槽位点击（批 D，条目 17①）：REDSTONE 频率槽同款交互——
                 // 点击选中（freqSlotSelected = itemParams 序位）→ 热栏弹窗点击赋值
-                // （SET_HOTBAR_ITEM，服务端按 CUSTOM itemParams 界校验）。槽行紧跟
-                // BOOL 行之后，与 EditPanel 绘制、SpatialIndex.editHeight 三方同一账本。
-                // CUSTOM ITEM slot clicks (batch D, entry 17①): the REDSTONE
-                // frequency-slot interaction — click to select (freqSlotSelected = the
-                // itemParams index), then hotbar-popup click assigns (SET_HOTBAR_ITEM,
-                // the server validates against the CUSTOM itemParams bound). Slot rows
-                // follow the BOOL rows, one ledger across the EditPanel draw and
-                // SpatialIndex.editHeight.
+                // （SET_HOTBAR_ITEM，服务端按 CUSTOM itemParams 界校验）。
+                // CUSTOM ITEM slot clicks (batch D, entry 17①): the REDSTONE frequency-slot
+                // interaction — click to select, then the hotbar popup assigns.
                 int itemRow = 0, itemIdx = 0;
                 var mcI = Minecraft.getInstance();
                 for (int ii = 0; ii < params.size(); ii++) {
                     if (params.get(ii).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.ITEM) continue;
-                    int slotLocalY = EditAreaGeometry.rowY(editLocalY, (fieldRows + boolRow + itemRow));
+                    int slotLocalY = EditAreaGeometry.rowY(rowBase, (fieldRows + boolRow + itemRow));
                     int labelW = mcI.font.width(params.get(ii).key() + ":");
                     int ibx = 4 + labelW + 6;
                     if (lmx >= ibx && lmx <= ibx + 18 && lmy >= slotLocalY && lmy <= slotLocalY + 18) {
@@ -174,6 +196,31 @@ final class GraphEditAreaClicks {
                         return true;
                     }
                     itemRow++; itemIdx++;
+                }
+                // CUSTOM 编辑区按钮（步进/循环）：参数绑定，写入走既有 SET_PARAM op；
+                // 行在 ITEM 行之后，几何与绘制同取 EditWidgetGeometry.widgetRow。
+                // Custom edit-area buttons (stepper/cycler): param-bound, writes ride the
+                // existing SET_PARAM op; rows follow the ITEM rows and share
+                // EditWidgetGeometry.widgetRow with drawing.
+                for (int wi = 0; wi < spec.ui().widgets().size(); wi++) {
+                    var widget = spec.ui().widgets().get(wi);
+                    int rowLocalY = EditAreaGeometry.rowY(rowBase, EditWidgetGeometry.widgetRow(spec, wi));
+                    if (lmx < 4 || lmx > contentRight || lmy < rowLocalY || lmy > rowLocalY + 16) continue;
+                    int pIdx = EditWidgetGeometry.paramIndex(spec, widget.paramKey());
+                    if (pIdx < 0 || pIdx >= en.params.length) return true;
+                    float cur = en.params[pIdx];
+                    float next;
+                    if (widget.kind() == io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.STEPPER) {
+                        int mid = (4 + contentRight) / 2;
+                        next = EditWidgetGeometry.stepNext(cur, lmx < mid ? -widget.step() : widget.step());
+                    } else {
+                        next = EditWidgetGeometry.cycleNext(cur, widget.states());
+                    }
+                    en.params[pIdx] = next;
+                    var wOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
+                        ed.host.getBlockPos(), ed.ownerNodeId(), en.id, pIdx, next, ed.host.getPlayerUUID());
+                    ed.sendOp(wOp); ed.recordOp(wOp, 0, 0, 0, null);
+                    return true;
                 }
             }
         }

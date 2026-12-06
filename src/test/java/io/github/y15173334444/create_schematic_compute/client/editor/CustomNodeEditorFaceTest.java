@@ -150,7 +150,7 @@ class CustomNodeEditorFaceTest {
         assertTrue(pu.contains("int[] r = hotbarPopupRect();") && pu.contains("int[] r2 = hotbarPopupRect();"),
             "弹窗矩形渲染与点击共用单源 helper（两处各算一份 = 几何漂移陷阱）");
         String si = read(SPATIAL);
-        assertTrue(si.contains("items * 18"), "editHeight CUSTOM 账本含 ITEM 槽行（三方同账本）");
+        assertTrue(si.contains("rows[2] * 18"), "editHeight CUSTOM 账本含 ITEM 槽行（三方同账本）");
     }
 
     @Test
@@ -165,10 +165,14 @@ class CustomNodeEditorFaceTest {
     @DisplayName("⑦ 几何账本 + 名单：editHeight CUSTOM 行账；BLUEPRINT 收编 CUSTOM 类")
     void geometryAndAllowance() throws Exception {
         String t = read(SPATIAL);
-        // 批 D 起账本含 ITEM 槽行（条目 17①：fields/bools/items 三段）。
-        // From batch D the ledger carries the ITEM slot rows too (entry 17①: the
-        // fields/bools/items three segments).
-        assertTrue(t.contains("h += fields * 18 + bools * 16 + items * 18;"), "editHeight 的 CUSTOM 行账在");
+        // 批 D 起账本含 ITEM 槽行；自绘套件起字段/BOOL/ITEM 计数单源（customRowCounts），
+        // widget 行进同一账本并由视口收口。
+        // From batch D the ledger carries the ITEM slot rows too; from the drawing kit the
+        // field/BOOL/ITEM counts are single-sourced (customRowCounts), widget rows join the
+        // same ledger and the viewport caps it.
+        assertTrue(t.contains("rows[0] * 18 + rows[1] * 16 + rows[2] * 18"), "editHeight 的 CUSTOM 行账在");
+        assertTrue(t.contains("spec.ui().widgetCount() * 18"), "widget 行进同一账本");
+        assertTrue(t.contains("h = customEditViewHeight(spec);"), "超视口收口走单源");
         String a = read(ALLOWANCES);
         assertTrue(a.contains("NodeCategory.CUSTOM"), "BLUEPRINT 收编 CUSTOM 类（验收①宿主）");
     }
