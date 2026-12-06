@@ -121,15 +121,24 @@ dependencies {
     // GLFW 不转发 WM_GESTURE，Windows 对不处理手势的窗口把捏合降级成滚轮刻度（实测）；
     // 要 1:1 手指间距比必须直读 GID_ZOOM。LWJGL 3.3.3 的 User32 绑定没有手势三件套
     // （GetGestureInfo/SetGestureConfig/结构体），故走 JNA 做 raw Win32 调用（单 jar 自带
-    // natives）；非 Windows 平台钩子类不触碰 User32、整体静默停用。发布打包需把 jna 打进
-    // 发布 jar——见方案文档 GZ-2 的发布注记。
+    // natives）；非 Windows 平台钩子类不触碰 User32、整体静默停用。
+    // ⚠️ 不要把 jna 嵌进发布 jar：MC 1.21.1 自己就带 net/java/dev/jna/jna/5.14.0
+    // （Automatic-Module-Name: com.sun.jna），jarJar 再嵌一份会让模块层出现两个同名模块，
+    // 启动即 java.lang.module.ResolutionException: Module com.sun.jna reads another module
+    // named com.sun.jna（2026-12-07 正式安装环境实测）。故只保留 compileOnly（编译）与
+    // runtimeOnly（开发态运行）；正式环境由游戏提供。
     // GZ-2 Win32 gesture hook (touch/trackpad pinch): GLFW never forwards WM_GESTURE and
     // Windows degrades pinch to wheel notches for windows that do not handle gestures
     // (measured); a 1:1 finger-distance ratio needs GID_ZOOM read directly. LWJGL 3.3.3's
     // User32 bindings lack the gesture trio (GetGestureInfo/SetGestureConfig/structs), so
     // raw Win32 calls go through JNA (single self-contained jar); off Windows the hook
-    // class never touches User32 and stays dormant. Release packaging must bundle jna —
-    // see the plan doc's GZ-2 release note.
+    // class never touches User32 and stays dormant.
+    // Do NOT nest jna into the release jar: MC 1.21.1 already ships
+    // net/java/dev/jna/jna/5.14.0 (Automatic-Module-Name com.sun.jna), and a jarJar'd copy
+    // makes module resolution fail at startup with "Module com.sun.jna reads another module
+    // named com.sun.jna" (proven in a real installation on 2026-12-07). Hence only
+    // compileOnly (compile) plus runtimeOnly (dev runtime); the game provides it in
+    // production.
     compileOnly "net.java.dev.jna:jna:5.14.0"
     runtimeOnly "net.java.dev.jna:jna:5.14.0"
 

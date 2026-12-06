@@ -73,8 +73,12 @@
 - **依赖注记**：LWJGL 3.3.3 的 User32 绑定**没有手势三件套**（GetGestureInfo /
   SetGestureConfig / GESTUREINFO 结构体），「lwjgl-windows」构件并不存在（Windows 绑定住在
   lwjgl core 里）——raw Win32 调用走 **JNA**（`net.java.dev.jna:jna:5.14.0`，单 jar 自带
-  natives）。发布打包需把 jna 打进发布 jar（jarJar）；与 Sable/Flywheel 的外置 mod 依赖不同，
-  JNA 无 mod 身份、不能走 mods.toml。
+  natives）。**JNA 由游戏自带，发布件不要再嵌**：MC 1.21.1 的原版库清单里就有
+  `net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar`（`Automatic-Module-Name: com.sun.jna`），
+  再用 jarJar 嵌一份会在模块层出现两个同名模块，启动即
+  `ResolutionException: Module com.sun.jna reads another module named com.sun.jna`
+  （2026-12-07 正式安装环境实测）。所以 `build.gradle` 只保留 `compileOnly` + `runtimeOnly`；
+  与 Sable/Flywheel 的外置 mod 依赖不同，JNA 无 mod 身份、也不能走 mods.toml。
 - **x64 ABI**：GESTUREINFO 按 Win32 自然对齐手写（56 字节）；32 位客户端不支持（无人跑）。
 - **MC 辅助功能陷阱**：`discreteMouseScroll`（辅助功能→鼠标滚轮离散化）开着时，MC 在
   MouseHandler 里把一切滚轮增量 `signum` 成 ±1 再投给界面——触摸板的连续性会被它吃掉，
