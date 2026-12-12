@@ -144,6 +144,25 @@ class MonitorSettingsMathTest {
         assertEquals("group_rot", MonitorSettingsMath.GROUPS[2].key());
     }
 
+    @Test
+    @DisplayName("元素缩放/旋转行的值域按拍板钉死 / the element scale and rotation rows are pinned to the ruling")
+    void elementRowsMatchTheRuling() {
+        assertRow(MonitorSettingsMath.SCALE, 0.1f, 10f, 0.1f);
+        assertRow(MonitorSettingsMath.ROTATION, 0f, 360f, 1f);
+    }
+
+    @Test
+    @DisplayName("角度折回 0..360：360 归 0、负角取补角、多圈只留余圈 / angles fold into 0..360")
+    void inTurnsFoldsIntoOneTurn() {
+        assertEquals(0f, MonitorSettingsMath.inTurns(360f), 1e-6f, "一圈归零");
+        assertEquals(0f, MonitorSettingsMath.inTurns(0f), 0f);
+        assertEquals(270f, MonitorSettingsMath.inTurns(-90f), 1e-6f, "负角取补角");
+        assertEquals(45f, MonitorSettingsMath.inTurns(405f), 1e-6f, "多圈只留余圈");
+        assertEquals(170f, MonitorSettingsMath.inTurns(-190f), 1e-6f);
+        assertEquals(0f, MonitorSettingsMath.inTurns(Float.NaN), 0f, "非有限值归零");
+        assertTrue(MonitorSettingsMath.ROTATION.accepts(MonitorSettingsMath.inTurns(725f)), "折回后落在旋转行的值域内");
+    }
+
     private static void assertRow(MonitorSettingsMath.Row row, float min, float max, float step) {
         assertEquals(min, row.min(), 0f, row.key());
         assertEquals(max, row.max(), 0f, row.key());

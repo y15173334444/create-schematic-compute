@@ -73,6 +73,24 @@ final class MonitorSettingsMath {
     static final Row VIRTUAL = new Row("vis_scale", 0.25f, 4f, 0.05f, false);
     static final Row[] ROWS = {WIDTH, LENGTH, X, Y, Z, ROLL, PITCH, YAW, VIRTUAL};
 
+    /** 选中元素的缩放行（显示布局工具页）/ the selected element's scale row (display-layout tool page). */
+    static final Row SCALE = new Row("scale", 0.1f, 10f, 0.1f, false);
+    /** 选中元素的旋转行（显示布局工具页）/ the selected element's rotation row (display-layout tool page). */
+    static final Row ROTATION = new Row("rotation", 0f, 360f, 1f, false);
+
+    /** 把角度折回 0..360（360 归 0）：元素旋转滑块的值域是一整圈，旧值或别人发来的值可能在圈外。
+     *  非有限值回落到 0。
+     *  <p>Folds an angle into 0..360 (360 becomes 0): the element-rotation slider spans one
+     *  full turn, while a stored or remote value may sit outside it. Non-finite values land
+     *  on 0.</p>
+     * @param degrees 角度 / angle in degrees
+     * @return 0..360 内的等价角 / the equivalent angle in 0..360 */
+    static float inTurns(float degrees) {
+        if (!Float.isFinite(degrees)) return 0f;
+        float wrapped = ((degrees % 360f) + 360f) % 360f;
+        return Math.round(wrapped * 10000f) / 10000f;
+    }
+
     /** 一段小标题：语言键后缀与段内首行的下标。
      *  A group header: lang key suffix and the index of its first row. */
     record Group(String key, int firstRow) {}

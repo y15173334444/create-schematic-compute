@@ -1,11 +1,13 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import com.google.gson.JsonParser;
+import io.github.y15173334444.create_schematic_compute.client.editor.GraphSidebar.RailItem;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -108,14 +110,107 @@ class MonitorSidebarWiringTest {
     @Test
     @DisplayName("显示器的语言键在两种语言里成对出现，页面用到的键都在 / monitor lang keys pair up and every key the pages use exists")
     void langKeysPairUp() throws Exception {
-        Set<String> zh = monitorKeys(read(LANG + "zh_cn.json"));
-        Set<String> en = monitorKeys(read(LANG + "en_us.json"));
+        String zhJson = read(LANG + "zh_cn.json");
+        String enJson = read(LANG + "en_us.json");
+        Set<String> zh = monitorKeys(zhJson);
+        Set<String> en = monitorKeys(enJson);
         assertEquals(lines(en), lines(zh), "zh_cn 与 en_us 的 monitor 键集合必须一致");
         for (String suffix : new String[]{"settings_title", "settings_apply", "hud_mode", "preview", "orbit_hint",
                 "group_size", "group_pos", "group_rot", "vis_scale",
-                "scr_w", "scr_l", "scr_x", "scr_y", "scr_z", "scr_roll", "scr_pitch", "scr_yaw"}) {
+                "scr_w", "scr_l", "scr_x", "scr_y", "scr_z", "scr_roll", "scr_pitch", "scr_yaw",
+                "back_graph", "layers", "layers_empty", "selected_element", "selected_none", "selected_locked",
+                "scale", "rotation"}) {
             assertTrue(zh.contains(MONITOR_PREFIX + suffix), "缺语言键 monitor." + suffix);
         }
+        String railKey = "gui.create_schematic_compute.sidebar.display_layout";
+        assertTrue(JsonParser.parseString(zhJson).getAsJsonObject().has(railKey), "缺图标条标签 sidebar.display_layout（zh_cn）");
+        assertTrue(JsonParser.parseString(enJson).getAsJsonObject().has(railKey), "缺图标条标签 sidebar.display_layout（en_us）");
+    }
+
+    @Test
+    @DisplayName("图标条项目按宿主给：显示器宿主多一项「显示布局」，排第三；其余宿主八项不变 / rail items are per host: a monitor host gets Display Layout third, everyone else keeps eight")
+    void railItemsArePerHost() {
+        List<RailItem> monitor = GraphSidebar.pageItemsFor(true);
+        List<RailItem> other = GraphSidebar.pageItemsFor(false);
+        assertEquals(RailItem.DISPLAY, monitor.get(2), "「显示布局」排在节点库、方块之后");
+        assertEquals(other.size() + 1, monitor.size());
+        assertEquals(List.of(RailItem.NODES, RailItem.GRAPH), monitor.subList(0, 2), "前两项不变");
+        assertEquals(other, monitor.stream().filter(item -> item != RailItem.DISPLAY).toList(), "去掉新项即其余宿主的表");
+        assertFalse(other.contains(RailItem.DISPLAY), "其余宿主没有「显示布局」项");
+        assertEquals(8, other.size());
+    }
+
+    @Test
+    @DisplayName("侧栏挂上了显示布局工具页 / the sidebar carries the Display Layout tool page")
+    void sidebarCarriesTheToolPage() throws Exception {
+        String sidebar = read(SIDEBAR);
+        assertTrue(sidebar.contains("DISPLAY_TOOLS, MONITOR_SETTINGS, MONITOR, TERMINAL }"), "板块枚举里有 DISPLAY_TOOLS");
+        assertTrue(sidebar.contains("private void renderDisplayToolsPanel("), "页框与标题由侧栏绘制");
+        assertTrue(sidebar.contains("setSection(Section.DISPLAY_TOOLS);"), "图标条新项打开工具页");
+        assertTrue(sidebar.contains("if (displayTools != null) displayTools.leaving();"), "离开页面要先提交并取消排序");
+        // 图标条新项：模式未开则进入，已在模式中则退出。
+        // The new rail item: enter when outside the mode, leave when inside it.
+        assertTrue(sidebar.contains("if (source.displayModeActive()) source.leaveDisplayMode();"));
+        assertTrue(sidebar.contains("source.enterDisplayMode();"));
+        // 显示画布按同一份浮窗几何让位。
+        // The display canvas yields to the one flyout geometry.
+        assertTrue(sidebar.contains("int flyoutLeftEdge() { return flyoutLeft(); }"));
+        assertTrue(sidebar.contains("|| open == Section.DISPLAY_TOOLS || open == Section.MONITOR_SETTINGS) return rx - PANEL_W;"));
+    }
+
+    @Test
+    @DisplayName("画布接管三处钩子各在侧栏列守卫之后、图画布处理之前 / the three takeover hooks sit after the sidebar guards and before the graph canvas")
+    void canvasTakeoverIsWiredBehindTheSidebarGuards() throws Exception {
+        String editor = read(EDITOR);
+        String router = read(ROUTER);
+        String screen = read(SCREEN);
+        int bookmarks = editor.indexOf("if (viewBookmarks.handlePanelClick(mx, my, btn)) return true;");
+        int clickHook = editor.indexOf("if (canvas != null) return canvas.click(mx, my, btn);");
+        assertTrue(bookmarks >= 0 && clickHook > bookmarks, "点击钩子在书签面板之后");
+        int chart = editor.indexOf("if (chart.tryDebugChartClick(mx, my, btn, graph)) return true;");
+        assertTrue(chart > clickHook, "点击钩子在图画布处理之前");
+        int nameKey = router.indexOf("return topBarNameKey(key, sc, mod);");
+        int keyHook = router.indexOf("if (canvas != null) return canvas.key(key, sc, mod);");
+        int nodeFields = router.indexOf("for (var st : ed.nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.keyPressed(key, sc, mod);");
+        assertTrue(nameKey >= 0 && keyHook > nameKey && nodeFields > keyHook, "按键钩子在图名框之后、节点字段之前");
+        int nameChar = router.indexOf("return ed.topBarNameEdit.charTyped(ch, mod);");
+        int charHook = router.indexOf("if (canvas != null) return canvas.charTyped(ch, mod);");
+        int nodeChar = router.indexOf("if (f.isFocused()) return f.charTyped(ch, mod);");
+        assertTrue(nameChar >= 0 && charHook > nameChar && nodeChar > charHook, "字符钩子在图名框之后、节点字段之前");
+        // 宿主只在显示布局模式下交出接管对象；其余宿主默认 null，零行为变更。
+        // The host hands over the takeover only in display-layout mode; other hosts default to null.
+        assertTrue(editor.contains("default CanvasInput canvasInput() { return null; }"), "接管默认关闭");
+        assertTrue(screen.contains("return displayEditor.active() ? displayCanvas : null;"), "显示器只在显示模式下接管");
+        assertTrue(screen.contains("public boolean canStartPerfTest() { return !displayEditor.active(); }"), "显示模式下禁用性能测试");
+        assertEquals(2, sidebarCount("ed.host.canStartPerfTest()"), "性能面板的绘制与点击都要过这道门");
+    }
+
+    @Test
+    @DisplayName("显示模式走图编辑器的守卫链，图层面板住进工具页 / display mode rides the editor's guard chain and the layer list lives in the tool page")
+    void displayModeRidesTheGuardChain() throws Exception {
+        String screen = read(SCREEN);
+        String editor = read(BASE + "client/editor/MonitorDisplayEditor.java");
+        String canvas = read(BASE + "client/editor/MonitorDisplayCanvas.java");
+        String layers = read(BASE + "client/editor/MonitorLayerPanel.java");
+        assertTrue(screen.contains("return editor.mouseClicked(mx, my, btn);"), "点击先过图编辑器（侧栏列在前）");
+        assertTrue(screen.contains("return editor.mouseDragged(mx, my, btn, dx, dy) || displayEditor.handleMouseDragged(mx, my);"), "拖动先过图编辑器");
+        assertFalse(screen.contains("boolean screenMouseDragged("), "旧的拖动兜底接缝已退役");
+        for (String gone : new String[]{"handleKeyPressed(", "handleCharTyped(", "handleKeyReleased("}) {
+            assertFalse(screen.contains(gone), "显示器不再覆写键盘入口（改由守卫链里的接管处理）：" + gone);
+        }
+        assertTrue(editor.contains("host.editor().sidebar.render(g, mx, my);"), "显示模式画完整侧栏");
+        assertTrue(editor.contains("host.editor().sidebar.mouseScrolled(mx, my, sy);"), "滚轮只喂侧栏");
+        assertTrue(editor.contains("DisplayLayoutGeometry.area("), "画布矩形走让位几何的纯函数");
+        assertTrue(editor.contains("host.editor().sidebar.close();"), "退出显示模式收起工具页");
+        assertFalse(canvas.contains("layers()"), "画布点击路径不再碰图层面板");
+        assertTrue(layers.contains("void render(GuiGraphics g, double mx, double my, int x, int y, int width, int height)"), "图层面板按给定矩形绘制");
+        for (String gone : new String[]{"host.screenWidth()", "GraphEditor.TOP_BAR_H", "renderLayerPanel("}) {
+            assertFalse(layers.contains(gone), "图层面板不再自己贴屏幕右缘定位：" + gone);
+        }
+    }
+
+    private static int sidebarCount(String needle) throws Exception {
+        return read(SIDEBAR).split(java.util.regex.Pattern.quote(needle), -1).length - 1;
     }
 
     private static Set<String> monitorKeys(String json) {

@@ -296,19 +296,6 @@ final class MonitorDisplayCanvas {
 
     boolean handleDisplayAreaClick(double mx, double my, int btn) {
         if (btn == 0) {
-            // 图层滚动条拇指按下优先（原在 MonitorScreen.mouseClicked 的显示分支里，
-            // 且排在「图层面板行命中」之前——搬迁时保序）。
-            // Layer-panel scrollbar thumb press comes first (it used to sit in
-            // MonitorScreen.mouseClicked's display branch, ahead of the row hit-test).
-            if (ed.layers().handleLayerScrollbarPress(mx, my)) return true;
-            // 图层面板行命中 + 拖拽发起（同样原在屏幕侧显示分支里、滚动条之后）。拆分时此
-            // 调用点被整块遗漏，handleLayerPanelClick 沦为无调用死方法：图层面板行点不了
-            // （选中失效）也拖不动（PRESSED 状态永远不会置位）。按原始顺序补回到这里。
-            // Layer-panel row hit + drag initiation (also used to sit in the screen's display
-            // branch, right after the scrollbar press). The split dropped this call site
-            // entirely, leaving handleLayerPanelClick dead: rows could neither be selected
-            // (click) nor dragged (PRESSED was never set). Restored here in the original order.
-            if (ed.layers().tryRowPress(mx, my)) return true;
             var da = computeDisplayArea();
             // 合并顶栏的按钮命中（几何与 renderDisplayArea 的顶栏分支一致）。
             // Merged-top-bar button hits (geometry matches renderDisplayArea's top bar).

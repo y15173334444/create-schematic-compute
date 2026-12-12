@@ -79,6 +79,63 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             MonitorBlockEntity be = getBE();
             return be != null ? be.getBlockState() : null;
         }
+
+        // ── 模式与图层：状态与拖拽都归显示编辑器，这里只转发。
+        // Mode and layers: the display editor owns the state and the drags; these only forward.
+
+        @Override public boolean displayModeActive() { return displayEditor.active(); }
+
+        @Override public void enterDisplayMode() { displayEditor.enterDisplayMode(); }
+
+        @Override public void leaveDisplayMode() { displayEditor.leaveDisplayMode(); }
+
+        @Override public int layerCount() { return displayEditor.layerCount(); }
+
+        @Override public void renderLayers(GuiGraphics g, int x, int y, int width, int height,
+                                           double mx, double my) {
+            displayEditor.renderLayers(g, x, y, width, height, mx, my);
+        }
+
+        @Override public boolean layersClick(double mx, double my, int button) {
+            return displayEditor.layersClick(mx, my, button);
+        }
+
+        @Override public boolean layersDrag(double my) { return displayEditor.layersDrag(my); }
+
+        @Override public boolean layersRelease() { return displayEditor.layersRelease(); }
+
+        @Override public void layersScroll(double dy) { displayEditor.layersScroll(dy); }
+
+        @Override public boolean cancelLayerDrag() { return displayEditor.cancelLayerDrag(); }
+
+        @Override public int selectedLayerId() { return displayEditor.selectedLayerId(); }
+
+        @Override public boolean layerLocked(int nodeId) { return displayEditor.layerLocked(nodeId); }
+
+        @Override public float layerScale(int nodeId) { return displayEditor.layerScale(nodeId); }
+
+        @Override public float layerRotation(int nodeId) { return displayEditor.layerRotation(nodeId); }
+
+        @Override public void setLayerScaleRotation(int nodeId, Float scale, Float rotation, boolean ship) {
+            displayEditor.setLayerScaleRotation(nodeId, scale, rotation, ship);
+        }
+    };
+
+    /** 画布输入接管：显示布局模式激活时交给显示编辑器；其余时候宿主答 null（图画布照常）。
+     *  The canvas-input takeover: the display editor takes it while display-layout mode is
+     *  active; otherwise the host answers null and the graph canvas behaves as usual. */
+    private final GraphEditor.CanvasInput displayCanvas = new GraphEditor.CanvasInput() {
+        @Override public boolean click(double mx, double my, int button) {
+            return displayEditor.handleClick(mx, my, button);
+        }
+
+        @Override public boolean key(int key, int scanCode, int modifiers) {
+            return displayEditor.handleCanvasKey(key, scanCode, modifiers);
+        }
+
+        @Override public boolean charTyped(char ch, int modifiers) {
+            return displayEditor.handleCanvasChar(ch, modifiers);
+        }
     };
 
     /** 像素编辑器转移时跳过离开协作会话（委托显示编辑器，消费一次即复位）。
@@ -110,9 +167,6 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     @Override public void sendOp(GraphOp op) { MonitorScreen.super.sendOp(op); }
     @Override public UUID playerUUID() { return getPlayerUUID(); }
 
-    @Override public boolean screenMouseDragged(double mx, double my, int btn, double dx, double dy) {
-        return MonitorScreen.super.handleMouseDragged(mx, my, btn, dx, dy);
-    }
     @Override public void openPixelEditor(GraphNode node) { openPixelEditorImpl(node); }
 
     /** 像素编辑器的实际打开逻辑（与 Host 接口方法解耦）/ the real pixel-editor opener. */
@@ -122,6 +176,15 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
      *  The right rail carries the monitor's block-mechanic rows and the Screen Settings page. */
     @Override public boolean supportsDisplayTools() { return true; }
     @Override public DisplayToolsSource displayToolsSource() { return displaySource; }
+    /** 画布接管只在显示布局模式下生效。 / The canvas takeover is live in display-layout mode only.
+     *  @return 接管对象或 null / the takeover, or null */
+    @Override public GraphEditor.CanvasInput canvasInput() {
+        return displayEditor.active() ? displayCanvas : null;
+    }
+    /** 显示布局模式下没有节点画布可测，性能测试的「开始」置灰。
+     *  Display-layout mode has no node canvas to measure, so the perf test's Start greys out.
+     *  @return 是否可开始 / whether a test may start */
+    @Override public boolean canStartPerfTest() { return !displayEditor.active(); }
 
     @Override protected MonitorBlockEntity getBE() {
         if (minecraft != null && minecraft.level != null) {
@@ -264,7 +327,12 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             return displayEditor.handleSettingsClick(mx, my, btn);
         }
         if (displayEditor.active()) {
-            return displayEditor.handleClick(mx, my, btn);
+            // 显示布局模式走图编辑器同一条守卫链：侧栏、图名框失焦、命名对话框、书签面板
+            // 先过，轮到画布时经宿主接管（canvasInput）交给显示编辑器。
+            // Display-layout mode rides GraphEditor's own guard chain: the sidebar, the
+            // graph-name blur, the name dialog and the bookmarks panel run first, and the
+            // canvas turn reaches the display editor through the canvas-input takeover.
+            return editor.mouseClicked(mx, my, btn);
         }
         // Graph editor mode: check display toggle button first
         if (btn == 0 && mx >= width - 76 && mx <= width - 16
@@ -305,7 +373,14 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     @Override
     protected void handleMouseMoved(double mx, double my) {
         if (isPerfTestRunning()) { super.mouseMoved(mx, my); return; }
-        if (displayEditor.active()) { displayEditor.handleMouseMoved(mx, my); return; }
+        if (displayEditor.active()) {
+            // 前置段（书签拖排、菜单滚动条、文件页拖动）归图编辑器，再记显示光标与元素拖拽。
+            // The leading stages (bookmark reorder, menu scrollbar, Files-page drags) belong
+            // to the graph editor; then the display cursor and element drag follow.
+            editor.mouseMoved(mx, my);
+            displayEditor.handleMouseMoved(mx, my);
+            return;
+        }
         editor.mouseMoved(mx, my);
     }
 
@@ -315,7 +390,10 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
         if (editor.colorPicker.isVisible() && editor.colorPicker.contains((int)mx, (int)my))
             return editor.colorPicker.mouseDragged(mx, my, btn, dx, dy);
         if (displayEditor.active()) {
-            return displayEditor.handleMouseDragged(mx, my, btn, dx, dy);
+            // 侧栏页的滑块与滚动条先消费，没被消费的拖动才是画布上的元素拖拽。
+            // The sidebar pages' sliders and scrollbars consume first; an unconsumed drag
+            // is an element drag on the canvas.
+            return editor.mouseDragged(mx, my, btn, dx, dy) || displayEditor.handleMouseDragged(mx, my);
         }
         return editor.mouseDragged(mx, my, btn, dx, dy) || super.handleMouseDragged(mx, my, btn, dx, dy);
     }
@@ -327,6 +405,9 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             editor.colorPicker.mouseReleased(mx, my, btn); return true;
         }
         if (displayEditor.active()) {
+            // 先收侧栏页的拖动（滑块松手即提交），再收元素拖拽。
+            // The sidebar pages' drags end first (a released slider commits), then the element drag.
+            editor.mouseReleased(mx, my, btn);
             return displayEditor.handleMouseReleased(mx, my);
         }
         editor.mouseReleased(mx, my, btn);
@@ -338,52 +419,9 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
         if (isPerfTestRunning()) return super.mouseScrolled(mx, my, sx, sy);
         if (editor.colorPicker.isVisible() && editor.colorPicker.mouseScrolled(mx, my, sy)) return true;
         if (displayEditor.active()) {
-            return displayEditor.handleMouseScrolled(mx, sy);
+            return displayEditor.handleMouseScrolled(mx, my, sy);
         }
         return editor.mouseScrolled(mx, my, sx, sy);
-    }
-
-    @Override
-    protected boolean handleKeyPressed(int key, int sc, int mod) {
-        if (isPerfTestRunning()) return super.keyPressed(key, sc, mod);
-        if (editor.colorPicker.isVisible()) {
-            return editor.colorPicker.keyPressed(key, sc, mod);
-        }
-        // 设置面板打开时（显示模式或节点图模式都可能是它）输入优先交给设置面板：
-        // 面板的 EditBox 焦点与 ESC 关闭语义都归 MonitorDisplayEditor。
-        // While the settings panel is open (in either mode) it takes input first: the
-        // EditBox focus and the ESC-to-close semantics belong to MonitorDisplayEditor.
-        if (displayEditor.active() || displayEditor.settingsOpen()) {
-            Boolean r = displayEditor.handleKeyPressed(key, sc, mod);
-            if (r != null) return r;
-        }
-        if (editor.keyPressed(key, sc, mod)) return true;
-        if (key == 256) {
-            onClose(); return true;
-        }
-        if (key >= 32 && key <= 96) return true;
-        return super.handleKeyPressed(key, sc, mod);
-    }
-
-    @Override protected boolean handleKeyReleased(int key, int sc, int mod) {
-        if (isPerfTestRunning()) return super.keyReleased(key, sc, mod);
-        if (displayEditor.active()) return false;
-        return editor.keyReleased(key, sc, mod) || super.handleKeyReleased(key, sc, mod);
-    }
-
-    @Override protected boolean handleCharTyped(char ch, int mod) {
-        if (isPerfTestRunning()) return super.charTyped(ch, mod);
-        if (editor.colorPicker.isVisible()) return editor.colorPicker.charTyped(ch, mod);
-        // 与 keyPressed 同一条件：显示模式**或**设置面板打开时，先让显示编辑器处理；
-        // 面板开着但没字段聚焦时它返回 false，字符再落到下面的节点图编辑区。
-        // Same condition as keyPressed: let the display editor try first while display mode is
-        // active OR the settings panel is open; when the panel has no focused field it returns
-        // false and the character falls through to the node-graph edit boxes below.
-        if (displayEditor.active() || displayEditor.settingsOpen()) {
-            boolean r = displayEditor.handleCharTyped(ch, mod);
-            if (r) return true;
-        }
-        return editor.charTyped(ch, mod) || super.handleCharTyped(ch, mod);
     }
 
     /** 关界面前钩子：只提交尚未同步的局部编辑（EditBox/busBox/频段改名/

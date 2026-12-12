@@ -135,6 +135,13 @@ void pollGamepadBindings() {
         // 顶栏名称框键盘（Esc/Enter 提交并失焦，其余交给 EditBox）
         // Top-bar name box keyboard (Esc/Enter commit + unfocus, the rest to the EditBox).
         if (ed.topBarNameEdit != null && ed.topBarNameEdit.isFocused()) return topBarNameKey(key, sc, mod);
+        // 宿主接管画布段（显示器显示布局模式）：侧栏列与图名框的按键已处理完，其余交给宿主；
+        // 节点字段与画布序列引擎不接收。
+        // A host takes over the canvas stage (the monitor's display-layout mode): the sidebar
+        // column and the graph-name box have had their keys, the rest goes to the host, and
+        // node fields and the canvas sequence engine get nothing.
+        GraphEditor.CanvasInput canvas = ed.host.canvasInput();
+        if (canvas != null) return canvas.key(key, sc, mod);
         for (var st : ed.nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.keyPressed(key, sc, mod);
         // 键盘动作序列引擎（画布交互态 —— 输入框聚焦已在前转发 return）：
         // 完整命中 → 分发执行；前缀推进 → 消费等待；无关键 → 落到后续硬编码键处理。
@@ -416,6 +423,10 @@ void clearEditBoxFocusForConsole() {
         if (ed.viewBookmarks.handleChar(ch)) return true;
         if (ed.colorPicker.isVisible()) return ed.colorPicker.charTyped(ch, mod);
         if (ed.topBarNameEdit != null && ed.topBarNameEdit.isFocused()) return ed.topBarNameEdit.charTyped(ch, mod);
+        // 宿主接管画布段的字符（接线位置同 keyPressed）。
+        // A host takes over canvas-stage characters (wired where keyPressed hands over).
+        GraphEditor.CanvasInput canvas = ed.host.canvasInput();
+        if (canvas != null) return canvas.charTyped(ch, mod);
         for (var st : ed.nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.charTyped(ch, mod);
         return false;
     }

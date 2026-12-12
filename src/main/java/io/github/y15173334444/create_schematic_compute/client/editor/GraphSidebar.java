@@ -47,15 +47,42 @@ final class GraphSidebar {
     /** 板块：NONE=面板收起（图标条仍在）。书签/设置/直控不入板块枚举。
      *  Sections: NONE = panel collapsed (the rail stays). Bookmarks/settings/toggles
      *  are not sections. */
-    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, BLOCK_PANEL, MONITOR_SETTINGS, MONITOR, TERMINAL }
+    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, BLOCK_PANEL, DISPLAY_TOOLS, MONITOR_SETTINGS, MONITOR, TERMINAL }
 
-    /** 图标条项目（自上而下；设置沉底）。
-     *  Rail items (top to bottom; settings docked at the bottom). */
-    private enum RailItem { EXPAND, NODES, GRAPH, BOOKMARKS, SNAP, TBAR, FILES, MONITOR, TERMINAL, SETTINGS }
+    /** 图标条项目（自上而下；设置沉底）。包级：项目表的测试要读。
+     *  Rail items (top to bottom; settings docked at the bottom). Package-private: the
+     *  item-table test reads it. */
+    enum RailItem { EXPAND, NODES, GRAPH, DISPLAY, BOOKMARKS, SNAP, TBAR, FILES, MONITOR, TERMINAL, SETTINGS }
 
-    private static final List<RailItem> PAGE_ITEMS = List.of(RailItem.NODES, RailItem.GRAPH,
+    /** 全部宿主共有的翻页项。 / The page items every host has. */
+    private static final List<RailItem> COMMON_PAGE_ITEMS = List.of(RailItem.NODES, RailItem.GRAPH,
         RailItem.BOOKMARKS, RailItem.SNAP, RailItem.TBAR, RailItem.FILES, RailItem.MONITOR, RailItem.TERMINAL);
+    /** 带显示布局工具的宿主（全息显示器）的翻页项：「显示布局」紧跟「方块」。
+     *  The page items on a host with display-layout tools (the monitor): Display Layout
+     *  right after Block. */
+    private static final List<RailItem> DISPLAY_PAGE_ITEMS = List.of(RailItem.NODES, RailItem.GRAPH,
+        RailItem.DISPLAY, RailItem.BOOKMARKS, RailItem.SNAP, RailItem.TBAR, RailItem.FILES, RailItem.MONITOR,
+        RailItem.TERMINAL);
     private int railPage;
+    /** 本宿主的翻页项。宿主在 GraphEditor 的构造体里才赋值（侧栏是字段初始化建的），所以
+     *  首次用到、宿主已就绪时才定下。
+     *  This host's page items. The host is assigned in GraphEditor's constructor while the
+     *  sidebar is a field initialiser, so they settle on first use once the host is ready. */
+    private List<RailItem> pageItems;
+
+    /** 某宿主的翻页项：带显示布局工具的宿主多一项「显示布局」，排在「方块」之后。
+     *  A host's page items: a host with display-layout tools gets one more, Display Layout,
+     *  after Block.
+     *  @param displayTools 是否带显示布局工具 / whether the host has display-layout tools
+     *  @return 翻页项 / the page items */
+    static List<RailItem> pageItemsFor(boolean displayTools) {
+        return displayTools ? DISPLAY_PAGE_ITEMS : COMMON_PAGE_ITEMS;
+    }
+
+    private List<RailItem> pageItems() {
+        if (pageItems == null && ed.host != null) pageItems = pageItemsFor(ed.host.supportsDisplayTools());
+        return pageItems != null ? pageItems : COMMON_PAGE_ITEMS;
+    }
 
     private final GraphEditor ed;
     private Section open = Section.NONE;
@@ -93,6 +120,12 @@ final class GraphSidebar {
     /** 全息显示器「屏幕设置」页（页内草稿；离开即丢弃）。 / The monitor's Screen Settings
      *  page (an in-page draft; leaving discards it). */
     private MonitorSettingsPage monitorSettings;
+    /** 全息显示器「显示布局」工具页（页内只有控件状态；离开即丢弃）。 / The monitor's Display
+     *  Layout tool page (holds control state only; leaving discards it). */
+    private DisplayToolsPanel displayTools;
+    /** 屏幕设置页的取消/应用/返回要回的那一页（「方块」页或工具页）。 / The page Screen Settings
+     *  returns to on Cancel/Apply/Back (the Block page or the tool page). */
+    private Section monitorSettingsReturn = Section.GRAPH;
 
     GraphSidebar(GraphEditor ed) { this.ed = ed; }
 
@@ -122,6 +155,14 @@ final class GraphSidebar {
             if (monitorSettings != null) monitorSettings.discard();
             monitorSettings = null;
         }
+        if (open != s && open == Section.DISPLAY_TOOLS) {
+            // 离开工具页：提交页内未落定的缩放/旋转，取消未完成的排序。
+            // Leaving the tool page: commit its pending scale/rotation and cancel an
+            // unfinished reorder.
+            if (displayTools != null) displayTools.leaving();
+            displayTools = null;
+        }
+        Section previous = open;
         open = s;
         if (s == Section.BLOCK_PANEL && blockSettingsPage == null) {
             // 页对象缺席 = 直接进页的非法路径；退回「方块」板块（页只能经行点击打开）。
@@ -141,11 +182,26 @@ final class GraphSidebar {
         }
         if (s == Section.MONITOR_SETTINGS) {
             DisplayToolsSource source = ed.host.displayToolsSource();
-            // 页只能经「方块」页的入口行打开；数据缝缺席同样是非法路径，退回「方块」板块。
-            // Pages only open through the Block page's entry row; a missing data seam is
-            // the same illegal path, so fall back to the Block section.
-            if (source == null) open = Section.GRAPH;
-            else monitorSettings = new MonitorSettingsPage(source, this::backToBlockSection);
+            // 页只能经入口行打开；数据缝缺席同样是非法路径，退回「方块」板块。
+            // The page only opens through its entry rows; a missing data seam is the same
+            // illegal path, so fall back to the Block section.
+            if (source == null) {
+                open = Section.GRAPH;
+            } else {
+                // 取消/应用/返回回打开它的那一页（「方块」页或显示布局工具页）。
+                // Cancel/Apply/Back return to whichever page opened it (the Block page or
+                // the Display Layout tool page).
+                monitorSettingsReturn = previous == Section.DISPLAY_TOOLS ? Section.DISPLAY_TOOLS : Section.GRAPH;
+                monitorSettings = new MonitorSettingsPage(source, this::backFromSettings);
+            }
+        }
+        if (s == Section.DISPLAY_TOOLS) {
+            // 工具页只属于显示布局模式：数据缝缺席或模式未开都是非法路径。
+            // The tool page belongs to display-layout mode alone: a missing data seam or an
+            // inactive mode is an illegal path.
+            DisplayToolsSource source = ed.host.displayToolsSource();
+            if (source == null || !source.displayModeActive()) open = Section.NONE;
+            else displayTools = new DisplayToolsPanel(source, this::openSettings);
         }
         if (s != Section.NONE) flyoutOpenedAt = System.currentTimeMillis(); // 弹出动画 / pop animation
     }
@@ -168,7 +224,7 @@ final class GraphSidebar {
     private int expandedRailWidth() {
         var mc = Minecraft.getInstance();
         int widest = Math.max(mc.font.width(expandLabel()), mc.font.width(railLabel(RailItem.SETTINGS)));
-        for (RailItem k : PAGE_ITEMS) widest = Math.max(widest, mc.font.width(railLabel(k)));
+        for (RailItem k : pageItems()) widest = Math.max(widest, mc.font.width(railLabel(k)));
         return 3 + 16 + 4 + widest + 6;
     }
 
@@ -183,6 +239,7 @@ final class GraphSidebar {
             // The graph name is the block's name from the player's view, so it is
             // classified under "Block" — every host shares this label and icon.
             case GRAPH -> I18n.get("gui.create_schematic_compute.sidebar.block");
+            case DISPLAY -> I18n.get("gui.create_schematic_compute.sidebar.display_layout");
             case BOOKMARKS -> I18n.get("gui.create_schematic_compute.sidebar.bookmark");
             case SNAP -> I18n.get("gui.create_schematic_compute.grid");
             case TBAR -> I18n.get(NodeRenderer.isToolbarBottom()
@@ -225,7 +282,7 @@ final class GraphSidebar {
         var screen = ed.host.asScreen();
         int w = width();
         int expandHeight = railExpanded ? SidebarRailLayout.ITEM_HEIGHT : expandTabHeight();
-        return new SidebarRailLayout(screen.width - w, w, screen.height, expandHeight, PAGE_ITEMS.size(), railPage);
+        return new SidebarRailLayout(screen.width - w, w, screen.height, expandHeight, pageItems().size(), railPage);
     }
 
     private int[] panelRect() {
@@ -344,12 +401,19 @@ final class GraphSidebar {
      *  left edge when none is open. */
     private int flyoutLeft() {
         int rx = railX();
-        if (open == Section.GRAPH || open == Section.FILES || open == Section.BLOCK_PANEL) return rx - PANEL_W;
+        if (open == Section.GRAPH || open == Section.FILES || open == Section.BLOCK_PANEL
+            || open == Section.DISPLAY_TOOLS || open == Section.MONITOR_SETTINGS) return rx - PANEL_W;
         if (open == Section.MONITOR) return rx - PerfMonitorLayout.width(rx);
         if (open == Section.TERMINAL) return rx - TERM_W;
         if (open == Section.NODES) return (int) (rx - 2 - Math.max(ed.renderer.menuWidth(), 161));
         return rx;
     }
+
+    /** 浮窗左缘的对外只读面：显示布局画布按它让位（渲染与命中同用这一份几何）。
+     *  The flyout's left edge for outsiders: the display-layout canvas yields to it (render
+     *  and hit-testing share this one geometry).
+     *  @return 浮窗左缘的 x / the flyout's left edge */
+    int flyoutLeftEdge() { return flyoutLeft(); }
 
     /** 按压曲线：1（刚按下）→ 0（回弹完），不是被按下的项目则为 0。
      *  Press curve: 1 at the click falling to 0 (0 for any other item). */
@@ -409,6 +473,7 @@ final class GraphSidebar {
         if (open == Section.RADAR_SCAN) renderRadarPanel(g, mx, my, false);
         if (open == Section.BLOCK_PANEL) renderBlockSettingsPanel(g, mx, my);
         if (open == Section.MONITOR_SETTINGS) renderMonitorSettingsPanel(g, mx, my);
+        if (open == Section.DISPLAY_TOOLS) renderDisplayToolsPanel(g, mx, my);
         if (open == Section.FILES) renderFilesPanel(g, mx, my);
         if (open == Section.MONITOR) renderMonitorPanel(g, mx, my);
         if (open == Section.TERMINAL) renderTerminalPanel(g, mx, my);
@@ -429,7 +494,7 @@ final class GraphSidebar {
         railPage = layout.page();
         drawRailTextTab(g, mx, my, layout.expand());
         for (int i = layout.firstItem(); i < layout.endItem(); i++) {
-            RailItem item = PAGE_ITEMS.get(i);
+            RailItem item = pageItems().get(i);
             drawRailButton(g, mx, my, item, layout.item(i), railItemLit(item));
         }
         if (layout.pageCount() > 1) {
@@ -445,6 +510,9 @@ final class GraphSidebar {
             case GRAPH -> open == Section.GRAPH || open == Section.RADAR_VISUAL
                 || open == Section.RADAR_SCAN || open == Section.BLOCK_PANEL
                 || open == Section.MONITOR_SETTINGS;
+            // 显示布局模式进行中就常亮，工具页被别的浮窗挤走时也一样。
+            // Lit for the whole display-layout mode, even when another flyout displaces the tool page.
+            case DISPLAY -> displayToolsLit();
             case BOOKMARKS -> ed.viewBookmarks.panelVisible();
             case SNAP -> ed.gridSnapEnabled;
             case FILES -> open == Section.FILES;
@@ -737,6 +805,25 @@ final class GraphSidebar {
     };
 
     /** 终端：窗框 + 提示符「>_」。/ Terminal: a window frame with the ">_" prompt. */
+    private static final String[] ICON_DISPLAY = {
+        "................",
+        "................",
+        ".##############.",
+        ".#............#.",
+        ".#..######....#.",
+        ".#..######....#.",
+        ".#............#.",
+        ".#............#.",
+        ".#......###...#.",
+        ".#......###...#.",
+        ".#..##..###...#.",
+        ".#..##........#.",
+        ".##############.",
+        ".......##.......",
+        ".....######.....",
+        "................",
+    };
+
     private static final String[] ICON_TERMINAL = {
         "................",
         "................",
@@ -799,6 +886,7 @@ final class GraphSidebar {
             case EXPAND -> ICON_CHEVRON_RIGHT; // 只有展开态画 chevron / only when expanded
             case NODES -> ICON_NODES;
             case GRAPH -> ICON_BLOCK;
+            case DISPLAY -> ICON_DISPLAY;
             case BOOKMARKS -> ICON_BOOKMARK;
             case SNAP -> ICON_SNAP;
             case TBAR -> NodeRenderer.isToolbarBottom() ? ICON_BAR_BOTTOM : ICON_BAR_TOP;
@@ -994,6 +1082,54 @@ final class GraphSidebar {
         if (monitorSettings != null) {
             var mc = Minecraft.getInstance();
             monitorSettings.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my, 0f);
+        }
+    }
+
+    /** 屏幕设置页的出口：回打开它的那一页。 / Screen Settings' exit: back to the page that
+     *  opened it. */
+    private void backFromSettings() {
+        setSection(monitorSettingsReturn);
+    }
+
+    /** 打开屏幕设置页（「方块」页的入口行或工具页的操作行）。 / Opens Screen Settings (from
+     *  the Block page's entry row or the tool page's action row). */
+    private void openSettings() {
+        setSection(Section.MONITOR_SETTINGS);
+    }
+
+    /** 「显示布局」图标条项是否点亮：显示布局模式进行中（工具页被别的浮窗挤走时也保持）。
+     *  Whether the Display Layout rail item is lit: while display-layout mode runs (it stays
+     *  lit even when another flyout displaces the tool page). */
+    private boolean displayToolsLit() {
+        DisplayToolsSource source = ed.host.displayToolsSource();
+        return source != null && source.displayModeActive();
+    }
+
+    /** 退出显示布局模式（工具页与键盘路由的 Esc 出口）。 / Leaves display-layout mode (the
+     *  Esc exit of the tool page and the key router). */
+    private void leaveDisplayMode() {
+        DisplayToolsSource source = ed.host.displayToolsSource();
+        if (source != null) source.leaveDisplayMode();
+    }
+
+    /** 关界面前：提交页内未落定的编辑（工具页的缩放/旋转）。 / Before the screen closes:
+     *  commit the pages' pending edits (the tool page's scale/rotation). */
+    void flushPending() {
+        if (open == Section.DISPLAY_TOOLS && displayTools != null) displayTools.commitPending();
+    }
+
+    /** 全息显示器「显示布局」工具页：页框 + 标题交给侧栏，控件与图层列表在页对象里。
+     *  The monitor's Display Layout tool page: the rail draws its frame and title; the page
+     *  object owns the controls and the layer list. */
+    private void renderDisplayToolsPanel(GuiGraphics g, double mx, double my) {
+        int[] p = panelRect();
+        g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
+        g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
+        g.drawString(Minecraft.getInstance().font, "§l" + railLabel(RailItem.DISPLAY),
+            p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+        if (displayTools != null) {
+            var mc = Minecraft.getInstance();
+            displayTools.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my, 0f);
         }
     }
 
@@ -1447,6 +1583,18 @@ final class GraphSidebar {
             if (monitorSettings != null) monitorSettings.keyPressed(key, sc, mod);
             return true;
         }
+        // 显示布局工具页：Esc 先提交未落定的缩放/旋转、取消排序拖拽，再退出显示布局模式。
+        // The Display Layout tool page: Esc first commits pending scale/rotation and cancels a
+        // reorder drag, then leaves display-layout mode.
+        if (open == Section.DISPLAY_TOOLS) {
+            if (key == 256) {
+                if (displayTools != null) displayTools.leaving();
+                leaveDisplayMode();
+                return true;
+            }
+            if (displayTools != null) displayTools.keyPressed(key, sc, mod);
+            return true;
+        }
         if (open != Section.RADAR_VISUAL && open != Section.RADAR_SCAN) return false;
         if (key == 256) { backToBlockSection(); return true; } // Esc = 返回 / Back
         if (key == 257) { // Enter = 应用/保存 / Apply / Save
@@ -1468,6 +1616,10 @@ final class GraphSidebar {
             monitorSettings.charTyped(ch, mod);
             return true;
         }
+        if (open == Section.DISPLAY_TOOLS && displayTools != null) {
+            displayTools.charTyped(ch, mod);
+            return true;
+        }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             radarVisual.charTyped(ch, mod);
             return true;
@@ -1487,6 +1639,9 @@ final class GraphSidebar {
         if (open == Section.MONITOR_SETTINGS && monitorSettings != null) {
             return monitorSettings.mouseDragged(mx, my, btn, dx, dy);
         }
+        if (open == Section.DISPLAY_TOOLS && displayTools != null) {
+            return displayTools.mouseDragged(mx, my, btn, dx, dy);
+        }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             return radarVisual.mouseDragged(mx, my, btn, dx, dy);
         }
@@ -1502,6 +1657,9 @@ final class GraphSidebar {
             return blockSettingsPage.mouseReleased(mx, my, btn);
         if (open == Section.MONITOR_SETTINGS && monitorSettings != null) {
             return monitorSettings.mouseReleased(mx, my, btn);
+        }
+        if (open == Section.DISPLAY_TOOLS && displayTools != null) {
+            return displayTools.mouseReleased(mx, my, btn);
         }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             return radarVisual.mouseReleased(mx, my, btn);
@@ -1722,7 +1880,7 @@ final class GraphSidebar {
         }
         drawPerfButton(g, f, perfActionRect(p, layout, false), mx, my,
             I18n.get(ed.perfBench.hasLastResults() ? "gui.create_schematic_compute.perfbench.rerun"
-                : "gui.create_schematic_compute.perfbench.run"), true);
+                : "gui.create_schematic_compute.perfbench.run"), ed.host.canStartPerfTest());
     }
 
     private static void drawPerfButton(GuiGraphics g, Font f, int[] r, int mx, int my, String text, boolean active) {
@@ -2277,6 +2435,20 @@ final class GraphSidebar {
                 closeBookmarksFlyout();
                 setSection(open == Section.GRAPH ? Section.NONE : Section.GRAPH);
             }
+            case DISPLAY -> {
+                closeBookmarksFlyout();
+                // 不在显示布局模式：进入并打开工具页；已在模式中（图标常亮）：退出回图编辑。
+                // Outside display-layout mode: enter it and open the tool page; already in it
+                // (the item is lit): leave and return to the graph editor.
+                DisplayToolsSource source = ed.host.displayToolsSource();
+                if (source != null) {
+                    if (source.displayModeActive()) source.leaveDisplayMode();
+                    else {
+                        source.enterDisplayMode();
+                        setSection(Section.DISPLAY_TOOLS);
+                    }
+                }
+            }
             case BOOKMARKS -> {
                 boolean opening = !ed.viewBookmarks.panelVisible();
                 if (opening) setSection(Section.NONE); // 单浮窗：开书签先收板块
@@ -2320,7 +2492,7 @@ final class GraphSidebar {
             if (rail.pageButton(true).contains(mx, my)) return turnRailPage(rail, true, btn);
         }
         for (int i = rail.firstItem(); i < rail.endItem(); i++) {
-            if (rail.item(i).contains(mx, my)) return clickRailItem(PAGE_ITEMS.get(i));
+            if (rail.item(i).contains(mx, my)) return clickRailItem(pageItems().get(i));
         }
         if (mx >= rail.x() && mx < rail.x() + rail.width() && my >= 0 && my < rail.height()) return true;
         if (open == Section.NODES && ed.renderer.isMenuHit(mx, my)) {
@@ -2426,6 +2598,13 @@ final class GraphSidebar {
                 return true;
             }
         }
+        if (open == Section.DISPLAY_TOOLS) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (displayTools != null) displayTools.mouseClicked(mx, my, btn);
+                return true;
+            }
+        }
         if (open == Section.FILES) {
             // 分视图点击（主视图动作行 / 导入列表 / 导出改名 / 新建确认），面板内一律吞。
             // Sub-view clicks (main action rows / import list / export rename / new-graph
@@ -2446,7 +2625,9 @@ final class GraphSidebar {
             var layout = new PerfMonitorLayout.Vertical(p[3], monitorStatus().rows());
             if (layout.actionsFit()) {
                 if (showingReport() && inRect(perfActionRect(p, layout, true), mx, my)) perfCopy();
-                else if (inRect(perfActionRect(p, layout, false), mx, my)) ed.perfBench.start();
+                // 宿主可以禁用「开始」（显示布局模式下测不了节点画布）。
+                // A host may disable Start (display-layout mode cannot measure the node canvas).
+                else if (ed.host.canStartPerfTest() && inRect(perfActionRect(p, layout, false), mx, my)) ed.perfBench.start();
             }
             return true;
         }
@@ -2460,6 +2641,9 @@ final class GraphSidebar {
                 return true;
             }
         }
+        // 点到侧栏之外：工具页里输入框的编辑就此结束（提交并失焦）。
+        // A click outside the sidebar ends a field edit in the tool page (commit and blur).
+        if (open == Section.DISPLAY_TOOLS && displayTools != null) displayTools.defocus();
         return false;
     }
 
@@ -2488,6 +2672,13 @@ final class GraphSidebar {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
                 if (monitorSettings != null) monitorSettings.scrollWheel(mx, my, sy);
+                return true;
+            }
+        }
+        if (open == Section.DISPLAY_TOOLS) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (displayTools != null) displayTools.scrollWheel(mx, my, sy);
                 return true;
             }
         }

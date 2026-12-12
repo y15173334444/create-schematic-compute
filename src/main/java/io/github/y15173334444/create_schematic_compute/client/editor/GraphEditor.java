@@ -61,6 +61,40 @@ public class GraphEditor {
         return null;
     }
 
+    /**
+     * 画布段输入的接管：宿主屏用自己的画布替换节点画布时实现（全息显示器显示布局模式）。
+     * 侧栏列的各道守卫——侧栏本体、图名框失焦、命名对话框、书签面板、终端、文件页、侧栏页、
+     * 节点库搜索框、图名框按键——照图模式先跑，轮到「图画布」时才交到这里；节点字段与画布
+     * 序列引擎不再接收这些输入。
+     * <p>The canvas-stage input takeover: a host screen implements it when it replaces the
+     * node canvas with its own (the monitor's display-layout mode). The sidebar column's
+     * guards — the sidebar itself, graph-name blur, the name dialog, the bookmarks panel,
+     * the console, the Files page, the sidebar pages, the node-library search box and the
+     * graph-name keys — run first exactly as in graph mode; only the "graph canvas" turn
+     * lands here, and node fields and the canvas sequence engine never see that input.</p>
+     */
+    public interface CanvasInput {
+        /** 画布段点击；返回 true = 已消费。 / A canvas-stage click; true when consumed.
+         *  @param mx 鼠标 x / mouse x
+         *  @param my 鼠标 y / mouse y
+         *  @param button 按键 / button
+         *  @return 是否消费 / consumed or not */
+        boolean click(double mx, double my, int button);
+
+        /** 画布段按键；返回 true = 已消费。 / A canvas-stage key; true when consumed.
+         *  @param key 键码 / key code
+         *  @param scanCode 扫描码 / scan code
+         *  @param modifiers 修饰位 / modifiers
+         *  @return 是否消费 / consumed or not */
+        boolean key(int key, int scanCode, int modifiers);
+
+        /** 画布段字符；返回 true = 已消费。 / A canvas-stage character; true when consumed.
+         *  @param ch 字符 / character
+         *  @param modifiers 修饰位 / modifiers
+         *  @return 是否消费 / consumed or not */
+        boolean charTyped(char ch, int modifiers);
+    }
+
     /** 宿主屏需要实现的接口 (Interface the host screen must implement) */
     public interface Host {
         NodeGraph getGraph();
@@ -170,6 +204,14 @@ public class GraphEditor {
         /** 全息显示器侧栏页的数据缝；null = 宿主不支持（侧栏页不打开）。
          *  The monitor's sidebar pages' data seam; null = unsupported host (the pages stay shut). */
         default DisplayToolsSource displayToolsSource() { return null; }
+        /** 侧栏性能面板的「开始」是否可用（显示布局模式下禁用：运镜测试测的是节点画布）。
+         *  Whether the perf panel's start button is usable (disabled in display-layout mode:
+         *  the cinematic test measures the node canvas). */
+        default boolean canStartPerfTest() { return true; }
+        /** 画布段输入的接管；null = 不接管，图画布照常处理。
+         *  The canvas-stage input takeover; null = none, the graph canvas handles as usual.
+         *  @return 接管对象或 null / the takeover, or null */
+        default CanvasInput canvasInput() { return null; }
         /** 当前宿主方块的注册名（{@code "modid:block"}；侧栏第三方设置页按它匹配）。
          *  默认 null = 不参与第三方设置页匹配；方块屏由 {@code AbstractGraphScreen} 覆写。
          *  The host block's registry name ("modid:block"; sidebar third-party settings pages
@@ -1947,6 +1989,13 @@ public class GraphEditor {
         if (viewBookmarks.handleNameDialogClick(mx, my)) return true;
         // 书签面板交互（仅在面板显示、无弹窗、无命名对话框时；门禁随方法内迁）
         if (viewBookmarks.handlePanelClick(mx, my, btn)) return true;
+        // 宿主接管画布段（全息显示器显示布局模式）：侧栏列的守卫已跑完，画布点击交给宿主；
+        // 图画布自己的处理（chrome 键、热栏、取色器、节点命中）不再运行。
+        // A host takes over the canvas stage (the monitor's display-layout mode): the sidebar
+        // column's guards have run and the canvas click goes to the host; the graph canvas's
+        // own handling (chrome buttons, hotbar, colour picker, node hits) never runs.
+        CanvasInput canvas = host.canvasInput();
+        if (canvas != null) return canvas.click(mx, my, btn);
         if (chart.tryDebugChartClick(mx, my, btn, graph)) return true;
         if (popups.tryCommentColorPopupClick(mx, my, btn)) return true;
         commitFocusedEnterActions();
