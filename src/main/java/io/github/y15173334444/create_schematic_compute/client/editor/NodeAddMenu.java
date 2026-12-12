@@ -291,7 +291,7 @@ final class NodeAddMenu {
                 hovered = pe.type();
                 if (pe.type() == NodeType.CUSTOM) hoveredCustomId = pe.customId();
             }
-            drawEntry(g, pe, ex, ey);
+            drawEntry(g, pe, ex, ey, h);
         }
         g.disableScissor();
 
@@ -308,7 +308,7 @@ final class NodeAddMenu {
 
     /** 画一枚磁贴：垂直居中的缩小节点 + 底部名称标签。
      *  Paint one tile: a vertically centred miniature node plus a name label underneath. */
-    private void drawEntry(GuiGraphics g, PlacedEntry pe, float x, float y) {
+    private void drawEntry(GuiGraphics g, PlacedEntry pe, float x, float y, boolean hovered) {
         float contentH = pe.previewH() + LABEL_H;
         float padTop = Math.max(TILE_PAD, (pe.h() - contentH) / 2f);
         float px = x + (pe.w() - pe.previewW()) / 2f;
@@ -322,7 +322,7 @@ final class NodeAddMenu {
         var font = Minecraft.getInstance().font;
         String label = font.plainSubstrByWidth(pe.label(), Math.max(1, (int)pe.w() - 8));
         g.drawString(font, label, (int)(x + 4), (int)(y + padTop + pe.previewH() + 1),
-            NodeRenderer.CMN(), false);
+            hovered ? NodeRenderer.CMH() : NodeRenderer.CMN(), false);
     }
 
     // ══════════════ 布局 / layout ══════════════

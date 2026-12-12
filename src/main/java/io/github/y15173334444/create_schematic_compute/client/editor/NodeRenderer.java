@@ -385,11 +385,15 @@ public class NodeRenderer {
             // Two-way: when the canvas is smaller than the tile preview the start ratio is
             // > 1 (the node starts large and shrinks to the canvas size).
             if (Math.abs(spawn - 1f) > 0.001f) {
+                // 轴心与 drawNode 同源（快照原点取整）——否则缩放中心与绘制原点差 <1px。
+                // The pivot shares drawNode's source (the snapped origin); otherwise the
+                // scale centre and the drawn origin differ by under a pixel.
+                float pivotX = ScreenTransform.nodeX(c2sX, n), pivotY = ScreenTransform.nodeY(c2sY, n);
                 var spawnPose = g.pose();
                 spawnPose.pushPose();
-                spawnPose.translate(sx, sy, 0);
+                spawnPose.translate(pivotX, pivotY, 0);
                 spawnPose.scale(spawn, spawn, 1);
-                spawnPose.translate(-sx, -sy, 0);
+                spawnPose.translate(-pivotX, -pivotY, 0);
                 drawNode(g, n, graph, isSelectedById(selectedNodes, n), isPrimaryById(primaryNode, n), expanded, camX, camY, zoom, mx, my, flipflopStates, lockedNodes);
                 spawnPose.popPose();
             } else {
