@@ -198,6 +198,12 @@ public class GraphEditor {
         /** 雷达设置页的数据缝；null = 宿主不支持（侧栏页不打开）。
          *  The radar pages' data seam; null = unsupported host (the sidebar pages stay shut). */
         default RadarSettingsSource radarSettingsSource() { return null; }
+        /** 是否在右侧栏提供功放电脑的「监听音频」页。 / Whether the right rail offers the
+         *  amplifier computer's Monitor Audio page. */
+        default boolean supportsAmplifierMonitor() { return false; }
+        /** 监听音频页的数据缝；null = 宿主不支持（侧栏页不打开）。
+         *  The Monitor Audio page's data seam; null = unsupported host (the page stays shut). */
+        default AmplifierMonitorSource amplifierMonitorSource() { return null; }
         /** 是否带全息显示器的侧栏页（屏幕设置 / 显示布局工具）。 / Whether the host carries
          *  the monitor's sidebar pages (screen settings / display-layout tools). */
         default boolean supportsDisplayTools() { return false; }

@@ -47,7 +47,7 @@ final class GraphSidebar {
     /** 板块：NONE=面板收起（图标条仍在）。书签/设置/直控不入板块枚举。
      *  Sections: NONE = panel collapsed (the rail stays). Bookmarks/settings/toggles
      *  are not sections. */
-    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, BLOCK_PANEL, MONITOR_SETTINGS, MONITOR, TERMINAL }
+    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, BLOCK_PANEL, AMPLIFIER_MONITOR, MONITOR_SETTINGS, MONITOR, TERMINAL }
 
     /** 图标条项目（自上而下；设置沉底）。包级：项目表的测试要读。
      *  Rail items (top to bottom; settings docked at the bottom). Package-private: the
@@ -103,6 +103,9 @@ final class GraphSidebar {
      *  The monitor's display-layout tools section inside the Block page (alive only while
      *  display-layout mode runs; dropped on leaving). */
     private DisplayToolsPanel displayTools;
+    /** 功放电脑「监听音频」页（只有滚动状态；离开即丢弃）。 / The amplifier computer's Monitor
+     *  Audio page (scroll state only; dropped on leaving). */
+    private AmplifierMonitorPanel amplifierMonitor;
 
     GraphSidebar(GraphEditor ed) { this.ed = ed; }
 
@@ -121,6 +124,7 @@ final class GraphSidebar {
             radarVisual = null;
             radarScan = null;
         }
+        if (open != s && open == Section.AMPLIFIER_MONITOR) amplifierMonitor = null;
         if (open != s && open == Section.BLOCK_PANEL) {
             blockSettingsPage = null;
             blockSettingsTitle = "";
@@ -156,6 +160,14 @@ final class GraphSidebar {
             } else {
                 radarScan = new RadarScanPanel(source, this::backToBlockSection);
             }
+        }
+        if (s == Section.AMPLIFIER_MONITOR) {
+            AmplifierMonitorSource source = ed.host.amplifierMonitorSource();
+            // 页只能经「方块」页的入口行打开；数据缝缺席是非法路径。
+            // The page only opens through the Block page's entry row; a missing data seam is
+            // an illegal path.
+            if (source == null) open = Section.GRAPH;
+            else amplifierMonitor = new AmplifierMonitorPanel(source);
         }
         if (s == Section.MONITOR_SETTINGS) {
             DisplayToolsSource source = ed.host.displayToolsSource();
@@ -322,6 +334,7 @@ final class GraphSidebar {
     private int blockEntryRows() {
         if (ed.host.supportsRadarSettings()) return 2;
         if (ed.host.supportsDisplayTools()) return 2;
+        if (ed.host.supportsAmplifierMonitor()) return 1;
         return 0;
     }
 
@@ -369,7 +382,7 @@ final class GraphSidebar {
     private int flyoutLeft() {
         int rx = railX();
         if (open == Section.GRAPH || open == Section.FILES || open == Section.BLOCK_PANEL
-            || open == Section.MONITOR_SETTINGS) return rx - PANEL_W;
+            || open == Section.AMPLIFIER_MONITOR || open == Section.MONITOR_SETTINGS) return rx - PANEL_W;
         if (open == Section.MONITOR) return rx - PerfMonitorLayout.width(rx);
         if (open == Section.TERMINAL) return rx - TERM_W;
         if (open == Section.NODES) return (int) (rx - 2 - Math.max(ed.renderer.menuWidth(), 161));
@@ -439,6 +452,7 @@ final class GraphSidebar {
         if (open == Section.RADAR_VISUAL) renderRadarPanel(g, mx, my, true);
         if (open == Section.RADAR_SCAN) renderRadarPanel(g, mx, my, false);
         if (open == Section.BLOCK_PANEL) renderBlockSettingsPanel(g, mx, my);
+        if (open == Section.AMPLIFIER_MONITOR) renderAmplifierMonitorPanel(g, mx, my);
         if (open == Section.MONITOR_SETTINGS) renderMonitorSettingsPanel(g, mx, my);
         if (open == Section.FILES) renderFilesPanel(g, mx, my);
         if (open == Section.MONITOR) renderMonitorPanel(g, mx, my);
@@ -893,6 +907,12 @@ final class GraphSidebar {
             drawBlockRow(g, mx, my, blockRowRect(1), I18n.get("gui.create_schematic_compute.sidebar.display_layout"),
                 2, false, false);
         }
+        // 功放电脑的监听音频入口（打开侧栏「监听音频」页）。
+        // The amplifier computer's Monitor Audio entry (opens the sidebar page).
+        if (ed.host.supportsAmplifierMonitor()) {
+            drawBlockRow(g, mx, my, blockRowRect(0), I18n.get("gui.create_schematic_compute.amplifier.monitor_title"),
+                3, false, false);
+        }
         // 第三方方块设置页入口（API 注册；全部宿主可见）。
         // Third-party Block settings entries (API-registered; visible on every host).
         drawAddonPanelRows(g, mx, my);
@@ -1039,6 +1059,22 @@ final class GraphSidebar {
      *  exit: back to the Block page (which is the tools section in display-layout mode). */
     private void backFromSettings() {
         setSection(Section.GRAPH);
+    }
+
+    /** 功放电脑「监听音频」页：页框 + 标题交给侧栏，列表与滚动都在页对象里。
+     *  The amplifier computer's Monitor Audio page: the rail draws the frame and title; the
+     *  page object owns the list and its scrolling. */
+    private void renderAmplifierMonitorPanel(GuiGraphics g, double mx, double my) {
+        int[] p = panelRect();
+        g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
+        g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
+        g.drawString(Minecraft.getInstance().font,
+            "§l" + I18n.get("gui.create_schematic_compute.amplifier.monitor_title"),
+            p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+        if (amplifierMonitor != null) {
+            var mc = Minecraft.getInstance();
+            amplifierMonitor.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my);
+        }
     }
 
     /** 打开屏幕设置页（「方块」页的入口行或工具段的操作行）。 / Opens Screen Settings (from
@@ -1562,6 +1598,13 @@ final class GraphSidebar {
             displayTools.keyPressed(key, sc, mod);
             return true;
         }
+        // 功放电脑「监听音频」页：Esc 回「方块」页，其余吞掉（页里没有输入框）。
+        // The amplifier computer's Monitor Audio page: Esc returns to the Block page and
+        // everything else is swallowed (the page has no fields).
+        if (open == Section.AMPLIFIER_MONITOR) {
+            if (key == 256) backToBlockSection();
+            return true;
+        }
         if (open != Section.RADAR_VISUAL && open != Section.RADAR_SCAN) return false;
         if (key == 256) { backToBlockSection(); return true; } // Esc = 返回 / Back
         if (key == 257) { // Enter = 应用/保存 / Apply / Save
@@ -1609,6 +1652,9 @@ final class GraphSidebar {
         if (open == Section.GRAPH && inlineTools() != null) {
             return displayTools.mouseDragged(mx, my, btn, dx, dy);
         }
+        if (open == Section.AMPLIFIER_MONITOR && amplifierMonitor != null) {
+            return amplifierMonitor.mouseDragged(my);
+        }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             return radarVisual.mouseDragged(mx, my, btn, dx, dy);
         }
@@ -1627,6 +1673,9 @@ final class GraphSidebar {
         }
         if (open == Section.GRAPH && inlineTools() != null) {
             return displayTools.mouseReleased(mx, my, btn);
+        }
+        if (open == Section.AMPLIFIER_MONITOR && amplifierMonitor != null) {
+            return amplifierMonitor.mouseReleased();
         }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             return radarVisual.mouseReleased(mx, my, btn);
@@ -2504,6 +2553,15 @@ final class GraphSidebar {
                         return true;
                     }
                 }
+                // 功放电脑：监听音频入口开侧栏页。
+                // The amplifier computer's Monitor Audio entry opens the sidebar page.
+                if (ed.host.supportsAmplifierMonitor() && btn == 0 && inRect(blockRowRect(0), mx, my)) {
+                    pressBlockRow(3);
+                    ed.unfocusNameEdit();
+                    ed.commitFocusedEnterActions();
+                    setSection(Section.AMPLIFIER_MONITOR);
+                    return true;
+                }
                 // 图名下的直控（多目标/自动/玩家/生物/结构）：立即发包。
                 // The direct toggles under the name (multi/single, auto/manual, filters) ship immediately.
                 if (ed.host.supportsRadarSettings() && btn == 0) {
@@ -2557,6 +2615,13 @@ final class GraphSidebar {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
                 if (blockSettingsPage != null) blockSettingsPage.mouseClicked(mx, my, btn);
+                return true;
+            }
+        }
+        if (open == Section.AMPLIFIER_MONITOR) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (amplifierMonitor != null) amplifierMonitor.mouseClicked(mx, my, btn);
                 return true;
             }
         }
@@ -2634,6 +2699,13 @@ final class GraphSidebar {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
                 if (monitorSettings != null) monitorSettings.scrollWheel(mx, my, sy);
+                return true;
+            }
+        }
+        if (open == Section.AMPLIFIER_MONITOR) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (amplifierMonitor != null) amplifierMonitor.scrollWheel(mx, my, sy);
                 return true;
             }
         }

@@ -24,6 +24,10 @@
 
 - 修复：雷达宿主上，第三方附属注册的「方块」设置页入口行与雷达的「扫描设置」入口行重叠（入口行起点写死在首行之后第 3 行）；现在它们排在该宿主的全部机制行之后。 / Fix: on radar hosts the third-party Block settings entry rows overlapped the radar's Scan Settings row (their origin was pinned at three rows past the first); they now follow all of the host's own mechanic rows.
 
+### ✨ 功放电脑监听音频侧栏 / Amplifier Monitor Audio Sidebar
+
+- 功放电脑的「监听音频节点」设置从画布浮层收进侧栏：「方块」页在图名下多一行入口，点开监听音频页——第一行「自动（图最上方）」，其后每个 MUSIC 节点一行（曲名，空则「未命名曲目」），生效行高亮（被删的监听节点悬空时回落到最上方并高亮「自动」）；点行即时生效，替换掉原来的画布按钮、浮层与滚动条。行数超出页面高度时可滚轮滚动、拖滚动条。 / The amplifier computer's Monitor Audio Node setting leaves its canvas overlay for the sidebar: the Block page gains an entry row under the graph name that opens the Monitor Audio page — the first row is Auto (graph topmost), then one row per MUSIC node (song name, or "Untitled song"), with the effective row highlighted (a deleted pin falls back to the topmost and highlights Auto); a row click applies at once, replacing the old canvas button, panel and scrollbar. When the rows exceed the page height the wheel scrolls the list and the scrollbar drags.
+
 ### ✨ 图编辑器待机 / Graph Editor Idle Showcase
 
 - 节点图连续两分钟无输入后，用低亮度 3D 示例图取代静止的编辑界面，以降低烧屏风险。镜头巡游、信号沿连线流动，节点介绍随画面移动并淡入淡出。移动鼠标、滚轮、点击或按键即可唤醒；唤醒操作不会编辑图或改变视角。 / After two minutes without input, a dim 3D demo graph replaces the static editor to reduce burn-in risk. The camera tours the nodes, signals travel along the wires, and short captions drift and fade. Move the mouse, scroll, click, or press a key to wake without editing the graph or moving the editor camera.

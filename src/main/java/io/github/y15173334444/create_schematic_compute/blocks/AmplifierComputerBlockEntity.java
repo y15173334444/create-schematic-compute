@@ -6,6 +6,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
 import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.AudioSpectrum;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.MusicMonitorTargets;
 import io.github.y15173334444.create_schematic_compute.graph.MusicTransport;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -163,16 +164,7 @@ public class AmplifierComputerBlockEntity extends SyncedGraphBlockEntity impleme
      *  encapsulation IO ({@code GraphNode.getSubNodes}: y ascending, id tie-break). A dangling
      *  pin falls back to the topmost; no MUSIC node → null. */
     static GraphNode resolveMonitoredNode(NodeGraph g, int pinned) {
-        if (pinned != AUTO_MONITOR) {
-            GraphNode n = g.findNode(pinned);
-            if (n != null && n.type == NodeType.MUSIC) return n;
-        }
-        GraphNode top = null;
-        for (var n : g.nodes)
-            if (n.type == NodeType.MUSIC
-                    && (top == null || n.y < top.y || (n.y == top.y && n.id < top.id)))
-                top = n;
-        return top;
+        return MusicMonitorTargets.resolve(g, pinned, AUTO_MONITOR);
     }
 
     /** 监听设置的纯校验核：只接受 AUTO 或「存在且为 MUSIC」的编号，否则维持原值。

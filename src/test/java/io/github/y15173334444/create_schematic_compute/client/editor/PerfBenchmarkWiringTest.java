@@ -435,14 +435,15 @@ class PerfBenchmarkWiringTest {
         assertTrue(t.contains("!isInSubGraph() && !perfBench.isRunning()"),
             "the [X]/compile/run trio is hidden while the cinematic test runs");
         // 宿主屏自带工具行/设置面板也要让位：否则录屏画面不干净，且宿主 UI 会计入 canvas 样本。
-        // 雷达的工具行已整体收进侧栏「方块」页（上面那条侧栏门控覆盖），画布不再有宿主 UI。
+        // 雷达的工具行与功放电脑的监听面板都已整体收进侧栏「方块」页（上面那条侧栏门控覆盖），
+        // 两者的画布不再有宿主 UI；全息显示器与音响仍带画布上的宿主 chrome，必须自行门控。
         // Host-screen toolbars/settings panels must yield too: otherwise the recording is not
-        // clean and the host UI would enter the canvas samples. The radar's toolbar moved into
-        // the sidebar's Block page (covered by the sidebar gate above), so its canvas has no
-        // host chrome left.
+        // clean and the host UI would enter the canvas samples. The radar toolbar and the
+        // amplifier's monitor panel both moved into the sidebar's Block page (covered by the
+        // sidebar gate above), so their canvases carry no host chrome; the monitor and the
+        // speaker still draw canvas chrome and must gate it themselves.
         String blocks = "src/main/java/io/github/y15173334444/create_schematic_compute/blocks/";
-        for (String f : new String[]{"AmplifierComputerScreen.java", "MonitorScreen.java",
-            "SpeakerScreen.java"}) {
+        for (String f : new String[]{"MonitorScreen.java", "SpeakerScreen.java"}) {
             String body = read(blocks + f);
             assertTrue(body.contains("renderGraphCanvas") && body.contains("isPerfTestRunning()"),
                 f + " must gate its renderGraphCanvas chrome on the perf lock");
