@@ -618,9 +618,21 @@ public final class MonitorDisplayEditor {
             GraphNode na = graph.findNode(a.nodeId()), nb = graph.findNode(b.nodeId());
             int la = na != null ? na.layerIndex : 0;
             int lb = nb != null ? nb.layerIndex : 0;
-            return Integer.compare(lb, la); // descending: higher layerIndex = front = rendered last
+            return compareDrawOrder(la, lb);
         });
         return list;
+    }
+
+    /** 显示画布的绘制序：layerIndex 升序 = 从后往前画，最后画的在最前（与世界 / HUD 渲染同序）。
+     *  图层列表按同一语义降序排（上方 = layerIndex 更高 = 最前）。
+     *  Draw order of the editor canvas: ascending layerIndex = back to front, the last drawn
+     *  being the front-most (the same order as the world and HUD renderers). The layer list
+     *  sorts descending on the same semantics (top row = higher layerIndex = front-most).
+     *  @param a 前者 layerIndex / the first layer index
+     *  @param b 后者 layerIndex / the second layer index
+     *  @return 比较结果 / the comparison */
+    static int compareDrawOrder(int a, int b) {
+        return Integer.compare(a, b);
     }
 
     /** Clamp IMAGE normalized position using rotated-AABB-aware bounds,
