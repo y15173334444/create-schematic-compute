@@ -260,4 +260,73 @@ class ScreenTransformTest {
         double f = ScreenTransform.wheelNotchFactor(37, 1.05) * ScreenTransform.wheelNotchFactor(83, 1.05);
         assertEquals(ScreenTransform.wheelNotchFactor(120, 1.05), f, 1e-9);
     }
+
+    // ── 多选拖动整组位移（groupDragDelta）──────────────────────────────────────
+    // ── Multi-select group displacement (groupDragDelta) ──────────────────────
+    // 整组共用**一个**位移、只量化一次；吸附关时该位移是整数屏幕像素——只有整像素步进
+    // 才能让不同小数原点的所有节点在同一时刻跨越渲染取整阈值（实机「慢拖时每个节点跳
+    // 1px 的阈值不一样」的根因）。
+    // The whole group shares <b>one</b> displacement, quantized once; with snapping off it is
+    // whole screen pixels — only a whole-pixel step crosses the render rounding threshold of
+    // nodes with different fractional origins at the same instant (the live report "each
+    // node's 1px step threshold differs on slow drags").
+
+    /** 整数屏幕原点（transX/transY 恒为整数）。 / Integer screen origin (transX/transY are integers). */
+    private static final int DRAG_TRANS = 97;
+    private static final float[] DRAG_ORIGINS = {0f, 0.25f, 0.5f, 0.75f, 13.3f, -7.8f, 1000.4f};
+
+    /** 某节点在当前原点施加 dx 后，屏幕原点实际跳了几像素。 / Screen-pixel step of a node after dx. */
+    private static int dragScreenStep(float origin, float dx, float zoom) {
+        return Math.round((origin + dx) * zoom + DRAG_TRANS) - Math.round(origin * zoom + DRAG_TRANS);
+    }
+
+    @Test
+    @DisplayName("整组位移·吸附关：同一步进，各节点 1px 阈值同刻跨越 / group delta, snap off: one shared whole-pixel step")
+    void groupDragDeltaSnapOffSharesOneWholePixelStep() {
+        float[] d = ScreenTransform.groupDragDelta(2.7f, -1.2f, false, NodeRenderer.GS, 0f, 0f, 1f);
+        assertEquals(3f, d[0], 1e-5f, "x quantised to a whole screen pixel at zoom 1");
+        assertEquals(-1f, d[1], 1e-5f, "y quantised to a whole screen pixel at zoom 1");
+        int expectedStep = Math.round(2.7f);
+        for (float origin : DRAG_ORIGINS) {
+            assertEquals(expectedStep, dragScreenStep(origin, d[0], 1f),
+                "every node steps by the same pixel count regardless of its fractional origin");
+        }
+    }
+
+    @Test
+    @DisplayName("整组位移·吸附关+分数缩放：步进仍是整数屏幕像素 / group delta at fractional zoom: the step is still whole pixels")
+    void groupDragDeltaSnapOffQuantisesAtFractionalZoom() {
+        float zoom = 0.5f;
+        float[] d = ScreenTransform.groupDragDelta(1.2f, 0f, false, NodeRenderer.GS, 0f, 0f, zoom);
+        assertEquals(2f, d[0], 1e-5f, "1 screen px at zoom 0.5 = 2 graph px");
+        int expectedStep = Math.round(1.2f * zoom);
+        for (float origin : DRAG_ORIGINS) {
+            assertEquals(expectedStep, dragScreenStep(origin, d[0], zoom),
+                "fractional origins cross their rounding threshold together");
+        }
+    }
+
+    @Test
+    @DisplayName("整组位移·吸附开：锚点落点对齐网格、位移不随节点原点变 / group delta, snap on: the anchor lands on the lattice")
+    void groupDragDeltaSnapOnAnchorsTheClickedNode() {
+        float anchorX = 11f, anchorY = 17f;
+        float[] d = ScreenTransform.groupDragDelta(40f, 20f, true, NodeRenderer.GS, anchorX, anchorY, 1f);
+        assertEquals(0, Math.floorMod(Math.round(anchorX + d[0]), NodeRenderer.GS),
+            "anchor x lands exactly on a grid line");
+        assertEquals(0, Math.floorMod(Math.round(anchorY + d[1]), NodeRenderer.GS),
+            "anchor y lands exactly on a grid line");
+        assertEquals(49f, d[0], 1e-5f, "x follows the anchor's snapping, not the raw delta");
+        assertEquals(13f, d[1], 1e-5f, "y follows the anchor's snapping, not the raw delta");
+        // 位移是组内共用值：两节点间距分毫不动 / the displacement is shared: the gap is preserved
+        float a = 12.4f, b = 55.9f;
+        assertEquals(a - b, (a + d[0]) - (b + d[0]), 1e-5f, "relative layout is preserved");
+    }
+
+    @Test
+    @DisplayName("整组位移·无网格的吸附开：退化为未量化位移 / group delta without a lattice: raw passes through")
+    void groupDragDeltaSnapWithoutLatticePassesRawThrough() {
+        float[] d = ScreenTransform.groupDragDelta(3.5f, -2.5f, true, 0f, 9f, 9f, 1f);
+        assertEquals(3.5f, d[0], 1e-5f);
+        assertEquals(-2.5f, d[1], 1e-5f);
+    }
 }
