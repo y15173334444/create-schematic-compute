@@ -334,11 +334,13 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
   *Top toolbar*: just the three kept buttons, hugging the top-left corner (y=2) —
   no full-width top bar anymore.
 - **顶栏**：已整条退役；图名/子图返回/模式标识住进侧边栏「图」板块，22px 高度归还画布。
-  `TOP_BAR_H` 常量保留给监视器显示模式等自带顶条的表面，图编辑器自身不再引用它排版。
+  `TOP_BAR_H` 常量保留给仍按顶条高度定位工具栏的宿主屏（功放电脑 / 音响），图编辑器自身不再引用它排版；
+  最后一个自带顶条的表面——全息显示器显示布局模式——已于 2026-12-12 随显示器侧栏线退役。
   *Top bar*: retired outright; name / Back / mode indicator live in the sidebar's
   "Graph" section and the 22px returns to the canvas. The `TOP_BAR_H` constant stays
-  for surfaces with their own top strip (monitor display mode); the graph editor no
-  longer lays itself out against it.
+  for host screens that still offset their toolbar by the strip (amplifier computer / speaker);
+  the graph editor no longer lays itself out against it. The last surface with a top strip of
+  its own — the monitor's display-layout mode — retired on 2026-12-12 with the monitor sidebar line.
 
 ## 四、板块 / Sections
 

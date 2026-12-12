@@ -1,10 +1,12 @@
 # 全息显示器：显示布局工具与屏幕设置迁入侧栏
 
-> 🔶 **施工中 / In progress**（2026-12-12 立项；拍板记录见 §3，实施记录见 §10）
-> 线：worktree `create-schematic-compute-monitor-settings`，分支 `feat/monitor-block-settings`（基点 `3a7f7d69`）。
+> ✅ **代码已落地，待实机验收 / Implemented, pending in-game acceptance**（2026-12-12 立项并完成施工；拍板记录见 §3，实施记录与偏差见 §10）
+> 线：worktree `create-schematic-compute-monitor-settings`，分支 `feat/monitor-block-settings`（基点 `3a7f7d69`），**未合并、未推送**。
 > 设计以用户三轮追问的拍板为准；本文只做机制级记录，行号不作锚点。
-> 🔶 In progress (opened 2026-12-12; rulings in §3, implementation log in §10). The rulings
-> below are the record; this note is mechanism-level only — line numbers are never anchors here.
+> ✅ Implemented on 2026-12-12 (opened and built the same day; rulings in §3, implementation log and
+> deviations in §10); in-game acceptance is still pending. Branch `feat/monitor-block-settings` off
+> `3a7f7d69`, unmerged and unpushed. The rulings below are the record; this note is mechanism-level
+> only — line numbers are never anchors here.
 
 ## 1. 背景与目标
 
@@ -203,19 +205,20 @@ HUD 开关不在本页：它是「方块」页的直控行，点击即发包。
 | 贴右缘的图层浮层（`MonitorLayerPanel` 自算屏宽定位） | 工具页内的图层列表（同一状态机，几何改取页矩形） |
 | 上述界面的语言键（两种语言同步清） | 新页的新键 |
 
-`GraphEditor.TOP_BAR_H` 仍被图编辑器其它覆盖层使用，不动。
+`GraphEditor.TOP_BAR_H` 仍被功放电脑与音响两个宿主屏用来定位工具栏，不动。
 
 ## 7. 实施批次
 
 | 批 | 内容 | 提交 |
 |---|---|---|
-| 0 | 本设计文档 | `docs:` |
-| 1 | 3D 线框预览 + 屏幕设置页（草稿、分组滑块、应用）+ 数据缝的屏幕设置面 | `feat:` |
-| 2 | 侧栏接入：图标条新项、工具页（图层列表 + 缩放/旋转）、「方块」页显示器行、画布让位、输入路由接管、性能测试门 | `feat:` |
-| 3 | 退役旧界面与无用语言键 | `refactor:` |
-| 4 | `docs/code-architecture.md` 同步 + 本文 §10 实施记录 | `docs:` |
+| 0 | 本设计文档 | `38f1f7ae` `docs:` |
+| 1a | 线框图元自雷达渲染器原样迁出到两种预览共用的 `WireframePrimitives`（纯重构） | `da54dddd` `refactor:` |
+| 1b | 3D 线框预览 + 屏幕设置页（草稿、分组滑块、应用）+ 数据缝的屏幕设置面 + 「方块」页的 HUD/屏幕设置两行 | `b2904aa7` `feat:` |
+| 2 | 侧栏接入：图标条新项、工具页（图层列表 + 缩放/旋转）、「方块」页机制行数按宿主给、画布让位、输入路由接管、性能测试门；图层浮层随列表迁入工具页而退役 | `c6fc17a2` `feat:` |
+| 3 | 退役其余旧界面：显示模式顶栏与内联 S/R、居中设置弹窗、图模式「显示」按钮、无用常量与语言键 | `8a2e6a3d` `refactor:` |
+| 4 | `docs/code-architecture.md`、侧栏计划、登记册同步 + 本文 §10 实施记录 | 本笔 `docs:` |
 
-`changelog/unreleased.md` 的条目随批 3 落（功能对玩家可见的终态在那时达成）。
+与计划的偏差：图元搬迁从批 1 里单独拆成了一笔纯重构（便于审阅与二分）；图层浮层的退役从批 3 提前到批 2（列表迁入工具页后浮层就没有存在理由，中间提交不必同时维护两种定位）；「方块」页的两行随批 1 落地（设置页一出现就有入口）。`changelog/unreleased.md` 的条目随批 3 落。
 
 ## 8. 验证
 
@@ -228,6 +231,8 @@ HUD 开关不在本页：它是「方块」页的直控行，点击即发包。
 - 预览取景的台阶函数：台阶内不动、跨台阶跳一档。
 - 源码锚：退役的顶栏/「显示」按钮/居中弹窗不得回潮；显示模式的输入路由必须经宿主钩子；`MonitorScreen` 保留性能测试门（既有 `PerfBenchmarkWiringTest` 锁）。
 - 语言键：新增键在 `zh_cn` 与 `en_us` 成对出现；退役键两份都不剩。
+
+状态（2026-12-12）：无头部分已全部落地——`MonitorScreenPreviewTest`（取景台阶、非法输入、位姿对照世界渲染器）、`MonitorSettingsMathTest`（值域、刻度往返、角度归一、格式与分组）、`DisplayLayoutGeometryTest`（让位几何）、`MonitorScreenGeometryTest`、`MonitorSidebarWiringTest`（接线锚、退役回潮锁、图标条项目表、语言键成对）。全量 1786 绿（基线 1744），`./gradlew javadoc` 在本分支上是绿的。
 
 **实机**（用户验收）：
 
@@ -246,8 +251,33 @@ HUD 开关不在本页：它是「方块」页的直控行，点击即发包。
 - **显示模式下节点库加节点**：新加的文字/图像节点会直接出现在显示画布上（这是既有行为，只是以前到不了入口）。加封装节点不会进入子图。
 - **`/` 控制台开台键**：其开台门在按键守卫链的画布段之后，显示模式下接管早于它——键盘 `/` 开台在显示模式里仍不可用，需点图标条终端项。属既有缺口，不在本线范围；若要补，另行立项。
 - **工具页与其它浮窗互斥**：开节点库会收起工具页（单浮窗口径）。回工具页点图标条常亮项即可。
-- **实机前的未知数**：工具页在 270 像素高窗口里，列表只余约 5 行；页底缩放/旋转段占高固定。
+- **实机前的未知数**：工具页在 270 像素高窗口里，列表只余约 104 像素（3 行）；页底缩放/旋转段占高固定。
+- **输入框里按 Esc 是退出显示模式**，不是只取消这一条输入（与雷达页「Esc 离页」同一口径）；退出前会提交未落定的改动。只想放弃输入时，把值改回或让它保持无效即可。
+- **原有的零散死代码没动**（两个旧语言键、一个死常量、两个死字段与若干未使用 import），登记在登记册条目『显示器显示布局周边的零散死代码（原有）』，等单独一笔清理。
 
 ## 10. 实施记录
 
-（落地后回写：各批提交号、与设计的偏差、实机结论。）
+### 10.1 提交
+
+见 §7。
+
+### 10.2 与设计的偏差
+
+- **2D 画布的实时预览现在真的改画幅。** 原居中弹窗号称宽/长实时预览，但画布比例读的是方块实体的值，草稿只改内边距；现在比例取生效值（草稿覆写优先）。设计 §5.4 写的是「沿用原弹窗行为」，落地沿用的是它的意图。
+- **预览线宽按像素归一**，没有照搬雷达视觉效果页的「方块单位 × 补偿系数」——后者在取景变大时会细到不足 1 像素。为此参考网格图元的入口从「补偿系数」改成直接收半宽，雷达调用点传入它原先在内部算的值，输出不变。
+- **屏幕几何值类型 `MonitorScreenGeometry` 住 `client` 根包**（设计未点名落点）：渲染器与编辑器都要读它，放根包两边都朝它引，不让渲染器反向依赖编辑器包。
+- **工具页类名 `DisplayToolsPanel`**（设计 §5.3 写的是 `MonitorToolsPanel`）。
+- **输入框里按 Esc = 退出显示模式**，与雷达页「Esc 离页」同一口径；退出前会提交未落定的改动（只提交有效的字段）。
+- **顺带修掉的既有缺陷**：第三方附属的「方块」设置入口行起点写死在「直控首行 + 3 行」，在雷达宿主上与「扫描设置」入口行重叠；机制行数改按宿主给之后自然修正，已记入 changelog。
+- **随退役一并清掉的死代码**：`ff2`（唯一调用方是旧面板）、显示编辑器的类日志器（唯一调用方是内联 S/R 的解析异常分支）、`MonitorScreen` 的 `I18n` 导入。原有的零散死代码没动，登记在登记册条目『显示器显示布局周边的零散死代码（原有）』。
+
+### 10.3 实施中确认的事实
+
+- 侧栏在 `GraphEditor` 的字段初始化里构造，那时宿主尚未赋值——图标条项目表因此按宿主惰性计算（`GraphSidebar.pageItemsFor`）。
+- 1.21.1 的 `AbstractWidget` 没有 `setXY`；`VertexConsumer` 在 `com.mojang.blaze3d.vertex`。
+- `./gradlew javadoc` 在本分支上是绿的（main 基线未单独复跑）；登记册条目『`javadoc` 任务在 main 基线上原有 5 处错误』可能已过时，留待确认。
+
+### 10.4 未做 / 待办
+
+- **实机验收未做**，§8 的实机清单全部待勾。按版面常数，GUI 缩放 4 的 270 像素高窗口里工具页的图层列表只余约 104 像素（3 行）。
+- 本分支未合并 main、未推送。

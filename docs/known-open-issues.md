@@ -1,8 +1,8 @@
 # 遗留问题登记 / Known Open Issues
-> 更新日期 / Updated：2026-12-05
+> 更新日期 / Updated：2026-12-12
 > 版本 / Version：1.3.0（WIP）
 > 范围 / Scope：本文件登记**已定性、暂缓修复**的缺陷——每条含症状、机制、触发条件、修复方向与状态。新条目追加在汇总表与正文之后。
-> 状态 / Status：🔶 共 49 行——43 + 公式检查线 2 项（44/45）+ 本批 4 项；28 号以后的分类计数未逐项回填，以汇总表状态列为准（✅ 已实施 21 项〔5/6/8/9/10/11/12/13/14/16/17/24/26/34 + 2026-11-21 批：19/2/7/3/36 + 实测回归批：40/41〕；已拍板销账 1 项〔4 功放越界，2026-11-21 拍板接受现状、不动模型〕；已拍板待实施 2 项〔15 公开 API，波 1 批 A–E 已全部落地、剩波 2 宿主套件；20 观测面 = 独立指令面板形态、后续再合并（2026-11-21 拍板）〕；待办 3 项〔条目 1 待立项；条目 18 半收口（② 回执形态发版后另批）；条目 38 半收口（② 音频计时断言评估后暂缓）；条目 21–23 pinId 类型段开放设计点（21 随附属开发定、22/23 另批）；暂缓面 27/29/30/31/33/35/37/42 与条目 28 半收口（28.2 已随条目 7 收口批实施、28.1 需独立拍板）详见汇总表〕，详见汇总表）；修复落地后把对应条目改为 ✅ 已解决并注明落地版本。
+> 状态 / Status：🔶 共 53 行——43 + 公式检查线 2 项（44/45）+ 后续各线 8 项（46–53；其中 53 为 2026-12-12 显示器侧栏线登记）；28 号以后的分类计数未逐项回填，以汇总表状态列为准（✅ 已实施 21 项〔5/6/8/9/10/11/12/13/14/16/17/24/26/34 + 2026-11-21 批：19/2/7/3/36 + 实测回归批：40/41〕；已拍板销账 1 项〔4 功放越界，2026-11-21 拍板接受现状、不动模型〕；已拍板待实施 2 项〔15 公开 API，波 1 批 A–E 已全部落地、剩波 2 宿主套件；20 观测面 = 独立指令面板形态、后续再合并（2026-11-21 拍板）〕；待办 4 项〔条目 1 待立项；条目 18 半收口（② 回执形态发版后另批）；条目 38 半收口（② 音频计时断言评估后暂缓）；条目 21–23 pinId 类型段开放设计点（21 随附属开发定、22/23 另批）；条目 53 零散死代码清理（小项）；暂缓面 27/29/30/31/33/35/37/42 与条目 28 半收口（28.2 已随条目 7 收口批实施、28.1 需独立拍板）详见汇总表〕，详见汇总表）；修复落地后把对应条目改为 ✅ 已解决并注明落地版本。
 > ⚠️ 引用约定 / Reference convention：引用本册条目一律用**标题**（如「known-open-issues 条目『频道释放依赖快照路径』」），
 > **不要用 `#N`** —— GitHub 会把 `#N` 自动链接到仓库的真实 issue（`issue #10/#11/#12/#15/#17` 等才是真链接），
 > 本册的 `## 1./## 2.` 只是本地序号。/ Always cite register entries by **title**, never as `#N` —
@@ -63,10 +63,11 @@
 | 46 | 复制冲刷不带频道名（复制件服务端无频道） | Ctrl+D 复制的「裸 ADD_NODE_REQUEST + 数据 op 逐项补」没有一项携带 `signalName`、协议面也无 SET_SIGNAL_NAME——副本频道名只活在客户端，服务端为空、下次全量同步再抹回 | 复制改走 ADD_NODE 快照形（零协议面、随件带 signalName/bandTypes 全量）或补 SET_SIGNAL_NAME op | 🔶 待办（2026-12-05 停住栈草稿收编改号） |
 | 47 | 私有读方取到上游标签却连不上（展示面与连接门两源分叉） | 展示面 `effective(本地声明, 频道定义)` 已亮上游标签，连接门只看本地声明表——PRIVATE_IN 无定义收敛，新读方灰槽恒被拒 | 落线时「上游点亮」进本地槽：频道定义（`SignalBusPort` 声明读口，与徽标同源）∨ 同图发布方声明；两源皆空保持灰；发布方声明即刻发布定义；同图读方随上游镜像；跨图改型落线全跟随 + 类型包落地镜像 | ✅ 已修（2026-12-05 五笔 `f6d9eb4d`/`aceb6940`/`716794b2`/`3933fa08`/`e433ba3d`，19 锚；实机复验同图与跨图改型面全过） |
 | 48 | 信号探针无变化时显示「---」（展示困惑，不影响求值） | 探针读数断粮三窗叠加：快照广播「内容变化才发」（`sameContent` 差分门，最小数据面纪律）+ 缓存 EMPTY 采样早退（ChunkWatch 兜底只补运行中宿主）+ `probeHistory` 是 transient 随 2.0s 全量同步清零 | 探针区分「无数据/值 0」或采样改「最后已知值 + 陈旧度标注」，或编辑器打开时补发一次快照（不动差分门） | 🔶 待办（2026-12-05 治本批重做线实机登记；展示面治理批次择机收） |
-| 49 | 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族） | 种子主题只收编了设置面板、侧栏、像素、NBS 与图编辑器等值替换；方块界面（便携终端 / 音响 / 功放；雷达已随 2026-12-05 block-visual-settings 线改走主题角色）与显示器编辑器的写死框架色、`NodeRenderer.CT/CD` 常量、`§e`/`§7` 等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）、性能监视器数据可视化色、`EditBox`/`ColorPickerWidget`/`MultiLineEditBox` 自带色仍不随种子 | 按「框架色收，内容色不收」逐面收编；格式码文字要语义化不是换色；数据可视化色显式定调为内容色 | 🔶 暂缓（2026-12-05 抛光线登记） |
+| 49 | 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族） | 种子主题只收编了设置面板、侧栏、像素、NBS 与图编辑器等值替换；方块界面（便携终端 / 音响 / 功放；雷达已随 2026-12-05 block-visual-settings 线改走主题角色）与显示器编辑器的写死框架色（其居中设置弹窗与自绘顶栏已随 2026-12-12 显示器侧栏线退役，新页走主题角色；余下的是显示画布网格与图层行）、`NodeRenderer.CT/CD` 常量、`§e`/`§7` 等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）、性能监视器数据可视化色、`EditBox`/`ColorPickerWidget`/`MultiLineEditBox` 自带色仍不随种子 | 按「框架色收，内容色不收」逐面收编；格式码文字要语义化不是换色；数据可视化色显式定调为内容色 | 🔶 暂缓（2026-12-05 抛光线登记） |
 | 50 | 侧栏与设置套件两份动效助手 | 170ms ease-out 时钟曲线两处实现：`GraphSidebar.slideProgress`（私有方法）与设置套件的 `EditorSettingsMotion`；曲线参数手抄两份，改动要同步 | 合并为一份公共助手（当初不合是因为侧栏线有并行未提交改动，现已无阻） | 🔶 暂缓（2026-12-05 抛光线登记） |
 | 51 | lang 里 `gui.create_schematic_compute.back` 键重复定义 | 两份 lang（en_us 与 zh_cn）各把 `back` 键定义两次，后值覆盖前值；JSON 合法但键重复是隐患，排查文案时会误判「没生效」 | 每份 lang 去重留一份 | 🔶 待办（小项，原有问题非本线引入） |
 | 52 | `javadoc` 任务在 main 基线上原有 5 处错误 | `FormulaAst` / `FormulaParser` 的 record 组件缺 `@param`、`AbstractGraphScreen` 的 HTML 标签问题——main 就红，不是本线引入；本线自查口径 = 只看自己改的类诊断数是否为 0 | 择机修 5 处（每 `<p>` 只闭合一次、record 组件补 `@param`） | 🔶 暂缓（2026-12-05 抛光线登记，与本线无关） |
+| 53 | 显示器显示布局周边的零散死代码（原有） | 2026-12-12 显示器侧栏线盘点时发现、非该线引入：① 两份 lang 里 `gui.create_schematic_compute.monitor.block_screen` 与 `monitor.hud` 两个键全仓零引用（旧标签页时代遗留）；② `GeometryConstants.MONITOR_TOOLBAR_H` 只有定义（工具条并入顶栏时留下的）；③ `MonitorDisplayEditor` 的 `lastClickTime` / `lastClickNodeId` 只声明不读写（双击检测实际在 `MonitorScreen`），该类与 `MonitorScreen` 还有若干未使用的 import | 单独一笔清理提交：删两个键、一个常量、两个死字段与未使用 import；零行为变更，跑全量即可 | 🔶 待办（小项，原有问题非本线引入） |
 
 ---
 
@@ -1581,13 +1582,18 @@ SET_PIN_TYPE 也收编进快照一体，推荐。
   等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）——这是文字语义不是配色，收编要换成
   语义化标记而非调色；④ 性能监视器数据可视化色（柱条、帧率阶梯）——按内容色口径不随种子，缺的是显式
   定调；⑤ `EditBox` / `ColorPickerWidget` / `MultiLineEditBox` 控件自带的写死颜色。
+- 2026-12-12 更新：显示器侧栏线退役了显示器编辑器的居中设置弹窗与自绘顶栏，新增的工具页与屏幕设置页
+  全走 `EditorTheme` 角色；本条对显示器编辑器余下的面是显示画布网格与图层行的写死色（偏内容色，收编时
+  逐面判）。
 - 修复方向：逐面按同款回潮锁收编（退役字面量 + 实时取色源码锚）；格式码文字单独一批做语义化；
   数据可视化色只补「显式内容色」声明，不进种子派生。
 - 状态：🔶 暂缓（2026-12-05 抛光线登记；默认外观不受影响，换种子时这些面保持原色）。
 / Deferred: five families stay outside the seed theme — block screens (radar chrome now uses theme roles since 2026-12-05) & the monitor editor's
   hard-coded chrome, NodeRenderer's CT/CD constants, format-code text (a semantics problem, not a
   palette one), the perf monitor's data-visualisation colours (content by the established rule), and
-  the EditBox / ColorPickerWidget / MultiLineEditBox built-ins.
+  the EditBox / ColorPickerWidget / MultiLineEditBox built-ins. Monitor update 2026-12-12: the monitor editor's centred settings popup and self-drawn top bar
+  are retired and the new sidebar pages use theme roles; what remains there is the display
+  canvas grid and the layer rows.
 
 ## 50. 侧栏与设置套件两份动效助手
 
@@ -1620,3 +1626,20 @@ SET_PIN_TYPE 也收编进快照一体，推荐。
   HTML issues). The polish line's self-check scoped to its own classes; the five stay for a
   dedicated fix.
 
+## 53. 显示器显示布局周边的零散死代码（原有）
+
+- 机制：2026-12-12 显示器侧栏线盘点时发现，均非该线引入，也没顺手清（按「零碎清理另开提交」
+  的口径留在这里）。① 两份 lang 里 `gui.create_schematic_compute.monitor.block_screen` 与
+  `gui.create_schematic_compute.monitor.hud` 两个键全仓零引用（旧标签页时代的遗留）；②
+  `GeometryConstants.MONITOR_TOOLBAR_H` 只有定义、没有读者（工具条并入顶栏时留下的）；③
+  `MonitorDisplayEditor` 的 `lastClickTime` / `lastClickNodeId` 只声明不读写（双击打开像素编辑器
+  的检测实际在 `MonitorScreen`），该类与 `MonitorScreen` 还各有若干未使用的 import（`Checkbox` /
+  `Component` / `PacketDistributor` / `ArrayList` / `Axis` 等）。
+- 修复方向：单独一笔清理提交——删两个键、一个常量、两个死字段与未使用 import；零行为变更，
+  跑全量测试即可。
+- 状态：🔶 待办（小项，原有问题非本线引入）。
+/ Scattered dead code around the monitor's display layout, all pre-existing and left alone on
+  the "trivial cleanups get their own commit" rule: two unreferenced lang keys
+  (`monitor.block_screen`, `monitor.hud`), the never-read `GeometryConstants.MONITOR_TOOLBAR_H`,
+  two write-only fields on `MonitorDisplayEditor`, and a handful of unused imports there and on
+  `MonitorScreen`. One dedicated cleanup commit; zero behaviour change.
