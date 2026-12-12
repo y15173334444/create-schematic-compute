@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
+import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeCategory;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
@@ -8,22 +9,34 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.I18n;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
 
 /**
- * 添加节点菜单：分类列表 + 搜索框 + 滚动条 + 双列布局开关（自 {@link NodeRenderer} 拆分，
- * docs/gui-decomposition-plan.md 步骤 5 第一刀——菜单状态最独立）。
- * The add-node menu: category list + search box + scrollbar + two-column toggle, split out of
- * {@link NodeRenderer} (roadmap step 5, first cut — the menu's state is the most self-contained).
+ * 添加节点菜单：**节点预览磁贴** + 分类列表 + 搜索框 + 滚动条 + 双列布局开关
+ * （自 {@link NodeRenderer} 拆分，docs/gui-decomposition-plan.md 步骤 5 第一刀）。
+ * The add-node menu: **node-preview tiles** + category list + search box + scrollbar +
+ * two-column toggle, split out of {@link NodeRenderer} (roadmap step 5, first cut).
  *
- * <p><b>行为零变更</b>：实现逐字搬迁。对外面不变——{@link NodeRenderer} 保留全部门面方法
- * （渲染 / 分类点击 / 滚动 / 搜索输入）并委托到本类，调用方零改动。主题色仍经
- * {@link NodeRenderer} 的包级访问器读取（单一来源，色板不随本刀搬移）。
- * <b>Behaviour-preserving</b>: bodies moved verbatim. The external surface is unchanged —
- * {@link NodeRenderer} keeps every facade method (render / category click / scroll / search
- * input) delegating here, so no caller changes. Theme colours still come from
- * {@link NodeRenderer}'s package-level accessors (single source; the palette does not move
- * with this cut).</p>
+ * <p><b>布局单源</b>：条目高度、列位、磁贴矩形只在 {@link #buildLayout} 里算一次，
+ * 渲染 / 分类折叠命中 / 拖拽起手命中（{@link #libraryHit}）都读同一份结果——预览磁贴是
+ * 变高的（预览缩放按节点体型拟合），此前「高度预计算 / 条目循环」两份手工同步的写法
+ * 在变高布局下必然游标错位（(c)1 家族）。<b>单一来源</b>：entry heights, columns and
+ * tile rects are computed once in {@link #buildLayout}; rendering, category toggles and the
+ * drag-start hit ({@link #libraryHit}) all read that one result. Preview tiles have variable
+ * heights (the preview zoom fits each node's shape), so the old hand-synced
+ * "height precompute / entry loop" pair would drift — the (c)1 cursor-misalignment family.</p>
+ *
+ * <p>磁贴 = 缩小版节点本体（{@link NodeRenderer#renderPreviewNodes}，与设置页色板预览同一条
+ * 绘制路径）+ 底部名称标签。拖动起手时把磁贴的预览缩放与屏幕原点交给
+ * {@link NodeLibraryDrag}，虚影与落点缩放都以它为准。
+ * A tile is the node body rendered small ({@link NodeRenderer#renderPreviewNodes}, the same
+ * draw path as the settings palette preview) plus a name label underneath. On drag start the
+ * tile's preview zoom and screen origin go to {@link NodeLibraryDrag}, which keeps the ghost
+ * and the drop animation at exactly the preview size.</p>
  */
 final class NodeAddMenu {
 
@@ -34,9 +47,15 @@ final class NodeAddMenu {
     /** 分类表唯一真相源在 {@link NodeCategory}（graph 包），此处只做渲染。
      *  Category table lives in {@link NodeCategory}; this class only renders it. */
     private static final NodeCategory[] CATEGORIES = NodeCategory.values();
-    private final java.util.Map<Integer, Boolean> catExpanded = new java.util.HashMap<>();
+    private final Map<Integer, Boolean> catExpanded = new HashMap<>();
     private float menuRX, menuRY;
     private java.util.function.Predicate<NodeType> currentFilter = null;
+    /** 最近一帧的**外部**过滤器（宿主能力过滤；不含搜索文本）——命中重建布局时与渲染
+     *  同口径（CUSTOM 准入门认它，不认带搜索文本的组合谓词）。
+     *  The last frame's **external** filter (host capability filter; no search text) — hit
+     *  rebuilds use it so they match the render (the CUSTOM admission gate honours it, not
+     *  the search-text-combined predicate). */
+    private java.util.function.Predicate<NodeType> lastExternalFilter = null;
     /** 本帧悬停的自定义节点 id（hovered = CUSTOM 哨兵时有效；GraphEditor 取它构造
      *  携带 customNodeId 的建点 op）。/ This frame's hovered custom node id (valid while
      *  hovered is the CUSTOM sentinel; GraphEditor reads it to build the id-carrying add op). */
@@ -52,7 +71,7 @@ final class NodeAddMenu {
             var s = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(id);
             return s != null ? s.title() : id;
         });
-    // —— ADF 滚动+搜索字段 / scroll + search fields ——
+    // —— 滚动+搜索字段 / scroll + search fields ——
     private float menuW = 0;
     private float menuScrollOff = 0;
     private int menuTotalH = 0;       // 列表总高（不含封顶）/ total list height (uncapped)
@@ -65,6 +84,48 @@ final class NodeAddMenu {
     private boolean menuTwoColumns = false;
     private static final int TOP_H = 34;   // 标题(18) + 搜索框(16) 固定不滚动区 / fixed non-scroll area
     private static final int SCROLLBAR_W = 6;
+    /** 分类标题行高 / category-header row height */
+    private static final int CH = 16;
+    /** 单列内容宽（磁贴左缘 8、右缘 4 与旧列表同口径）/ one column's content width */
+    private static final int COL_W = 144;
+    /** 磁贴左缘缩进（旧条目 ix = menuRX + 8 + col*colW）/ tile left inset (old item x) */
+    private static final int TILE_INSET = 8;
+    private static final int TILE_W = COL_W - 4;
+    private static final int TILE_PAD = 3;
+    /** 磁贴底部名称标签高 / name-label height under the preview */
+    private static final int LABEL_H = 11;
+    /** 预览框最大高 / maximum preview-box height */
+    static final float PREVIEW_MAX_H = 42f;
+    /** 预览框最大宽（列宽减去两侧内缩）/ maximum preview-box width (column minus insets) */
+    static final int PREVIEW_MAX_W = TILE_W - 10;
+    /** 预览最大缩放（0.9 时标题仍可辨认；宽体节点按列宽自动降档）。
+     *  Maximum preview zoom (titles stay legible at 0.9; wide nodes auto-shrink to the column). */
+    private static final float PREVIEW_MAX_ZOOM = 0.9f;
+
+    /** 预览磁贴的缩小节点（每类型/自定义 id 一枚，懒构造；只读绘制，不入图）。
+     *  Miniature nodes for the tiles (one per type/custom id, lazily built; drawn read-only,
+     *  never inserted into a graph). */
+    private final Map<String, GraphNode> previewNodes = new HashMap<>();
+
+    // ══════════════ 布局模型 / layout model ══════════════
+
+    /** 一个库条目：类型 + 可选的 CUSTOM id + 名称。 / One library item. */
+    record Entry(NodeType type, String customId, String label) {}
+
+    /** 分类标题（分类索引用于折叠命中）。/ A category header (the index drives the toggle). */
+    record PlacedHeader(int categoryIndex, float x, float y, float w, float h, String title) {}
+
+    /** 落位条目：x/y 为**面板相对**坐标，y 相对列表顶端（滚动前）。
+     *  A placed entry: x/y are panel-relative; y is relative to the list top (pre-scroll). */
+    record PlacedEntry(NodeType type, String customId, String label,
+                       float x, float y, float w, float h, float previewZoom,
+                       float previewW, float previewH) {}
+
+    /** 布局结果（渲染 / 折叠命中 / 拖拽起手共读）。 / Layout result shared by render, toggle hits and drag-start hits. */
+    record Layout(List<PlacedHeader> headers, List<PlacedEntry> entries, int columns, int width, int contentH) {}
+
+    /** 拖拽起手命中：类型 + 预览缩放 + 预览框屏幕原点。 / Drag-start hit: type, preview zoom and the preview box's screen origin. */
+    record LibraryHit(NodeType type, String customId, float previewZoom, float previewX, float previewY) {}
 
     // ══════════════ 渲染 / render ══════════════
 
@@ -76,9 +137,6 @@ final class NodeAddMenu {
         return renderAddNodeMenu(g, menuX, menuY, mx, my, filter, 0f);
     }
 
-    /** 计算分类中可见节点数（CUSTOM 类按注册表展开：一个已注册 id = 一个条目）。
-     *  Visible count per category (the CUSTOM category expands through the registry:
-     *  one registered id = one entry). */
     /** 注入宿主键（菜单 CUSTOM 段按 {@code CustomNodeRoster.forHost} 过滤；D5 默认拒绝）。
      *  Inject the host key (the menu's CUSTOM section filters through
      *  {@code CustomNodeRoster.forHost}; D5 default-deny). */
@@ -91,16 +149,16 @@ final class NodeAddMenu {
      *  three menu sites — the height precompute (visibleCount) / the entry loops / the
      *  search hits — read this one list, guarding the (c)1 family of cursor misalignment
      *  (height count ≠ entry count = grid overrun). Empty hostKey = empty set. */
-    private java.util.List<String> rosteredCustomIds() {
+    private List<String> rosteredCustomIds() {
         var roster = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRoster.forHost(rosterHost);
-        if (roster.isEmpty()) return java.util.List.of();
-        var out = new java.util.ArrayList<String>();
+        if (roster.isEmpty()) return List.of();
+        var out = new ArrayList<String>();
         for (String id : io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.registeredIds())
             if (roster.contains(id)) out.add(id);
         return out;
     }
 
-    private int visibleCount(NodeCategory cat, java.util.function.Predicate<NodeType> filter) {
+    private int visibleCount(NodeCategory cat, Predicate<NodeType> filter) {
         if (cat == NodeCategory.CUSTOM)
             return (filter == null || filter.test(NodeType.CUSTOM))
                 ? rosteredCustomIds().size() : 0;
@@ -117,7 +175,7 @@ final class NodeAddMenu {
      *  The CUSTOM category's entry count: past the admission gate AND hit by the search
      *  on the *title* (the sentinel's i18n name never gates — review (c)1: gating on it
      *  killed title searches). An empty query always passes. */
-    private int customAdmittedCount(java.util.function.Predicate<NodeType> rawFilter) {
+    private int customAdmittedCount(Predicate<NodeType> rawFilter) {
         if (rawFilter != null && !rawFilter.test(NodeType.CUSTOM)) return 0;
         String lq = menuSearchText.toLowerCase();
         int n = 0;
@@ -132,8 +190,8 @@ final class NodeAddMenu {
      *  与搜索文本解耦——审查批 (c)1）。/ Search-hit custom ids (title-filtered and
      *  title-sorted; admission = the host filter passing the CUSTOM sentinel, decoupled
      *  from the search text — review (c)1). */
-    private java.util.List<String> searchHitCustomIds(java.util.function.Predicate<NodeType> rawFilter) {
-        var out = new java.util.ArrayList<String>();
+    private List<String> searchHitCustomIds(Predicate<NodeType> rawFilter) {
+        var out = new ArrayList<String>();
         if (rawFilter != null && !rawFilter.test(NodeType.CUSTOM)) return out;
         String lq = menuSearchText.toLowerCase();
         for (String id : rosteredCustomIds()) {
@@ -151,54 +209,23 @@ final class NodeAddMenu {
     /** 弹出动画入口：visualDx 在屏幕钳制之后施加到 menuRX（画、裁剪、命中一起动）。
      *  Pop-animation entry: visualDx is applied to menuRX after the screen clamp (draw,
      *  scissor and hit-testing move together). */
-    NodeType renderAddNodeMenu(GuiGraphics g, float menuX, float menuY, int mx, int my, java.util.function.Predicate<NodeType> filter, float visualDx) {
+    NodeType renderAddNodeMenu(GuiGraphics g, float menuX, float menuY, int mx, int my, Predicate<NodeType> filter, float visualDx) {
         // D: 组合外部 filter + 搜索文本 / combine external filter + search text
-        java.util.function.Predicate<NodeType> combined = nt -> {
+        Predicate<NodeType> combined = nt -> {
             if (filter != null && !filter.test(nt)) return false;
             if (menuSearchText.isEmpty()) return true;
             String q = menuSearchText.toLowerCase();
             return I18n.get(nt.displayName).toLowerCase().contains(q);
         };
         currentFilter = combined;
+        lastExternalFilter = filter;
 
-        int ih=14, ch=16, colW=144;
-        // 双列开关开启时面板宽度常驻双列（即使无展开分类也保持，避免切换时面板跳动）
-        // two-column width persists while the toggle is on, even with nothing expanded
-        int maxCols = menuTwoColumns ? 2 : 1;
-        for (int ci = 0; ci < CATEGORIES.length; ci++) {
-            if (visibleCount(CATEGORIES[ci], combined) == 0) continue;
-            if (catExpanded.getOrDefault(ci, false))
-                maxCols = Math.max(maxCols, effectiveCols());
-        }
-        menuW = 16 + maxCols * colW;
         boolean searching = !menuSearchText.isEmpty();
-        int totalH = TOP_H;
-        if (searching) {
-            // 搜索模式：扁平列表高度（无分类标题行）——修复搜索时无法滚动的问题
-            // search mode: flat-list height (no category title rows) — fixes search not being scrollable
-            int n = 0;
-            // 搜索模式总数：内置逐类型 + CUSTOM 按注册 id 数（哨兵不当条目计——审查批
-            // (c)1：哨兵混进内置集合会占用 customIds 游标导致越界）。
-            // Search-mode total: built-ins per type + CUSTOM per registered id (the
-            // sentinel is never an entry — review (c)1: letting it into the built-in set
-            // consumes a customIds cursor and overruns).
-            for (var cat : CATEGORIES) {
-                if (cat == NodeCategory.CUSTOM) { n += customAdmittedCount(filter); continue; }
-                for (var nt : cat.types) if (combined.test(nt)) n++;
-            }
-            int cols = menuTwoColumns ? 2 : 1;
-            totalH += (int)Math.ceil((double)n / cols) * ih;
-        } else {
-            for (int ci = 0; ci < CATEGORIES.length; ci++) {
-                if (visibleCount(CATEGORIES[ci], combined) == 0) continue;
-                totalH += ch;
-                if (catExpanded.getOrDefault(ci, false)) {
-                    int cols = effectiveCols();
-                    int items = visibleCount(CATEGORIES[ci], combined);
-                    totalH += (int)Math.ceil((double)items / cols) * ih;
-                }
-            }
-        }
+        // 布局先算（只依赖展开态/搜索/列开关），再按它定面板高度与钳制。
+        // Layout first (depends only on expansion/search/columns), then clamp against it.
+        Layout layout = buildLayout(searching, filter, combined);
+        menuW = layout.width();
+        int totalH = TOP_H + layout.contentH();
         // A: 真实高度封顶 / height cap
         int maxH = Math.min(totalH, screen.height - 12);
         menuTotalH = totalH; menuMaxH = maxH;
@@ -238,120 +265,33 @@ final class NodeAddMenu {
 
         NodeType hovered = null;
         hoveredCustomId = null;
-        // 浏览模式的条目源与高度预计算/搜索同源（批 D 审查修复：(c)1 家族复发点——
-        // 原实现此处直取 registeredIds()，roster ⊊ 注册表时高度数 ≠ 条目数 → 网格错位
-        // + 未登记 id 显示可点）。registeredIds() 全文件只许出现在 rosteredCustomIds()
-        // 内（锚钉）。
-        // The browse mode's entry source shares the single snapshot with the height
-        // precompute and the search (batch D review fix — the (c)1 family recurrence:
-        // this spot used to read registeredIds() directly, so roster ⊊ registry made the
-        // height count ≠ entry count → grid misalignment plus unrostered ids rendered
-        // clickable). registeredIds() may appear only inside rosteredCustomIds()
-        // (anchor-pinned).
-        var customIds = new java.util.ArrayList<>(rosteredCustomIds());
-        customIds.sort(customTitleOrder);
-        boolean customAdmitted = combined.test(NodeType.CUSTOM);
-        // A: scissor 裁剪列表区 / scissor-clip list area (screen coords, y=0=top)
-        g.enableScissor((int)menuRX, (int)(menuRY + TOP_H), (int)menuRX + (int)menuW, (int)(menuRY + maxH));
+        float listTop = menuRY + TOP_H;
+        float contentTop = listTop - menuScrollOff;
         // 滚动条可见时，hover 排除滚动条区域 / exclude scrollbar from hover when visible
         float hoverRight = menuRX + menuW - (totalH > maxH ? SCROLLBAR_W + 4 : 2);
-        int cy = (int)menuRY + TOP_H - (int)menuScrollOff;
-
-        if (searching) {
-            // D: 搜索模式 — 扁平列表，按匹配度排序。**哨兵绝不进内置集合**（审查批 (c)1：
-            // 空查询必过 combined，哨兵混入会占用 customIds 游标 → get(N) 越界崩溃）；
-            // 自定义条目独立成段（标题过滤 + 标题排序），两段共享同一网格索引空间。
-            // D: search mode — a flat list sorted by relevance. **The sentinel never
-            // enters the built-in set** (review (c)1: an empty query always passes
-            // `combined`, so a smuggled sentinel consumes a customIds cursor → get(N)
-            // overruns); custom entries form their own segment (title-filtered and
-            // title-sorted), sharing the grid index space.
-            var matches = new java.util.ArrayList<NodeType>();
-            for (var cat : CATEGORIES) {
-                if (cat == NodeCategory.CUSTOM) continue;
-                for (var nt : cat.types) if (combined.test(nt)) matches.add(nt);
+        g.enableScissor((int)menuRX, (int)listTop, (int)menuRX + (int)menuW, (int)(menuRY + maxH));
+        // 分类标题 / category headers
+        for (PlacedHeader hdr : layout.headers()) {
+            float hy = contentTop + hdr.y();
+            if (hy + CH < listTop || hy > menuRY + maxH) continue;
+            boolean h = mx >= menuRX + hdr.x() && mx <= hoverRight && my >= hy && my < hy + CH;
+            if (h) g.fill((int)(menuRX + hdr.x()), (int)hy, (int)hoverRight, (int)(hy + CH), NodeRenderer.HOV());
+            drawStr(g, hdr.title(), menuRX + hdr.x() + 4, hy + 2,
+                h ? NodeRenderer.CMH() : NodeRenderer.CCT());
+        }
+        // 预览磁贴 / preview tiles（只画可见段：磁贴变高，全列表逐帧绘制会白付）
+        for (PlacedEntry pe : layout.entries()) {
+            float ex = menuRX + pe.x();
+            float ey = contentTop + pe.y();
+            if (ey + pe.h() < listTop || ey > menuRY + maxH) continue;
+            float right = Math.min(ex + pe.w(), hoverRight);
+            boolean h = mx >= ex && mx <= right && my >= ey && my < ey + pe.h();
+            if (h) {
+                g.fill((int)ex, (int)ey, (int)right, (int)(ey + pe.h()), NodeRenderer.HOV());
+                hovered = pe.type();
+                if (pe.type() == NodeType.CUSTOM) hoveredCustomId = pe.customId();
             }
-            String q = menuSearchText.toLowerCase();
-            matches.sort((a, b) -> {
-                String na = I18n.get(a.displayName).toLowerCase();
-                String nb = I18n.get(b.displayName).toLowerCase();
-                int scoreA = na.equals(q) ? 0 : na.startsWith(q) ? 1 : 2;
-                int scoreB = nb.equals(q) ? 0 : nb.startsWith(q) ? 1 : 2;
-                if (scoreA != scoreB) return Integer.compare(scoreA, scoreB);
-                return na.compareTo(nb);
-            });
-            var customHits = searchHitCustomIds(filter);
-            int cols = menuTwoColumns ? 2 : 1; // 列数与双列开关同步 / column count follows the two-column toggle
-            int itemsPerCol = (int)Math.ceil((double) (matches.size() + customHits.size()) / cols);
-            int idx = 0;
-            for (var nt : matches) {
-                int col = idx / itemsPerCol, row = idx % itemsPerCol;
-                int ix = (int)menuRX + 8 + col * colW;
-                int iy = cy + row * ih;
-                int itemRight = (int)Math.min(ix + colW - 4, hoverRight);
-                boolean h = mx >= ix && mx <= itemRight && my >= iy && my < iy + ih;
-                if (h) { g.fill(ix, iy, itemRight, iy + ih, NodeRenderer.HOV()); hovered = nt; }
-                drawStr(g, I18n.get(nt.displayName), ix + 4, iy + 2, h ? NodeRenderer.CMH() : NodeRenderer.CMN());
-                idx++;
-            }
-            for (String id : customHits) {
-                var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(id);
-                String label = spec != null ? spec.title() : id;
-                int col = idx / itemsPerCol, row = idx % itemsPerCol;
-                int ix = (int)menuRX + 8 + col * colW;
-                int iy = cy + row * ih;
-                int itemRight = (int)Math.min(ix + colW - 4, hoverRight);
-                boolean h = mx >= ix && mx <= itemRight && my >= iy && my < iy + ih;
-                if (h) { g.fill(ix, iy, itemRight, iy + ih, NodeRenderer.HOV()); hovered = NodeType.CUSTOM; hoveredCustomId = id; }
-                drawStr(g, label, ix + 4, iy + 2, h ? NodeRenderer.CMH() : NodeRenderer.CMN());
-                idx++;
-            }
-        } else {
-            for (int ci = 0; ci < CATEGORIES.length; ci++) {
-                NodeCategory cat = CATEGORIES[ci];
-                int vis = visibleCount(cat, combined);
-                if (vis == 0) continue;
-                boolean exp = catExpanded.getOrDefault(ci, false);
-                int cols = exp ? effectiveCols() : 1;
-                String title = (exp ? "▼ " : "▶ ") + net.minecraft.client.resources.language.I18n.get(cat.langKey);
-                boolean titleHover = mx >= menuRX + 2 && mx <= hoverRight && my >= cy && my < cy + ch;
-                if (titleHover) g.fill((int)menuRX + 2, cy, (int)(hoverRight), (int)(cy + ch), NodeRenderer.HOV());
-                drawStr(g, title, menuRX + 6, cy + 2, titleHover ? NodeRenderer.CMH() : NodeRenderer.CCT());
-                cy += ch;
-                if (!exp) continue;
-                int itemsPerCol = (int)Math.ceil((double)vis / cols);
-                int itemIdx = 0;
-                if (cat == NodeCategory.CUSTOM && customAdmitted) {
-                    // CUSTOM 类逐注册 id 展开（标题排序；搜索过滤已并入 combined）。
-                    // The CUSTOM category expands per registered id (title-sorted; the
-                    // search filter already rides `combined`).
-                    for (String id : customIds) {
-                        var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(id);
-                        String label = spec != null ? spec.title() : id;
-                        int col = itemIdx / itemsPerCol;
-                        int row = itemIdx % itemsPerCol;
-                        int ix = (int)menuRX + 8 + col * colW;
-                        int iy = cy + row * ih;
-                        int itemRight = (int)Math.min(ix + colW - 4, hoverRight);
-                        boolean h = mx >= ix && mx <= itemRight && my >= iy && my < iy + ih;
-                        if (h) { g.fill(ix, iy, itemRight, iy + ih, NodeRenderer.HOV()); hovered = NodeType.CUSTOM; hoveredCustomId = id; }
-                        drawStr(g, label, ix + 4, iy + 2, h ? NodeRenderer.CMH() : NodeRenderer.CMN());
-                        itemIdx++;
-                    }
-                } else for (var nt : cat.types) {
-                    if (!combined.test(nt)) continue;
-                    int col = itemIdx / itemsPerCol;
-                    int row = itemIdx % itemsPerCol;
-                    int ix = (int)menuRX + 8 + col * colW;
-                    int iy = cy + row * ih;
-                    int itemRight = (int)Math.min(ix + colW - 4, hoverRight);
-                    boolean h = mx >= ix && mx <= itemRight && my >= iy && my < iy + ih;
-                    if (h) { g.fill(ix, iy, itemRight, iy + ih, NodeRenderer.HOV()); hovered = nt; }
-                    drawStr(g, I18n.get(nt.displayName), ix + 4, iy + 2, h ? NodeRenderer.CMH() : NodeRenderer.CMN());
-                    itemIdx++;
-                }
-                cy += itemsPerCol * ih;
-            }
+            drawEntry(g, pe, ex, ey);
         }
         g.disableScissor();
 
@@ -364,6 +304,172 @@ final class NodeAddMenu {
                    (int)(menuRX + menuW - 2), thumbY + thumbH, NodeRenderer.CB());
         }
         return hovered;
+    }
+
+    /** 画一枚磁贴：垂直居中的缩小节点 + 底部名称标签。
+     *  Paint one tile: a vertically centred miniature node plus a name label underneath. */
+    private void drawEntry(GuiGraphics g, PlacedEntry pe, float x, float y) {
+        float contentH = pe.previewH() + LABEL_H;
+        float padTop = Math.max(TILE_PAD, (pe.h() - contentH) / 2f);
+        float px = x + (pe.w() - pe.previewW()) / 2f;
+        float py = y + padTop;
+        GraphNode preview = previewNode(pe.type(), pe.customId());
+        float zoom = pe.previewZoom();
+        NodeRenderer.renderPreviewNodes(g,
+            v -> px + v * zoom, v -> py + v * zoom, zoom, List.of(preview), null);
+        // 名称标签（磁贴内缩小字可能读不清，底部全尺寸标签是阅读面）。
+        // Name label (the node's own title shrinks with the preview; this is the reading face).
+        var font = Minecraft.getInstance().font;
+        String label = font.plainSubstrByWidth(pe.label(), Math.max(1, (int)pe.w() - 8));
+        g.drawString(font, label, (int)(x + 4), (int)(y + padTop + pe.previewH() + 1),
+            NodeRenderer.CMN(), false);
+    }
+
+    // ══════════════ 布局 / layout ══════════════
+
+    /** 唯一布局源：分类标题 + 条目（行优先、按行取最大高；双列时每行两枚）。
+     *  The single layout source: headers + entries (row-major, row height = the tallest tile;
+     *  two tiles per row in two-column mode). */
+    private Layout buildLayout(boolean searching, Predicate<NodeType> rawFilter, Predicate<NodeType> combined) {
+        int cols = effectiveCols();
+        int width = 16 + cols * COL_W;
+        var headers = new ArrayList<PlacedHeader>();
+        var entries = new ArrayList<PlacedEntry>();
+        float y = 0f;
+        if (searching) {
+            var items = new ArrayList<Entry>();
+            for (var cat : CATEGORIES) {
+                if (cat == NodeCategory.CUSTOM) continue;
+                for (var nt : cat.types) if (combined.test(nt)) items.add(new Entry(nt, null, I18n.get(nt.displayName)));
+            }
+            // 相关度排序：完全命中 → 前缀命中 → 其余，再按名称（旧口径）。
+            // Relevance: exact → prefix → rest, then by name (the old ordering).
+            String q = menuSearchText.toLowerCase();
+            items.sort((a, b) -> {
+                String na = I18n.get(a.type().displayName).toLowerCase();
+                String nb = I18n.get(b.type().displayName).toLowerCase();
+                int scoreA = na.equals(q) ? 0 : na.startsWith(q) ? 1 : 2;
+                int scoreB = nb.equals(q) ? 0 : nb.startsWith(q) ? 1 : 2;
+                if (scoreA != scoreB) return Integer.compare(scoreA, scoreB);
+                return na.compareTo(nb);
+            });
+            for (String id : searchHitCustomIds(rawFilter)) {
+                var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(id);
+                items.add(new Entry(NodeType.CUSTOM, id, spec != null ? spec.title() : id));
+            }
+            y = placeRows(items, cols, y, entries);
+        } else {
+            for (int ci = 0; ci < CATEGORIES.length; ci++) {
+                NodeCategory cat = CATEGORIES[ci];
+                int vis = visibleCount(cat, combined);
+                if (vis == 0) continue;
+                boolean exp = catExpanded.getOrDefault(ci, false);
+                headers.add(new PlacedHeader(ci, 2, y, width - 4, CH,
+                    (exp ? "▼ " : "▶ ") + I18n.get(cat.langKey)));
+                y += CH;
+                if (!exp) continue;
+                var items = new ArrayList<Entry>();
+                if (cat == NodeCategory.CUSTOM) {
+                    // CUSTOM 类逐注册 id 展开（标题排序；搜索过滤已并入 combined——空白搜索时全过）。
+                    // The CUSTOM category expands per registered id (title-sorted; the search
+                    // filter already rides `combined` and passes everything on an empty query).
+                    if (combined.test(NodeType.CUSTOM)) {
+                        var ids = new ArrayList<>(rosteredCustomIds());
+                        ids.sort(customTitleOrder);
+                        for (String id : ids) {
+                            var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(id);
+                            items.add(new Entry(NodeType.CUSTOM, id, spec != null ? spec.title() : id));
+                        }
+                    }
+                } else {
+                    for (var nt : cat.types) if (combined.test(nt)) items.add(new Entry(nt, null, I18n.get(nt.displayName)));
+                }
+                y = placeRows(items, cols, y, entries);
+            }
+        }
+        return new Layout(headers, entries, cols, width, (int)Math.ceil(y));
+    }
+
+    /** 行优先落位，返回下一行顶端。 / Place entries row-major; returns the next row's top. */
+    private float placeRows(List<Entry> items, int cols, float y, List<PlacedEntry> out) {
+        for (int i = 0; i < items.size(); i += cols) {
+            int rowCount = Math.min(cols, items.size() - i);
+            float rowH = 0f;
+            for (int c = 0; c < rowCount; c++) rowH = Math.max(rowH, entryHeight(items.get(i + c)));
+            for (int c = 0; c < rowCount; c++) {
+                Entry e = items.get(i + c);
+                GraphNode preview = previewNode(e.type(), e.customId());
+                float zoom = previewZoom(preview);
+                float preW = NodeRenderer.nw(preview) * zoom;
+                float preH = NodeRenderer.nh(preview) * zoom;
+                out.add(new PlacedEntry(e.type(), e.customId(), e.label(),
+                    TILE_INSET + c * COL_W, y, TILE_W, Math.max(rowH, previewH(preH)), zoom, preW, preH));
+            }
+            y += rowH;
+        }
+        return y;
+    }
+
+    /** 磁贴高 = 预览高 + 上下留白 + 标签行。 / Tile height = preview + padding + label row. */
+    private float entryHeight(Entry e) {
+        GraphNode preview = previewNode(e.type(), e.customId());
+        float preH = NodeRenderer.nh(preview) * previewZoom(preview);
+        return previewH(preH);
+    }
+
+    private static float previewH(float preH) {
+        return (float)Math.ceil(preH) + TILE_PAD * 2 + LABEL_H;
+    }
+
+    /** 预览缩放（纯函数，headless 可测）：宽度按列拟合、高度封顶（宽体/多引脚节点降档，
+     *  保持磁贴紧凑）。 / Preview zoom (pure, headless-testable): fits the column width and
+     *  caps the height (wide / pin-heavy nodes lower the zoom so tiles stay compact). */
+    static float previewZoomFor(float nodeW, float nodeH) {
+        float zW = PREVIEW_MAX_W / Math.max(1f, nodeW);
+        float zH = PREVIEW_MAX_H / Math.max(1f, nodeH);
+        return Math.max(0.2f, Math.min(PREVIEW_MAX_ZOOM, Math.min(zW, zH)));
+    }
+
+    private static float previewZoom(GraphNode preview) {
+        return previewZoomFor(NodeRenderer.nw(preview), NodeRenderer.nh(preview));
+    }
+
+    /** 缩小节点原型（懒构造；只读）。 / Miniature node prototype (lazy; read-only). */
+    private GraphNode previewNode(NodeType type, String customId) {
+        String key = type == NodeType.CUSTOM ? "CUSTOM|" + customId : type.name();
+        return previewNodes.computeIfAbsent(key, k -> {
+            var proto = new GraphNode(0, type, customId, 0f, 0f);
+            // 预览不跑公式校验（drawNode 会按空脚本直接跳过；磁贴不承载求值语义）。
+            // No formula validation in previews (drawNode skips an empty script; tiles
+            // carry no evaluation semantics).
+            if (type == NodeType.FORMULA) proto.formula = "";
+            return proto;
+        });
+    }
+
+    // ══════════════ 命中 / hit-testing ══════════════
+
+    /** 拖拽起手命中：按下点落在哪枚磁贴（返回类型 + 预览缩放 + 预览框屏幕原点）。
+     *  与渲染同读一次布局，命中与画不会漂移。
+     *  Drag-start hit: the tile under the press point (type + preview zoom + the preview
+     *  box's screen origin). It rebuilds the same layout the render uses, so hits never drift. */
+    LibraryHit libraryHit(double mx, double my) {
+        if (menuMaxH <= 0 || menuW <= 0) return null;
+        Layout layout = buildLayout(!menuSearchText.isEmpty(), lastExternalFilter,
+            currentFilter != null ? currentFilter : nt -> true);
+        float contentTop = menuRY + TOP_H - menuScrollOff;
+        float hoverRight = menuRX + menuW - (menuTotalH > menuMaxH ? SCROLLBAR_W + 4 : 2);
+        for (PlacedEntry pe : layout.entries()) {
+            float ex = menuRX + pe.x();
+            float ey = contentTop + pe.y();
+            if (ey + pe.h() < menuRY + TOP_H || ey > menuRY + menuMaxH) continue;
+            if (mx >= ex && mx <= Math.min(ex + pe.w(), hoverRight) && my >= ey && my < ey + pe.h()) {
+                float padTop = Math.max(TILE_PAD, (pe.h() - (pe.previewH() + LABEL_H)) / 2f);
+                return new LibraryHit(pe.type(), pe.customId(), pe.previewZoom(),
+                    ex + (pe.w() - pe.previewW()) / 2f, ey + padTop);
+            }
+        }
+        return null;
     }
 
     /** Handle category expand/collapse click + search box focus. Returns true if consumed. */
@@ -381,20 +487,16 @@ final class NodeAddMenu {
         }
         // 搜索模式下无分类折叠 / no category toggle in search mode
         if (!menuSearchText.isEmpty()) return false;
-        int ih=14, ch=16;
+        Layout layout = buildLayout(false, lastExternalFilter,
+            currentFilter != null ? currentFilter : nt -> true);
+        float contentTop = menuRY + TOP_H - menuScrollOff;
         float clickRight = menuRX + menuW - (menuHasScrollbar() ? SCROLLBAR_W + 4 : 2);
-        int cy = (int)menuRY + TOP_H - (int)menuScrollOff;
-        for (int ci = 0; ci < CATEGORIES.length; ci++) {
-            int vis = visibleCount(CATEGORIES[ci], currentFilter);
-            if (vis == 0) continue;
-            if (mx >= menuRX + 2 && mx <= clickRight && my >= cy && my < cy + ch) {
-                catExpanded.put(ci, !catExpanded.getOrDefault(ci, false));
+        for (PlacedHeader hdr : layout.headers()) {
+            float hy = contentTop + hdr.y();
+            if (mx >= menuRX + hdr.x() && mx <= clickRight && my >= hy && my < hy + CH) {
+                catExpanded.put(hdr.categoryIndex(), !catExpanded.getOrDefault(hdr.categoryIndex(), false));
                 return true;
             }
-            cy += ch;
-            if (!catExpanded.getOrDefault(ci, false)) continue;
-            int cols = effectiveCols();
-            cy += (int)Math.ceil((double)vis / cols) * ih;
         }
         return false;
     }

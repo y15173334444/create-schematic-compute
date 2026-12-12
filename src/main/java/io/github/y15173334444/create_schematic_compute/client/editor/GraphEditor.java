@@ -772,6 +772,10 @@ public class GraphEditor {
     // EDIT_OP-bucket-draining flood source); the release finish* paths still send durable ops
     // (commit on release).
     final GraphDragStreamTracker dragStream = new GraphDragStreamTracker(this);
+    // 节点库拖动建点（预览磁贴 → 画布）：拖动虚影 + 落点缩放/虚影动画状态机。
+    // Node-library drag-to-create (preview tile → canvas): the drag ghost + the drop
+    // scale/puff animation state machine.
+    final NodeLibraryDrag nodeLibDrag = new NodeLibraryDrag(this);
     // 拖拽 op 限频（非 presence——供拖拽路径的 submit 入流节流） (Drag send throttle, not presence — gates the drag paths' stream submissions)
     long lastDragSendTime = 0;
     static final long DRAG_SEND_INTERVAL_MS = 50;
@@ -1541,6 +1545,7 @@ public class GraphEditor {
 
     /** 编辑器关闭时调用，按方块位置保存临时视角。 / Called when editor closes, saves temporary view keyed by block position. */
     public void onClose() {
+        nodeLibDrag.clear(); // 关屏丢弃拖动/落点动画 / drop drag + spawn animations
         viewBookmarks.saveTempView();
         // 丢弃未冲刷的 temp-id 挂起队列：下次打开编辑器会从服务端全量同步
         // Drop unfushed temp-id deferred ops: reopening the editor full-syncs from the server.
@@ -1714,6 +1719,12 @@ public class GraphEditor {
             // 构建封装占用者表（主图中哪些封装节点内有玩家在编辑）
             // Build encapsulation occupant map (which encap nodes have players editing inside)
             updateEncapOccupants();
+            // 落点虚影画在节点之前：放大中的新节点正好从虚影里长出来。
+            // Drop puffs sit before the nodes, so the scaling new node grows out of them.
+            nodeLibDrag.renderDropPuffs(g);
+            // 在建节点的缩放倍率（预览尺寸 → 画布尺寸；缺省 1）。
+            // Scale factors of spawning nodes (preview size → canvas size; default 1).
+            renderer.spawnScales = nodeLibDrag.spawnScales();
             renderer.renderNodes(g, graph, sortedByB, selectedNodes, selectedNode, expandedNodeIds, nodeEditStatesById,
                 camX, camY, zoom, mx, my, flipflopStates, lockedNodes);
             // 条目 26：在场层（远端光标/拖线预览）画在节点之上、chrome 之下——
@@ -1768,6 +1779,10 @@ public class GraphEditor {
         // Add-node menu draws last, above the top bar: it is the topmost overlay
         // (hit-testing follows the same order).
         if(showMenu) { selectedMenuType = renderer.renderAddNodeMenu(g, menuX, menuY, mx, my, nodeFilter); }
+        // 节点库拖动虚影最后画：盖在侧栏、钉住菜单与浮动菜单之上（与命中层级一致的手势层）。
+        // The library drag ghost draws last: above the sidebar, pinned menu and floating
+        // menu (the gesture layer, matching the hit order).
+        nodeLibDrag.renderGhost(g);
         // 框选矩形 (Box-select rectangle)
         renderBoxSelectRect(g);
         // GAMEPAD_BUTTON binding capture: poll gamepad each frame since gamepad buttons don't fire key events
@@ -2189,40 +2204,79 @@ public class GraphEditor {
             }
         }
         if(renderer.handleCategoryClick((int)mx, (int)my)) return true;
-        if(selectedMenuType!=null){
-            if(graph.nodes.size()>=MAX_NODES){
-                cycleWarning=I18n.get("gui.create_schematic_compute.node_limit");
-            }else{
-                // CUSTOM（公开 API 波 1 批 C）：菜单展开出的注册 id 经 hoveredCustomId 落进
-                // 建点 op（customNodeId 位）—— 本地 addNode 用带 id 重载（params 尺寸来自
-                // schema），服务端准入门按注册表校验。
-                // CUSTOM (wave 1 batch C): the registry id the menu expanded lands in the
-                // add op's customNodeId slot — the local addNode uses the id-carrying
-                // overload (params size from the schema) and the server admission gate
-                // validates against the registry.
-                String customMenuId = selectedMenuType == io.github.y15173334444.create_schematic_compute.graph.NodeType.CUSTOM
-                    ? renderer.lastCustomMenuId() : null;
-                double pmx = mx, pmy = my;
-                // 钉住模式：节点落在可见画布中心（菜单体占着屏幕右侧，落点要避开它）。
-                // Pinned mode: place at the centre of the visible canvas (the menu body owns
-                // the right side, so the drop point must stay clear of it).
-                if (!showMenu && sidebar.isNodesOpen()) { var a = sidebar.canvasAim(); pmx = a[0]; pmy = a[1]; }
-                var added = customMenuId != null
-                    ? graph.addNode(selectedMenuType, customMenuId, s2cX(pmx), s2cY(pmy))
-                    : graph.addNode(selectedMenuType, s2cX(pmx), s2cY(pmy));
-                rebuildParentCacheIfInSubGraph(); // rebuild parent ENCAP pin mapping
-                var addOp = customMenuId != null
-                    ? io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(
-                        host.getBlockPos(), ownerNodeId(), added.id,
-                        selectedMenuType, customMenuId, s2cX(pmx), s2cY(pmy), host.getPlayerUUID())
-                    : io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(
-                        host.getBlockPos(), ownerNodeId(), added.id,
-                        selectedMenuType, s2cX(pmx), s2cY(pmy), host.getPlayerUUID());
-                sendOp(addOp);
-                recordOp(addOp, 0, 0, added.id, null); // oldVal=localId for pre-ACK undo
-            }
-        }showMenu=false;return true;}
+        // 预览磁贴：按下只**起拖**（≥3px 才出虚影，松手才建点——阈值/落点/动画全在
+        // NodeLibraryDrag）。旧「按下即建点」改成松手提交，拖动与点击共用一条释放路径。
+        // Preview tiles: the press only **arms the drag** (the ghost appears past 3px, the
+        // node is created on release — threshold/drop/animation live in NodeLibraryDrag).
+        // The old "create on press" became create-on-release, shared by drag and click.
+        var libHit = renderer.hitNodeLibrary(mx, my);
+        if (libHit != null) {
+            nodeLibDrag.press(libHit, mx, my);
+            return true;
+        }
+        // 面板空白处：关闭浮动菜单（钉住菜单保持展开）。 Empty panel space: close the
+        // floating menu (a pinned menu stays open).
+        showMenu=false;return true;}
         return false;
+    }
+
+    /** 节点库点击（未拖出）：旧落位——钉住菜单落可见画布中心（菜单体占着右侧），
+     *  浮动菜单落点击点。 / Library click (no drag): the old placement — the pinned menu
+     *  drops at the visible canvas centre (the menu owns the right side), the floating
+     *  menu at the click point. */
+    boolean addNodeFromLibraryClick(NodeType type, String customId, float previewZoom, double mx, double my) {
+        double px = mx, py = my;
+        if (!showMenu && sidebar.isNodesOpen()) { var a = sidebar.canvasAim(); px = a[0]; py = a[1]; }
+        return addNodeAtScreen(type, customId, px, py, previewZoom);
+    }
+
+    /** 中断进行中的节点库拖动（面板收起 / Esc / 换图）。 / Abort an in-flight library drag
+     *  (panel close / Esc / graph swap). */
+    void cancelNodeLibraryDrag() { nodeLibDrag.cancel(); }
+
+    /** 节点库拖放：screenX/Y = 虚影左上角（与磁贴预览同尺寸的落点）。
+     *  Library drop: screenX/Y = the ghost's top-left (the drop point at tile-preview size). */
+    boolean addNodeFromLibraryAt(NodeType type, String customId, double screenX, double screenY, float previewZoom) {
+        return addNodeAtScreen(type, customId, screenX, screenY, previewZoom);
+    }
+
+    /** 节点库建点唯一落点（点击/拖放共用）：上限守卫 + 本地建点 + 同步 op + 落点动画。
+     *  The one library-add landing (click and drop share it): limit guard + local add +
+     *  sync op + the drop animation. */
+    private boolean addNodeAtScreen(NodeType type, String customId, double screenX, double screenY, float previewZoom) {
+        if (type == null) return false;
+        var graph = getGraph();
+        if(graph.nodes.size()>=MAX_NODES){
+            cycleWarning=I18n.get("gui.create_schematic_compute.node_limit");
+            showMenu=false;
+            return false;
+        }
+        // CUSTOM（公开 API 波 1 批 C）：菜单展开出的注册 id 经磁贴命中落进建点 op
+        // （customNodeId 位）—— 本地 addNode 用带 id 重载（params 尺寸来自 schema），
+        // 服务端准入门按注册表校验。
+        // CUSTOM (wave 1 batch C): the registry id the tile hit carries lands in the add
+        // op's customNodeId slot — the local addNode uses the id-carrying overload
+        // (params size from the schema) and the server admission gate validates against
+        // the registry.
+        var added = customId != null
+            ? graph.addNode(type, customId, s2cX(screenX), s2cY(screenY))
+            : graph.addNode(type, s2cX(screenX), s2cY(screenY));
+        // 落点动画：真实节点从预览尺寸放大到画布尺寸（首帧与拖动虚影同屏尺寸）。
+        // Drop animation: the real node scales from the preview size to the canvas size
+        // (frame 0 matches the drag ghost's on-screen size).
+        nodeLibDrag.beginSpawn(added, previewZoom > 0f ? previewZoom : 0.6f, zoom);
+        rebuildParentCacheIfInSubGraph(); // rebuild parent ENCAP pin mapping
+        var addOp = customId != null
+            ? io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(
+                host.getBlockPos(), ownerNodeId(), added.id,
+                type, customId, s2cX(screenX), s2cY(screenY), host.getPlayerUUID())
+            : io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(
+                host.getBlockPos(), ownerNodeId(), added.id,
+                type, s2cX(screenX), s2cY(screenY), host.getPlayerUUID());
+        sendOp(addOp);
+        recordOp(addOp, 0, 0, added.id, null); // oldVal=localId for pre-ACK undo
+        showMenu=false;
+        return true;
     }
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
@@ -2354,6 +2408,9 @@ public class GraphEditor {
      *  @param btn 鼠标按键 / mouse button */
     public void mouseReleased(double mx, double my, int btn) {
         if (colorPicker.isVisible()) { colorPicker.mouseReleased(mx, my, btn); return; }
+        // 节点库拖动/点击收尾（按下在预览磁贴上；松手才建点或取消）。
+        // Node-library drag/click finish (armed on a preview tile; release creates or cancels).
+        if (nodeLibDrag.release(mx, my, btn)) return;
         var graph = getGraph();
         editBoxDragNodeId = -1;
         // CUSTOM 编辑区滚动条拖拽收尾（纯视口，无 op/无 NBT）。
@@ -2801,6 +2858,10 @@ public class GraphEditor {
      *  @return true 如果事件被消费 / true if consumed */
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (colorPicker.isVisible()) return colorPicker.mouseDragged(mx, my, btn, dx, dy);
+        // 节点库拖动建点：按下在磁贴上时本手势独占（阈值前也吞掉，防误触画布拖动）。
+        // Node-library drag-to-create owns the gesture once a tile is pressed (swallowed
+        // even below the threshold, so it can't leak into a canvas pan).
+        if (nodeLibDrag.drag(mx, my)) return true;
         // CUSTOM 编辑区滚动条拖拽先于画布拖拽消费（纯视口状态，不发 op）。
         // The CUSTOM edit-area scrollbar drag beats canvas dragging (pure viewport state,
         // no op).

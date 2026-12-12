@@ -304,6 +304,10 @@ public class NodeRenderer {
     // 编辑区高度（像素，本地坐标空间）
     public java.util.Set<Integer> expandedNodeIds = java.util.Collections.emptySet();
     public java.util.Map<Integer, io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.EditState> nodeEditStatesById = java.util.Collections.emptyMap();
+    /** 本帧在建节点的额外缩放倍率（节点库落点动画；GraphEditor 每帧写入，缺省 = 1）。
+     *  This frame's extra scale factor per spawning node (the library drop animation;
+     *  written by GraphEditor every frame, default = 1). */
+    public java.util.Map<Integer, Float> spawnScales = java.util.Collections.emptyMap();
     public io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot evalSnapshot = io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY;
     /** 当前渲染的封装子图节点 ID（-1 = 主图）。用于从 EvalSnapshot 读取子图 debugTime。
      *  Current encap node ID being rendered (-1 = main graph). Used to read sub-graph debugTime from EvalSnapshot. */
@@ -371,7 +375,26 @@ public class NodeRenderer {
             }
             if (!EditPanel.isOnScreen(sx, sy, sw, bodyH, editH, w, h, margin))
                 continue;
-            drawNode(g, n, graph, isSelectedById(selectedNodes, n), isPrimaryById(primaryNode, n), expanded, camX, camY, zoom, mx, my, flipflopStates, lockedNodes);
+            // 落点动画：绕**节点原点**缩放（原点 = 虚影左上角，首帧与虚影严丝合缝；
+            // 整段绘制连同引脚/文字一起缩放）。缺省 1 = 常规路径。
+            // Drop animation: scale about the **node origin** (origin = the ghost's
+            // top-left, so frame 0 matches the ghost; pins/text scale with the body).
+            // Default 1 = the normal path.
+            float spawn = spawnScales.getOrDefault(n.id, 1f);
+            // 双向：画布缩得比磁贴预览还小时起始倍率 > 1（节点先大后收到画布尺寸）。
+            // Two-way: when the canvas is smaller than the tile preview the start ratio is
+            // > 1 (the node starts large and shrinks to the canvas size).
+            if (Math.abs(spawn - 1f) > 0.001f) {
+                var spawnPose = g.pose();
+                spawnPose.pushPose();
+                spawnPose.translate(sx, sy, 0);
+                spawnPose.scale(spawn, spawn, 1);
+                spawnPose.translate(-sx, -sy, 0);
+                drawNode(g, n, graph, isSelectedById(selectedNodes, n), isPrimaryById(primaryNode, n), expanded, camX, camY, zoom, mx, my, flipflopStates, lockedNodes);
+                spawnPose.popPose();
+            } else {
+                drawNode(g, n, graph, isSelectedById(selectedNodes, n), isPrimaryById(primaryNode, n), expanded, camX, camY, zoom, mx, my, flipflopStates, lockedNodes);
+            }
         }
     }
 
@@ -999,6 +1022,9 @@ public class NodeRenderer {
     public NodeType renderAddNodeMenu(GuiGraphics g, float menuX, float menuY, int mx, int my, java.util.function.Predicate<NodeType> filter, float visualDx) {
         return addMenu.renderAddNodeMenu(g, menuX, menuY, mx, my, filter, visualDx);
     }
+    /** 拖拽起手命中：按下的磁贴（类型 + 预览缩放 + 预览框屏幕原点）。
+     *  Drag-start hit: the tile under the press (type + preview zoom + preview screen origin). */
+    public NodeAddMenu.LibraryHit hitNodeLibrary(double mx, double my) { return addMenu.libraryHit(mx, my); }
     /** Handle category expand/collapse click + search box focus. Returns true if consumed. */
     public boolean handleCategoryClick(int mx, int my) { return addMenu.handleCategoryClick(mx, my); }
     /** 点击是否落在添加节点菜单面板内 / whether the click is on the add-node menu panel */
