@@ -3,7 +3,7 @@
 > ✅ **代码已落地，待实机验收 / Implemented, pending in-game acceptance**（2026-12-12 立项并完成施工；拍板记录见 §3，实施记录与偏差见 §10）
 > 修订（2026-12-12 实机后）：显示布局不再占图标条，**收进「方块」页**——图模式多一行入口，进入后同一页换装成工具段。§3 的对应拍板已改，原「图标条独立一项」作废。
 > Revision (after in-game testing, 2026-12-12): Display Layout no longer takes a rail slot and **lives in the Block page** — graph mode gains one entry row, and entering the mode turns the same page into the tools section. The matching ruling in §3 is updated; the earlier "own rail item" decision is void.
-> 线：worktree `create-schematic-compute-monitor-settings`，分支 `feat/monitor-block-settings`（基点 `3a7f7d69`），**未合并、未推送**。
+> 线：worktree `create-schematic-compute-monitor-settings`，分支 `feat/monitor-block-settings`（基点 `3a7f7d69`；已合入新 main），**未推送**。
 > 设计以用户三轮追问的拍板为准；本文只做机制级记录，行号不作锚点。
 > ✅ Implemented on 2026-12-12 (opened and built the same day; rulings in §3, implementation log and
 > deviations in §10); in-game acceptance is still pending. Branch `feat/monitor-block-settings` off
@@ -296,4 +296,4 @@ HUD 开关不在本页：它是「方块」页的直控行，点击即发包。
 ### 10.4 未做 / 待办
 
 - **实机验收未做**，§8 的实机清单全部待勾。按版面常数，GUI 缩放 4 的 270 像素高窗口里工具段的图层列表只余约 104 像素（3 行）。
-- 本分支未合并 main、未推送（截至修订提交时 main 已前进到节点库预览线之后）。
+- 已合入新 main（节点库预览线之后）并在合并树上全量重跑；**未推送**（等用户确认）。
