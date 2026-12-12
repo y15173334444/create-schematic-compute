@@ -22,11 +22,12 @@ public interface DisplayToolsSource {
      *  @return 是否显示模式 / active or not */
     boolean displayModeActive();
 
-    /** 进入显示布局模式（工具页由侧栏打开）。 / Enters display-layout mode (the sidebar opens the tool page). */
+    /** 进入显示布局模式（「方块」页随即换装成工具段）。 / Enters display-layout mode (the
+     *  Block page turns into the tools section). */
     void enterDisplayMode();
 
-    /** 退出显示布局模式：清空选中、收起工具页。 / Leaves display-layout mode: clears the
-     *  selection and closes the tool page. */
+    /** 退出显示布局模式：清空选中、收起侧栏。 / Leaves display-layout mode: clears the
+     *  selection and closes the sidebar. */
     void leaveDisplayMode();
 
     // ── 屏幕设置 / screen settings ──

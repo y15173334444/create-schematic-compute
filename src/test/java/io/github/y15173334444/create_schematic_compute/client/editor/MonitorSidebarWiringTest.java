@@ -128,34 +128,40 @@ class MonitorSidebarWiringTest {
     }
 
     @Test
-    @DisplayName("图标条项目按宿主给：显示器宿主多一项「显示布局」，排第三；其余宿主八项不变 / rail items are per host: a monitor host gets Display Layout third, everyone else keeps eight")
-    void railItemsArePerHost() {
-        List<RailItem> monitor = GraphSidebar.pageItemsFor(true);
-        List<RailItem> other = GraphSidebar.pageItemsFor(false);
-        assertEquals(RailItem.DISPLAY, monitor.get(2), "「显示布局」排在节点库、方块之后");
-        assertEquals(other.size() + 1, monitor.size());
-        assertEquals(List.of(RailItem.NODES, RailItem.GRAPH), monitor.subList(0, 2), "前两项不变");
-        assertEquals(other, monitor.stream().filter(item -> item != RailItem.DISPLAY).toList(), "去掉新项即其余宿主的表");
-        assertFalse(other.contains(RailItem.DISPLAY), "其余宿主没有「显示布局」项");
-        assertEquals(8, other.size());
+    @DisplayName("「显示布局」不再是图标条项：所有宿主共用八项 / Display Layout is no longer a rail item — every host shares eight items")
+    void displayLayoutLeavesTheRail() throws Exception {
+        List<RailItem> expected = List.of(RailItem.NODES, RailItem.GRAPH, RailItem.BOOKMARKS,
+            RailItem.SNAP, RailItem.TBAR, RailItem.FILES, RailItem.MONITOR, RailItem.TERMINAL);
+        List<RailItem> actual = java.util.Arrays.stream(RailItem.values())
+            .filter(expected::contains).toList();
+        assertEquals(expected, actual, "图标条翻页项固定为八项，顺序不变");
+        assertFalse(java.util.Arrays.stream(RailItem.values()).anyMatch(item -> item.name().equals("DISPLAY")),
+            "「显示布局」图标条项已退役");
+        String sidebar = read(SIDEBAR);
+        for (String gone : new String[]{"RailItem.DISPLAY", "DISPLAY_TOOLS", "pageItemsFor", "displayToolsLit"}) {
+            assertFalse(sidebar.contains(gone), "退役的旧形态不得回潮：" + gone);
+        }
     }
 
     @Test
-    @DisplayName("侧栏挂上了显示布局工具页 / the sidebar carries the Display Layout tool page")
-    void sidebarCarriesTheToolPage() throws Exception {
+    @DisplayName("「方块」页在显示布局模式下原地换装成工具段 / the Block page turns into the tools section in display-layout mode")
+    void blockPageCarriesTheToolsSection() throws Exception {
         String sidebar = read(SIDEBAR);
-        assertTrue(sidebar.contains("DISPLAY_TOOLS, MONITOR_SETTINGS, MONITOR, TERMINAL }"), "板块枚举里有 DISPLAY_TOOLS");
+        // 图模式下多一行入口；点它进入模式，同一页随即换装。
+        // Graph mode gains one entry row; clicking it enters the mode and the same page
+        // turns into the tools section.
+        assertTrue(sidebar.contains("if (inlineTools() != null) { renderDisplayToolsPanel(g, mx, my); return; }"),
+            "模式进行中「方块」页换装成工具段");
+        assertTrue(sidebar.contains("private DisplayToolsPanel inlineTools()"), "工具段按模式惰性建页");
+        assertTrue(sidebar.contains("source.enterDisplayMode();"), "「显示布局」入口行进入模式");
+        assertTrue(sidebar.split("blockRowRect\\(1\\)", -1).length - 1 >= 2, "入口行的渲染与命中都走同一矩形");
         assertTrue(sidebar.contains("private void renderDisplayToolsPanel("), "页框与标题由侧栏绘制");
-        assertTrue(sidebar.contains("setSection(Section.DISPLAY_TOOLS);"), "图标条新项打开工具页");
-        assertTrue(sidebar.contains("if (displayTools != null) displayTools.leaving();"), "离开页面要先提交并取消排序");
-        // 图标条新项：模式未开则进入，已在模式中则退出。
-        // The new rail item: enter when outside the mode, leave when inside it.
-        assertTrue(sidebar.contains("if (source.displayModeActive()) source.leaveDisplayMode();"));
-        assertTrue(sidebar.contains("source.enterDisplayMode();"));
+        assertTrue(sidebar.contains("private void exitDisplayMode()"), "返回行与 Esc 的出口先落定再退模式");
+        assertTrue(sidebar.contains("displayTools.leaving();"), "退模式与离开页面都要提交并取消排序");
         // 显示画布按同一份浮窗几何让位。
         // The display canvas yields to the one flyout geometry.
         assertTrue(sidebar.contains("int flyoutLeftEdge() { return flyoutLeft(); }"));
-        assertTrue(sidebar.contains("|| open == Section.DISPLAY_TOOLS || open == Section.MONITOR_SETTINGS) return rx - PANEL_W;"));
+        assertTrue(sidebar.contains("|| open == Section.MONITOR_SETTINGS) return rx - PANEL_W;"));
     }
 
     @Test

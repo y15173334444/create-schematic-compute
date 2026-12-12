@@ -28,8 +28,8 @@ import io.github.y15173334444.create_schematic_compute.graph.MonitorBeView;
  * <p>自 {@link io.github.y15173334444.create_schematic_compute.blocks.MonitorScreen MonitorScreen} 拆出（docs/gui-decomposition-plan.md 步骤 2）：显示布局模式下的
  * 显示区渲染、元素拖拽、图层状态、协作存在包上报集中在本类；{@code MonitorScreen} 只保留
  * 节点图模式，并在显示模式激活时把画布段的输入转发到本类。界面的其余部分住在图编辑器的
- * 右缘侧栏（docs/monitor-sidebar-tools-plan.md）：工具页与屏幕设置页是侧栏板块，图层面板
- * 在工具页里，进入/退出显示模式走图标条；本类不再自绘任何 chrome。</p>
+ * 右缘侧栏（docs/monitor-sidebar-tools-plan.md）：显示布局工具段与屏幕设置页都住「方块」
+ * 页，图层面板在工具段里，进入/退出显示模式走「方块」页的入口行；本类不再自绘任何 chrome。</p>
  * <p>Split out of {@link io.github.y15173334444.create_schematic_compute.blocks.MonitorScreen MonitorScreen} (roadmap step 2): the display-layout
  * mode's canvas rendering, element dragging, layer state and presence reporting live here;
  * {@code MonitorScreen} keeps the node-graph mode and forwards the canvas-stage input to
@@ -98,13 +98,13 @@ public final class MonitorDisplayEditor {
     // ── 屏幕侧接缝 / screen-side seam ──
 
     public boolean active() { return active; }
-    /** 进入显示布局模式（工具页由侧栏打开）。 / Enters display-layout mode (the sidebar opens
-     *  the tool page). */
+    /** 进入显示布局模式（「方块」页随即换装成工具段）。 / Enters display-layout mode (the
+     *  Block page turns into the tools section right away). */
     public void enterDisplayMode() { active = true; }
 
-    /** 退出显示布局模式：落定进行中的元素拖拽、取消图层排序、清空选中，并收起工具页。
+    /** 退出显示布局模式：落定进行中的元素拖拽、取消图层排序、清空选中，并收起侧栏。
      *  <p>Leaves display-layout mode: lands an in-progress element drag, cancels a layer
-     *  reorder, clears the selection and closes the tool page.</p> */
+     *  reorder, clears the selection and closes the sidebar.</p> */
     public void leaveDisplayMode() {
         if (draggedDisplayNode != null) {
             shipLayout(draggedDisplayNode);
@@ -317,8 +317,8 @@ public final class MonitorDisplayEditor {
     /** 关界面前补发未落定的拖拽/图层排序（等不到 mouseReleased）。
      *  Flush in-progress display drags / layer reorders on close. */
     public void preClose() {
-        // 工具页里未落定的缩放/旋转先提交。
-        // The tool page's pending scale/rotation commits first.
+        // 工具段里未落定的缩放/旋转先提交。
+        // The tools section's pending scale/rotation commits first.
         host.editor().sidebar.flushPending();
         if (host.be() == null) return;
         if (layers.isDragActive()) {
