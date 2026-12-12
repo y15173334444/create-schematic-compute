@@ -1060,16 +1060,24 @@ final class GraphSidebar {
         return displayTools;
     }
 
-    /** 退出显示布局模式（返回行与键盘路由的 Esc 出口）：先落定工具段，再退模式。
+    /** 退出显示布局模式（返回行与键盘路由的 Esc 出口）：先落定工具段，再退模式，最后落回
+     *  「方块」页（模式已退，页面换回图模式的机制行，侧栏不收起）。
      *  Leaves display-layout mode (the Back row and the key router's Esc exit): settle the
-     *  tools section first, then leave the mode. */
+     *  tools section, leave the mode, then land back on the Block page (the mode is off, the
+     *  page shows the graph-mode mechanic rows again, and the sidebar stays open). */
     private void exitDisplayMode() {
         if (displayTools != null) {
             displayTools.leaving();
             displayTools = null;
         }
         DisplayToolsSource source = ed.host.displayToolsSource();
-        if (source != null) source.leaveDisplayMode();
+        if (source == null) return;
+        long opened = flyoutOpenedAt;
+        source.leaveDisplayMode(); // 数据缝的退模式会收起侧栏 / the seam's leave closes the sidebar
+        setSection(Section.GRAPH);
+        // 浮窗并没真的关过：保留原打开时刻，不重播滑出动画。
+        // The flyout never really closed: keep its opening instant so the slide does not replay.
+        flyoutOpenedAt = opened;
     }
 
     /** 关界面前：提交页内未落定的编辑（工具段的缩放/旋转）。 / Before the screen closes:

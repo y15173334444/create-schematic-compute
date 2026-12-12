@@ -515,7 +515,7 @@
   "node.create_schematic_compute.image_sequence": "Image Sequence",
   "node.create_schematic_compute.hud_pitch_ladder": "Pitch Ladder",
   "category.create_schematic_compute.display": "Display",
-  "gui.create_schematic_compute.monitor.back_graph": "Back to Graph",
+  "gui.create_schematic_compute.monitor.back_block": "Back to Block",
   "gui.create_schematic_compute.monitor.settings_title": "Display Settings",
   "gui.create_schematic_compute.monitor.block_screen": "Block Screen",
   "gui.create_schematic_compute.monitor.hud": "HUD",

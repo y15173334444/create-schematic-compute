@@ -118,7 +118,7 @@ class MonitorSidebarWiringTest {
         for (String suffix : new String[]{"settings_title", "settings_apply", "hud_mode", "preview", "orbit_hint",
                 "group_size", "group_pos", "group_rot", "vis_scale",
                 "scr_w", "scr_l", "scr_x", "scr_y", "scr_z", "scr_roll", "scr_pitch", "scr_yaw",
-                "back_graph", "layers", "layers_empty", "selected_element", "selected_none", "selected_locked",
+                "back_block", "layers", "layers_empty", "selected_element", "selected_none", "selected_locked",
                 "scale", "rotation"}) {
             assertTrue(zh.contains(MONITOR_PREFIX + suffix), "缺语言键 monitor." + suffix);
         }
@@ -158,6 +158,11 @@ class MonitorSidebarWiringTest {
         assertTrue(sidebar.contains("private void renderDisplayToolsPanel("), "页框与标题由侧栏绘制");
         assertTrue(sidebar.contains("private void exitDisplayMode()"), "返回行与 Esc 的出口先落定再退模式");
         assertTrue(sidebar.contains("displayTools.leaving();"), "退模式与离开页面都要提交并取消排序");
+        int exitStart = sidebar.indexOf("private void exitDisplayMode()");
+        int exitEnd = sidebar.indexOf("private void renderDisplayToolsPanel(");
+        assertTrue(exitStart >= 0 && exitEnd > exitStart
+                && sidebar.substring(exitStart, exitEnd).contains("setSection(Section.GRAPH);"),
+            "退出后落回「方块」页（侧栏不收起）");
         // 显示画布按同一份浮窗几何让位。
         // The display canvas yields to the one flyout geometry.
         assertTrue(sidebar.contains("int flyoutLeftEdge() { return flyoutLeft(); }"));

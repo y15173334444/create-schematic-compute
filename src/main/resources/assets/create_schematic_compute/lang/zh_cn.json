@@ -515,7 +515,7 @@
   "node.create_schematic_compute.image_sequence": "图像序列",
   "node.create_schematic_compute.hud_pitch_ladder": "俯仰梯",
   "category.create_schematic_compute.display": "显示",
-  "gui.create_schematic_compute.monitor.back_graph": "返回图编辑",
+  "gui.create_schematic_compute.monitor.back_block": "返回方块设置",
   "gui.create_schematic_compute.monitor.settings_title": "显示设置",
   "gui.create_schematic_compute.monitor.block_screen": "方块屏幕",
   "gui.create_schematic_compute.monitor.hud": "HUD",

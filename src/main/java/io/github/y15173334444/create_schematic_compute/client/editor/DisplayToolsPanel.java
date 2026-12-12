@@ -54,14 +54,14 @@ final class DisplayToolsPanel {
     /** 有未提交的改动。 / Whether a row holds an uncommitted change. */
     private boolean scaleDirty, rotationDirty;
 
-    DisplayToolsPanel(DisplayToolsSource source, Runnable backToGraph, Runnable openSettings) {
+    DisplayToolsPanel(DisplayToolsSource source, Runnable backToBlock, Runnable openSettings) {
         this.source = source;
         var font = Minecraft.getInstance().font;
-        // 返回行经侧栏出口：先落定本段再退模式（侧栏同时丢弃页对象、收起页面）。
-        // The Back row goes through the sidebar's exit: settle this section first, then leave
-        // the mode (the sidebar drops the page object and closes the panel).
+        // 返回行经侧栏出口：先落定本段、退模式，最后落回「方块」页（侧栏保持展开）。
+        // The Back row goes through the sidebar's exit: settle this section, leave the mode,
+        // then land on the Block page (the sidebar stays open).
         back = new BlockSettingsControls.Action(0, 0, 10, ACTION_H,
-            Component.literal("← " + I18n.get(PREFIX + "back_graph")), false, button -> backToGraph.run());
+            Component.literal("← " + I18n.get(PREFIX + "back_block")), false, button -> backToBlock.run());
         settings = new BlockSettingsControls.Action(0, 0, 10, ACTION_H,
             Component.translatable(PREFIX + "settings_title"), false, button -> openSettings.run());
         scale = new MonitorSliderRow(font, MonitorSettingsMath.SCALE, Component.translatable(PREFIX + "scale"),
