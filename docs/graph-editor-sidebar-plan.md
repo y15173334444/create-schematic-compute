@@ -344,7 +344,7 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
 
 | 板块 Section | 内容 Contents | 来源 Source |
 |---|---|---|
-| 节点库 Node library | 分类列表 + 搜索 + 滚动（在面板体内渲染） | `NodeAddMenu`（锚点改面板矩形） |
+| 节点库 Node library | 节点预览磁贴 + 分类列表 + 搜索 + 双列 + 滚动（在面板体内渲染） | `NodeAddMenu`（预览磁贴；锚点改面板矩形）；拖动建点 = `NodeLibraryDrag` |
 | 图 Graph | 图名编辑（主图）/ 模式标识 + 返回（子图）；进子图时自动展开 | 原顶栏整条 |
 | 书签 Bookmarks | 视角书签面板（图标条单动作，面板体沿用自身几何） | `GraphViewBookmarks` |
 | 设置 Settings | 单动作：打开设置整屏 | 原顶栏设置按钮 |
@@ -353,11 +353,16 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
 
 - 添加节点的右键弹出路径**保留**（CONTEXT_MENU 弹窗照旧）；侧边栏只是常驻新家。
   The right-click add-menu popup stays as-is; the sidebar is its new permanent home.
-- 从节点库添加的节点落在**可见画布中心**（浮窗左侧空档的中点、半高），不再跟随最近瞄准点
-  ——那个点常常正好被浮窗盖住，加完看不见。右键弹出路径的落点仍是鼠标处。
-  Nodes added from the library land at the **centre of the visible canvas** (midway of the
-  free gap left of the flyout, half height) instead of the last aim point, which often sat
-  under the flyout. The right-click popup path still drops at the cursor.
+- 节点库条目是**节点预览磁贴**（缩小版本体 + 名称标签）；从磁贴**拖到画布**按虚影左上角
+  落点，拖出后节点先按预览尺寸出现，再缩放到画布尺寸并带一圈放大淡出的虚影；拖回侧栏取消。
+  磁贴上单击（不拖）仍落**可见画布中心**（浮窗左侧空档的中点、半高）；浮动菜单的点击落点
+  仍是鼠标处，拖出同样可用。
+  Library entries are **node preview tiles** (a small body plus a name label); dragging a tile
+  onto the canvas drops the node at the ghost's top-left, and the node appears at the preview
+  size before scaling to the canvas size with an expanding, fading puff; dropping back on the
+  sidebar cancels. A click (no drag) on a tile still lands at the **centre of the visible
+  canvas** (midway of the free gap left of the flyout, half height); the floating menu's click
+  point stays the cursor, and dragging out of it works the same.
 - 热栏选物品、颜色拾取等**上下文弹层**不是「东西」，本轮不动（`/` 控制台已搬进侧栏终端
   面板，见第十二轮）。
   Context popups (the per-node hotbar picker, colour picker) are not "things" — untouched
