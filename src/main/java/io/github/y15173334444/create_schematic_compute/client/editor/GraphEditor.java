@@ -1753,7 +1753,7 @@ public class GraphEditor {
 
             // ── A=2: Connections (bezier curves) ──
             renderer.renderConnections(g, graph, camX, camY, zoom);
-            if(draggingWire) renderer.renderDraggingWire(g, graph, wireFromNode, wireFromPin, wireEndX, wireEndY, camX, camY, zoom, dragTargetType(mx, my));
+            if(draggingWire) renderer.renderDraggingWire(g, graph, wireFromNode, wireFromPin, wireEndX, wireEndY, camX, camY, zoom);
 
             // ── A=3: Regular node bodies (sorted by B ascending, comments excluded — rendered at A=1) ──
             renderer.evalSnapshot = host.getCachedEvalSnapshot();
@@ -2139,49 +2139,6 @@ public class GraphEditor {
         panning=true; panLastX=(float)mx; panLastY=(float)my;
     }
         return false;
-    }
-
-    /** 拖拽预览的目标类型感知：按释放同款的命中几何找鼠标悬停的最近输入引脚，返回其
-     *  **声明载荷类型**（预览色即该类型）。参数引脚恒为浮点 → 无需检测。无悬停目标 →
-     *  null（预览按起点声明类型）。
-     *  Target-type awareness for the drag preview: nearest hovered input pin by the same
-     *  hit geometry as release; returns its declared payload type. Param pins are
-     *  float-only; no target → null. */
-    private PinType dragTargetType(double mx, double my) {
-        var graph = getGraph();
-        int bestNodeId = -1, bestPin = -1;
-        float bestDist = Float.MAX_VALUE;
-        float xTol = 20;
-        for (var node : graph.nodes) {
-            float sx = c2sX(node.x), sy = c2sY(node.y);
-            for (int i = 0; i < node.functionalInputs(); i++) {
-                float py = sy + HH*zoom + PH*zoom*i + PH*zoom/2f;
-                float dx = (float)Math.abs(mx - sx), dy = (float)Math.abs(my - py);
-                if (dx < xTol && dy < PH*zoom/2f + 2 && wireFromNode != node.id) {
-                    float dist = dx + dy;
-                    if (dist < bestDist) { bestDist = dist; bestNodeId = node.id; bestPin = i; }
-                }
-            }
-        }
-        if (bestNodeId < 0) {
-            for (int nid : expandedNodeIds) {
-                var n = graph.findNode(nid);
-                if (n == null || n.type != NodeType.BUS_OUT || n.signalBands == null) continue;
-                float sx = c2sX(n.x), sy = c2sY(n.y);
-                for (int bi = 0; bi < n.signalBands.size(); bi++) {
-                    float py = sy + EditAreaGeometry.bandPinY(n, bi, zoom) * zoom;
-                    float px = sx + 10*zoom;
-                    float dx = (float)Math.abs(mx - px), dy = (float)Math.abs(my - py);
-                    if (dx < 16*zoom && dy < 10*zoom && wireFromNode != nid) {
-                        float dist = dx + dy;
-                        if (dist < bestDist) { bestDist = dist; bestNodeId = nid; bestPin = bi; }
-                    }
-                }
-            }
-        }
-        if (bestNodeId < 0) return null;
-        var tn = graph.findNode(bestNodeId);
-        return tn != null ? tn.inputType(bestPin) : null;
     }
 
     /** 6f 拆出：原 mouseClicked 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f）。
@@ -2807,14 +2764,22 @@ public class GraphEditor {
      *  6f second-half extraction: a verbatim inline block of the former mouseMoved. */
     private boolean handleMultiDrag(double mx, double my) {
         if (!multiDragging) return false;
-        float dmx = (s2cX(mx) - dragOffX) - multiCenterX;
-        float dmy = (s2cY(my) - dragOffY) - multiCenterY;
+        float rawDx = (s2cX(mx) - dragOffX) - multiCenterX;
+        float rawDy = (s2cY(my) - dragOffY) - multiCenterY;
+        // 整组共用**一个**位移、只量化一次（此前逐节点各自吸附/取整，各节点的步进阈值互不
+        // 相同——慢拖时节点一个接一个跳 1px / 一格，组形在拖动中晃动）。锚点 = 被点节点：
+        // 吸附开时把它的落点对齐网格，整组按同一位移刚性平移。
+        // One shared displacement for the whole group, quantized once (per-node snapping gave
+        // every node a different step threshold — slow drags moved the nodes one at a time by
+        // 1px / one cell and the group visibly wobbled). Anchor = the clicked node: under grid
+        // snap its landing point aligns to the lattice while the group translates rigidly.
+        float[] anchor = multiDragOrigins.get(multiClickedNode);
+        float[] d = ScreenTransform.groupDragDelta(rawDx, rawDy, gridSnapEnabled, NodeRenderer.GS,
+            anchor != null ? anchor[0] : 0f, anchor != null ? anchor[1] : 0f, zoom);
         for (var sn : selectedNodes) {
             float[] orig = multiDragOrigins.get(sn);
             if (orig != null) {
-                float nx = orig[0] + dmx, ny = orig[1] + dmy;
-                if(gridSnapEnabled){nx=Math.round(nx/NodeRenderer.GS)*NodeRenderer.GS;ny=Math.round(ny/NodeRenderer.GS)*NodeRenderer.GS;}
-                sn.x=nx; sn.y=ny;
+                sn.x = orig[0] + d[0]; sn.y = orig[1] + d[1];
             }
         }
         // 实时协作改走拖动临场流（批 1）：多选集合整批一包（塌缩点——此前每节点 1 个 op），

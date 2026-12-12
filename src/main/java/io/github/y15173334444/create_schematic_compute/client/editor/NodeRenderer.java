@@ -260,9 +260,8 @@ public class NodeRenderer {
     }
 
     public void renderDraggingWire(GuiGraphics g, NodeGraph graph, int wireFromNode, int wireFromPin,
-                                    float wireEndX, float wireEndY, float camX, float camY, float zoom,
-                                    PinType targetType) {
-        wireRenderer.renderDraggingWire(g, graph, wireFromNode, wireFromPin, wireEndX, wireEndY, camX, camY, zoom, targetType);
+                                    float wireEndX, float wireEndY, float camX, float camY, float zoom) {
+        wireRenderer.renderDraggingWire(g, graph, wireFromNode, wireFromPin, wireEndX, wireEndY, camX, camY, zoom);
     }
 
     public void renderGrid(GuiGraphics g, float camX, float camY, float zoom, int width, int height) {
