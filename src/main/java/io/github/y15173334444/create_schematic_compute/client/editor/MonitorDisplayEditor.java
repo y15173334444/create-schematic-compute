@@ -468,9 +468,28 @@ public final class MonitorDisplayEditor {
         return new DisplayArea((host.screenWidth() - dw) / 2, (host.screenHeight() - dh) / 2 + topOffset / 2, dw, dh);
     }
 
-    /** Get effective screen dimensions, using preview overrides when settings panel is open */
-    float getEffectiveScreenW() { return settings.previewW() >= 0 ? settings.previewW() : (host.be() != null ? host.be().getScreenWidth() : 1.5f); }
-    float getEffectiveScreenL() { return settings.previewL() >= 0 ? settings.previewL() : (host.be() != null ? host.be().getScreenLength() : 1.2f); }
+    /** 侧栏「屏幕设置」页草稿对 2D 画布的宽/长预览覆写（负 = 未覆写）。 / The sidebar Screen
+     *  Settings page's draft width/length override for the 2D canvas (negative = no override). */
+    private float pagePreviewW = -1, pagePreviewL = -1;
+
+    /** 草稿宽/长覆写 2D 显示画布的比例；负值撤销覆写（设置页经数据缝调用）。
+     *  The draft width/length overrides the 2D display canvas's aspect; a negative value
+     *  clears it (the settings page calls in through the data seam). */
+    public void setScreenPreview(float width, float length) { pagePreviewW = width; pagePreviewL = length; }
+
+    /** 取生效的屏幕尺寸：设置弹窗的预览 → 侧栏设置页草稿的预览 → 方块实体的值。
+     *  Effective screen size: the settings panel's preview, then the sidebar page's draft
+     *  preview, then the block entity's values. */
+    float getEffectiveScreenW() {
+        if (settings.previewW() >= 0) return settings.previewW();
+        if (pagePreviewW >= 0) return pagePreviewW;
+        return host.be() != null ? host.be().getScreenWidth() : 1.5f;
+    }
+    float getEffectiveScreenL() {
+        if (settings.previewL() >= 0) return settings.previewL();
+        if (pagePreviewL >= 0) return pagePreviewL;
+        return host.be() != null ? host.be().getScreenLength() : 1.2f;
+    }
 
     /** Compute content area insets matching the 3D renderer's 0.04-block bezel margin.
      *  Returns {contentX, contentY, contentW, contentH} within the given DisplayArea. */

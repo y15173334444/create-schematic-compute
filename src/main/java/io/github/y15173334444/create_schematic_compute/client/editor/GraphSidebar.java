@@ -47,7 +47,7 @@ final class GraphSidebar {
     /** 板块：NONE=面板收起（图标条仍在）。书签/设置/直控不入板块枚举。
      *  Sections: NONE = panel collapsed (the rail stays). Bookmarks/settings/toggles
      *  are not sections. */
-    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, BLOCK_PANEL, MONITOR, TERMINAL }
+    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, BLOCK_PANEL, MONITOR_SETTINGS, MONITOR, TERMINAL }
 
     /** 图标条项目（自上而下；设置沉底）。
      *  Rail items (top to bottom; settings docked at the bottom). */
@@ -90,6 +90,9 @@ final class GraphSidebar {
      *  page (API-registered; the page object drops on leaving). */
     private BlockSettingsPage blockSettingsPage;
     private String blockSettingsTitle = "";
+    /** 全息显示器「屏幕设置」页（页内草稿；离开即丢弃）。 / The monitor's Screen Settings
+     *  page (an in-page draft; leaving discards it). */
+    private MonitorSettingsPage monitorSettings;
 
     GraphSidebar(GraphEditor ed) { this.ed = ed; }
 
@@ -112,6 +115,13 @@ final class GraphSidebar {
             blockSettingsPage = null;
             blockSettingsTitle = "";
         }
+        if (open != s && open == Section.MONITOR_SETTINGS) {
+            // 草稿随页丢弃：先撤销它对 2D 显示画布的宽/长预览覆写。
+            // The draft drops with the page: first clear its width/length preview override
+            // on the 2D display canvas.
+            if (monitorSettings != null) monitorSettings.discard();
+            monitorSettings = null;
+        }
         open = s;
         if (s == Section.BLOCK_PANEL && blockSettingsPage == null) {
             // 页对象缺席 = 直接进页的非法路径；退回「方块」板块（页只能经行点击打开）。
@@ -128,6 +138,14 @@ final class GraphSidebar {
             } else {
                 radarScan = new RadarScanPanel(source, this::backToBlockSection);
             }
+        }
+        if (s == Section.MONITOR_SETTINGS) {
+            DisplayToolsSource source = ed.host.displayToolsSource();
+            // 页只能经「方块」页的入口行打开；数据缝缺席同样是非法路径，退回「方块」板块。
+            // Pages only open through the Block page's entry row; a missing data seam is
+            // the same illegal path, so fall back to the Block section.
+            if (source == null) open = Section.GRAPH;
+            else monitorSettings = new MonitorSettingsPage(source, this::backToBlockSection);
         }
         if (s != Section.NONE) flyoutOpenedAt = System.currentTimeMillis(); // 弹出动画 / pop animation
     }
@@ -265,26 +283,50 @@ final class GraphSidebar {
         return new int[]{x + i * (bw + gap), blockToggleTop() + BLOCK_ROW_PITCH, bw, BLOCK_ROW_H};
     }
 
-    /** 方块机制行动作矩形（渲染与命中同用）：0=视觉效果，1=扫描设置。
-     *  两行直控之后。 / Block-mechanic row rects (shared by render + hit): 0 = visual
-     *  effects, 1 = scan settings, after the two direct-toggle rows. */
+    /** 宿主在「方块」页的直控行数：雷达 2（模式/锁定、三个过滤），全息显示器 1（HUD 模式），
+     *  其余 0。 / How many direct-toggle rows a host has on the Block page: radar 2 (mode/lock,
+     *  the three filters), monitor 1 (HUD mode), everyone else 0. */
+    private int blockDirectRows() {
+        if (ed.host.supportsRadarSettings()) return 2;
+        if (ed.host.supportsDisplayTools()) return 1;
+        return 0;
+    }
+
+    /** 宿主的设置页入口行数：雷达 2（视觉效果/扫描设置），全息显示器 1（屏幕设置），其余 0。
+     *  / How many settings-entry rows a host has: radar 2 (visual effects / scan settings),
+     *  monitor 1 (screen settings), everyone else 0. */
+    private int blockEntryRows() {
+        if (ed.host.supportsRadarSettings()) return 2;
+        if (ed.host.supportsDisplayTools()) return 1;
+        return 0;
+    }
+
+    /** 全息显示器的 HUD 模式直控行（整行一个开关，渲染与命中同用）。
+     *  The monitor's HUD-mode direct-toggle row (one full-width switch; shared by render + hit). */
+    int[] blockHudRect() {
+        int[] p = panelRect();
+        return new int[]{p[0] + 8, blockToggleTop(), PANEL_W - 16, BLOCK_ROW_H};
+    }
+
+    /** 方块机制行动作矩形（渲染与命中同用）：雷达 0=视觉效果、1=扫描设置；全息显示器
+     *  0=屏幕设置。直控行之后。 / Block-mechanic row rects (shared by render + hit): radar
+     *  0 = visual effects, 1 = scan settings; monitor 0 = screen settings. After the
+     *  direct-toggle rows. */
     int[] blockRowRect(int i) {
         int[] p = panelRect();
-        int top = blockToggleTop() + 2 * BLOCK_ROW_PITCH;
+        int top = blockToggleTop() + blockDirectRows() * BLOCK_ROW_PITCH;
         return new int[]{p[0] + 8, top + i * BLOCK_ROW_PITCH, PANEL_W - 16, BLOCK_ROW_H};
     }
 
-    /** 第三方方块设置页入口行（API 注册；渲染与命中同用）：排在雷达机制行之后（无雷达
-     *  时紧跟图名/返回键）。/ Third-party Block settings entry rows (API-registered; shared
-     *  by render + hit): after the radar mechanic rows, or right under the name/back row on
-     *  hosts without radar pages.
+    /** 第三方方块设置页入口行（API 注册；渲染与命中同用）：排在本宿主的机制行（直控 +
+     *  入口）之后，没有机制行的宿主紧跟图名/返回键。/ Third-party Block settings entry rows
+     *  (API-registered; shared by render + hit): after this host's mechanic rows (direct
+     *  toggles + entries), or right under the name/back row on hosts without any.
      *  @param i 面板序位 / the panel index
      *  @return 行矩形 / the row rect */
     int[] blockPanelRowRect(int i) {
         int[] p = panelRect();
-        int top = ed.host.supportsRadarSettings()
-            ? blockToggleTop() + 3 * BLOCK_ROW_PITCH
-            : blockToggleTop();
+        int top = blockToggleTop() + (blockDirectRows() + blockEntryRows()) * BLOCK_ROW_PITCH;
         return new int[]{p[0] + 8, top + i * BLOCK_ROW_PITCH, PANEL_W - 16, BLOCK_ROW_H};
     }
 
@@ -366,6 +408,7 @@ final class GraphSidebar {
         if (open == Section.RADAR_VISUAL) renderRadarPanel(g, mx, my, true);
         if (open == Section.RADAR_SCAN) renderRadarPanel(g, mx, my, false);
         if (open == Section.BLOCK_PANEL) renderBlockSettingsPanel(g, mx, my);
+        if (open == Section.MONITOR_SETTINGS) renderMonitorSettingsPanel(g, mx, my);
         if (open == Section.FILES) renderFilesPanel(g, mx, my);
         if (open == Section.MONITOR) renderMonitorPanel(g, mx, my);
         if (open == Section.TERMINAL) renderTerminalPanel(g, mx, my);
@@ -400,7 +443,8 @@ final class GraphSidebar {
         return switch (item) {
             case NODES -> open == Section.NODES;
             case GRAPH -> open == Section.GRAPH || open == Section.RADAR_VISUAL
-                || open == Section.RADAR_SCAN || open == Section.BLOCK_PANEL;
+                || open == Section.RADAR_SCAN || open == Section.BLOCK_PANEL
+                || open == Section.MONITOR_SETTINGS;
             case BOOKMARKS -> ed.viewBookmarks.panelVisible();
             case SNAP -> ed.gridSnapEnabled;
             case FILES -> open == Section.FILES;
@@ -799,6 +843,18 @@ final class GraphSidebar {
             drawBlockRow(g, mx, my, blockRowRect(0), I18n.get("gui.create_schematic_compute.radar.visual_effects"), 5, false, false);
             drawBlockRow(g, mx, my, blockRowRect(1), I18n.get("gui.create_schematic_compute.radar.settings_title"), 6, false, false);
         }
+        // 全息显示器的方块机制行：HUD 模式直控（点击立即发包）+「屏幕设置」入口。
+        // The monitor's block-mechanic rows: the HUD-mode direct toggle (ships at once) and
+        // the Screen Settings entry.
+        if (ed.host.supportsDisplayTools()) {
+            DisplayToolsSource source = ed.host.displayToolsSource();
+            if (source != null) {
+                drawBlockRow(g, mx, my, blockHudRect(), I18n.get("gui.create_schematic_compute.monitor.hud_mode"),
+                    0, true, source.hudMode());
+            }
+            drawBlockRow(g, mx, my, blockRowRect(0), I18n.get("gui.create_schematic_compute.monitor.settings_title"),
+                1, false, false);
+        }
         // 第三方方块设置页入口（API 注册；全部宿主可见）。
         // Third-party Block settings entries (API-registered; visible on every host).
         drawAddonPanelRows(g, mx, my);
@@ -923,6 +979,22 @@ final class GraphSidebar {
      *  drop the draft. */
     private void backToBlockSection() {
         setSection(Section.GRAPH);
+    }
+
+    /** 全息显示器「屏幕设置」页：页框 + 标题交给侧栏，草稿与控件都在页对象里；取消/应用回
+     *  「方块」页。 / The monitor's Screen Settings page: the rail draws its frame and title,
+     *  the page object owns the draft and widgets; Cancel/Apply return to the Block page. */
+    private void renderMonitorSettingsPanel(GuiGraphics g, double mx, double my) {
+        int[] p = panelRect();
+        g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
+        g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
+        g.drawString(Minecraft.getInstance().font,
+            "§l" + I18n.get("gui.create_schematic_compute.monitor.settings_title"),
+            p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+        if (monitorSettings != null) {
+            var mc = Minecraft.getInstance();
+            monitorSettings.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my, 0f);
+        }
     }
 
     // ── 「文件」面板（分视图：主视图 + 导入 / 导出 / 新建确认三子视图；居中弹窗退役，
@@ -1349,18 +1421,30 @@ final class GraphSidebar {
         return exportNameBox.charTyped(ch, mod);
     }
 
-    /** 雷达设置页键盘（路由紧随文件页之后）：Esc/返回键回「方块」页，Enter 提交，
-     *  其余（Tab 轮转、输入框、方向键步进）归页对象。
-     *  Radar-page keyboard (right after the Files panel in the router): Esc/Back returns to
-     *  the Block page, Enter commits, everything else (Tab cycling, text fields, arrow
-     *  stepping) belongs to the page object. */
-    boolean radarKey(int key, int sc, int mod) {
+    /** 侧栏设置页键盘（雷达两页、全息显示器屏幕设置页、第三方方块设置页；路由紧随文件页
+     *  之后）：Esc/返回键回「方块」页，Enter 提交，其余（Tab 轮转、输入框、方向键步进）归页对象。
+     *  Sidebar settings-page keyboard (the radar pages, the monitor's Screen Settings page and
+     *  the third-party Block pages; right after the Files panel in the router): Esc/Back
+     *  returns to the Block page, Enter commits, everything else (Tab cycling, text fields,
+     *  arrow stepping) belongs to the page object. */
+    boolean pageKey(int key, int sc, int mod) {
         // 第三方方块设置页（API）：Esc 回「方块」，Enter 结束输入，其余归页对象。
         // Third-party Block settings pages (API): Esc returns to Block, Enter ends
         // editing, everything else belongs to the page.
         if (open == Section.BLOCK_PANEL) {
             if (key == 256) { backToBlockSection(); return true; }
             if (blockSettingsPage != null) blockSettingsPage.keyPressed(key, sc, mod);
+            return true;
+        }
+        // 全息显示器「屏幕设置」页：Esc 丢弃草稿，Enter = 应用。
+        // The monitor's Screen Settings page: Esc drops the draft, Enter applies.
+        if (open == Section.MONITOR_SETTINGS) {
+            if (key == 256) { backToBlockSection(); return true; }
+            if (key == 257) {
+                if (monitorSettings != null) monitorSettings.submit();
+                return true;
+            }
+            if (monitorSettings != null) monitorSettings.keyPressed(key, sc, mod);
             return true;
         }
         if (open != Section.RADAR_VISUAL && open != Section.RADAR_SCAN) return false;
@@ -1375,11 +1459,15 @@ final class GraphSidebar {
         return true;
     }
 
-    /** 雷达设置页字符输入（输入框聚焦时全归框）。 / Radar-page character input (the
-     *  focused field takes everything). */
-    boolean radarChar(char ch, int mod) {
+    /** 侧栏设置页字符输入（输入框聚焦时全归框）。 / Sidebar settings-page character input
+     *  (the focused field takes everything). */
+    boolean pageChar(char ch, int mod) {
         if (open == Section.BLOCK_PANEL && blockSettingsPage != null)
             return blockSettingsPage.charTyped(ch, mod);
+        if (open == Section.MONITOR_SETTINGS && monitorSettings != null) {
+            monitorSettings.charTyped(ch, mod);
+            return true;
+        }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             radarVisual.charTyped(ch, mod);
             return true;
@@ -1391,11 +1479,14 @@ final class GraphSidebar {
         return false;
     }
 
-    /** 雷达设置页拖动（滑块与预览转轨）。返回是否有页在消费。 / Radar-page dragging
-     *  (sliders and the preview orbit); true when a page consumes it. */
-    boolean radarDrag(double mx, double my, int btn, double dx, double dy) {
+    /** 侧栏设置页拖动（滑块与预览转轨）。返回是否有页在消费。 / Sidebar settings-page
+     *  dragging (sliders and the preview orbit); true when a page consumes it. */
+    boolean pageDrag(double mx, double my, int btn, double dx, double dy) {
         if (open == Section.BLOCK_PANEL && blockSettingsPage != null)
             return blockSettingsPage.mouseDragged(mx, my, btn, dx, dy);
+        if (open == Section.MONITOR_SETTINGS && monitorSettings != null) {
+            return monitorSettings.mouseDragged(mx, my, btn, dx, dy);
+        }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             return radarVisual.mouseDragged(mx, my, btn, dx, dy);
         }
@@ -1405,10 +1496,13 @@ final class GraphSidebar {
         return false;
     }
 
-    /** 雷达设置页拖动结束。 / Radar-page drag end. */
-    boolean radarRelease(double mx, double my, int btn) {
+    /** 侧栏设置页拖动结束。 / Sidebar settings-page drag end. */
+    boolean pageRelease(double mx, double my, int btn) {
         if (open == Section.BLOCK_PANEL && blockSettingsPage != null)
             return blockSettingsPage.mouseReleased(mx, my, btn);
+        if (open == Section.MONITOR_SETTINGS && monitorSettings != null) {
+            return monitorSettings.mouseReleased(mx, my, btn);
+        }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             return radarVisual.mouseReleased(mx, my, btn);
         }
@@ -2250,6 +2344,25 @@ final class GraphSidebar {
                         }
                     }
                 }
+                // 全息显示器的方块机制行：HUD 直控立即发包，「屏幕设置」开页。
+                // The monitor's block-mechanic rows: the HUD toggle ships at once, Screen
+                // Settings opens the page.
+                if (ed.host.supportsDisplayTools() && btn == 0) {
+                    DisplayToolsSource source = ed.host.displayToolsSource();
+                    if (source != null && inRect(blockHudRect(), mx, my)) {
+                        ed.unfocusNameEdit();
+                        pressBlockRow(0);
+                        source.toggleHudMode();
+                        return true;
+                    }
+                    if (inRect(blockRowRect(0), mx, my)) {
+                        pressBlockRow(1);
+                        ed.unfocusNameEdit();
+                        ed.commitFocusedEnterActions();
+                        setSection(Section.MONITOR_SETTINGS);
+                        return true;
+                    }
+                }
                 // 图名下的直控（多目标/自动/玩家/生物/结构）：立即发包。
                 // The direct toggles under the name (multi/single, auto/manual, filters) ship immediately.
                 if (ed.host.supportsRadarSettings() && btn == 0) {
@@ -2303,6 +2416,13 @@ final class GraphSidebar {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
                 if (blockSettingsPage != null) blockSettingsPage.mouseClicked(mx, my, btn);
+                return true;
+            }
+        }
+        if (open == Section.MONITOR_SETTINGS) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (monitorSettings != null) monitorSettings.mouseClicked(mx, my, btn);
                 return true;
             }
         }
@@ -2361,6 +2481,13 @@ final class GraphSidebar {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
                 if (blockSettingsPage != null) blockSettingsPage.scrollWheel(mx, my, sy);
+                return true;
+            }
+        }
+        if (open == Section.MONITOR_SETTINGS) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (monitorSettings != null) monitorSettings.scrollWheel(mx, my, sy);
                 return true;
             }
         }

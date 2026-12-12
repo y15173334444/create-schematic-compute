@@ -164,6 +164,12 @@ public class GraphEditor {
         /** 雷达设置页的数据缝；null = 宿主不支持（侧栏页不打开）。
          *  The radar pages' data seam; null = unsupported host (the sidebar pages stay shut). */
         default RadarSettingsSource radarSettingsSource() { return null; }
+        /** 是否带全息显示器的侧栏页（屏幕设置 / 显示布局工具）。 / Whether the host carries
+         *  the monitor's sidebar pages (screen settings / display-layout tools). */
+        default boolean supportsDisplayTools() { return false; }
+        /** 全息显示器侧栏页的数据缝；null = 宿主不支持（侧栏页不打开）。
+         *  The monitor's sidebar pages' data seam; null = unsupported host (the pages stay shut). */
+        default DisplayToolsSource displayToolsSource() { return null; }
         /** 当前宿主方块的注册名（{@code "modid:block"}；侧栏第三方设置页按它匹配）。
          *  默认 null = 不参与第三方设置页匹配；方块屏由 {@code AbstractGraphScreen} 覆写。
          *  The host block's registry name ("modid:block"; sidebar third-party settings pages
@@ -2415,9 +2421,9 @@ public class GraphEditor {
             commentOps.scrollingComment = null;
             return;
         }
-        // 雷达设置页的滑块/预览转轨收尾（页在消费时吞本次释放）。
-        // The radar page's slider/orbit drag end (consumed while a page owns the drag).
-        if (sidebar.radarRelease(mx, my, btn)) return;
+        // 侧栏设置页的滑块/预览转轨收尾（页在消费时吞本次释放）。
+        // The sidebar page's slider/orbit drag end (consumed while a page owns the drag).
+        if (sidebar.pageRelease(mx, my, btn)) return;
         // 「文件」面板滚动条拖拽收尾（拖拽中吞本次释放，沿旧导入滚动条口径）。
         // The Files-panel scrollbar drag finish (a dragging release is consumed, the old
         // import-scrollbar discipline).
@@ -2840,9 +2846,9 @@ public class GraphEditor {
         // The CUSTOM edit-area scrollbar drag beats canvas dragging (pure viewport state,
         // no op).
         if (handleCustomScrollDrag(my)) return true;
-        // 雷达设置页：滑块拖动与预览转轨先于画布拖拽消费。
-        // Radar pages: slider drags and the preview orbit beat canvas dragging.
-        if (sidebar.radarDrag(mx, my, btn, dx, dy)) return true;
+        // 侧栏设置页：滑块拖动与预览转轨先于画布拖拽消费。
+        // Sidebar pages: slider drags and the preview orbit beat canvas dragging.
+        if (sidebar.pageDrag(mx, my, btn, dx, dy)) return true;
         // DEBUG_SIGNAL_GEN 控制点拖拽（X 被夹在相邻点之间 / X clamped between neighbors）
         if (chart.draggingCtrlNode >= 0 && chart.draggingCtrlIdx >= 0) {
             GraphNode cn = getGraph().findNode(chart.draggingCtrlNode);

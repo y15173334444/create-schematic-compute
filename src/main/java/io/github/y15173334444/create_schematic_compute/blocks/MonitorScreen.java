@@ -2,8 +2,11 @@ package io.github.y15173334444.create_schematic_compute.blocks;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.client.GeometryConstants;
+import io.github.y15173334444.create_schematic_compute.client.MonitorScreenGeometry;
+import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
 import io.github.y15173334444.create_schematic_compute.graph.*;
 import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePacket;
+import io.github.y15173334444.create_schematic_compute.network.MonitorSettingsPacket;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -32,6 +35,51 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     // node-graph mode and delegates here while display mode is active. Display-mode state,
     // layer panel, settings panel, presence reporting and input routing live in the editor.
     private final MonitorDisplayEditor displayEditor = new MonitorDisplayEditor(this);
+
+    /** 侧栏「屏幕设置」页与「方块」页 HUD 直控的数据缝：只读方块实体，提交一律走
+     *  MonitorSettingsPacket（服务端权威，本端不做乐观改写——与原设置弹窗同一契约）。
+     *  The data seam for the sidebar's Screen Settings page and the Block page's HUD toggle:
+     *  it only reads the block entity and always submits through MonitorSettingsPacket
+     *  (server-authoritative, no optimistic local write — the old settings panel's contract). */
+    private final DisplayToolsSource displaySource = new DisplayToolsSource() {
+        @Override public MonitorScreenGeometry screenGeometry() {
+            MonitorBlockEntity be = getBE();
+            return be != null ? MonitorScreenGeometry.of(be) : MonitorScreenGeometry.DEFAULT;
+        }
+
+        @Override public void applyScreenGeometry(MonitorScreenGeometry g) {
+            if (getBE() == null) return;
+            PacketDistributor.sendToServer(new MonitorSettingsPacket(blockPos,
+                g.width(), g.length(), g.x(), g.y(), g.z(), g.roll(), g.pitch(), g.yaw(),
+                getBE().isHudMode(), g.virtualImageScale()));
+        }
+
+        @Override public boolean hudMode() {
+            MonitorBlockEntity be = getBE();
+            return be != null && be.isHudMode();
+        }
+
+        @Override public void toggleHudMode() {
+            // 模式开关立即生效：带上服务端当前已应用的其余值（不做隐式提交）。
+            // The mode switch ships at once, carrying the server's other applied values
+            // (no implicit commit of anything else).
+            MonitorBlockEntity be = getBE();
+            if (be == null) return;
+            PacketDistributor.sendToServer(new MonitorSettingsPacket(blockPos,
+                be.getScreenWidth(), be.getScreenLength(), be.getScreenX(), be.getScreenY(), be.getScreenZ(),
+                be.getScreenRoll(), be.getScreenPitch(), be.getScreenYaw(),
+                !be.isHudMode(), be.getVirtualImageScale()));
+        }
+
+        @Override public void previewScreenSize(float width, float length) {
+            displayEditor.setScreenPreview(width, length);
+        }
+
+        @Override public net.minecraft.world.level.block.state.BlockState previewState() {
+            MonitorBlockEntity be = getBE();
+            return be != null ? be.getBlockState() : null;
+        }
+    };
 
     /** 像素编辑器转移时跳过离开协作会话（委托显示编辑器，消费一次即复位）。
      *  Skip leaving the collab session during pixel-editor transfer (delegated). */
@@ -69,6 +117,11 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
 
     /** 像素编辑器的实际打开逻辑（与 Host 接口方法解耦）/ the real pixel-editor opener. */
     private void openPixelEditorImpl(GraphNode node) { openPixelEditorImplBody(node); }
+
+    /** 右侧栏带全息显示器的方块机制行与「屏幕设置」页。
+     *  The right rail carries the monitor's block-mechanic rows and the Screen Settings page. */
+    @Override public boolean supportsDisplayTools() { return true; }
+    @Override public DisplayToolsSource displayToolsSource() { return displaySource; }
 
     @Override protected MonitorBlockEntity getBE() {
         if (minecraft != null && minecraft.level != null) {
