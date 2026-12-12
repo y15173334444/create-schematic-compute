@@ -69,4 +69,7 @@
 
 ## 6. 实施记录
 
-（待施工）
+- 提交：`aa85ddce` 设计文档 → `3a588ac1` `feat:` 代码与测试（含 changelog）→ 本笔 `docs:` 架构同步与本节。
+- 与设计的偏差：无形态偏差；`MusicMonitorTargets` 与侧栏页新增，旧浮层的 `songLabel` 随数据缝搬进功放屏幕（候选标签由数据缝给出）。
+- 顺带：`PerfBenchmarkWiringTest` 的宿主门控清单移除了功放屏幕（画布已无宿主 chrome，由侧栏门控覆盖，与雷达同款），`AmplifierMonitorWiringTest` 锁定旧浮层符号不得回潮。
+- 状态（2026-12-12）：全量 **1797 绿**（新增 5 个用例）；实机验收未做，§5 清单待勾；本支未合并 main、未推送。
