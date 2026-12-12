@@ -556,6 +556,24 @@ final class NodeAddMenu {
         return rectContains(mx, my, menuRX, menuRY, menuW, menuMaxH);
     }
 
+    /** 点击归属（纯函数，headless 可测）：浮动菜单吞掉任何左键（点外部 = 关菜单）；
+     *  钉住菜单只认面板内点击，面板外还给画布。回归锁：节点库打开时画布拖动/框选
+     *  必须可用（此前钉住菜单对所有左键返回 true，整块画布被吞）。
+     *  Click ownership (pure, headless-testable): the floating menu absorbs any left click
+     *  (outside = close); the pinned menu owns in-panel clicks only and hands the rest back
+     *  to the canvas. Regression lock: canvas drags / box-select must work while the node
+     *  library is open (the pinned menu used to consume every left click).
+     *  @param showMenu floating menu visible / 浮动菜单可见
+     *  @param pinned   pinned node library open / 钉住节点库展开
+     *  @param insideMenu press inside the menu panel / 按点落在菜单面板内
+     *  @param btn      mouse button / 鼠标键
+     *  @return whether the add-menu owns this click / 菜单是否拥有该点击 */
+    static boolean menuOwnsClick(boolean showMenu, boolean pinned, boolean insideMenu, int btn) {
+        if (btn != 0) return false;
+        if (showMenu) return true;
+        return pinned && insideMenu;
+    }
+
     /** 矩形命中（纯函数，供 containsClick 与测试共用）/ rectangle hit-test (pure, shared with tests). */
     static boolean rectContains(double mx, double my, float rx, float ry, float rw, float rh) {
         return rw > 0 && rh > 0

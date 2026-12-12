@@ -304,10 +304,10 @@ public class NodeRenderer {
     // 编辑区高度（像素，本地坐标空间）
     public java.util.Set<Integer> expandedNodeIds = java.util.Collections.emptySet();
     public java.util.Map<Integer, io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.EditState> nodeEditStatesById = java.util.Collections.emptyMap();
-    /** 本帧在建节点的额外缩放倍率（节点库落点动画；GraphEditor 每帧写入，缺省 = 1）。
-     *  This frame's extra scale factor per spawning node (the library drop animation;
-     *  written by GraphEditor every frame, default = 1). */
-    public java.util.Map<Integer, Float> spawnScales = java.util.Collections.emptyMap();
+    /** 本帧在建节点的落点姿态（倍率 + 缩放轴心；节点库落点动画，GraphEditor 每帧写入）。
+     *  This frame's drop poses per spawning node (scale + pivot; the library drop animation,
+     *  written by GraphEditor every frame). */
+    public java.util.Map<Integer, NodeLibraryDrag.SpawnPose> spawnPoses = java.util.Collections.emptyMap();
     public io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot evalSnapshot = io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY;
     /** 当前渲染的封装子图节点 ID（-1 = 主图）。用于从 EvalSnapshot 读取子图 debugTime。
      *  Current encap node ID being rendered (-1 = main graph). Used to read sub-graph debugTime from EvalSnapshot. */
@@ -375,20 +375,21 @@ public class NodeRenderer {
             }
             if (!EditPanel.isOnScreen(sx, sy, sw, bodyH, editH, w, h, margin))
                 continue;
-            // 落点动画：绕**节点原点**缩放（原点 = 虚影左上角，首帧与虚影严丝合缝；
-            // 整段绘制连同引脚/文字一起缩放）。缺省 1 = 常规路径。
-            // Drop animation: scale about the **node origin** (origin = the ghost's
-            // top-left, so frame 0 matches the ghost; pins/text scale with the body).
-            // Default 1 = the normal path.
-            float spawn = spawnScales.getOrDefault(n.id, 1f);
-            // 双向：画布缩得比磁贴预览还小时起始倍率 > 1（节点先大后收到画布尺寸）。
-            // Two-way: when the canvas is smaller than the tile preview the start ratio is
-            // > 1 (the node starts large and shrinks to the canvas size).
-            if (Math.abs(spawn - 1f) > 0.001f) {
-                // 轴心与 drawNode 同源（快照原点取整）——否则缩放中心与绘制原点差 <1px。
-                // The pivot shares drawNode's source (the snapped origin); otherwise the
-                // scale centre and the drawn origin differ by under a pixel.
-                float pivotX = ScreenTransform.nodeX(c2sX, n), pivotY = ScreenTransform.nodeY(c2sY, n);
+            // 落点动画：绕**抓取点**缩放（抓取点 = 松手时光标下的节点局部点，随相机平移）。
+            // 首帧节点框恰好回到拖动虚影的位置；之后节点绕光标长大，不会相对光标往右下跑。
+            // 整段绘制连同引脚/文字一起缩放；缺省 = 常规路径。
+            // Drop animation: scale about the **grabbed point** (the node-local point under
+            // the cursor at release, carried by the camera). Frame 0 lands exactly on the
+            // drag ghost; the node then grows around the cursor instead of drifting away
+            // from it. Pins/text scale with the body; a missing pose is the normal path.
+            var pose = spawnPoses.get(n.id);
+            if (pose != null && Math.abs(pose.scale() - 1f) > 0.001f) {
+                // 轴心与 drawNode 同源（快照原点取整），再加上抓取点的局部偏移。
+                // The pivot shares drawNode's source (the snapped origin) plus the grabbed
+                // point's local offset.
+                float pivotX = ScreenTransform.nodeX(c2sX, n) + pose.localX() * zoom;
+                float pivotY = ScreenTransform.nodeY(c2sY, n) + pose.localY() * zoom;
+                float spawn = pose.scale();
                 var spawnPose = g.pose();
                 spawnPose.pushPose();
                 spawnPose.translate(pivotX, pivotY, 0);

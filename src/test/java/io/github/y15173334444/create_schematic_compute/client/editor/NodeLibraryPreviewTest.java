@@ -5,6 +5,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -67,6 +68,37 @@ class NodeLibraryPreviewTest {
         // 极端倍率封顶（0.9 / 0.125 = 7.2 < 8，不截断；防御性下限也稳定）。
         assertEquals(7.2f, NodeLibraryDrag.spawnStartScale(0.9f, 0.125f), 1e-4f);
         assertTrue(NodeLibraryDrag.spawnStartScale(0.9f, 0.0f) > 0f);
+    }
+
+    @Test
+    void pinnedMenuOnlyOwnsInPanelClicks() {
+        // 浮动菜单：任何左键都归它（点外部 = 关菜单）。 / Floating: every left click is its own.
+        assertTrue(NodeAddMenu.menuOwnsClick(true, false, false, 0));
+        assertFalse(NodeAddMenu.menuOwnsClick(true, false, false, 1));
+        // 钉住菜单：面板内归菜单，面板外还给画布（拖动/框选回归锁）。
+        // Pinned: in-panel belongs to the menu; outside goes back to the canvas (the
+        // drag / box-select regression lock).
+        assertTrue(NodeAddMenu.menuOwnsClick(false, true, true, 0));
+        assertFalse(NodeAddMenu.menuOwnsClick(false, true, false, 0));
+        assertFalse(NodeAddMenu.menuOwnsClick(false, false, true, 0));
+        assertFalse(NodeAddMenu.menuOwnsClick(false, true, true, 2));
+    }
+
+    @Test
+    void dropOriginKeepsTheGrabbedPointUnderTheCursor() {
+        // 落点 = 光标 − 抓取点 × 相机缩放；轴心 = 落点 + 抓取点 × 相机缩放 = 光标；
+        // 首帧（倍率 = 预览/相机）的节点原点必回到虚影原点（光标 − 抓取点 × 预览）。
+        // Origin = cursor − grab × camera; pivot = origin + grab × camera = cursor; the
+        // frame-0 origin (ratio = preview/camera) is exactly the ghost origin.
+        float previewZoom = 0.7f, canvasZoom = 1.5f, grabPx = 49f;
+        float grabLocal = grabPx / previewZoom;
+        double cursor = 500;
+        float origin = NodeLibraryDrag.dropScreenOrigin(cursor, grabLocal, canvasZoom);
+        float pivot = (float) (origin + grabLocal * canvasZoom);
+        assertEquals(cursor, pivot, 1e-3f);
+        float start = NodeLibraryDrag.spawnStartScale(previewZoom, canvasZoom);
+        float ghostOrigin = pivot + (origin - pivot) * start;
+        assertEquals(cursor - grabPx, ghostOrigin, 1e-3f);
     }
 
     @Test

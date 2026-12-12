@@ -65,7 +65,18 @@ final class NodeLibraryDrag {
     /** 放大淡出的虚影（屏幕空间效果，锚点是图坐标）。 / Expanding fading puffs (screen-space; graph anchors). */
     private final List<Puff> puffs = new ArrayList<>();
 
-    private record Spawn(long startMs, float startScale) {}
+    /** 落点缩放：起始倍率 + 抓取点在**节点局部系**的位置（缩放轴心，随相机平移）。
+     *  A drop scale-in: the start ratio plus the grabbed point in the **node-local frame**
+     *  (the scaling pivot, which travels with the camera).
+     *  @param startMs   动画起点 / animation start
+     *  @param startScale 起始倍率 / start ratio
+     *  @param localX    抓取点局部 X / grabbed point local X
+     *  @param localY    抓取点局部 Y / grabbed point local Y */
+    private record Spawn(long startMs, float startScale, float localX, float localY) {}
+
+    /** 本帧交给渲染器的落点姿态（倍率 + 缩放轴心的局部位置）。
+     *  This frame's drop pose for the renderer (scale + the pivot in node-local coords). */
+    record SpawnPose(float scale, float localX, float localY) {}
 
     /** 虚影锚点是**磁贴预览盒的中心**（图坐标），放大时从预览盒中心向外扩。
      *  The puff anchor is the **tile-preview box's centre** (graph coords); it expands
@@ -129,7 +140,16 @@ final class NodeLibraryDrag {
         // Released back over the sidebar / the floating menu = cancel (matching the
         // "drop it back" gesture).
         if (ed.sidebar.overFlyout(mx, my) || (ed.showMenu && ed.renderer.isMenuHit(mx, my))) return true;
-        ed.addNodeFromLibraryAt(t, cid, (float) (mx - gdx), (float) (my - gdy), zoom);
+        // 抓取点（预览像素 → 节点局部像素），落点 = 画布尺寸下的左上角——缩放轴心
+        // 就落在光标上，节点绕抓取点长大，不会相对光标往右下跑。
+        // The grabbed point (preview px → node-local px); the origin is the canvas-size
+        // top-left, so the scaling pivot sits on the cursor and the node grows around it
+        // instead of drifting down-right of the cursor.
+        float localX = gdx / Math.max(0.01f, zoom);
+        float localY = gdy / Math.max(0.01f, zoom);
+        ed.addNodeFromLibraryAt(t, cid,
+            dropScreenOrigin(mx, localX, ed.zoom), dropScreenOrigin(my, localY, ed.zoom),
+            zoom, localX, localY);
         return true;
     }
 
@@ -206,7 +226,7 @@ final class NodeLibraryDrag {
     /** 登记一个新节点的落点动画：起始倍率 = 预览缩放 / 相机缩放（首帧与虚影同屏尺寸）。
      *  Register a freshly dropped node's scale-in: start = previewZoom / cameraZoom
      *  (frame 0 is the ghost's on-screen size). */
-    void beginSpawn(GraphNode node, float previewZoom, float canvasZoom) {
+    void beginSpawn(GraphNode node, float previewZoom, float canvasZoom, float localX, float localY) {
         if (node == null) return;
         float start = spawnStartScale(previewZoom, canvasZoom);
         float previewW = NodeRenderer.nw(node) * previewZoom;
@@ -215,24 +235,25 @@ final class NodeLibraryDrag {
         // Preview-box centre → graph coords (c2s / s2c are both graph × zoom + translate,
         // hence the division by the camera zoom).
         float inv = 1f / Math.max(0.01f, canvasZoom);
-        spawns.put(node.id, new Spawn(System.currentTimeMillis(), start));
+        spawns.put(node.id, new Spawn(System.currentTimeMillis(), start, localX, localY));
         puffs.add(new Puff(System.currentTimeMillis(),
             node.x + previewW * 0.5f * inv, node.y + previewH * 0.5f * inv,
             previewW, previewH, NodeRenderer.HH * previewZoom));
     }
 
-    /** 本帧各在建节点的缩放倍率（1 = 无动画）；顺带清理过期登记。
-     *  This frame's scale factor per spawning node (1 = no animation); expired entries are pruned. */
-    Map<Integer, Float> spawnScales() {
+    /** 本帧各在建节点的落点姿态（倍率 + 轴心）；顺带清理过期登记。
+     *  This frame's drop pose per spawning node (scale + pivot); expired entries are pruned. */
+    Map<Integer, SpawnPose> spawnPoses() {
         if (spawns.isEmpty()) return Map.of();
         long now = System.currentTimeMillis();
         spawns.entrySet().removeIf(e -> now - e.getValue().startMs() >= SPAWN_MS);
         if (spawns.isEmpty()) return Map.of();
-        Map<Integer, Float> out = new HashMap<>(spawns.size());
+        Map<Integer, SpawnPose> out = new HashMap<>(spawns.size());
         for (var e : spawns.entrySet()) {
             Spawn s = e.getValue();
             float t = Math.max(0f, Math.min(1f, (now - s.startMs()) / (float) SPAWN_MS));
-            out.put(e.getKey(), s.startScale() + (1f - s.startScale()) * easeOutBack(t));
+            float scale = s.startScale() + (1f - s.startScale()) * easeOutBack(t);
+            out.put(e.getKey(), new SpawnPose(scale, s.localX(), s.localY()));
         }
         return out;
     }
@@ -260,6 +281,16 @@ final class NodeLibraryDrag {
     static float spawnStartScale(float previewZoom, float canvasZoom) {
         float start = previewZoom / Math.max(0.01f, canvasZoom);
         return Math.max(0.1f, Math.min(start, 8f));
+    }
+
+    /** 落点屏幕原点（纯函数）：画布尺寸下的左上角 = 光标 − 抓取点 × 相机缩放。
+     *  配合「以光标为轴缩放」，首帧节点框恰好回到虚影位置（拖动虚影原点 =
+     *  光标 − 抓取点 × 预览缩放）。
+     *  Drop screen origin (pure): the canvas-size top-left = cursor − grabbed point ×
+     *  camera zoom. Together with "scale about the cursor" frame 0 lands exactly on the
+     *  ghost (ghost origin = cursor − grabbed point × preview zoom). */
+    static float dropScreenOrigin(double cursor, float grabLocal, float canvasZoom) {
+        return (float) (cursor - grabLocal * canvasZoom);
     }
 
     // ══════════════ 曲线 / easing ══════════════
