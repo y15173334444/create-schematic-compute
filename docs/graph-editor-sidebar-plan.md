@@ -353,13 +353,18 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
 
 - 添加节点的右键弹出路径**保留**（CONTEXT_MENU 弹窗照旧）；侧边栏只是常驻新家。
   The right-click add-menu popup stays as-is; the sidebar is its new permanent home.
-- 节点库条目是**节点预览磁贴**（缩小版本体 + 名称标签）；从磁贴**拖到画布**落点，节点绕
+- 侧栏节点库条目是**节点预览磁贴**（缩小版本体 + 名称标签）；右键/画布召唤的浮动添加菜单
+  仍是紧凑文字列表（同一套搜索/分类/滚动，两种呈现由 `NodeAddMenu` 的 `previews` 开关选择）。
+  从磁贴**拖到画布**落点，节点绕
   **光标下的抓取点**从预览尺寸缩放到画布尺寸（首帧与虚影重合，抓取点留在光标下），并带一圈
   放大淡出的虚影；拖回侧栏取消。磁贴上单击（不拖）仍落**可见画布中心**（浮窗左侧空档的中点、
   半高）；浮动菜单的点击落点仍是鼠标处，拖出同样可用。节点库展开时面板外点击归还画布，
   拖动/框选照常。
-  Library entries are **node preview tiles** (a small body plus a name label); dragging a tile
-  onto the canvas drops the node, which scales about the **grabbed point under the cursor** from
+  The sidebar library's entries are **node preview tiles** (a small body plus a name label);
+  the right-click / canvas-summoned floating add menu stays a compact text list (the same
+  search/categories/scroll; the `previews` switch on `NodeAddMenu` picks the presentation).
+  Dragging a tile onto the canvas drops the node, which scales about the
+  **grabbed point under the cursor** from
   the preview size to the canvas size (frame 0 coincides with the ghost, the grabbed point stays
   under the cursor) with an expanding, fading puff; dropping back on the sidebar cancels. A click
   (no drag) on a tile still lands at the **centre of the visible canvas** (midway of the free gap
