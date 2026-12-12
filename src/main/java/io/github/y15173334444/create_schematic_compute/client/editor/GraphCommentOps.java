@@ -349,8 +349,25 @@ final class GraphCommentOps {
             ny = Math.round(ny / NodeRenderer.GS) * NodeRenderer.GS;
         }
         float dx = nx - oldX, dy = ny - oldY;
+        // 先搬框内节点、后搬注释：包含判定必须用**移动前**的注释矩形去对**移动前**的节点
+        // 位置。先移注释会把贴边节点判成不再完全包含——它们原地不动，随后撞开流程（MTV）
+        // 再把它们直接推出框外，这就是「拖注释框时内部节点有时掉出来」的根因。嵌套层在
+        // moveContainedNodes 内同序（先判定后平移）。
+        // Move contained nodes first, the comment second: the containment test must use the
+        // pre-move comment rectangle against the pre-move node positions. Moving the comment
+        // first judged edge-hugging nodes as no longer fully contained — they stayed put and
+        // the push-aside pass (MTV) then ejected them outright: the root cause of "internal
+        // nodes sometimes fall out while dragging a comment". Nested levels keep the same
+        // order inside moveContainedNodes (test before translate).
+        var carried = new java.util.HashSet<Integer>();
+        moveContainedNodes(ed.draggingNode, dx, dy, carried);
         ed.draggingNode.x = nx; ed.draggingNode.y = ny;
-        moveContainedNodes(ed.draggingNode, dx, dy);
+        // 第二遍按**新**矩形补收本步刚被框进来的节点（同一 carried 集：已随框移动的不再
+        // 重复平移）——否则新入园的节点会永远落后一步的位移。
+        // Second pass against the **new** rectangle picks up nodes enclosed by this very step
+        // (same carried set: already-translated nodes are never moved twice) — otherwise the
+        // newly enclosed node would lag one step's displacement behind for the rest of the drag.
+        moveContainedNodes(ed.draggingNode, dx, dy, carried);
         // Push aside overlapping out-of-bounds nodes (MTV on shortest axis)
         // 撞开重叠的框外节点（最短轴 MTV）
         ed.pushedDragNodes.clear();
@@ -399,9 +416,12 @@ final class GraphCommentOps {
      *  higher depths = nested inside inner comments. 递归收集包含节点，带深度感知。*/
     void collectContainedNodesDepth(GraphNode comment, java.util.Map<GraphNode, Integer> out, int depth) {
         float commentH = ed.fullNodeHeight(comment);
-        var candidates = ed.spatialIndex.queryRect(
-            comment.x, comment.y, comment.commentWidth, commentH);
-        for (var n : candidates) {
+        // 直接遍历活节点表，不用 spatialIndex.queryRect：索引是**帧首**快照，远端插值 / 在途
+        // op 在帧间改过位置时会漏候选（与 pushAsideNodes 同一取舍；漏一个就是框内节点漏收）。
+        // Iterate the live node list instead of spatialIndex.queryRect: the index is a
+        // frame-start snapshot and misses candidates when remote lerp / in-flight ops move nodes
+        // between frames (the pushAsideNodes trade-off; a miss here loses a contained node).
+        for (var n : ed.getGraph().nodes) {
             if (n == comment || out.containsKey(n)) continue;
             float nw = NodeRenderer.nw(n);
             float nh = ed.fullNodeHeight(n);
@@ -419,20 +439,29 @@ final class GraphCommentOps {
     /** 内部递归实现，使用 visited set 避免重复移动。 / Internal recursive impl, uses visited set to avoid double-move. */
     void moveContainedNodes(GraphNode comment, float dx, float dy, java.util.Set<Integer> moved) {
         float commentH = ed.fullNodeHeight(comment);
-        var candidates = ed.spatialIndex.queryRect(
-            comment.x, comment.y, comment.commentWidth, commentH);
-        for (var n : candidates) {
+        // 直接遍历活节点表（理由同 collectContainedNodesDepth：索引是帧首快照，拖动中与
+        // 实时位置有漂移，漏候选 = 节点跟不掉队、从框里掉出去）。
+        // Iterate the live node list (same reason as collectContainedNodesDepth: the index is a
+        // frame-start snapshot that lags the live positions during a drag; a missed candidate
+        // falls behind and drops out of the comment).
+        for (var n : ed.getGraph().nodes) {
             if (n == comment || moved.contains(n.id)) continue;
             float nw = NodeRenderer.nw(n);
             float nh = ed.fullNodeHeight(n);
             // Only move nodes fully inside the comment (not parent comments that contain it)
             if (n.x >= comment.x && n.x + nw <= comment.x + comment.commentWidth
                 && n.y >= comment.y && n.y + nh <= comment.y + commentH) {
-                n.x += dx; n.y += dy;
                 moved.add(n.id);
+                // 先递归子注释（此时它仍在旧矩形、子节点也在旧位置），再整体平移——与上层
+                // 「先判定后平移」同序；先平移会让嵌套层的贴边子节点同样被判成不在框内。
+                // Recurse into a nested comment first (it is still on the old rectangle and its
+                // children still at their old positions), then translate — the same
+                // "test before translate" order as the outer level; translating first would
+                // misjudge edge-hugging children of the nested level as outside.
                 if (n.type == NodeType.COMMENT) {
                     moveContainedNodes(n, dx, dy, moved);
                 }
+                n.x += dx; n.y += dy;
             }
         }
     }

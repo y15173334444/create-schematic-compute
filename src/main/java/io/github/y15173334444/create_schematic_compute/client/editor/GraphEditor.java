@@ -2752,14 +2752,22 @@ public class GraphEditor {
      *  6f second-half extraction: a verbatim inline block of the former mouseMoved. */
     private boolean handleMultiDrag(double mx, double my) {
         if (!multiDragging) return false;
-        float dmx = (s2cX(mx) - dragOffX) - multiCenterX;
-        float dmy = (s2cY(my) - dragOffY) - multiCenterY;
+        float rawDx = (s2cX(mx) - dragOffX) - multiCenterX;
+        float rawDy = (s2cY(my) - dragOffY) - multiCenterY;
+        // 整组共用**一个**位移、只量化一次（此前逐节点各自吸附/取整，各节点的步进阈值互不
+        // 相同——慢拖时节点一个接一个跳 1px / 一格，组形在拖动中晃动）。锚点 = 被点节点：
+        // 吸附开时把它的落点对齐网格，整组按同一位移刚性平移。
+        // One shared displacement for the whole group, quantized once (per-node snapping gave
+        // every node a different step threshold — slow drags moved the nodes one at a time by
+        // 1px / one cell and the group visibly wobbled). Anchor = the clicked node: under grid
+        // snap its landing point aligns to the lattice while the group translates rigidly.
+        float[] anchor = multiDragOrigins.get(multiClickedNode);
+        float[] d = ScreenTransform.groupDragDelta(rawDx, rawDy, gridSnapEnabled, NodeRenderer.GS,
+            anchor != null ? anchor[0] : 0f, anchor != null ? anchor[1] : 0f, zoom);
         for (var sn : selectedNodes) {
             float[] orig = multiDragOrigins.get(sn);
             if (orig != null) {
-                float nx = orig[0] + dmx, ny = orig[1] + dmy;
-                if(gridSnapEnabled){nx=Math.round(nx/NodeRenderer.GS)*NodeRenderer.GS;ny=Math.round(ny/NodeRenderer.GS)*NodeRenderer.GS;}
-                sn.x=nx; sn.y=ny;
+                sn.x = orig[0] + d[0]; sn.y = orig[1] + d[1];
             }
         }
         // 实时协作改走拖动临场流（批 1）：多选集合整批一包（塌缩点——此前每节点 1 个 op），
