@@ -209,6 +209,38 @@ class MonitorSidebarWiringTest {
         }
     }
 
+    @Test
+    @DisplayName("被替代的旧界面保持退役：顶栏、内联 S/R、居中弹窗、「显示」按钮 / the replaced chrome stays retired: top bar, inline S/R, centred popup, the Display button")
+    void retiredChromeStaysRetired() throws Exception {
+        assertFalse(Files.exists(Path.of(BASE + "client/editor/MonitorSettingsPanel.java")), "居中设置弹窗的类已删除");
+        String canvas = read(BASE + "client/editor/MonitorDisplayCanvas.java");
+        for (String gone : new String[]{"TOP_BAR_H", "back_graph", "display_mode", "editingS", "openSettings(", "backX"}) {
+            assertFalse(canvas.contains(gone), "显示画布不再自绘顶栏：" + gone);
+        }
+        String editor = read(BASE + "client/editor/MonitorDisplayEditor.java");
+        for (String gone : new String[]{"MonitorSettingsPanel", "editingS", "setActive(", "renderSettingsOverlay", "handleSettingsClick"}) {
+            assertFalse(editor.contains(gone), "显示编辑器不再持有旧面板与内联编辑：" + gone);
+        }
+        String screen = read(SCREEN);
+        for (String gone : new String[]{"renderDisplayToggleButton", "renderSettingsOverlay", "handleSettingsClick",
+                "settingsOpen()", "setActive("}) {
+            assertFalse(screen.contains(gone), "宿主屏不再画「显示」按钮与设置浮层：" + gone);
+        }
+        String constants = read(BASE + "client/GeometryConstants.java");
+        assertFalse(constants.contains("MONITOR_SETTINGS_PANEL_W"), "居中弹窗的宽度常量已退役");
+        assertFalse(constants.contains("LAYER_PANEL_W"), "贴边图层浮层的宽度常量已退役");
+    }
+
+    @Test
+    @DisplayName("退役界面的语言键两份都不剩 / the retired UI's lang keys are gone from both files")
+    void retiredLangKeysAreGone() throws Exception {
+        for (String suffix : new String[]{"display", "display_mode", "settings", "save_close", "hud_mode_cb"}) {
+            String key = MONITOR_PREFIX + suffix;
+            assertFalse(monitorKeys(read(LANG + "zh_cn.json")).contains(key), "zh_cn 仍留有 " + key);
+            assertFalse(monitorKeys(read(LANG + "en_us.json")).contains(key), "en_us 仍留有 " + key);
+        }
+    }
+
     private static int sidebarCount(String needle) throws Exception {
         return read(SIDEBAR).split(java.util.regex.Pattern.quote(needle), -1).length - 1;
     }

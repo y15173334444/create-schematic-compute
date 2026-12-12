@@ -12,7 +12,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -33,7 +32,9 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     // ── 显示编辑 GUI（已拆分，docs/gui-decomposition-plan.md 步骤 2）──
     // Display-layout editor GUI (split out, roadmap step 2): MonitorScreen owns only the
     // node-graph mode and delegates here while display mode is active. Display-mode state,
-    // layer panel, settings panel, presence reporting and input routing live in the editor.
+    // the layer list, presence reporting and the canvas-stage routing live in the editor;
+    // the chrome (tool page, Screen Settings, the rail item that enters the mode) lives in
+    // the graph editor's sidebar (docs/monitor-sidebar-tools-plan.md).
     private final MonitorDisplayEditor displayEditor = new MonitorDisplayEditor(this);
 
     /** 侧栏「屏幕设置」页与「方块」页 HUD 直控的数据缝：只读方块实体，提交一律走
@@ -215,11 +216,11 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     // ── Display toggle button (graph editor mode) ──
     @Override
     protected void renderGraphCanvas(GuiGraphics g, int mx, int my, float pt) {
-        // 运镜版性能测试运行中：只画图编辑器本体——显示模式切换键 / 设置面板 / 取色器一律
-        // 不画（录屏只留顶部 HUD；宿主 UI 不进 canvas 样本）。
+        // 运镜版性能测试运行中：只画图编辑器本体——取色器一律不画（录屏只留顶部 HUD；
+        // 宿主 UI 不进 canvas 样本）。
         // While the cinematic perf test runs only the graph editor itself is drawn — the
-        // display-mode toggle / settings panel / colour picker are skipped (the recording keeps
-        // only the top HUD; host UI must not enter the canvas samples).
+        // colour picker is skipped (the recording keeps only the top HUD; host UI must not
+        // enter the canvas samples).
         if (isPerfTestRunning()) {
             editor.renderBg(g, mx, my);
             return;
@@ -228,23 +229,11 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             displayEditor.render(g, mx, my);
         } else {
             editor.renderBg(g, mx, my);
-            renderDisplayToggleButton(g);
         }
-        // Settings panel overlay（显示模式与节点图模式都要画）/ settings overlay
-        displayEditor.renderSettingsOverlay(g, mx, my);
         // Color picker — always on top of everything
         if (editor.colorPicker.isVisible()) {
             editor.colorPicker.render(g, mx, my);
         }
-    }
-
-    private void renderDisplayToggleButton(GuiGraphics g) {
-        var mc = Minecraft.getInstance();
-        int btnX = width - 76, btnY = GraphEditor.TOP_BAR_H + 2, btnW = 60, btnH = 18;
-        g.fill(btnX, btnY, btnX + btnW, btnY + btnH, 0xFF3A3832);
-        g.renderOutline(btnX, btnY, btnW, btnH, NodeRenderer.CSB());
-        g.renderOutline(btnX + 1, btnY + 1, btnW - 2, btnH - 2, NodeRenderer.PBG());
-        g.drawString(Minecraft.getInstance().font, I18n.get("gui.create_schematic_compute.monitor.display"), btnX + 6, btnY + 4, 0xFFFFFFFF, false);
     }
 
     // ── Pixel editor (独立 Screen / standalone PixelEditorScreen, v1.2.6+) ──
@@ -318,14 +307,6 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             editor.colorPicker.close();
             return true;
         }
-        // 设置面板优先（与拆分前一致，与模式无关）：面板在离开显示模式后并不关闭，
-        // 节点图模式下它仍然渲染，点击必须先归它，否则关闭/保存按钮与输入框不可点。
-        // Settings panel takes priority (as before the split, regardless of mode): the panel
-        // stays open after leaving display mode and still renders in graph mode, so its
-        // clicks must come first or the close/save buttons and EditBoxes are unreachable.
-        if (displayEditor.settingsOpen()) {
-            return displayEditor.handleSettingsClick(mx, my, btn);
-        }
         if (displayEditor.active()) {
             // 显示布局模式走图编辑器同一条守卫链：侧栏、图名框失焦、命名对话框、书签面板
             // 先过，轮到画布时经宿主接管（canvasInput）交给显示编辑器。
@@ -333,12 +314,6 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             // graph-name blur, the name dialog and the bookmarks panel run first, and the
             // canvas turn reaches the display editor through the canvas-input takeover.
             return editor.mouseClicked(mx, my, btn);
-        }
-        // Graph editor mode: check display toggle button first
-        if (btn == 0 && mx >= width - 76 && mx <= width - 16
-            && my >= GraphEditor.TOP_BAR_H + 2 && my <= GraphEditor.TOP_BAR_H + 20) {
-            displayEditor.setActive(true);
-            return true;
         }
         // Double-click IMAGE/IMAGE_SEQUENCE node → open pixel editor
         // (exclude expand-indicator area to avoid conflict with expand toggle)
