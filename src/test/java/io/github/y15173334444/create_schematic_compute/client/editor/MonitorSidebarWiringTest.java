@@ -170,6 +170,26 @@ class MonitorSidebarWiringTest {
     }
 
     @Test
+    @DisplayName("设置页预览的点击优先于滚动控件，滚出视口的行不参与命中 / the preview click wins over scrolled content and off-viewport rows take no hits")
+    void settingsPreviewClickIsNotPassedThrough() throws Exception {
+        for (String file : new String[]{"MonitorSettingsPage.java", "RadarVisualPanel.java"}) {
+            String page = read(BASE + "client/editor/" + file);
+            int preview = page.indexOf("if (inside(x, previewBaseY, contentW, PREVIEW_H, mx, my)) {");
+            int scrollbar = page.indexOf("scrollbarRect().contains(mx, my)");
+            assertTrue(preview >= 0 && scrollbar > preview,
+                file + "：预览命中必须排在滚动条之前（预览点击不得穿透）");
+            assertTrue(page.contains("if (my >= viewportTop && my < viewportBottom) {"),
+                file + "：控件只在视口内参与命中");
+            assertTrue(page.contains("if (inside(x, previewBaseY, contentW, PREVIEW_H, mx, my)) return true;"),
+                file + "：预览上的滚轮不滚动本页");
+        }
+        String scan = read(BASE + "client/editor/RadarScanPanel.java");
+        assertTrue(scan.contains("if (my >= viewportTop && my < viewportBottom) {"), "扫描页：控件只在视口内参与命中");
+        assertTrue(scan.contains("previewBaseY <= my && my < previewBaseY + PREVIEW_H) return true;"),
+            "扫描页：预览上的滚轮不滚动本页");
+    }
+
+    @Test
     @DisplayName("画布接管三处钩子各在侧栏列守卫之后、图画布处理之前 / the three takeover hooks sit after the sidebar guards and before the graph canvas")
     void canvasTakeoverIsWiredBehindTheSidebarGuards() throws Exception {
         String editor = read(EDITOR);

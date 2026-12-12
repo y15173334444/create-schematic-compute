@@ -157,6 +157,14 @@ public final class RadarVisualPanel {
     public void mouseClicked(double mx, double my, int button) {
         if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return;
         dragged = null;
+        // 预览钉在页顶，点击优先：一律归转轨，绝不穿透到被滚上来的控件或下方滚动条。
+        // The pinned preview takes the click first — orbit only, never falling through to
+        // scrolled-up controls or the scrollbar below.
+        if (inside(x, previewBaseY, contentW, PREVIEW_H, mx, my)) {
+            orbiting = true;
+            focus(null);
+            return;
+        }
         if (scrollMax > 0 && scrollbarRect().contains(mx, my)) {
             sbDrag = true;
             sbStartY = my;
@@ -170,16 +178,17 @@ public final class RadarVisualPanel {
                 return;
             }
         }
-        for (AbstractWidget widget : widgets) {
-            if (widget.mouseClicked(mx, my, button)) {
-                focus(widget);
-                dragged = widget;
-                return;
+        // 控件只在视口内参与命中：滚出视口的行不得在预览/页眉带上被点到。
+        // Controls take hits inside the viewport only: rows scrolled past it must not be
+        // clickable in the preview/heading band.
+        if (my >= viewportTop && my < viewportBottom) {
+            for (AbstractWidget widget : widgets) {
+                if (widget.mouseClicked(mx, my, button)) {
+                    focus(widget);
+                    dragged = widget;
+                    return;
+                }
             }
-        }
-        // 预览固定，不随滚动。 / The preview is fixed and never scrolls.
-        if (inside(x, previewBaseY, contentW, PREVIEW_H, mx, my)) {
-            orbiting = true;
         }
         focus(null);
     }
@@ -219,6 +228,10 @@ public final class RadarVisualPanel {
     /** 页内滚轮只滚动本页内容，返回 true 让画布不缩放。 / Wheel over the page scrolls
      *  its content and returns true so the canvas never zooms. */
     public boolean scrollWheel(double mx, double my, double sy) {
+        // 预览上的滚轮不滚动本页（钉住的预览一动滚动条就像点击穿透）。
+        // The wheel over the preview does not scroll the page (a pinned preview moving the
+        // scrollbar read as the click falling through).
+        if (inside(x, previewBaseY, contentW, PREVIEW_H, mx, my)) return true;
         maxScroll();
         if (scrollMax <= 0) return true;
         scrollTo(scroll + (sy > 0 ? -12 : 12));
