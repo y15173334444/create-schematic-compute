@@ -1027,6 +1027,17 @@ public class NodeRenderer {
     public NodeType renderAddNodeMenu(GuiGraphics g, float menuX, float menuY, int mx, int my, java.util.function.Predicate<NodeType> filter, float visualDx) {
         return addMenu.renderAddNodeMenu(g, menuX, menuY, mx, my, filter, visualDx);
     }
+    /** 带呈现模式的渲染（previews = 侧栏节点库的预览磁贴；false = 浮动菜单的紧凑列表）。
+     *  Render with an explicit presentation (previews = the sidebar library's tiles;
+     *  false = the floating menu's compact list). */
+    public NodeType renderAddNodeMenu(GuiGraphics g, float menuX, float menuY, int mx, int my,
+                                      java.util.function.Predicate<NodeType> filter, boolean previews) {
+        return addMenu.renderAddNodeMenu(g, menuX, menuY, mx, my, filter, 0f, previews);
+    }
+    public NodeType renderAddNodeMenu(GuiGraphics g, float menuX, float menuY, int mx, int my,
+                                      java.util.function.Predicate<NodeType> filter, float visualDx, boolean previews) {
+        return addMenu.renderAddNodeMenu(g, menuX, menuY, mx, my, filter, visualDx, previews);
+    }
     /** 拖拽起手命中：按下的磁贴（类型 + 预览缩放 + 预览框屏幕原点）。
      *  Drag-start hit: the tile under the press (type + preview zoom + preview screen origin). */
     public NodeAddMenu.LibraryHit hitNodeLibrary(double mx, double my) { return addMenu.libraryHit(mx, my); }

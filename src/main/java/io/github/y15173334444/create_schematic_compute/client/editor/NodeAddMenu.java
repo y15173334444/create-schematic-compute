@@ -101,6 +101,18 @@ final class NodeAddMenu {
     /** 预览最大缩放（0.9 时标题仍可辨认；宽体节点按列宽自动降档）。
      *  Maximum preview zoom (titles stay legible at 0.9; wide nodes auto-shrink to the column). */
     private static final float PREVIEW_MAX_ZOOM = 0.9f;
+    /** 紧凑列表行高（浮动添加菜单；与预览磁贴批之前的旧菜单一致）。
+     *  Compact list row height (the floating add menu; matches the pre-tile menu). */
+    private static final int ROW_H = 14;
+    /** 浮动菜单拖出建点时的默认虚影缩放（列表行没有预览尺寸可继承）。
+     *  Default ghost zoom when dragging out of the floating menu (a list row has no
+     *  preview size to inherit). */
+    private static final float LIST_DRAG_ZOOM = 0.6f;
+    /** 最近一帧的呈现模式：true = 预览磁贴（侧栏钉住），false = 紧凑文字列表（浮动菜单）。
+     *  命中重建布局时必须与渲染同模式。
+     *  The last frame's presentation: true = preview tiles (pinned sidebar), false =
+     *  compact text list (floating menu). Hit rebuilds must use the same mode as the render. */
+    private boolean lastPreviews = false;
 
     /** 预览磁贴的缩小节点（每类型/自定义 id 一枚，懒构造；只读绘制，不入图）。
      *  Miniature nodes for the tiles (one per type/custom id, lazily built; drawn read-only,
@@ -130,11 +142,11 @@ final class NodeAddMenu {
     // ══════════════ 渲染 / render ══════════════
 
     NodeType renderAddNodeMenu(GuiGraphics g, float menuX, float menuY, int mx, int my) {
-        return renderAddNodeMenu(g, menuX, menuY, mx, my, null);
+        return renderAddNodeMenu(g, menuX, menuY, mx, my, null, 0f, false);
     }
 
     NodeType renderAddNodeMenu(GuiGraphics g, float menuX, float menuY, int mx, int my, java.util.function.Predicate<NodeType> filter) {
-        return renderAddNodeMenu(g, menuX, menuY, mx, my, filter, 0f);
+        return renderAddNodeMenu(g, menuX, menuY, mx, my, filter, 0f, false);
     }
 
     /** 注入宿主键（菜单 CUSTOM 段按 {@code CustomNodeRoster.forHost} 过滤；D5 默认拒绝）。
@@ -210,6 +222,15 @@ final class NodeAddMenu {
      *  Pop-animation entry: visualDx is applied to menuRX after the screen clamp (draw,
      *  scissor and hit-testing move together). */
     NodeType renderAddNodeMenu(GuiGraphics g, float menuX, float menuY, int mx, int my, Predicate<NodeType> filter, float visualDx) {
+        return renderAddNodeMenu(g, menuX, menuY, mx, my, filter, visualDx, false);
+    }
+
+    /** 渲染入口（previews = 侧栏钉住节点库的预览磁贴；false = 浮动添加菜单的紧凑列表）。
+     *  Render entry (previews = the pinned sidebar library's preview tiles; false = the
+     *  floating add menu's compact list). */
+    NodeType renderAddNodeMenu(GuiGraphics g, float menuX, float menuY, int mx, int my, Predicate<NodeType> filter,
+                               float visualDx, boolean previews) {
+        lastPreviews = previews;
         // D: 组合外部 filter + 搜索文本 / combine external filter + search text
         Predicate<NodeType> combined = nt -> {
             if (filter != null && !filter.test(nt)) return false;
@@ -223,7 +244,7 @@ final class NodeAddMenu {
         boolean searching = !menuSearchText.isEmpty();
         // 布局先算（只依赖展开态/搜索/列开关），再按它定面板高度与钳制。
         // Layout first (depends only on expansion/search/columns), then clamp against it.
-        Layout layout = buildLayout(searching, filter, combined);
+        Layout layout = buildLayout(searching, filter, combined, previews);
         menuW = layout.width();
         int totalH = TOP_H + layout.contentH();
         // A: 真实高度封顶 / height cap
@@ -291,7 +312,7 @@ final class NodeAddMenu {
                 hovered = pe.type();
                 if (pe.type() == NodeType.CUSTOM) hoveredCustomId = pe.customId();
             }
-            drawEntry(g, pe, ex, ey, h);
+            drawEntry(g, pe, ex, ey, h, previews);
         }
         g.disableScissor();
 
@@ -308,7 +329,16 @@ final class NodeAddMenu {
 
     /** 画一枚磁贴：垂直居中的缩小节点 + 底部名称标签。
      *  Paint one tile: a vertically centred miniature node plus a name label underneath. */
-    private void drawEntry(GuiGraphics g, PlacedEntry pe, float x, float y, boolean hovered) {
+    private void drawEntry(GuiGraphics g, PlacedEntry pe, float x, float y, boolean hovered, boolean previews) {
+        var font = Minecraft.getInstance().font;
+        if (!previews) {
+            // 浮动菜单：紧凑文字行（旧观感，无预览）。
+            // Floating menu: a compact text row (the old look, no preview).
+            String label = font.plainSubstrByWidth(pe.label(), Math.max(1, (int)pe.w() - 8));
+            g.drawString(font, label, (int)(x + 4), (int)(y + 2),
+                hovered ? NodeRenderer.CMH() : NodeRenderer.CMN(), false);
+            return;
+        }
         float contentH = pe.previewH() + LABEL_H;
         float padTop = Math.max(TILE_PAD, (pe.h() - contentH) / 2f);
         float px = x + (pe.w() - pe.previewW()) / 2f;
@@ -319,7 +349,6 @@ final class NodeAddMenu {
             v -> px + v * zoom, v -> py + v * zoom, zoom, List.of(preview), null);
         // 名称标签（磁贴内缩小字可能读不清，底部全尺寸标签是阅读面）。
         // Name label (the node's own title shrinks with the preview; this is the reading face).
-        var font = Minecraft.getInstance().font;
         String label = font.plainSubstrByWidth(pe.label(), Math.max(1, (int)pe.w() - 8));
         g.drawString(font, label, (int)(x + 4), (int)(y + padTop + pe.previewH() + 1),
             hovered ? NodeRenderer.CMH() : NodeRenderer.CMN(), false);
@@ -330,7 +359,7 @@ final class NodeAddMenu {
     /** 唯一布局源：分类标题 + 条目（行优先、按行取最大高；双列时每行两枚）。
      *  The single layout source: headers + entries (row-major, row height = the tallest tile;
      *  two tiles per row in two-column mode). */
-    private Layout buildLayout(boolean searching, Predicate<NodeType> rawFilter, Predicate<NodeType> combined) {
+    private Layout buildLayout(boolean searching, Predicate<NodeType> rawFilter, Predicate<NodeType> combined, boolean previews) {
         int cols = effectiveCols();
         int width = 16 + cols * COL_W;
         var headers = new ArrayList<PlacedHeader>();
@@ -357,7 +386,7 @@ final class NodeAddMenu {
                 var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(id);
                 items.add(new Entry(NodeType.CUSTOM, id, spec != null ? spec.title() : id));
             }
-            y = placeRows(items, cols, y, entries);
+            y = placeRows(items, cols, y, entries, previews);
         } else {
             for (int ci = 0; ci < CATEGORIES.length; ci++) {
                 NodeCategory cat = CATEGORIES[ci];
@@ -384,26 +413,34 @@ final class NodeAddMenu {
                 } else {
                     for (var nt : cat.types) if (combined.test(nt)) items.add(new Entry(nt, null, I18n.get(nt.displayName)));
                 }
-                y = placeRows(items, cols, y, entries);
+                y = placeRows(items, cols, y, entries, previews);
             }
         }
         return new Layout(headers, entries, cols, width, (int)Math.ceil(y));
     }
 
     /** 行优先落位，返回下一行顶端。 / Place entries row-major; returns the next row's top. */
-    private float placeRows(List<Entry> items, int cols, float y, List<PlacedEntry> out) {
+    private float placeRows(List<Entry> items, int cols, float y, List<PlacedEntry> out, boolean previews) {
         for (int i = 0; i < items.size(); i += cols) {
             int rowCount = Math.min(cols, items.size() - i);
-            float rowH = 0f;
-            for (int c = 0; c < rowCount; c++) rowH = Math.max(rowH, entryHeight(items.get(i + c)));
+            // 紧凑列表行高恒定；预览磁贴行高 = 本行最高磁贴。
+            // Compact list rows share ROW_H; preview rows take the tallest tile in the row.
+            float rowH = previews ? 0f : ROW_H;
+            if (previews) for (int c = 0; c < rowCount; c++) rowH = Math.max(rowH, entryHeight(items.get(i + c)));
             for (int c = 0; c < rowCount; c++) {
                 Entry e = items.get(i + c);
+                float ix = TILE_INSET + c * COL_W;
+                if (!previews) {
+                    out.add(new PlacedEntry(e.type(), e.customId(), e.label(),
+                        ix, y, TILE_W, ROW_H, 0f, 0f, 0f));
+                    continue;
+                }
                 GraphNode preview = previewNode(e.type(), e.customId());
                 float zoom = previewZoom(preview);
                 float preW = NodeRenderer.nw(preview) * zoom;
                 float preH = NodeRenderer.nh(preview) * zoom;
                 out.add(new PlacedEntry(e.type(), e.customId(), e.label(),
-                    TILE_INSET + c * COL_W, y, TILE_W, Math.max(rowH, previewH(preH)), zoom, preW, preH));
+                    ix, y, TILE_W, Math.max(rowH, previewH(preH)), zoom, preW, preH));
             }
             y += rowH;
         }
@@ -456,7 +493,7 @@ final class NodeAddMenu {
     LibraryHit libraryHit(double mx, double my) {
         if (menuMaxH <= 0 || menuW <= 0) return null;
         Layout layout = buildLayout(!menuSearchText.isEmpty(), lastExternalFilter,
-            currentFilter != null ? currentFilter : nt -> true);
+            currentFilter != null ? currentFilter : nt -> true, lastPreviews);
         float contentTop = menuRY + TOP_H - menuScrollOff;
         float hoverRight = menuRX + menuW - (menuTotalH > menuMaxH ? SCROLLBAR_W + 4 : 2);
         for (PlacedEntry pe : layout.entries()) {
@@ -464,9 +501,18 @@ final class NodeAddMenu {
             float ey = contentTop + pe.y();
             if (ey + pe.h() < menuRY + TOP_H || ey > menuRY + menuMaxH) continue;
             if (mx >= ex && mx <= Math.min(ex + pe.w(), hoverRight) && my >= ey && my < ey + pe.h()) {
-                float padTop = Math.max(TILE_PAD, (pe.h() - (pe.previewH() + LABEL_H)) / 2f);
-                return new LibraryHit(pe.type(), pe.customId(), pe.previewZoom(),
-                    ex + (pe.w() - pe.previewW()) / 2f, ey + padTop);
+                if (lastPreviews) {
+                    float padTop = Math.max(TILE_PAD, (pe.h() - (pe.previewH() + LABEL_H)) / 2f);
+                    return new LibraryHit(pe.type(), pe.customId(), pe.previewZoom(),
+                        ex + (pe.w() - pe.previewW()) / 2f, ey + padTop);
+                }
+                // 紧凑列表：虚影用默认缩放，垂直居中对齐到行（拖出仍可用）。
+                // Compact list: the ghost uses the default zoom, vertically centred on the
+                // row (dragging out still works).
+                GraphNode pv = previewNode(pe.type(), pe.customId());
+                float ghostH = NodeRenderer.nh(pv) * LIST_DRAG_ZOOM;
+                return new LibraryHit(pe.type(), pe.customId(), LIST_DRAG_ZOOM,
+                    ex + 2f, ey + (pe.h() - ghostH) / 2f);
             }
         }
         return null;
@@ -488,7 +534,7 @@ final class NodeAddMenu {
         // 搜索模式下无分类折叠 / no category toggle in search mode
         if (!menuSearchText.isEmpty()) return false;
         Layout layout = buildLayout(false, lastExternalFilter,
-            currentFilter != null ? currentFilter : nt -> true);
+            currentFilter != null ? currentFilter : nt -> true, lastPreviews);
         float contentTop = menuRY + TOP_H - menuScrollOff;
         float clickRight = menuRX + menuW - (menuHasScrollbar() ? SCROLLBAR_W + 4 : 2);
         for (PlacedHeader hdr : layout.headers()) {

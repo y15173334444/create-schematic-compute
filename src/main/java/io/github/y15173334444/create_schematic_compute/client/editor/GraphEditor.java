@@ -2341,7 +2341,10 @@ public class GraphEditor {
      *  Render entry for the sidebar-pinned node library (anchor supplied by GraphSidebar;
      *  visualDx = this frame's pop-animation offset, applied after the menu's screen clamp). */
     void renderPinnedNodeMenu(GuiGraphics g, float ax, float ay, int mx, int my, float visualDx) {
-        selectedMenuType = renderer.renderAddNodeMenu(g, ax, ay, mx, my, nodeFilter, visualDx);
+        // 只有侧栏钉住的节点库用预览磁贴；浮动添加菜单保持紧凑文字列表。
+        // Only the pinned sidebar library uses preview tiles; the floating add menu keeps
+        // the compact text list.
+        selectedMenuType = renderer.renderAddNodeMenu(g, ax, ay, mx, my, nodeFilter, visualDx, true);
     }
 
     /** 侧边栏「方块」板块的点击：子图 = 返回按钮；主图 = 图名框。返回 true 表示已消费。
