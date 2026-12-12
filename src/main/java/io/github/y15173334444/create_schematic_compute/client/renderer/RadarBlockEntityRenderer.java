@@ -20,6 +20,11 @@ import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import org.joml.Matrix4f;
+import static io.github.y15173334444.create_schematic_compute.client.renderer.WireframePrimitives.cube;
+import static io.github.y15173334444.create_schematic_compute.client.renderer.WireframePrimitives.line;
+import static io.github.y15173334444.create_schematic_compute.client.renderer.WireframePrimitives.quad;
+import static io.github.y15173334444.create_schematic_compute.client.renderer.WireframePrimitives.referenceGrid;
+import static io.github.y15173334444.create_schematic_compute.client.renderer.WireframePrimitives.wireframeBox;
 
 public class RadarBlockEntityRenderer implements BlockEntityRenderer<RadarBlockEntity> {
 
@@ -110,7 +115,7 @@ public class RadarBlockEntityRenderer implements BlockEntityRenderer<RadarBlockE
 
             Matrix4f center = ps.last().pose();
             var vc = buffer.getBuffer(MonitorRenderTypes.SCREEN_PIXEL);
-            renderReferenceGrid(center, vc, extent, detail);
+            referenceGrid(center, vc, extent, 0.01f * detail);
             // 原点 → 全息中心的引导线：偏移方向一眼可读。
             // Guide line from the block to the hologram centre: the offset direction reads at a glance.
             if (offsetX != 0 || offsetY != 0 || offsetZ != 0) {
@@ -134,19 +139,6 @@ public class RadarBlockEntityRenderer implements BlockEntityRenderer<RadarBlockE
         } finally {
             ps.popPose();
             graphics.disableScissor();
-        }
-    }
-
-    /** 方块底面参考网格，原点两轴线略亮。 / Reference grid on the block's bottom face;
-     *  the two origin lines are slightly brighter. */
-    private static void renderReferenceGrid(Matrix4f m, VertexConsumer vc, float extent, float detail) {
-        int steps = (int) Math.ceil(extent);
-        float y = -0.52f;
-        for (int i = -steps; i <= steps; i++) {
-            float v = i;
-            float alpha = i == 0 ? 0.30f : 0.13f;
-            line(m, vc, -extent, y, v, extent, y, v, 0.01f * detail, 0.85f, 0.82f, 0.72f, alpha);
-            line(m, vc, v, y, -extent, v, y, extent, 0.01f * detail, 0.85f, 0.82f, 0.72f, alpha);
         }
     }
 
@@ -375,7 +367,7 @@ public class RadarBlockEntityRenderer implements BlockEntityRenderer<RadarBlockE
         } else if (style == 1) {
             cube(m, vc, 0, 0, 0, 0.05f * detail, 1f, 1f, 1f);
             float by = -axisLen;
-            q(m, vc, -axisLen, by, -axisLen, axisLen, by, -axisLen, axisLen, by, axisLen, -axisLen, by, axisLen, 0.2f, 0.4f, 0.9f, 0.3f);
+            quad(m, vc, -axisLen, by, -axisLen, axisLen, by, -axisLen, axisLen, by, axisLen, -axisLen, by, axisLen, 0.2f, 0.4f, 0.9f, 0.3f);
         }
     }
 
@@ -386,76 +378,6 @@ public class RadarBlockEntityRenderer implements BlockEntityRenderer<RadarBlockE
         else if (TargetRecord.TYPE_SABLE.equals(type)) { cr = 0.667f; cg = 0f; cb = 1f; }
         cube(m, vc, x, y, z, 0.03f * detail, cr, cg, cb);
         if (highlight) wireframeBox(m, vc, x, y, z, 0.06f * detail, cr, cg, cb, 0.8f, 0.005f * detail);
-    }
-
-    private static void wireframeBox(Matrix4f m, VertexConsumer vc, float cx, float cy, float cz, float s,
-                                     float r, float g, float b, float a, float hw) {
-        float[][] edges = {
-            {cx-s,cy-s,cz-s, cx+s,cy-s,cz-s}, {cx+s,cy-s,cz-s, cx+s,cy-s,cz+s},
-            {cx+s,cy-s,cz+s, cx-s,cy-s,cz+s}, {cx-s,cy-s,cz+s, cx-s,cy-s,cz-s},
-            {cx-s,cy+s,cz-s, cx+s,cy+s,cz-s}, {cx+s,cy+s,cz-s, cx+s,cy+s,cz+s},
-            {cx+s,cy+s,cz+s, cx-s,cy+s,cz+s}, {cx-s,cy+s,cz+s, cx-s,cy+s,cz-s},
-            {cx-s,cy-s,cz-s, cx-s,cy+s,cz-s}, {cx+s,cy-s,cz-s, cx+s,cy+s,cz-s},
-            {cx+s,cy-s,cz+s, cx+s,cy+s,cz+s}, {cx-s,cy-s,cz+s, cx-s,cy+s,cz+s},
-        };
-        for (float[] e : edges) {
-            float dx = e[3]-e[0], dy = e[4]-e[1], dz = e[5]-e[2];
-            float len = (float)Math.sqrt(dx*dx+dy*dy+dz*dz);
-            if (len < 0.001f) continue;
-            float ux, uy, uz;
-            if (Math.abs(dy/len) < 0.9f) { ux=0; uy=1; uz=0; } else { ux=1; uy=0; uz=0; }
-            float vx=uy*dz-uz*dy, vy=uz*dx-ux*dz, vz=ux*dy-uy*dx;
-            float vl=(float)Math.sqrt(vx*vx+vy*vy+vz*vz);
-            vx=vx/vl*hw; vy=vy/vl*hw; vz=vz/vl*hw;
-            float wx=dy*vz-dz*vy, wy=dz*vx-dx*vz, wz=dx*vy-dy*vx;
-            float wl=(float)Math.sqrt(wx*wx+wy*wy+wz*wz);
-            wx=wx/wl*hw; wy=wy/wl*hw; wz=wz/wl*hw;
-            q(m, vc, e[0]+vx,e[1]+vy,e[2]+vz, e[3]+vx,e[4]+vy,e[5]+vz, e[3]+wx,e[4]+wy,e[5]+wz, e[0]+wx,e[1]+wy,e[2]+wz, r,g,b,a);
-            q(m, vc, e[0]+wx,e[1]+wy,e[2]+wz, e[3]+wx,e[4]+wy,e[5]+wz, e[3]-vx,e[4]-vy,e[5]-vz, e[0]-vx,e[1]-vy,e[2]-vz, r,g,b,a);
-            q(m, vc, e[0]-vx,e[1]-vy,e[2]-vz, e[3]-vx,e[4]-vy,e[5]-vz, e[3]-wx,e[4]-wy,e[5]-wz, e[0]-wx,e[1]-wy,e[2]-wz, r,g,b,a);
-            q(m, vc, e[0]-wx,e[1]-wy,e[2]-wz, e[3]-wx,e[4]-wy,e[5]-wz, e[3]+vx,e[4]+vy,e[5]+vz, e[0]+vx,e[1]+vy,e[2]+vz, r,g,b,a);
-        }
-    }
-
-    private static void line(Matrix4f m, VertexConsumer vc, float x1, float y1, float z1, float x2, float y2, float z2,
-                      float w, float r, float g, float b, float a) {
-        float dx = x2 - x1, dy = y2 - y1, dz = z2 - z1;
-        float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (len < 0.001f) return;
-        float ux, uy, uz;
-        if (Math.abs(dy / len) < 0.9f) { ux = 0; uy = 1; uz = 0; } else { ux = 1; uy = 0; uz = 0; }
-        float vx = uy * dz - uz * dy, vy = uz * dx - ux * dz, vz = ux * dy - uy * dx;
-        float vl = (float) Math.sqrt(vx * vx + vy * vy + vz * vz);
-        vx = vx / vl * w; vy = vy / vl * w; vz = vz / vl * w;
-        float wx = dy * vz - dz * vy, wy = dz * vx - dx * vz, wz = dx * vy - dy * vx;
-        float wl = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
-        wx = wx / wl * w; wy = wy / wl * w; wz = wz / wl * w;
-        q(m, vc, x1+vx, y1+vy, z1+vz, x2+vx, y2+vy, z2+vz, x2+wx, y2+wy, z2+wz, x1+wx, y1+wy, z1+wz, r, g, b, a);
-        q(m, vc, x1+wx, y1+wy, z1+wz, x2+wx, y2+wy, z2+wz, x2-vx, y2-vy, z2-vz, x1-vx, y1-vy, z1-vz, r, g, b, a);
-        q(m, vc, x1-vx, y1-vy, z1-vz, x2-vx, y2-vy, z2-vz, x2-wx, y2-wy, z2-wz, x1-wx, y1-wy, z1-wz, r, g, b, a);
-        q(m, vc, x1-wx, y1-wy, z1-wz, x2-wx, y2-wy, z2-wz, x2+vx, y2+vy, z2+vz, x1+vx, y1+vy, z1+vz, r, g, b, a);
-    }
-
-    private static void cube(Matrix4f m, VertexConsumer vc, float cx, float cy, float cz, float s, float r, float g, float b) {
-        cube(m, vc, cx, cy, cz, s, r, g, b, 0.5f);
-    }
-
-    private static void cube(Matrix4f m, VertexConsumer vc, float cx, float cy, float cz, float s,
-                             float r, float g, float b, float alpha) {
-        q(m, vc, cx+s, cy-s, cz-s, cx+s, cy+s, cz-s, cx+s, cy+s, cz+s, cx+s, cy-s, cz+s, r, g, b, alpha);
-        q(m, vc, cx-s, cy-s, cz+s, cx-s, cy+s, cz+s, cx-s, cy+s, cz-s, cx-s, cy-s, cz-s, r, g, b, alpha);
-        q(m, vc, cx-s, cy+s, cz-s, cx+s, cy+s, cz-s, cx+s, cy+s, cz+s, cx-s, cy+s, cz+s, r, g, b, alpha);
-        q(m, vc, cx-s, cy-s, cz+s, cx+s, cy-s, cz+s, cx+s, cy-s, cz-s, cx-s, cy-s, cz-s, r, g, b, alpha);
-        q(m, vc, cx+s, cy-s, cz+s, cx+s, cy+s, cz+s, cx-s, cy+s, cz+s, cx-s, cy-s, cz+s, r, g, b, alpha);
-        q(m, vc, cx-s, cy-s, cz-s, cx-s, cy+s, cz-s, cx+s, cy+s, cz-s, cx+s, cy-s, cz-s, r, g, b, alpha);
-    }
-
-    private static void q(Matrix4f m, VertexConsumer vc, float x1, float y1, float z1, float x2, float y2, float z2,
-                   float x3, float y3, float z3, float x4, float y4, float z4, float r, float g, float b, float a) {
-        vc.addVertex(m, x1, y1, z1).setColor(r, g, b, a);
-        vc.addVertex(m, x2, y2, z2).setColor(r, g, b, a);
-        vc.addVertex(m, x3, y3, z3).setColor(r, g, b, a);
-        vc.addVertex(m, x4, y4, z4).setColor(r, g, b, a);
     }
 
     // NOTE: AABB.INFINITE is used because radar must render even when the block is far away
