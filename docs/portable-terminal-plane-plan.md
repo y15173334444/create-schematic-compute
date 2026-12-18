@@ -1,6 +1,6 @@
 # 便携终端 · 2D 平面搜索视图（方案）
 
-> 状态：🔶 施工中（2026-12-19 立项）。设计经两轮追问与维护者逐项对齐；落地状态见 §九。
+> 状态：🔶 已落地、待实机验收（2026-12-19）。设计经两轮追问与维护者逐项对齐；落地状态见 §九。
 > 关联：`client/PortableTerminalScreen`、`client/TerminalPlane`、`client/TerminalPlaneView`、
 > `network/SablePacketHelper`、`network/ScanSableResponsePacket`；登记册「系统主题收编残余面」；
 > `docs/security-performance-review-2026-10-25.md` 第 28 条（终端搜索每帧重建列表）。
@@ -134,7 +134,18 @@
 
 ## 九、落地状态
 
-施工中。完成后回写。
+## 九、落地状态
+
+✅ 已落地（2026-12-19，分支 `csc-terminal-plane`）：
+
+- 数据面：`SableDeviceEntry.worldPos` 尾随字段 + 编解码；服务端经 Sable 位姿库 `toWorld` 换算。
+- `TerminalPlane` 纯内核（`TerminalPlaneTest` 20 项）、`TerminalPlaneView` 视图、屏幕接线
+  （旧列表代码退役、筛选缓存、↑/↓ 与回车路由）；新增语言键 31 个，两份语言文件对齐。
+- 存量源码锚测试（终端兜底路由、包装层作废性能测试）与无 Sable 加载测试未受影响；全量 1782 项绿
+  （基线 1754 + 新增 28）。
+
+🔶 待实机验收：平面的渲染与交互无头测不了，需在游戏内核对——朝向切换两态的落点与箭头、缩放/平移手感、
+标签避让与图例排版、Sable 结构上设备的落点、从编辑器返回后的状态保持、搜索联动与键盘切换。
 
 ## 十、明确不做 / 后续
 
