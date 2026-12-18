@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
+import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
@@ -12,7 +13,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
+import org.joml.Vector3d;
 import org.joml.Vector3dc;
 
 import java.util.ArrayList;
@@ -150,9 +153,13 @@ public class SablePacketHelper {
      *                   距扫描原点（玩家位置）的欧几里得距离
      * @param subLevelId a deterministic ID derived from the sub-level's world-space origin
      *                   由子层级世界空间原点派生的确定性 ID
+     * @param worldPos   the device's world-space block (plot-local position carried through the
+     *                   sub-level pose) — where it sits relative to the player, so the
+     *                   terminal's 2D plane can plot it
+     *                   设备在世界中的方块坐标（本地坐标经子层级位姿换算）——终端平面据此落点
      */
     public record SableDeviceEntry(BlockPos localPos, String name, String beClassName,
-                                   float distance, long subLevelId) {}
+                                   float distance, long subLevelId, BlockPos worldPos) {}
 
     /**
      * Scans all Sable sub-levels for graph-block-entity devices within a given range
@@ -167,9 +174,9 @@ public class SablePacketHelper {
      *   <li>Skip sub-levels whose origin is too far from the player (coarse rejection).</li>
      *   <li>Iterate every loaded chunk in the sub-level; for each block entity inside,
      *       check whether it implements {@link GraphBlockEntity}.</li>
-     *   <li>Convert the local block position to world-space coordinates using the
-     *       sub-level's rotation quaternion and origin, then test distance against
-     *       the scan range.</li>
+     *   <li>Convert the local block position to world-space coordinates through the
+     *       sub-level pose library (rotation point and scale included), keep it as the
+     *       entry's world position, then test distance against the scan range.</li>
      *   <li>Sort results by distance ascending and cap at 50 entries.</li>
      * </ol>
      *
@@ -211,12 +218,14 @@ public class SablePacketHelper {
                 // stale orientation after in-place rotations and never evicted; scans are
                 // player-triggered (ScanSablePacket) and extraction is four direct getters,
                 // so caching no longer pays for itself.
-                double[] t = extractSubTransform(s);
+                Pose3dc pose = livePose(s);
+                double[] t = extractPoseTransform(pose);
                 if (t == null) continue;
-                // t[0-2]: world-space origin offset; t[3-5]: rotation pivot (optional); t[6-9]: quaternion (x,y,z,w)
-                // t[0-2]: 世界空间原点偏移; t[3-5]: 旋转中心点(可选); t[6-9]: 四元数(x,y,z,w)
-                double ox = t[0], oy = t[1], oz = t[2], rpx = t[3], rpy = t[4], rpz = t[5];
-                double qx = t[6], qy = t[7], qz = t[8], qw = t[9];
+                // Only t[0-2] are read here (the origin, for the coarse rejection and the
+                // sub-level ID); the per-device transform runs through the pose itself (toWorld).
+                // 这里只读 t[0-2]（原点，用于粗粒度剔除与子层级 ID）；逐设备的换算走位姿本体（toWorld）。
+                double ox = t[0], oy = t[1], oz = t[2];
+                Pose3dc xform = completedPose(pose);
 
                 // Coarse rejection: skip sub-levels whose origin is clearly out of range.
                 // 粗粒度剔除：跳过原点明显超出范围的子层级。
@@ -227,9 +236,6 @@ public class SablePacketHelper {
                 // Derive a stable ID from the origin — used to group results per sub-level.
                 // 从原点派生稳定 ID —— 用于按子层级分组结果。
                 long subLevelId = subLevelId(ox, oy, oz);
-                // Only compute pivot subtraction if a non-zero pivot is present (minor optimization).
-                // 仅当旋转中心非零时才做减法（微优化）。
-                boolean hasRp = (rpx != 0 || rpy != 0 || rpz != 0);
 
                 LevelPlot plot = s.getPlot();
                 if (plot == null) continue;
@@ -241,9 +247,16 @@ public class SablePacketHelper {
                 Collection<PlotChunkHolder> loaded = plot.getLoadedChunks();
                 if (loaded == null) continue;
 
-                // Build quaternion once per sub-level — reused for every BE position transform.
-                // 每个子层级构建一次四元数 —— 所有方块实体位置变换复用。
-                org.joml.Quaterniond q = new org.joml.Quaterniond(qx, qy, qz, qw);
+                // 世界坐标交给 Sable 位姿库换算（旋转中心与缩放分量都算在内）：距离过滤与终端
+                // 平面的落点同出于这一次计算。旧的手算只做「减旋转中心 → 四元数旋转 → 加原点」，
+                // 漏了 scale —— 缩放结构上的设备距离与落点都会偏。
+                // The world position is the Sable pose library's (rotation point AND scale
+                // included): the range test and the terminal plane's marker share this one
+                // computation. The old hand math did "subtract pivot → rotate → add origin"
+                // and dropped scale, so devices on scaled structures sat offset.
+                // One scratch vector serves every BE transform in this sub-level.
+                // 同一子层级内所有方块实体的位置换算共用一个暂存向量。
+                Vector3d w = new Vector3d();
                 int found = 0, scannedChunks = 0, scannedBEs = 0;
                 for (PlotChunkHolder holder : loaded) {
                     if (holder == null) continue;
@@ -259,34 +272,25 @@ public class SablePacketHelper {
                         // 只关注图连接的方块实体。
                         if (!isGraphBlockEntity(be)) continue;
 
-                        // Local position: center of the block for accurate distance.
-                        // 本地坐标：使用方块中心点以获得精确距离。
+                        // 本地坐标：取方块中心，距离更精确；经位姿库换到世界空间。
+                        // Local block centre (accurate distance), carried into world space by the pose.
                         BlockPos owPos = e.getKey();
-                        double lx = owPos.getX() + 0.5;
-                        double ly = owPos.getY() + 0.5;
-                        double lz = owPos.getZ() + 0.5;
+                        toWorld(xform, owPos.getX() + 0.5, owPos.getY() + 0.5, owPos.getZ() + 0.5, w);
 
-                        // Apply rotation pivot: subtract pivot, rotate, then the origin offset
-                        // is added after the quaternion transform (done with `ox + lo.x` below).
-                        // 应用旋转中心：先减去旋转中心，旋转变换后再叠加世界空间原点偏移。
-                        org.joml.Vector3d lo = hasRp
-                            ? new org.joml.Vector3d(lx - rpx, ly - rpy, lz - rpz)
-                            : new org.joml.Vector3d(lx, ly, lz);
-                        q.transform(lo);
-
-                        // Convert to world-space coordinates by adding the sub-level origin.
-                        // 加上子层级原点得到世界空间坐标。
-                        double wx = ox + lo.x, wy = oy + lo.y, wz = oz + lo.z;
                         // Euclidean distance squared — avoid Math.sqrt in the loop.
                         // 欧几里得距离平方 —— 循环中避免 Math.sqrt。
-                        double ds = (wx - playerPos.getX() - 0.5) * (wx - playerPos.getX() - 0.5)
-                                  + (wy - playerPos.getY() - 0.5) * (wy - playerPos.getY() - 0.5)
-                                  + (wz - playerPos.getZ() - 0.5) * (wz - playerPos.getZ() - 0.5);
+                        double ds = (w.x - playerPos.getX() - 0.5) * (w.x - playerPos.getX() - 0.5)
+                                  + (w.y - playerPos.getY() - 0.5) * (w.y - playerPos.getY() - 0.5)
+                                  + (w.z - playerPos.getZ() - 0.5) * (w.z - playerPos.getZ() - 0.5);
                         if (ds > rangeSq) continue;
 
+                        // 世界方块 = 方块中心点所在的格（中心恒为 k+0.5，舍入不会跨格）。
+                        // The world block is the one holding the block-centre point (a centre is
+                        // always k+0.5, so flooring never lands on a neighbour).
                         results.add(new SableDeviceEntry(owPos.immutable(),
                             deviceDisplayName(be),
-                            be.getClass().getSimpleName(), (float)Math.sqrt(ds), subLevelId));
+                            be.getClass().getSimpleName(), (float)Math.sqrt(ds), subLevelId,
+                            BlockPos.containing(w.x, w.y, w.z)));
                         found++;
                     }
                 }
@@ -438,8 +442,12 @@ public class SablePacketHelper {
     }
 
     /**
-     * Reads a sub-level's world-space transform from its logical pose — live, no cache.
-     * 从子关卡的 logicalPose 实时读取世界空间变换 —— 不做缓存。
+     * Reads a sub-level's logical pose — live, no cache. The scan keeps the pose itself
+     * (per-device world positions run through it, see {@link #toWorld}) and flattens its
+     * origin for the coarse rejection / sub-level ID via {@link #extractPoseTransform}.
+     * 从子关卡的 logicalPose 实时读取逻辑位姿 —— 不做缓存。扫描保留位姿本体（逐设备的世界坐标
+     * 经它换算，见 {@link #toWorld}），再用 {@link #extractPoseTransform} 摊平出原点做粗粒度
+     * 剔除与子关卡 ID。
      *
      * <p>P2-20: the previous {@code subTransformCache} keyed entries by the sub-level's
      * <i>origin coordinates</i> and never invalidated. A structure rotating in place keeps
@@ -456,27 +464,24 @@ public class SablePacketHelper {
      * 子关卡粒度降级（null → 跳过该子关卡），与旧反射路径的粒度一致。
      *
      * @param subLevel the Sable sub-level / Sable 子关卡
-     * @return {@code [ox,oy,oz,rpx,rpy,rpz,qx,qy,qz,qw]}，不可用时返回 {@code null}
-     *         the 10-element transform array, or {@code null} if unavailable
-     * @see #extractPoseTransform(Pose3dc) 数组布局说明 / array layout
+     * @return the live logical pose, or {@code null} when unavailable / 实时逻辑位姿，不可用时为 null
      */
-    private static double[] extractSubTransform(SubLevel subLevel) {
+    private static Pose3dc livePose(SubLevel subLevel) {
         if (subLevel == null) return null;
         try {
             // 逐子关卡 try/catch：单个子关卡姿态异常只跳过它自己，不中断整轮扫描
             // （与旧反射访问器逐调用 catch 的降级粒度一致）。
             // Per-sub-level try/catch: one bad pose skips only that sub-level, never the
             // whole scan (same degradation granularity as the old per-call reflective accessors).
-            return extractPoseTransform(subLevel.logicalPose());
+            return subLevel.logicalPose();
         } catch (Exception e) {
             return null;
         }
     }
 
     /**
-     * Pure transform extraction from a {@link Pose3dc} — the testable core of
-     * {@link #extractSubTransform(SubLevel)}.
-     * 从 {@link Pose3dc} 提取变换的纯逻辑部分 —— {@link #extractSubTransform(SubLevel)} 的可测内核。
+     * Flattens a {@link Pose3dc} into a component array (origin, rotation point, quaternion).
+     * 从 {@link Pose3dc} 摊平出分量数组（原点、旋转中心、四元数）。
      *
      * <p>Return layout: {@code [ox,oy,oz,rpx,rpy,rpz,qx,qy,qz,qw]}; a null rotation
      * point falls back to {0,0,0} (older Sable versions had no pivot — parity with the
@@ -508,6 +513,42 @@ public class SablePacketHelper {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * 网格本地点 → 世界点，交给 Sable 位姿库（{@code position + R·(scale ⊙ (p − 旋转中心))}），
+     * 不手抄公式。结果写回 {@code out} 并返回，扫描热循环复用同一个向量。
+     * Plot-local point → world point, delegated to the Sable pose library
+     * ({@code position + R·(scale ⊙ (p − rotationPoint))}) rather than a hand-copied formula.
+     * Writes {@code out} in place and returns it, so the scan loop reuses one vector.
+     *
+     * @param pose the sub-level's logical pose / 子关卡的逻辑位姿
+     * @param x    plot-local X / 网格本地 X
+     * @param y    plot-local Y / 网格本地 Y
+     * @param z    plot-local Z / 网格本地 Z
+     * @param out  reused output vector / 复用的输出向量
+     * @return {@code out}, holding the world-space point / {@code out}，内容为世界空间坐标
+     */
+    static Vector3d toWorld(Pose3dc pose, double x, double y, double z, Vector3d out) {
+        return pose.transformPosition(out.set(x, y, z));
+    }
+
+    /**
+     * 交给位姿库之前补齐缺失分量：旋转中心缺失按 {0,0,0}、缩放缺失按 {1,1,1}（与
+     * {@link #extractPoseTransform} 的回退口径一致）——库的 {@code transformPosition} 遇到 null
+     * 分量会直接 NPE，而那会被扫描的外层兜底捕获、连带丢掉整轮所有子关卡的结果。
+     * Fills in missing components before the pose reaches the library: a null rotation point
+     * reads as {0,0,0} and a null scale as {1,1,1} (the fallback {@link #extractPoseTransform}
+     * already applies) — the library's {@code transformPosition} NPEs on a null component, and
+     * that NPE would be swallowed by the scan's outer catch, costing every sub-level's results.
+     */
+    static Pose3dc completedPose(Pose3dc pose) {
+        Vector3dc rp = pose.rotationPoint(), sc = pose.scale();
+        if (rp != null && sc != null) return pose;
+        return new Pose3d(
+            new Vector3d(pose.position()), new Quaterniond(pose.orientation()),
+            rp != null ? new Vector3d(rp) : new Vector3d(0, 0, 0),
+            sc != null ? new Vector3d(sc) : new Vector3d(1, 1, 1));
     }
 
     /**
