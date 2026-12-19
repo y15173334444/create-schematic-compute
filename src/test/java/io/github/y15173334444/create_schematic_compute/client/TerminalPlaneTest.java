@@ -167,18 +167,33 @@ class TerminalPlaneTest {
     }
 
     @Test
-    @DisplayName("平移钳制：视口比扫描区宽时为 0，放大后按超出量放开")
-    void panLimitOpensUpOnceZoomedIn() {
+    @DisplayName("平移上限：任何缩放下两个轴都有余量，扫描区至少留 24px 在视口里")
+    void panLimitLeavesRoomOnBothAxesAtAnyZoom() {
         int range = 16, w = 200, h = 120;
         double fit = TerminalPlane.fitZoom(range, w, h, 1, 0, 6);
-        assertEquals(0, TerminalPlane.panLimit(range, fit, h, 1, 0), EPS);
+        // 回归锚：旧口径「视图中心不出扫描正方形」在宽而矮的视口下，适配缩放时横轴恰为 0——
+        // 斜着拖只动竖轴。现在两个轴在下限缩放时就都能拖。
+        // Regression anchor: the old "view centre stays inside the scan square" rule gave the wide
+        // axis exactly zero at the fit zoom on a wide, short viewport, so a diagonal drag moved only
+        // the vertical axis. Both axes pan from the fit zoom on.
+        double limWide = TerminalPlane.panLimit(range, fit, w, 1, 0);
+        double limTall = TerminalPlane.panLimit(range, fit, h, 1, 0);
+        assertEquals(range + (w / 2.0 - TerminalPlane.PAN_SLIVER_PX) / fit, limWide, EPS);
+        assertEquals(range + (h / 2.0 - TerminalPlane.PAN_SLIVER_PX) / fit, limTall, EPS);
+        assertTrue(limWide > 0 && limTall > 0);
+        // 放大后以格计的余量收窄，但不会归零
+        // Zoomed in, the room narrows in blocks but never reaches zero
         double zoomIn = fit * 4;
-        assertEquals(range - h / 2.0 / zoomIn, TerminalPlane.panLimit(range, zoomIn, h, 1, 0), EPS);
-        assertEquals(range - w / 2.0 / zoomIn, TerminalPlane.panLimit(range, zoomIn, w, 1, 0), EPS);
-        double lim = TerminalPlane.panLimit(range, zoomIn, h, 1, 0);
-        assertEquals(lim, TerminalPlane.clampPan(20, lim), EPS);
-        assertEquals(-lim, TerminalPlane.clampPan(-20, lim), EPS);
-        assertEquals(3.5, TerminalPlane.clampPan(3.5, lim), EPS);
+        double limIn = TerminalPlane.panLimit(range, zoomIn, h, 1, 0);
+        assertEquals(range + (h / 2.0 - TerminalPlane.PAN_SLIVER_PX) / zoomIn, limIn, EPS);
+        assertTrue(limIn > 0 && limIn < limTall);
+        // 朝向朝上按包围盒算 / heading-up measures the bounding box
+        double c = Math.sqrt(0.5), s = Math.sqrt(0.5);
+        assertEquals(range * Math.sqrt(2) + (h / 2.0 - TerminalPlane.PAN_SLIVER_PX) / fit,
+            TerminalPlane.panLimit(range, fit, h, c, s), EPS);
+        assertEquals(limIn, TerminalPlane.clampPan(500, limIn), EPS);
+        assertEquals(-limIn, TerminalPlane.clampPan(-500, limIn), EPS);
+        assertEquals(3.5, TerminalPlane.clampPan(3.5, limIn), EPS);
         assertEquals(0, TerminalPlane.clampPan(9, 0), 0.0);
     }
 

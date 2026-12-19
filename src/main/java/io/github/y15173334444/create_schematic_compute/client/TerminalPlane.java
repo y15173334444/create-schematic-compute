@@ -32,6 +32,10 @@ final class TerminalPlane {
     static final int GRID_MAX_BLOCKS = 64;
     /** 标记命中半径（px）。 / Marker pick radius (px). */
     static final double PICK_RADIUS = 7;
+    /** 平移时留在视口里的最小露出量（px）：扫描区再怎么拖也留一条边，拖得回来。
+     *  The minimum sliver of the scan square kept in view while panning (px): however far the pan
+     *  goes, an edge remains visible to drag back from. */
+    static final int PAN_SLIVER_PX = 24;
     /** 北朝上的转角。 / The north-up rotation. */
     static final double NORTH_PHI = 0;
 
@@ -121,12 +125,21 @@ final class TerminalPlane {
     }
 
     /**
-     * 视图中心的平移上限（格）：再往外走视口就够不到扫描正方形的包围盒了。
-     * <br>The pan ceiling of the view centre (blocks): any further and the viewport stops reaching
-     * the scan square's bounding box.
+     * 视图中心的平移上限（格）：扫描正方形的包围盒在视口里至少还留 {@value #PAN_SLIVER_PX} px。
+     * <br>The pan ceiling of the view centre (blocks): at least {@value #PAN_SLIVER_PX} px of the
+     * scan square's bounding box stays inside the viewport.
+     *
+     * <p>旧口径是「视图中心不出扫描正方形」。平面视口宽而矮（约 2:1），适配缩放由高度决定，
+     * 于是缩放不高时横向的可动范围恰为 0 而竖向已有余量——斜着拖只动竖轴（2026-12-19 实机反馈）。
+     * 现在两个轴在任何缩放下都跟手，拖得再远扫描区也留一条边在视口里，拖得回来。
+     * <br>The old rule kept the view centre inside the scan square. The plane viewport is wide and
+     * short (about 2:1) and the fit zoom follows the height, so until well above it the horizontal
+     * range was exactly zero while the vertical one had room — a diagonal drag moved only the
+     * vertical axis (live feedback, 2026-12-19). Both axes now follow the hand at any zoom, and
+     * however far the pan goes an edge of the scan square stays in view to drag back from.
      */
     static double panLimit(int range, double zoom, int viewPx, double c, double s) {
-        return Math.max(0, squareHalfExtent(range, c, s) - viewPx / 2.0 / zoom);
+        return squareHalfExtent(range, c, s) + (viewPx / 2.0 - PAN_SLIVER_PX) / zoom;
     }
 
     /** 把一个平移分量钳到 ±limit。 / Clamps one pan component into ±limit. */
