@@ -141,11 +141,8 @@ final class GraphViewBookmarks {
 
     boolean panelVisible() { return showBookmarkPanel; }
 
-    /** 渲染书签列表面板与命名对话框（图模式由 renderBg 的 A=4 层调用，显示模式由
-     *  {@link MonitorDisplayEditor#render} 调用——两种模式的输入都沿图编辑器的守卫链先过这里）。
-     *  Render the bookmark list panel and the name dialog (from renderBg's A=4 layer in graph
-     *  mode and from {@link MonitorDisplayEditor#render} in display mode — in both modes the
-     *  input reaches here first through the graph editor's guard chain). */
+    /** 渲染书签列表面板与命名对话框（renderBg A=4 层调用）。
+     *  Render the bookmark list panel and the name dialog (renderBg layer A=4). */
     void render(GuiGraphics g, int mx, int my) {
         // 书签列表面板（右下角，带滚动条） / bookmark list panel (bottom-right, with scrollbar)
         if (showBookmarkPanel) {

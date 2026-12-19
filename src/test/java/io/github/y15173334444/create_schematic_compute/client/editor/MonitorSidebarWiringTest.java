@@ -230,7 +230,7 @@ class MonitorSidebarWiringTest {
             assertFalse(screen.contains(gone), "显示器不再覆写键盘入口（改由守卫链里的接管处理）：" + gone);
         }
         assertTrue(editor.contains("host.editor().sidebar.render(g, mx, my);"), "显示模式画完整侧栏");
-        assertTrue(editor.contains("host.editor().sidebar.mouseScrolled(mx, my, sy);"), "滚轮先喂侧栏");
+        assertTrue(editor.contains("host.editor().sidebar.mouseScrolled(mx, my, sy);"), "滚轮只喂侧栏");
         assertTrue(editor.contains("DisplayLayoutGeometry.area("), "画布矩形走让位几何的纯函数");
         assertTrue(editor.contains("host.editor().sidebar.close();"), "退出显示模式收起工具页");
         assertFalse(canvas.contains("layers()"), "画布点击路径不再碰图层面板");
@@ -241,20 +241,43 @@ class MonitorSidebarWiringTest {
     }
 
     @Test
-    @DisplayName("显示模式里书签面板画得出来、也收得到滚轮 / the bookmarks panel is drawn and scrollable in display mode")
-    void bookmarksPanelIsDrawnInDisplayMode() throws Exception {
+    @DisplayName("显示布局模式下点图标条任何面板（书签/节点库/文件/性能监视器/终端/设置）都先退出模式 / any rail panel (bookmarks, node library, files, performance monitor, terminal, settings) leaves display-layout mode first")
+    void railPanelsLeaveDisplayModeFirst() throws Exception {
+        String sidebar = read(SIDEBAR);
+        int click = sidebar.indexOf("private boolean clickRailItem(RailItem k) {");
+        int sw = sidebar.indexOf("switch (k)", click);
+        assertTrue(click >= 0 && sw > click, "图标条点击入口还在");
+        String guard = sidebar.substring(click, sw);
+        assertTrue(guard.contains("if (displayModeActive() && retractsMode(k)) {")
+            && guard.contains("retractDisplayModeForPanel();"),
+            "显示布局模式下点面板：先退出显示布局模式（工具段与显示画布收回）");
+        assertTrue(guard.contains("if (k == RailItem.SETTINGS) setSection(Section.GRAPH);"),
+            "「设置」是整屏界面：退模式后先落回「方块」页再开");
+        int list = sidebar.indexOf("private static boolean retractsMode(RailItem k) {");
+        int listEnd = sidebar.indexOf("}", list);
+        assertTrue(list >= 0 && listEnd > list, "退出清单方法还在");
+        String body = sidebar.substring(list, listEnd);
+        for (String item : new String[]{"RailItem.BOOKMARKS", "RailItem.NODES", "RailItem.FILES",
+                "RailItem.MONITOR", "RailItem.TERMINAL", "RailItem.SETTINGS"}) {
+            assertTrue(body.contains(item), "退出清单缺 " + item);
+        }
+        for (String keep : new String[]{"RailItem.GRAPH", "RailItem.SNAP", "RailItem.TBAR", "RailItem.EXPAND"}) {
+            assertFalse(body.contains(keep), "不该退出模式的项：" + keep);
+        }
+        int bm = sidebar.indexOf("case BOOKMARKS -> {");
+        int bmEnd = sidebar.indexOf("case SNAP", bm);
+        assertTrue(bm >= 0 && bmEnd > bm, "图标条「书签」项的点击分支还在");
+        assertFalse(sidebar.substring(bm, bmEnd).contains("displayModeActive"),
+            "书签不再有自己的特例守卫：退出模式走 clickRailItem 的统一守卫，面板随后在图模式下开");
+        assertTrue(sidebar.contains("collapse any open bookmark panel"), "进显示布局模式时顺手收掉书签面板");
+        int retract = sidebar.indexOf("private void retractDisplayModeForPanel()");
+        assertTrue(retract >= 0, "收回模式的共用方法还在");
+        String retractBody = sidebar.substring(retract, sidebar.indexOf("\n    }", retract));
+        assertTrue(retractBody.contains("displayTools.leaving();") && retractBody.contains("source.leaveDisplayMode();"),
+            "收回模式要落定工具段并走数据缝退模式");
         String editor = read(BASE + "client/editor/MonitorDisplayEditor.java");
-        int canvas = editor.indexOf("canvas.renderDisplayArea(g, mx, my);");
-        int panel = editor.indexOf("host.editor().viewBookmarks.render(g, mx, my);");
-        int sidebar = editor.indexOf("host.editor().sidebar.render(g, mx, my);");
-        assertTrue(canvas >= 0, "显示画布的绘制入口还在");
-        assertTrue(panel > canvas, "书签面板要画在显示画布之上：它的输入沿守卫链先过，不画就是开着却看不见、还照常吃点击");
-        assertTrue(sidebar > panel, "书签面板画在侧栏之下（层次同图模式的 A=4 覆盖层）");
-        int sidebarWheel = editor.indexOf("host.editor().sidebar.mouseScrolled(mx, my, sy);");
-        int panelWheel = editor.indexOf("host.editor().viewBookmarks.handleScroll(mx, sy);");
-        assertTrue(sidebarWheel >= 0 && panelWheel > sidebarWheel, "显示模式的滚轮先过侧栏、再到书签面板（先后同图模式）");
-        // 图模式的那一笔不能挪走：两处绘制共用同一个面板对象。
-        // The graph-mode draw call must stay: both frames share one panel object.
+        assertFalse(editor.contains("viewBookmarks.render(g, mx, my);"), "显示模式的整帧不画书签面板（模式已退，面板在图模式下开）");
+        assertFalse(editor.contains("viewBookmarks.handleScroll"), "显示模式的滚轮不喂书签面板");
         assertTrue(read(EDITOR).contains("viewBookmarks.render(g, mx, my);"), "图模式仍由 renderBg 绘制书签面板");
     }
 

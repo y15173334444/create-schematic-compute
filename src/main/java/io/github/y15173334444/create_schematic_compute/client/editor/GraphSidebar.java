@@ -451,6 +451,37 @@ final class GraphSidebar {
         if (ed.viewBookmarks.panelVisible()) ed.viewBookmarks.closePanel();
     }
 
+    /** 显示布局模式是否进行中（宿主没给数据缝 = 没有显示模式）。 / Whether display-layout
+     *  mode is active (a host without the seam has no display mode). */
+    private boolean displayModeActive() {
+        DisplayToolsSource source = ed.host.displayToolsSource();
+        return source != null && source.displayModeActive();
+    }
+
+    /** 显示布局模式下点开会先退出显示布局模式的图标条项目：全部面板项（「方块」是模式所在，
+     *  「展开/吸附/工具栏」是开关不是面板）。
+     *  Rail items whose click leaves display-layout mode first — every panel item (Block is
+     *  where the mode lives, and expand/snap/toolbar are toggles, not panels). */
+    private static boolean retractsMode(RailItem k) {
+        return k == RailItem.BOOKMARKS || k == RailItem.NODES || k == RailItem.FILES
+            || k == RailItem.MONITOR || k == RailItem.TERMINAL || k == RailItem.SETTINGS;
+    }
+
+    /** 图标条在显示布局模式下切到别的面板前先收回模式：落定工具段并走数据缝退模式（数据缝的退
+     *  模式会收起侧栏）；随后的目标面板由调用方打开。
+     *  Retracts display-layout mode before the rail switches to another panel: settles the
+     *  tools section and leaves the mode through the data seam (the seam's leave closes the
+     *  sidebar); the caller opens the target panel next. */
+    private void retractDisplayModeForPanel() {
+        if (displayTools != null) {
+            displayTools.leaving();
+            displayTools = null;
+        }
+        DisplayToolsSource source = ed.host.displayToolsSource();
+        if (source == null) return;
+        source.leaveDisplayMode();
+    }
+
     // ── 渲染 / render ──
 
     void render(GuiGraphics g, int mx, int my) {
@@ -2455,6 +2486,18 @@ final class GraphSidebar {
 
     private boolean clickRailItem(RailItem k) {
         pressedItem = k; pressedAt = System.currentTimeMillis(); // 弹出回弹 / pop feedback
+        // 显示布局模式只属于「方块」页：点开任何别的面板（书签/节点库/文件/性能监视器/终端/设置）
+        // 先收回显示布局模式（工具段与显示画布退出），该面板在图模式上打开；「设置」是整屏界面，
+        // 先落回「方块」页再开。
+        // Display-layout mode belongs to the Block page: opening any other panel (bookmarks,
+        // node library, files, performance monitor, terminal, settings) retracts the mode first
+        // (the tools section and the display canvas step back) and the panel opens over the
+        // graph editor; settings is a full-screen view, so it lands on the Block page before
+        // opening.
+        if (displayModeActive() && retractsMode(k)) {
+            retractDisplayModeForPanel();
+            if (k == RailItem.SETTINGS) setSection(Section.GRAPH);
+        }
         switch (k) {
             case EXPAND -> railExpanded = !railExpanded; // 只调图标条宽度 / width toggle only
             case NODES -> {
@@ -2563,6 +2606,7 @@ final class GraphSidebar {
                         pressBlockRow(2);
                         ed.unfocusNameEdit();
                         ed.commitFocusedEnterActions();
+                        closeBookmarksFlyout(); // 收掉可能开着的书签面板 / collapse any open bookmark panel
                         source.enterDisplayMode();
                         return true;
                     }
