@@ -11,15 +11,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 功放电脑「监听音频」页的接线锚（设计见 docs/amplifier-monitor-sidebar-plan.md）：能力默认
- * 关闭、功放屏幕打开并给出数据缝与设置包；侧栏「方块」页有入口行、页有 Esc 出口；画布上的
- * 旧按钮/浮层不得回潮；语言键成对。候选排序与监听解析的纯函数锚按主代码包镜像放在 graph
- * 包的 MusicMonitorTargetsTest。
+ * 关闭、功放屏幕打开并给出数据缝与设置包；侧栏「方块」页有入口行、页有 Esc 出口、打开时
+ * 「方块」图标常亮；画布上的旧按钮/浮层不得回潮；语言键成对。候选排序与监听解析的纯函数锚
+ * 按主代码包镜像放在 graph 包的 MusicMonitorTargetsTest。
  * <p>Wiring anchors for the amplifier computer's Monitor Audio page (design in
  * docs/amplifier-monitor-sidebar-plan.md): the capability is off by default, the amplifier
  * screen opts in with its data seam and settings packet, the Block page carries the entry
- * row, the page has its Esc exit, the old canvas button/panel stay retired, and the lang
- * keys pair up. The pure-function anchors for candidate ordering and target resolution
- * mirror the main package in the graph package's MusicMonitorTargetsTest.</p>
+ * row, the page has its Esc exit and lights the Block icon while open, the old canvas
+ * button/panel stay retired, and the lang keys pair up. The pure-function anchors for
+ * candidate ordering and target resolution mirror the main package in the graph package's
+ * MusicMonitorTargetsTest.</p>
  */
 class AmplifierMonitorWiringTest {
 
@@ -58,6 +59,13 @@ class AmplifierMonitorWiringTest {
         assertTrue(sidebar.contains("if (open == Section.AMPLIFIER_MONITOR) {\n            if (key == 256) backToBlockSection();"),
             "Esc 回「方块」页");
         assertTrue(sidebar.contains("if (ed.host.supportsAmplifierMonitor()) return 1;"), "机制入口行数按宿主给");
+        // 监听音频页住在「方块」图标之下：打开时该图标常亮，同雷达两页与显示器设置页。
+        // The page lives under the Block icon: opening it lights that icon, like the radar
+        // pages and the monitor's Screen Settings page.
+        int lit = sidebar.indexOf("case GRAPH -> open == Section.GRAPH || open == Section.RADAR_VISUAL");
+        int litEnd = sidebar.indexOf("case BOOKMARKS", lit);
+        assertTrue(lit >= 0 && litEnd > lit && sidebar.substring(lit, litEnd).contains("Section.AMPLIFIER_MONITOR"),
+            "监听音频页打开时「方块」图标常亮");
     }
 
     @Test

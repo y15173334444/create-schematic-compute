@@ -502,7 +502,8 @@ final class GraphSidebar {
             case NODES -> open == Section.NODES;
             case GRAPH -> open == Section.GRAPH || open == Section.RADAR_VISUAL
                 || open == Section.RADAR_SCAN || open == Section.BLOCK_PANEL
-                || open == Section.MONITOR_SETTINGS;
+                || open == Section.MONITOR_SETTINGS
+                || open == Section.AMPLIFIER_MONITOR;
             case BOOKMARKS -> ed.viewBookmarks.panelVisible();
             case SNAP -> ed.gridSnapEnabled;
             case FILES -> open == Section.FILES;
