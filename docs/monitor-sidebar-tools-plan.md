@@ -1,17 +1,16 @@
 # 全息显示器：显示布局工具与屏幕设置迁入侧栏
 
-> ✅ **代码已落地，待实机验收 / Implemented, pending in-game acceptance**（2026-12-12 立项并完成施工；拍板记录见 §3，实施记录与偏差见 §10）
+> ✅ **实机验收通过（2026-12-19） / In-game acceptance passed (2026-12-19)**（2026-12-12 立项并完成施工；拍板记录见 §3，实施记录与偏差见 §10）
 > 修订（2026-12-12 实机后）：显示布局不再占图标条，**收进「方块」页**——图模式多一行入口，进入后同一页换装成工具段。§3 的对应拍板已改，原「图标条独立一项」作废。
 > Revision (after in-game testing, 2026-12-12): Display Layout no longer takes a rail slot and **lives in the Block page** — graph mode gains one entry row, and entering the mode turns the same page into the tools section. The matching ruling in §3 is updated; the earlier "own rail item" decision is void.
 > 修订（2026-12-19 实机后）：**显示布局模式只属于「方块」页**——点图标条的任何面板（书签、节点库、文件、性能监视器、终端、设置）都会先退出显示布局模式（工具段与显示画布收回，面板在图模式下打开；设置退模式后落回「方块」页再开）。§3 的「其余图标项照常可用」已按此改。
 > Revision (after in-game testing, 2026-12-19): **display-layout mode belongs to the Block page only** — clicking any rail panel (bookmarks, node library, files, performance monitor, terminal, settings) leaves display-layout mode first (the tools section and the display canvas step back; the panel opens over the graph editor; settings lands on the Block page before opening). The §3 ruling that the other rail items stay usable is updated accordingly.
-> 线：worktree `create-schematic-compute-monitor-settings`，分支 `feat/monitor-block-settings`（基点 `3a7f7d69`；已合入 main 至 `4dcd5e5e`），合并笔起**未推送**（等用户确认）。
+> 线：worktree `create-schematic-compute-monitor-settings`，分支 `feat/monitor-block-settings`（基点 `3a7f7d69`；基于 main `4dcd5e5e`），2026-12-19 实机验收通过后随本线收官合入 main 并推送。
 > 设计以用户三轮追问的拍板为准；本文只做机制级记录，行号不作锚点。
-> ✅ Implemented on 2026-12-12 (opened and built the same day; rulings in §3, implementation log and
-> deviations in §10); in-game acceptance is still pending. Branch `feat/monitor-block-settings` off
-> `3a7f7d69`, since merged with main up to `4dcd5e5e`; the merge commit onward is unpushed (awaiting
-> the user's confirmation). The rulings below are the record; this note is mechanism-level
-> only — line numbers are never anchors here.
+> ✅ In-game acceptance passed on 2026-12-19 (opened and built the same day on 2026-12-12; rulings
+> in §3, implementation log and deviations in §10). Branch `feat/monitor-block-settings` off
+> `3a7f7d69` on main `4dcd5e5e`; closed out into main and pushed with this line. The rulings below
+> are the record; this note is mechanism-level only — line numbers are never anchors here.
 
 ## 1. 背景与目标
 
@@ -251,16 +250,16 @@ HUD 开关不在本页：它是「方块」页的直控行，点击即发包。
 
 状态（2026-12-12）：无头部分已全部落地——`MonitorScreenPreviewTest`（取景台阶、非法输入、位姿对照世界渲染器）、`MonitorSettingsMathTest`（值域、刻度往返、角度归一、格式与分组）、`DisplayLayoutGeometryTest`（让位几何）、`MonitorScreenGeometryTest`、`MonitorSidebarWiringTest`（接线锚、退役回潮锁、图标条项目表、语言键成对）。全量 1786 绿（基线 1744），`./gradlew javadoc` 在本分支上是绿的。
 
-**实机**（用户验收）：
+**实机**（用户验收）：2026-12-19 通过（单人 + 双客户端 + 服务端；含三条反馈修复后的复验）——维护者反馈「这些都测试了，正常，可以收尾了」。
 
-- [ ] 图模式：「方块」页见 HUD 直控行、「屏幕设置」入口与「显示布局」入口；点 HUD 立即切换渲染路径；右上角不再有「显示」按钮，竖签右缘可点。
-- [ ] 「屏幕设置」页：拖任一滑块，3D 预览与页底状态实时变化；宽/长变化时 2D 画布比例跟随；取消丢弃、应用生效。
-- [ ] 点「方块」页的「显示布局」行进入显示模式，同一页换装成工具段；画布在浮窗左侧完整可见。
-- [ ] 工具段：点图层行选中、拖动排序、滚轮滚动；选中后调缩放/旋转，画布实时跟随，松手后队友端同步。
-- [ ] 两个退出出口（「返回方块设置」行、Esc）等价；退出后选中清空、落回「方块」页（侧栏不收起）。再点「显示布局」行可重新进入。
-- [ ] 显示布局模式下点图标条的任何面板（书签/节点库/文件/性能监视器/终端/设置）→ 先退出显示布局模式（工具段与显示画布收回），面板在图模式下打开；各面板照常可用（终端输入行能打字）。
-- [ ] GUI 缩放 4（270 像素高）下图标条回到 8 项、无翻页箭头，八项全部可达。
-- [ ] 双人：队友选中的元素在本端缩放/旋转置灰。
+- [x] 图模式：「方块」页见 HUD 直控行、「屏幕设置」入口与「显示布局」入口；点 HUD 立即切换渲染路径；右上角不再有「显示」按钮，竖签右缘可点。
+- [x] 「屏幕设置」页：拖任一滑块，3D 预览与页底状态实时变化；宽/长变化时 2D 画布比例跟随；取消丢弃、应用生效。
+- [x] 点「方块」页的「显示布局」行进入显示模式，同一页换装成工具段；画布在浮窗左侧完整可见。
+- [x] 工具段：点图层行选中、拖动排序、滚轮滚动；选中后调缩放/旋转，画布实时跟随，松手后队友端同步。
+- [x] 两个退出出口（「返回方块设置」行、Esc）等价；退出后选中清空、落回「方块」页（侧栏不收起）。再点「显示布局」行可重新进入。
+- [x] 显示布局模式下点图标条的任何面板（书签/节点库/文件/性能监视器/终端/设置）→ 先退出显示布局模式（工具段与显示画布收回），面板在图模式下打开；各面板照常可用（终端输入行能打字）。
+- [x] GUI 缩放 4（270 像素高）下图标条回到 8 项、无翻页箭头，八项全部可达。
+- [x] 双人：队友选中的元素在本端缩放/旋转置灰。
 
 ## 9. 风险与开放问题
 
@@ -303,5 +302,5 @@ HUD 开关不在本页：它是「方块」页的直控行，点击即发包。
 
 ### 10.4 未做 / 待办
 
-- **实机验收进行中**（2026-12-19 起），§8 的实机清单待勾完。按版面常数，GUI 缩放 4 的 270 像素高窗口里工具段的图层列表只余约 104 像素（3 行）。
-- 已两次合入新 main：节点库预览线之后一次（`067ec7d6`，1804 绿，已随 `3d32710e` 推送）；2026-12-19 再合入终端平面线与附属套件续线之后（`2c4fdfe6`），合并树上 `cleanTest test javadoc` 全量 **1851 绿**（共 1852 例，0 失败、0 错误、1 跳过）；同日两轴审查后修掉三处行为缺陷（见 §10.2）→ 实机反馈后修订：点任何图标条面板（含书签）先退出显示布局模式；功放页底加「返回」按钮（见功放文档 §6）→ 再跑 **1853 绿**（共 1854 例，0 失败、0 错误、1 跳过）。合并笔起**未推送**（等用户确认）。
+- **实机验收通过（2026-12-19，单人 + 双客户端 + 服务端；含三条反馈修复后的复验）**，§8 的实机清单全部勾完。按版面常数，GUI 缩放 4 的 270 像素高窗口里工具段的图层列表只余约 104 像素（3 行）。
+- 已两次合入新 main：节点库预览线之后一次（`067ec7d6`，1804 绿，已随 `3d32710e` 推送）；2026-12-19 再合入终端平面线与附属套件续线之后（`2c4fdfe6`），合并树上 `cleanTest test javadoc` 全量 **1851 绿**（共 1852 例，0 失败、0 错误、1 跳过）；同日两轴审查后修掉三处行为缺陷（见 §10.2）→ 实机反馈后修订：点任何图标条面板（含书签）先退出显示布局模式；功放页底加「返回」按钮（见功放文档 §6）→ 再跑 **1853 绿**（共 1854 例，0 失败、0 错误、1 跳过）。实机验收通过后随本线收官合入 main 并推送（2026-12-19）。
