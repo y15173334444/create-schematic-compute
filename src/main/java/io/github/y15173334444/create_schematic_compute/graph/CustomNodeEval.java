@@ -324,6 +324,14 @@ public final class CustomNodeEval {
 
         @Override public CompoundTag state() { return state == null ? new CompoundTag() : state.copy(); }
 
+        /** 接入判定：当前图里本节点第 index 个输入引脚是否有连线（「接入 = 控件只读」的
+         *  服务端依据）。越界序号 = 未接入。 / The connected verdict: whether this node's
+         *  input pin {@code index} has a wire in the live graph (the server-side basis of
+         *  "connected = read-only"); out-of-range reads as unconnected. */
+        @Override public boolean inputConnected(int index) {
+            return index >= 0 && index < node.inputs() && ctx.graph.hasInputConnection(node.id, index);
+        }
+
         @Override public boolean sliceExpired() {
             return System.nanoTime() >= sliceDeadline;
         }

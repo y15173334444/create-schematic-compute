@@ -71,10 +71,19 @@ public record CustomNodeType(
     }
 
     /** 参数控件描述 / a declarative parameter control.
-     *  @param key  控件键（同一 schema 内唯一；求值回调按此键读值）/ the control key (unique
-     *              within the schema; the callback reads the value by it)
-     *  @param kind 控件类型 / the control kind */
-    public record CustomParam(String key, ParamKind kind) {
+     *  @param key      控件键（同一 schema 内唯一；求值回调按此键读值）/ the control key (unique
+     *                  within the schema; the callback reads the value by it)
+     *  @param kind     控件类型 / the control kind
+     *  @param fieldRow 是否渲染原始字段行（NUMBER/TEXT 的 EditBox；默认 true）。绑定了
+     *                  widget/pad 的参数可置 false——控件已完全呈现该参数，编辑区不再重复
+     *                  一条字段行（否则滑块/面板旁边又有一条输入框）。false 要求该键被某个
+     *                  widget 或 pad 绑定、且 kind 为 NUMBER（构造期跨字段校验）。
+     *                  / whether the raw field row (the NUMBER/TEXT EditBox) renders (default
+     *                  true). A param fully presented by a widget/pad may set false so the
+     *                  edit area does not repeat a field row beside the control; false
+     *                  requires the key to be bound by a widget or pad and the kind to be
+     *                  NUMBER (checked at construction). */
+    public record CustomParam(String key, ParamKind kind, boolean fieldRow) {
         /** 控件类型 / the control kind. */
         public enum ParamKind {
             /** 数值输入框，经 {@link CustomNodeContext#numberParam} 读取 / a number field, read via numberParam. */
@@ -85,6 +94,14 @@ public record CustomNodeType(
             BOOL,
             /** 物品槽，经 {@link CustomNodeContext#itemParam} 读取 / an item slot, read via itemParam. */
             ITEM
+        }
+
+        /** 兼容构造（渲染字段行）：附属旧源码不改也能编。/ Compatibility constructor
+         *  (renders the field row): earlier provider sources keep compiling unchanged.
+         *  @param key 控件键 / the control key
+         *  @param kind 控件类型 / the control kind */
+        public CustomParam(String key, ParamKind kind) {
+            this(key, kind, true);
         }
     }
 
@@ -135,22 +152,62 @@ public record CustomNodeType(
             throw new IllegalArgumentException("CustomNodeType " + id + " declares " + params.size()
                 + " params, over the cap " + MAX_SCHEMA_PARAMS);
         ui = ui == null ? CustomNodeUi.NONE : ui;
-        // 跨字段校验：按钮只能绑定已声明的 NUMBER 参数（值类型只管自身键唯一性，见 CustomNodeUi）。
-        // Cross-field check: a widget must bind a declared NUMBER param (the value type only
-        // guarantees its own key uniqueness; see CustomNodeUi).
-        if (!ui.widgets().isEmpty()) {
-            java.util.Map<String, CustomParam.ParamKind> kinds = new java.util.HashMap<>();
-            for (CustomParam p : params) kinds.put(p.key(), p.kind());
-            for (CustomWidget w : ui.widgets()) {
-                CustomParam.ParamKind kind = kinds.get(w.paramKey());
-                if (kind == null)
-                    throw new IllegalArgumentException("CustomNodeType " + id + " widget binds unknown param '"
-                        + w.paramKey() + "'");
-                if (kind != CustomParam.ParamKind.NUMBER)
-                    throw new IllegalArgumentException("CustomNodeType " + id + " widget must bind a NUMBER param, '"
-                        + w.paramKey() + "' is " + kind);
-            }
+        // 跨字段校验：组件/面板只能绑定已声明的 NUMBER 参数、绑定的引脚须在输入范围内、
+        // fieldRow=false 的参数必须被某个组件/面板完整呈现。
+        // Cross-field checks: widgets/pads bind declared NUMBER params only, bound pins must
+        // be inside the input range, and a fieldRow=false param must be presented by a
+        // widget/pad.
+        java.util.Map<String, CustomParam.ParamKind> kinds = new java.util.HashMap<>();
+        for (CustomParam p : params) kinds.put(p.key(), p.kind());
+        // 紧凑构造里 this.inputLabels 尚未赋值——先按参数算输入数（不能调 inputs()）。
+        // In a compact constructor this.inputLabels is not assigned yet — count from the
+        // parameter (inputs() would read the uninitialized field).
+        int inputCount = inputLabels.size();
+        java.util.Set<String> presented = new java.util.HashSet<>();
+        for (CustomWidget w : ui.widgets()) {
+            CustomParam.ParamKind kind = kinds.get(w.paramKey());
+            if (kind == null)
+                throw new IllegalArgumentException("CustomNodeType " + id + " widget binds unknown param '"
+                    + w.paramKey() + "'");
+            if (kind != CustomParam.ParamKind.NUMBER)
+                throw new IllegalArgumentException("CustomNodeType " + id + " widget must bind a NUMBER param, '"
+                    + w.paramKey() + "' is " + kind);
+            if (w.pin() >= inputCount)
+                throw new IllegalArgumentException("CustomNodeType " + id + " widget pin " + w.pin()
+                    + " is outside the input range [0, " + inputCount + ") for '" + w.paramKey() + "'");
+            presented.add(w.paramKey());
         }
+        for (CustomPad pad : ui.pads()) {
+            checkPadAxis(id, kinds, presented, inputCount, pad.xParamKey(), pad.xPin(), "x");
+            checkPadAxis(id, kinds, presented, inputCount, pad.yParamKey(), pad.yPin(), "y");
+        }
+        for (CustomParam p : params) {
+            if (p.fieldRow()) continue;
+            if (p.kind() != CustomParam.ParamKind.NUMBER)
+                throw new IllegalArgumentException("CustomNodeType " + id + " param '" + p.key()
+                    + "' sets fieldRow=false but is " + p.kind() + " (only NUMBER can be widget-presented)");
+            if (!presented.contains(p.key()))
+                throw new IllegalArgumentException("CustomNodeType " + id + " param '" + p.key()
+                    + "' sets fieldRow=false but no widget/pad presents it");
+        }
+    }
+
+    /** 面板单轴的跨字段校验（NUMBER 参数、引脚范围、登记进 presented 集）。/ One pad axis's
+     *  cross-field checks (NUMBER param, pin range, registration in the presented set). */
+    private static void checkPadAxis(String id, java.util.Map<String, CustomParam.ParamKind> kinds,
+                                     java.util.Set<String> presented, int inputCount,
+                                     String key, int pin, String axis) {
+        CustomParam.ParamKind kind = kinds.get(key);
+        if (kind == null)
+            throw new IllegalArgumentException("CustomNodeType " + id + " pad " + axis
+                + " axis binds unknown param '" + key + "'");
+        if (kind != CustomParam.ParamKind.NUMBER)
+            throw new IllegalArgumentException("CustomNodeType " + id + " pad " + axis
+                + " axis must bind a NUMBER param, '" + key + "' is " + kind);
+        if (pin >= inputCount)
+            throw new IllegalArgumentException("CustomNodeType " + id + " pad " + axis + " pin " + pin
+                + " is outside the input range [0, " + inputCount + ") for '" + key + "'");
+        presented.add(key);
     }
 
     /** 输入引脚数 / the input-pin count.

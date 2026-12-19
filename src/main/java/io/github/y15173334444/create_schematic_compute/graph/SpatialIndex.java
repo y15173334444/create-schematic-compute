@@ -163,23 +163,35 @@ public class SpatialIndex {
      *  Built-in nodes are untouched. */
     public static final int CUSTOM_EDIT_VIEW_MAX_H = 216;
 
-    /** CUSTOM 编辑区内容高（未收口）：字段行 18 + BOOL 行 16 + ITEM 行 18 + widget 行 18，
-     *  与 EditPanel 绘制、点击命中同一账本。
+    /** CUSTOM 编辑区内容高（未收口）：字段行 18 + BOOL 行 16 + ITEM 行 18 + pad 方块
+     *  {@value io.github.y15173334444.create_schematic_compute.api.CustomPad#PAD_ROWS}×18 +
+     *  widget 行 18，与 EditPanel 绘制、点击命中同一账本。
      *  The CUSTOM edit-area content height (uncapped): field rows 18 + BOOL rows 16 + ITEM
-     *  rows 18 + widget rows 18 — the same ledger as the EditPanel draw and click hits.
+     *  rows 18 + pad blocks PAD_ROWS×18 + widget rows 18 — the same ledger as the EditPanel
+     *  draw and click hits.
      *  @param spec 节点 schema（null 时为 0）/ the node schema (0 when null)
      *  @return 内容高（图空间像素）/ the content height in graph-space px */
     public static int customEditContentHeight(
             io.github.y15173334444.create_schematic_compute.api.CustomNodeType spec) {
         if (spec == null) return 0;
         int[] rows = customRowCounts(spec);
-        return 6 + rows[0] * 18 + rows[1] * 16 + rows[2] * 18 + spec.ui().widgetCount() * 18;
+        return 6 + rows[0] * 18 + rows[1] * 16 + rows[2] * 18
+            + spec.ui().padCount() * customPadHeight()
+            + spec.ui().widgetCount() * 18;
     }
 
-    /** CUSTOM 编辑区行数（未计 widget）：{字段行, BOOL 行, ITEM 行}——渲染/命中/高度账本
-     *  共用同一计数（字段行 = NUMBER/TEXT，schema 序）。
-     *  The CUSTOM edit-area row counts (widgets excluded): {field, BOOL, ITEM} — rendering,
-     *  hit-testing and the height ledger share these counts (fields = NUMBER/TEXT, schema order).
+    /** 单个二维面板占的方块高（行账本行数 × 18）。/ the block height of one pad
+     *  (ledger rows × 18).
+     *  @return 面板高（图空间像素）/ the pad height in graph-space px */
+    public static int customPadHeight() {
+        return io.github.y15173334444.create_schematic_compute.api.CustomPad.PAD_ROWS * 18;
+    }
+
+    /** CUSTOM 编辑区行数（未计 pad/widget）：{字段行, BOOL 行, ITEM 行}——渲染/命中/高度
+     *  账本共用同一计数（字段行 = fieldRow 为真的 NUMBER/TEXT，schema 序）。
+     *  The CUSTOM edit-area row counts (pads/widgets excluded): {field, BOOL, ITEM} — rendering,
+     *  hit-testing and the height ledger share these counts (fields = NUMBER/TEXT with
+     *  fieldRow true, schema order).
      *  @param spec 节点 schema / the node schema
      *  @return 三元素计数数组 / a three-element count array */
     public static int[] customRowCounts(
@@ -189,7 +201,7 @@ public class SpatialIndex {
             for (var cp : spec.params()) {
                 if (cp.kind() == io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.BOOL) bools++;
                 else if (cp.kind() == io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.ITEM) items++;
-                else fields++;
+                else if (cp.fieldRow()) fields++;
             }
         }
         return new int[]{fields, bools, items};

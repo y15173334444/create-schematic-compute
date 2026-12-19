@@ -80,6 +80,25 @@ public interface CustomNodePaintContext {
      *  @return 输出值 / the output value */
     float output(int index);
 
+    /** 输入引脚值（客户端由「上游输出 + 当前图连线」解析，与求值侧同源；未接入/无快照 =
+     *  0）。/ an input-pin value (the client resolves it from the upstream output plus the
+     *  live graph's wire, the same source as evaluation; unconnected/no snapshot = 0).
+     *  @param index 输入引脚序位 / the input pin index
+     *  @return 输入值 / the input value */
+    default float input(int index) {
+        return 0f;
+    }
+
+    /** 第 {@code index} 个输入引脚是否有连线（「接入」判定；与
+     *  {@link io.github.y15173334444.create_schematic_compute.api.CustomNodeContext#inputConnected(int)} 同语义）。/ whether input pin
+     *  {@code index} has a wire (the connected verdict; same semantics as
+     *  {@link io.github.y15173334444.create_schematic_compute.api.CustomNodeContext#inputConnected(int)}).
+     *  @param index 输入引脚序位 / the input pin index
+     *  @return 有连线时为 true / true when the pin has a wire */
+    default boolean inputConnected(int index) {
+        return false;
+    }
+
     /** 窄画布（局部坐标、已按 zoom 缩放；只画，不改变状态）。/ the narrow canvas (local coords,
      *  already scaled by zoom; draws only — it changes no state).
      *  @return 画布 / the canvas */

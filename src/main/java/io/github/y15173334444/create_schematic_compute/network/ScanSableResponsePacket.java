@@ -44,6 +44,7 @@ public record ScanSableResponsePacket(List<SablePacketHelper.SableDeviceEntry> d
                     ByteBufCodecs.STRING_UTF8.encode(buf, e.beClassName());
                     buf.writeFloat(e.distance());
                     buf.writeLong(e.subLevelId());
+                    BlockPos.STREAM_CODEC.encode(buf, e.worldPos());
                 }
             }
 
@@ -57,7 +58,8 @@ public record ScanSableResponsePacket(List<SablePacketHelper.SableDeviceEntry> d
                     String cls = ByteBufCodecs.STRING_UTF8.decode(buf);
                     float dist = buf.readFloat();
                     long sid = buf.readLong();
-                    list.add(new SablePacketHelper.SableDeviceEntry(pos, name, cls, dist, sid));
+                    BlockPos worldPos = BlockPos.STREAM_CODEC.decode(buf);
+                    list.add(new SablePacketHelper.SableDeviceEntry(pos, name, cls, dist, sid, worldPos));
                 }
                 return list;
             }

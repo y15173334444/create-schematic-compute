@@ -33,6 +33,31 @@ public interface CustomNodeContext {
      *  @return 输入引脚值的副本 / a copy of the input-pin values */
     float[] inputs();
 
+    /**
+     * 第 {@code index} 个输入引脚<b>是否有连线</b>（「接入」判定）。值 0 无法区分「接入且
+     * 为 0」与「未接入」——控件统一口径「未接入 = 手动可调；接入 = 控件只读、显示反馈值」
+     * 依赖本判定，提供方按它决定读引脚还是读手动参数。
+     *
+     * <p>默认实现返回 {@code false}（未接入）：测试替身与降级环境不必实现，语义退化为
+     * 「永远手动」。真实求值环境由本模组按当前图的连线裁定；越界序号同样返回
+     * {@code false}。</p>
+     *
+     * <p>Whether input pin {@code index} is <b>connected</b> (the "connected" verdict). A
+     * value of 0 cannot distinguish "connected and zero" from "unconnected" — the kit's
+     * uniform rule (unconnected = manual; connected = read-only feedback) rides this
+     * verdict, and providers use it to decide between the pin and the manual param. The
+     * default returns {@code false} (unconnected) so test doubles and degraded environments
+     * need not implement it (semantics degrade to "always manual"); the real evaluation
+     * environment rules from the live graph's wires, and an out-of-range index likewise
+     * returns {@code false}.</p>
+     *
+     * @param index 输入引脚序号（0 起）/ the input-pin index (0-based)
+     * @return 该引脚有连线时为 true / true when the pin has a wire
+     */
+    default boolean inputConnected(int index) {
+        return false;
+    }
+
     /** 数值参数（schema NUMBER 控件；键缺席 = 0）。/ number param (schema NUMBER control; 0 when absent).
      *  @param key NUMBER 控件的键 / the NUMBER control's key
      *  @return 控件值；键缺席为 0 / the value; 0 when absent */
