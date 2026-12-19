@@ -107,6 +107,11 @@ final class NodeEditStateFactory {
                     var cp = params.get(i);
                     int idx = i;
                     if (cp.kind() == io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.NUMBER) {
+                        // fieldRow=false：参数由 widget/pad 完整呈现，不再建原始输入框行
+                        // （否则滑块旁边又多一条 EditBox）。
+                        // fieldRow=false: a widget/pad fully presents the param — no raw
+                        // EditBox row (otherwise a slider would sit beside a duplicate field).
+                        if (!cp.fieldRow()) continue;
                         var b = new EditBox(mc.font, 0, 0, 60, 16, Component.literal(""));
                         b.setMaxLength(12);
                         b.setValue(GraphEditor.ff3Faithful(idx < node.params.length ? node.params[idx] : 0f));

@@ -77,6 +77,127 @@ final class EditWidgetGeometry {
         return rows[0] + rows[1] + rows[2] + widgetIndex;
     }
 
+    /** 二维面板块的行序号（字段行 + BOOL 行 + ITEM 行之后、widget 行之前）。/ the pad
+     *  block's row ordinal (after the field/BOOL/ITEM rows, before the widget rows).
+     *  @param spec 节点 schema / the node schema
+     *  @param padIndex 面板序位 / the pad index
+     *  @return 行序号 / the row ordinal */
+    static int padRow(CustomNodeType spec, int padIndex) {
+        int[] rows = SpatialIndex.customRowCounts(spec);
+        return rows[0] + rows[1] + rows[2]
+            + padIndex * io.github.y15173334444.create_schematic_compute.api.CustomPad.PAD_ROWS;
+    }
+
+    /** 面板块高（68 = PAD_ROWS×18 − 4px 行距）。/ the pad block height (68 = PAD_ROWS×18 −
+     *  the 4px row gap).
+     *  @return 块高 / the block height */
+    static int padBlockH() {
+        return SpatialIndex.customPadHeight() - 4;
+    }
+
+    /** widget 行的行序号（字段行 + BOOL 行 + ITEM 行 + pad 块之后）。/ the widget row's
+     *  ordinal (after the field, BOOL, ITEM rows and the pad blocks).
+     *  @param spec 节点 schema / the node schema
+     *  @param widgetIndex widget 序位 / the widget index
+     *  @return 行序号 / the row ordinal */
+    static int widgetRowWithPads(CustomNodeType spec, int widgetIndex) {
+        int[] rows = SpatialIndex.customRowCounts(spec);
+        return rows[0] + rows[1] + rows[2]
+            + spec.ui().padCount() * io.github.y15173334444.create_schematic_compute.api.CustomPad.PAD_ROWS
+            + widgetIndex;
+    }
+
+    /** 滑块轨道左端（标签区之后）。/ the slider track's left end (after the label area).
+     *  @param bx 行左缘 / the row's left edge
+     *  @param bw 行宽 / the row width
+     *  @return 轨道左端 x / the track's left x */
+    static int sliderTrackX0(int bx, int bw) {
+        return bx + Math.min(56, Math.max(24, bw / 3));
+    }
+
+    /** 滑块轨道右端（数值区之前）。/ the slider track's right end (before the value area).
+     *  @param bx 行左缘 / the row's left edge
+     *  @param bw 行宽 / the row width
+     *  @return 轨道右端 x / the track's right x */
+    static int sliderTrackX1(int bx, int bw) {
+        return bx + bw - Math.min(36, Math.max(22, bw / 4));
+    }
+
+    /** 轨道路径上的值（按 [min,max] 线性映射并按 step 量化、钳制）。/ the value at a track
+     *  position (linear over [min,max], quantized by step, clamped).
+     *  @param widget 滑块声明 / the slider declaration
+     *  @param localX 节点局部 x / the node-local x
+     *  @param x0 轨道左端 / the track's left x
+     *  @param x1 轨道右端 / the track's right x
+     *  @return 量化后的值 / the quantized value */
+    static float sliderValueAt(CustomWidget widget, int localX, int x0, int x1) {
+        int span = Math.max(1, x1 - x0);
+        float t = (localX - x0) / (float) span;
+        t = t < 0f ? 0f : (t > 1f ? 1f : t);
+        return quantize(widget.min() + t * (widget.max() - widget.min()), widget.step(),
+            widget.min(), widget.max());
+    }
+
+    /** 值在轨道上的 x（钳制在两端内）。/ the x of a value on the track (clamped at both ends).
+     *  @param widget 滑块声明 / the slider declaration
+     *  @param value 值 / the value
+     *  @param x0 轨道左端 / the track's left x
+     *  @param x1 轨道右端 / the track's right x
+     *  @return 轨道上的 x / the x on the track */
+    static int sliderKnobX(CustomWidget widget, float value, int x0, int x1) {
+        float t = (value - widget.min()) / Math.max(1e-6f, widget.max() - widget.min());
+        t = t < 0f ? 0f : (t > 1f ? 1f : t);
+        return x0 + Math.round(t * Math.max(1, x1 - x0));
+    }
+
+    /** 面板单轴的值：坐标 → [min,max] 线性映射（y 轴屏幕上向北为正）、量化、钳制。
+     *  / one pad axis's value: coordinate → [min,max] (y grows north/up on screen),
+     *  quantized and clamped.
+     *  @param min 轴下限 / the axis minimum
+     *  @param max 轴上限 / the axis maximum
+     *  @param local 节点局部坐标 / the node-local coordinate
+     *  @param lo 区域起点 / the region's start
+     *  @param hi 区域终点 / the region's end
+     *  @param invert true = 屏幕向下为 min（y 轴）/ true = screen-down is the minimum (the y axis)
+     *  @return 轴值 / the axis value */
+    static float padAxisValue(float min, float max, int local, int lo, int hi, boolean invert) {
+        int span = Math.max(1, hi - lo);
+        float t = (local - lo) / (float) span;
+        t = t < 0f ? 0f : (t > 1f ? 1f : t);
+        if (invert) t = 1f - t;
+        return quantize(min + t * (max - min), (max - min) / 100f, min, max);
+    }
+
+    /** 轴值在面板上的坐标（与 {@link #padAxisValue} 互逆）。/ the coordinate of an axis value
+     *  on the pad (the inverse of {@link #padAxisValue}).
+     *  @param min 轴下限 / the axis minimum
+     *  @param max 轴上限 / the axis maximum
+     *  @param value 轴值 / the axis value
+     *  @param lo 区域起点 / the region's start
+     *  @param hi 区域终点 / the region's end
+     *  @param invert true = 屏幕向下为 min（y 轴）/ true = screen-down is the minimum (the y axis)
+     *  @return 坐标 / the coordinate */
+    static int padAxisCoord(float min, float max, float value, int lo, int hi, boolean invert) {
+        float t = (value - min) / Math.max(1e-6f, max - min);
+        t = t < 0f ? 0f : (t > 1f ? 1f : t);
+        if (invert) t = 1f - t;
+        return lo + Math.round(t * Math.max(1, hi - lo));
+    }
+
+    /** 按 step 量化并钳制到 [min,max]（step ≤ 0 时只钳制）。/ quantizes to the step grid and
+     *  clamps into [min,max] (step ≤ 0 clamps only).
+     *  @param value 值 / the value
+     *  @param step 量化步长 / the quantization step
+     *  @param min 下限 / the minimum
+     *  @param max 上限 / the maximum
+     *  @return 量化后的值 / the quantized value */
+    static float quantize(float value, float step, float min, float max) {
+        float v = value;
+        if (Float.isFinite(step) && step > 0f) v = Math.round(v / step) * step;
+        if (!Float.isFinite(v)) v = min;
+        return v < min ? min : (v > max ? max : v);
+    }
+
     /** 轨道左缘（节点局部 x）。/ the rail's left edge (node-local x).
      *  @param nodeW 节点宽 / the node width
      *  @return 左缘 x / the left x */
