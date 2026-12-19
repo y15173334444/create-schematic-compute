@@ -13,20 +13,20 @@ import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 
 /**
  * 全息显示器「显示编辑」GUI 的显示区画布（拓扑审查 §三 P7 三分，自 MonitorDisplayEditor 逐字迁出）：
- * 显示区整帧渲染（网格/元素/选中高亮/合并顶栏 + S/R 内联编辑/悬停提示）、显示区点击
- * （图层入口 → 顶栏 → S/R → 元素命中/孤儿重映射/软锁）与拖拽更新（节流流式布局 op）。
- * 几何（DisplayArea/getContentArea）与元素收集（collectDisplayElements）留守编辑器
- * （presence 叠加层共用），经委托取用、保持方法体逐字；共享状态（selectedDisplayNode /
- * draggedDisplayNode / editingS/R）仍在编辑器，接收者改为 ed.*。不建继承体系。
+ * 显示区渲染（网格/元素/选中高亮/悬停提示）、显示区点击（元素命中/孤儿重映射/软锁）与拖拽更新
+ * （节流流式布局 op）。几何（DisplayArea/getContentArea）与元素收集（collectDisplayElements）
+ * 留守编辑器（presence 叠加层共用），经委托取用；共享状态（selectedDisplayNode /
+ * draggedDisplayNode）仍在编辑器，接收者为 ed.*。图层面板、缩放/旋转与进出模式的出口都住
+ * 侧栏的工具页，画布自己不画 chrome。不建继承体系。
  * <p>The display-area canvas of the holographic monitor display-layout editor (topology
- * §三 P7 three-way split, relocated verbatim from MonitorDisplayEditor): the whole-frame
- * render (grid / elements / selection highlight / merged top bar with the S/R inline
- * editors / hover hints), the display-area click (layer entry → top bar → S/R → element
+ * §三 P7 three-way split, relocated verbatim from MonitorDisplayEditor): the render
+ * (grid / elements / selection highlight / hover hints), the display-area click (element
  * hit with orphan remap and soft locks) and the drag update (throttle-streamed layout
  * ops). The geometry (DisplayArea / getContentArea) and the element collection stay on
- * the editor (shared with the presence overlay) and are reached through delegates so the
- * method bodies stay verbatim; shared state (selectedDisplayNode / draggedDisplayNode /
- * editingS/R) also stays on the editor with ed.* receivers. No inheritance hierarchy.</p>
+ * the editor (shared with the presence overlay) and are reached through delegates; shared
+ * state (selectedDisplayNode / draggedDisplayNode) also stays on the editor with ed.*
+ * receivers. The layer list, scale/rotation and the mode's exits live in the sidebar's
+ * tool page, so the canvas draws no chrome of its own. No inheritance hierarchy.</p>
  */
 final class MonitorDisplayCanvas {
 
@@ -222,48 +222,17 @@ final class MonitorDisplayCanvas {
                 break;
             }
         }
-        // ── 合并顶栏（显示模式；与图编辑器同一根条） ──
-        // 同底色/同高度/右侧同款 46 宽按钮槽：左 = 模式标识 +（选中元素时）S/R 内联编辑；
-        // 右 = 设置（面板开关）+ 返回（退出显示模式）。旧的 TOP_BAR_H+2 独立工具条并入这里，
-        // 其占位行由显示区（computeDisplayArea）与图层面板收回。
-        // ── Merged top bar (display mode; same bar as the graph editor's) ──
-        // Same background/height/right-hand 46-wide button slots: left = mode indicator +
-        // (when an element is selected) the S/R inline editors; right = Settings (panel
-        // toggle) + Back (leave display mode). The old TOP_BAR_H+2 strip is merged in here
-        // and its reserved row reclaimed by the display area and the layer panel.
-        int sw = host.screenWidth();
-        int backX = sw - 52, settingsX = backX - 52;
-        g.fill(0, 0, sw, GraphEditor.TOP_BAR_H, NodeRenderer.withAlpha(EditorTheme.get().panelBg(), 0xEE));
-        g.fill(0, GraphEditor.TOP_BAR_H - 1, sw, GraphEditor.TOP_BAR_H, EditorTheme.get().sysBorder());
-        String modeText = "◈ " + I18n.get("gui.create_schematic_compute.monitor.display_mode") + " ◈";
-        g.drawString(Minecraft.getInstance().font, modeText, 6, 8, 0xFFFFCC88, false);
-        boolean hovBack = mx >= backX && mx <= backX + 46 && my >= 3 && my <= 19;
-        g.fill(backX, 3, backX + 46, 19, hovBack ? EditorTheme.get().hover() : EditorTheme.get().panelBg());
-        g.renderOutline(backX, 3, 46, 16, EditorTheme.get().sysBorder());
-        g.drawString(Minecraft.getInstance().font, I18n.get("gui.create_schematic_compute.monitor.back_graph"), backX + 6, 7, 0xFFFFFFFF, false);
-        boolean hovSettings = mx >= settingsX && mx <= settingsX + 46 && my >= 3 && my <= 19;
-        g.fill(settingsX, 3, settingsX + 46, 19, ed.settingsOpen() ? 0xFF3A5A2A : (hovSettings ? EditorTheme.get().hover() : EditorTheme.get().panelBg()));
-        g.renderOutline(settingsX, 3, 46, 16, EditorTheme.get().sysBorder());
-        g.drawString(Minecraft.getInstance().font, I18n.get("gui.create_schematic_compute.monitor.settings"), settingsX + 6, 7, 0xFFFFFFFF, false);
 
-        // Selected element editing (clickable S/R values)
-        if (ed.selectedDisplayNode != null) {
-            int srx = 6 + Minecraft.getInstance().font.width(modeText) + 12;
-            String sTxt = "§6S:";
-            if (ed.editingS) sTxt += "§e" + ed.editSBuf + "▌";
-            else sTxt += "§e" + ff1(ed.selectedDisplayNode.displayScale);
-            g.drawString(Minecraft.getInstance().font, sTxt, srx, 8, EditorTheme.get().accent(), false);
-            srx += Minecraft.getInstance().font.width(sTxt) + 12;
-            String rTxt = "§6R:";
-            if (ed.editingR) rTxt += "§e" + ed.editRBuf + "▌";
-            else rTxt += "§e" + ff0(ed.selectedDisplayNode.displayRotation);
-            g.drawString(Minecraft.getInstance().font, rTxt, srx, 8, EditorTheme.get().accent(), false);
-        }
-
-        // Hover hints (use rotated AABB for accuracy, with bounding-box clamp)
+        // Hover hints (use rotated AABB for accuracy, with bounding-box clamp). 走向与门槛同点击：
+        // 从尾（画布最前）往头找，队友占用的元素跳过——提示框圈住的正是点下去会选中的那个元素。
+        // Hover hints (use rotated AABB for accuracy, with bounding-box clamp). Same walk and gate
+        // as the click: from the tail (canvas front) towards the head, skipping elements a
+        // teammate holds — the hint outlines exactly the element a click would select.
         if (ed.selectedDisplayNode == null) {
             var font2 = Minecraft.getInstance().font;
-            for (var elem : elements) {
+            for (int i = elements.size() - 1; i >= 0; i--) {
+                var elem = elements.get(i);
+                if (host.editor().isDisplayNodeLocked(elem.nodeId())) continue; // 软锁：队友拖拽中 / soft lock
                 float s = guiScale * elem.scale();
                 float hitW, hitH;
                 if (elem.type() == NodeType.IMAGE || elem.type() == NodeType.IMAGE_SEQUENCE) {
@@ -296,29 +265,7 @@ final class MonitorDisplayCanvas {
 
     boolean handleDisplayAreaClick(double mx, double my, int btn) {
         if (btn == 0) {
-            // 图层滚动条拇指按下优先（原在 MonitorScreen.mouseClicked 的显示分支里，
-            // 且排在「图层面板行命中」之前——搬迁时保序）。
-            // Layer-panel scrollbar thumb press comes first (it used to sit in
-            // MonitorScreen.mouseClicked's display branch, ahead of the row hit-test).
-            if (ed.layers().handleLayerScrollbarPress(mx, my)) return true;
-            // 图层面板行命中 + 拖拽发起（同样原在屏幕侧显示分支里、滚动条之后）。拆分时此
-            // 调用点被整块遗漏，handleLayerPanelClick 沦为无调用死方法：图层面板行点不了
-            // （选中失效）也拖不动（PRESSED 状态永远不会置位）。按原始顺序补回到这里。
-            // Layer-panel row hit + drag initiation (also used to sit in the screen's display
-            // branch, right after the scrollbar press). The split dropped this call site
-            // entirely, leaving handleLayerPanelClick dead: rows could neither be selected
-            // (click) nor dragged (PRESSED was never set). Restored here in the original order.
-            if (ed.layers().tryRowPress(mx, my)) return true;
             var da = computeDisplayArea();
-            // 合并顶栏的按钮命中（几何与 renderDisplayArea 的顶栏分支一致）。
-            // Merged-top-bar button hits (geometry matches renderDisplayArea's top bar).
-            int backX = host.screenWidth() - 52, settingsX = backX - 52;
-            // Back（退出显示模式）/ Back (leave display mode)
-            if (mx >= backX && mx <= backX + 46 && my >= 3 && my <= 19)
-                { ed.setActive(false); ed.selectedDisplayNode = null; return true; }
-            // Settings
-            if (mx >= settingsX && mx <= settingsX + 46 && my >= 3 && my <= 19)
-                { ed.openSettings(); return true; }
 
             // 整图同步替换后 selectedDisplayNode 可能指向旧图的孤儿节点——按 id 重映射到当前图。
             // 否则随后的"已选元素优先检查"会把拖拽绑定到孤儿节点：本地实时更新落空（渲染冻结、
@@ -337,25 +284,6 @@ final class MonitorDisplayCanvas {
                 }
             }
 
-            // S/R editable value clicks（位置与顶栏渲染按同一表达式计算）
-            // S/R editable value clicks (positions computed exactly like the top-bar render)
-            if (ed.selectedDisplayNode != null) {
-                var fw = Minecraft.getInstance().font;
-                int sx = 6 + fw.width("◈ " + I18n.get("gui.create_schematic_compute.monitor.display_mode") + " ◈") + 12, sy = 3;
-                String sVal = ed.editingS ? ed.editSBuf : ff1(ed.selectedDisplayNode.displayScale);
-                int sEnd = sx + fw.width("§6S:§e" + sVal + "▌") + 12;
-                if (mx >= sx && mx <= sEnd && my >= sy && my <= sy + 16) {
-                    ed.editingS = true; ed.editingR = false; ed.editSBuf = ff1(ed.selectedDisplayNode.displayScale);
-                    return true;
-                }
-                int rx = sEnd;
-                String rVal = ed.editingR ? ed.editRBuf : ff0(ed.selectedDisplayNode.displayRotation);
-                int rEnd = rx + fw.width("§6R:§e" + rVal + "▌") + 4;
-                if (mx >= rx && mx <= rEnd && my >= sy && my <= sy + 16) {
-                    ed.editingR = true; ed.editingS = false; ed.editRBuf = ff0(ed.selectedDisplayNode.displayRotation);
-                    return true;
-                }
-            }
 
             // Check for display element hits (scaled to rendered size)
             var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();

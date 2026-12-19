@@ -2,14 +2,16 @@ package io.github.y15173334444.create_schematic_compute.blocks;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.client.GeometryConstants;
+import io.github.y15173334444.create_schematic_compute.client.MonitorScreenGeometry;
+import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
 import io.github.y15173334444.create_schematic_compute.graph.*;
 import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePacket;
+import io.github.y15173334444.create_schematic_compute.network.MonitorSettingsPacket;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -30,8 +32,112 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     // ── 显示编辑 GUI（已拆分，docs/gui-decomposition-plan.md 步骤 2）──
     // Display-layout editor GUI (split out, roadmap step 2): MonitorScreen owns only the
     // node-graph mode and delegates here while display mode is active. Display-mode state,
-    // layer panel, settings panel, presence reporting and input routing live in the editor.
+    // the layer list, presence reporting and the canvas-stage routing live in the editor;
+    // the chrome (tool page, Screen Settings, the rail item that enters the mode) lives in
+    // the graph editor's sidebar (docs/monitor-sidebar-tools-plan.md).
     private final MonitorDisplayEditor displayEditor = new MonitorDisplayEditor(this);
+
+    /** 侧栏「屏幕设置」页与「方块」页 HUD 直控的数据缝：只读方块实体，提交一律走
+     *  MonitorSettingsPacket（服务端权威，本端不做乐观改写——与原设置弹窗同一契约）。
+     *  The data seam for the sidebar's Screen Settings page and the Block page's HUD toggle:
+     *  it only reads the block entity and always submits through MonitorSettingsPacket
+     *  (server-authoritative, no optimistic local write — the old settings panel's contract). */
+    private final DisplayToolsSource displaySource = new DisplayToolsSource() {
+        @Override public MonitorScreenGeometry screenGeometry() {
+            MonitorBlockEntity be = getBE();
+            return be != null ? MonitorScreenGeometry.of(be) : MonitorScreenGeometry.DEFAULT;
+        }
+
+        @Override public void applyScreenGeometry(MonitorScreenGeometry g) {
+            if (getBE() == null) return;
+            PacketDistributor.sendToServer(new MonitorSettingsPacket(blockPos,
+                g.width(), g.length(), g.x(), g.y(), g.z(), g.roll(), g.pitch(), g.yaw(),
+                getBE().isHudMode(), g.virtualImageScale()));
+        }
+
+        @Override public boolean hudMode() {
+            MonitorBlockEntity be = getBE();
+            return be != null && be.isHudMode();
+        }
+
+        @Override public void toggleHudMode() {
+            // 模式开关立即生效：带上服务端当前已应用的其余值（不做隐式提交）。
+            // The mode switch ships at once, carrying the server's other applied values
+            // (no implicit commit of anything else).
+            MonitorBlockEntity be = getBE();
+            if (be == null) return;
+            PacketDistributor.sendToServer(new MonitorSettingsPacket(blockPos,
+                be.getScreenWidth(), be.getScreenLength(), be.getScreenX(), be.getScreenY(), be.getScreenZ(),
+                be.getScreenRoll(), be.getScreenPitch(), be.getScreenYaw(),
+                !be.isHudMode(), be.getVirtualImageScale()));
+        }
+
+        @Override public void previewScreenSize(float width, float length) {
+            displayEditor.setScreenPreview(width, length);
+        }
+
+        @Override public net.minecraft.world.level.block.state.BlockState previewState() {
+            MonitorBlockEntity be = getBE();
+            return be != null ? be.getBlockState() : null;
+        }
+
+        // ── 模式与图层：状态与拖拽都归显示编辑器，这里只转发。
+        // Mode and layers: the display editor owns the state and the drags; these only forward.
+
+        @Override public boolean displayModeActive() { return displayEditor.active(); }
+
+        @Override public void enterDisplayMode() { displayEditor.enterDisplayMode(); }
+
+        @Override public void leaveDisplayMode() { displayEditor.leaveDisplayMode(); }
+
+        @Override public int layerCount() { return displayEditor.layerCount(); }
+
+        @Override public void renderLayers(GuiGraphics g, int x, int y, int width, int height,
+                                           double mx, double my) {
+            displayEditor.renderLayers(g, x, y, width, height, mx, my);
+        }
+
+        @Override public boolean layersClick(double mx, double my, int button) {
+            return displayEditor.layersClick(mx, my, button);
+        }
+
+        @Override public boolean layersDrag(double my) { return displayEditor.layersDrag(my); }
+
+        @Override public boolean layersRelease() { return displayEditor.layersRelease(); }
+
+        @Override public void layersScroll(double dy) { displayEditor.layersScroll(dy); }
+
+        @Override public boolean cancelLayerDrag() { return displayEditor.cancelLayerDrag(); }
+
+        @Override public int selectedLayerId() { return displayEditor.selectedLayerId(); }
+
+        @Override public boolean layerLocked(int nodeId) { return displayEditor.layerLocked(nodeId); }
+
+        @Override public float layerScale(int nodeId) { return displayEditor.layerScale(nodeId); }
+
+        @Override public float layerRotation(int nodeId) { return displayEditor.layerRotation(nodeId); }
+
+        @Override public void setLayerScaleRotation(int nodeId, Float scale, Float rotation, boolean ship) {
+            displayEditor.setLayerScaleRotation(nodeId, scale, rotation, ship);
+        }
+    };
+
+    /** 画布输入接管：显示布局模式激活时交给显示编辑器；其余时候宿主答 null（图画布照常）。
+     *  The canvas-input takeover: the display editor takes it while display-layout mode is
+     *  active; otherwise the host answers null and the graph canvas behaves as usual. */
+    private final GraphEditor.CanvasInput displayCanvas = new GraphEditor.CanvasInput() {
+        @Override public boolean click(double mx, double my, int button) {
+            return displayEditor.handleClick(mx, my, button);
+        }
+
+        @Override public boolean key(int key, int scanCode, int modifiers) {
+            return displayEditor.handleCanvasKey(key, scanCode, modifiers);
+        }
+
+        @Override public boolean charTyped(char ch, int modifiers) {
+            return displayEditor.handleCanvasChar(ch, modifiers);
+        }
+    };
 
     /** 像素编辑器转移时跳过离开协作会话（委托显示编辑器，消费一次即复位）。
      *  Skip leaving the collab session during pixel-editor transfer (delegated). */
@@ -62,13 +168,24 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     @Override public void sendOp(GraphOp op) { MonitorScreen.super.sendOp(op); }
     @Override public UUID playerUUID() { return getPlayerUUID(); }
 
-    @Override public boolean screenMouseDragged(double mx, double my, int btn, double dx, double dy) {
-        return MonitorScreen.super.handleMouseDragged(mx, my, btn, dx, dy);
-    }
     @Override public void openPixelEditor(GraphNode node) { openPixelEditorImpl(node); }
 
     /** 像素编辑器的实际打开逻辑（与 Host 接口方法解耦）/ the real pixel-editor opener. */
     private void openPixelEditorImpl(GraphNode node) { openPixelEditorImplBody(node); }
+
+    /** 右侧栏带全息显示器的方块机制行与「屏幕设置」页。
+     *  The right rail carries the monitor's block-mechanic rows and the Screen Settings page. */
+    @Override public boolean supportsDisplayTools() { return true; }
+    @Override public DisplayToolsSource displayToolsSource() { return displaySource; }
+    /** 画布接管只在显示布局模式下生效。 / The canvas takeover is live in display-layout mode only.
+     *  @return 接管对象或 null / the takeover, or null */
+    @Override public GraphEditor.CanvasInput canvasInput() {
+        return displayEditor.active() ? displayCanvas : null;
+    }
+    /** 显示布局模式下没有节点画布可测，性能测试的「开始」置灰。
+     *  Display-layout mode has no node canvas to measure, so the perf test's Start greys out.
+     *  @return 是否可开始 / whether a test may start */
+    @Override public boolean canStartPerfTest() { return !displayEditor.active(); }
 
     @Override protected MonitorBlockEntity getBE() {
         if (minecraft != null && minecraft.level != null) {
@@ -99,11 +216,11 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     // ── Display toggle button (graph editor mode) ──
     @Override
     protected void renderGraphCanvas(GuiGraphics g, int mx, int my, float pt) {
-        // 运镜版性能测试运行中：只画图编辑器本体——显示模式切换键 / 设置面板 / 取色器一律
-        // 不画（录屏只留顶部 HUD；宿主 UI 不进 canvas 样本）。
+        // 运镜版性能测试运行中：只画图编辑器本体——取色器一律不画（录屏只留顶部 HUD；
+        // 宿主 UI 不进 canvas 样本）。
         // While the cinematic perf test runs only the graph editor itself is drawn — the
-        // display-mode toggle / settings panel / colour picker are skipped (the recording keeps
-        // only the top HUD; host UI must not enter the canvas samples).
+        // colour picker is skipped (the recording keeps only the top HUD; host UI must not
+        // enter the canvas samples).
         if (isPerfTestRunning()) {
             editor.renderBg(g, mx, my);
             return;
@@ -112,23 +229,11 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             displayEditor.render(g, mx, my);
         } else {
             editor.renderBg(g, mx, my);
-            renderDisplayToggleButton(g);
         }
-        // Settings panel overlay（显示模式与节点图模式都要画）/ settings overlay
-        displayEditor.renderSettingsOverlay(g, mx, my);
         // Color picker — always on top of everything
         if (editor.colorPicker.isVisible()) {
             editor.colorPicker.render(g, mx, my);
         }
-    }
-
-    private void renderDisplayToggleButton(GuiGraphics g) {
-        var mc = Minecraft.getInstance();
-        int btnX = width - 76, btnY = GraphEditor.TOP_BAR_H + 2, btnW = 60, btnH = 18;
-        g.fill(btnX, btnY, btnX + btnW, btnY + btnH, 0xFF3A3832);
-        g.renderOutline(btnX, btnY, btnW, btnH, NodeRenderer.CSB());
-        g.renderOutline(btnX + 1, btnY + 1, btnW - 2, btnH - 2, NodeRenderer.PBG());
-        g.drawString(Minecraft.getInstance().font, I18n.get("gui.create_schematic_compute.monitor.display"), btnX + 6, btnY + 4, 0xFFFFFFFF, false);
     }
 
     // ── Pixel editor (独立 Screen / standalone PixelEditorScreen, v1.2.6+) ──
@@ -202,22 +307,13 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             editor.colorPicker.close();
             return true;
         }
-        // 设置面板优先（与拆分前一致，与模式无关）：面板在离开显示模式后并不关闭，
-        // 节点图模式下它仍然渲染，点击必须先归它，否则关闭/保存按钮与输入框不可点。
-        // Settings panel takes priority (as before the split, regardless of mode): the panel
-        // stays open after leaving display mode and still renders in graph mode, so its
-        // clicks must come first or the close/save buttons and EditBoxes are unreachable.
-        if (displayEditor.settingsOpen()) {
-            return displayEditor.handleSettingsClick(mx, my, btn);
-        }
         if (displayEditor.active()) {
-            return displayEditor.handleClick(mx, my, btn);
-        }
-        // Graph editor mode: check display toggle button first
-        if (btn == 0 && mx >= width - 76 && mx <= width - 16
-            && my >= GraphEditor.TOP_BAR_H + 2 && my <= GraphEditor.TOP_BAR_H + 20) {
-            displayEditor.setActive(true);
-            return true;
+            // 显示布局模式走图编辑器同一条守卫链：侧栏、图名框失焦、命名对话框、书签面板
+            // 先过，轮到画布时经宿主接管（canvasInput）交给显示编辑器。
+            // Display-layout mode rides GraphEditor's own guard chain: the sidebar, the
+            // graph-name blur, the name dialog and the bookmarks panel run first, and the
+            // canvas turn reaches the display editor through the canvas-input takeover.
+            return editor.mouseClicked(mx, my, btn);
         }
         // Double-click IMAGE/IMAGE_SEQUENCE node → open pixel editor
         // (exclude expand-indicator area to avoid conflict with expand toggle)
@@ -252,7 +348,14 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     @Override
     protected void handleMouseMoved(double mx, double my) {
         if (isPerfTestRunning()) { super.mouseMoved(mx, my); return; }
-        if (displayEditor.active()) { displayEditor.handleMouseMoved(mx, my); return; }
+        if (displayEditor.active()) {
+            // 前置段（书签拖排、菜单滚动条、文件页拖动）归图编辑器，再记显示光标与元素拖拽。
+            // The leading stages (bookmark reorder, menu scrollbar, Files-page drags) belong
+            // to the graph editor; then the display cursor and element drag follow.
+            editor.mouseMoved(mx, my);
+            displayEditor.handleMouseMoved(mx, my);
+            return;
+        }
         editor.mouseMoved(mx, my);
     }
 
@@ -262,7 +365,10 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
         if (editor.colorPicker.isVisible() && editor.colorPicker.contains((int)mx, (int)my))
             return editor.colorPicker.mouseDragged(mx, my, btn, dx, dy);
         if (displayEditor.active()) {
-            return displayEditor.handleMouseDragged(mx, my, btn, dx, dy);
+            // 侧栏页的滑块与滚动条先消费，没被消费的拖动才是画布上的元素拖拽。
+            // The sidebar pages' sliders and scrollbars consume first; an unconsumed drag
+            // is an element drag on the canvas.
+            return editor.mouseDragged(mx, my, btn, dx, dy) || displayEditor.handleMouseDragged(mx, my);
         }
         return editor.mouseDragged(mx, my, btn, dx, dy) || super.handleMouseDragged(mx, my, btn, dx, dy);
     }
@@ -274,6 +380,9 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             editor.colorPicker.mouseReleased(mx, my, btn); return true;
         }
         if (displayEditor.active()) {
+            // 先收侧栏页的拖动（滑块松手即提交），再收元素拖拽。
+            // The sidebar pages' drags end first (a released slider commits), then the element drag.
+            editor.mouseReleased(mx, my, btn);
             return displayEditor.handleMouseReleased(mx, my);
         }
         editor.mouseReleased(mx, my, btn);
@@ -285,52 +394,9 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
         if (isPerfTestRunning()) return super.mouseScrolled(mx, my, sx, sy);
         if (editor.colorPicker.isVisible() && editor.colorPicker.mouseScrolled(mx, my, sy)) return true;
         if (displayEditor.active()) {
-            return displayEditor.handleMouseScrolled(mx, sy);
+            return displayEditor.handleMouseScrolled(mx, my, sy);
         }
         return editor.mouseScrolled(mx, my, sx, sy);
-    }
-
-    @Override
-    protected boolean handleKeyPressed(int key, int sc, int mod) {
-        if (isPerfTestRunning()) return super.keyPressed(key, sc, mod);
-        if (editor.colorPicker.isVisible()) {
-            return editor.colorPicker.keyPressed(key, sc, mod);
-        }
-        // 设置面板打开时（显示模式或节点图模式都可能是它）输入优先交给设置面板：
-        // 面板的 EditBox 焦点与 ESC 关闭语义都归 MonitorDisplayEditor。
-        // While the settings panel is open (in either mode) it takes input first: the
-        // EditBox focus and the ESC-to-close semantics belong to MonitorDisplayEditor.
-        if (displayEditor.active() || displayEditor.settingsOpen()) {
-            Boolean r = displayEditor.handleKeyPressed(key, sc, mod);
-            if (r != null) return r;
-        }
-        if (editor.keyPressed(key, sc, mod)) return true;
-        if (key == 256) {
-            onClose(); return true;
-        }
-        if (key >= 32 && key <= 96) return true;
-        return super.handleKeyPressed(key, sc, mod);
-    }
-
-    @Override protected boolean handleKeyReleased(int key, int sc, int mod) {
-        if (isPerfTestRunning()) return super.keyReleased(key, sc, mod);
-        if (displayEditor.active()) return false;
-        return editor.keyReleased(key, sc, mod) || super.handleKeyReleased(key, sc, mod);
-    }
-
-    @Override protected boolean handleCharTyped(char ch, int mod) {
-        if (isPerfTestRunning()) return super.charTyped(ch, mod);
-        if (editor.colorPicker.isVisible()) return editor.colorPicker.charTyped(ch, mod);
-        // 与 keyPressed 同一条件：显示模式**或**设置面板打开时，先让显示编辑器处理；
-        // 面板开着但没字段聚焦时它返回 false，字符再落到下面的节点图编辑区。
-        // Same condition as keyPressed: let the display editor try first while display mode is
-        // active OR the settings panel is open; when the panel has no focused field it returns
-        // false and the character falls through to the node-graph edit boxes below.
-        if (displayEditor.active() || displayEditor.settingsOpen()) {
-            boolean r = displayEditor.handleCharTyped(ch, mod);
-            if (r) return true;
-        }
-        return editor.charTyped(ch, mod) || super.handleCharTyped(ch, mod);
     }
 
     /** 关界面前钩子：只提交尚未同步的局部编辑（EditBox/busBox/频段改名/

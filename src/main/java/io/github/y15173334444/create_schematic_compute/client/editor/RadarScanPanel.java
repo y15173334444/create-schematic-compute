@@ -230,11 +230,16 @@ public final class RadarScanPanel {
                 return;
             }
         }
-        for (AbstractWidget widget : widgets) {
-            if (widget.mouseClicked(mx, my, button)) {
-                focus(widget);
-                dragged = widget;
-                return;
+        // 控件只在视口内参与命中：滚出视口的行不得在预览/页眉带上被点到。
+        // Controls take hits inside the viewport only: rows scrolled past it must not be
+        // clickable in the preview/heading band.
+        if (my >= viewportTop && my < viewportBottom) {
+            for (AbstractWidget widget : widgets) {
+                if (widget.mouseClicked(mx, my, button)) {
+                    focus(widget);
+                    dragged = widget;
+                    return;
+                }
             }
         }
         focus(null);
@@ -265,6 +270,10 @@ public final class RadarScanPanel {
     /** 页内滚轮只滚动本页内容，返回 true 让画布不缩放。 / Wheel over the page scrolls
      *  its content and returns true so the canvas never zooms. */
     public boolean scrollWheel(double mx, double my, double sy) {
+        // 预览上的滚轮不滚动本页（钉住的预览一动滚动条就像点击穿透）。
+        // The wheel over the preview does not scroll the page (a pinned preview moving the
+        // scrollbar read as the click falling through).
+        if (x <= mx && mx < x + contentW && previewBaseY <= my && my < previewBaseY + PREVIEW_H) return true;
         maxScroll();
         if (scrollMax <= 0) return true;
         scrollTo(scroll + (sy > 0 ? -12 : 12));

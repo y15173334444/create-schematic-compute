@@ -19,8 +19,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import static io.github.y15173334444.create_schematic_compute.client.GeometryConstants.*;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.graph.MonitorBeView;
 
@@ -28,29 +26,25 @@ import io.github.y15173334444.create_schematic_compute.graph.MonitorBeView;
  * 全息显示器的「显示编辑」GUI / The holographic monitor display-layout editor.
  *
  * <p>自 {@link io.github.y15173334444.create_schematic_compute.blocks.MonitorScreen MonitorScreen} 拆出（docs/gui-decomposition-plan.md 步骤 2）：显示布局模式下的
- * 显示区渲染、图层面板、设置面板、拖拽与键鼠路由、协作存在包上报全部集中在本类；
- * {@code MonitorScreen} 只保留节点图模式，并在显示模式激活时把事件转发到本类。</p>
- * <p>Split out of {@link io.github.y15173334444.create_schematic_compute.blocks.MonitorScreen MonitorScreen} (roadmap step 2): everything the display-layout mode
- * draws or handles now lives here; {@code MonitorScreen} keeps the node-graph mode and
- * delegates to this class while display mode is active.</p>
+ * 显示区渲染、元素拖拽、图层状态、协作存在包上报集中在本类；{@code MonitorScreen} 只保留
+ * 节点图模式，并在显示模式激活时把画布段的输入转发到本类。界面的其余部分住在图编辑器的
+ * 右缘侧栏（docs/monitor-sidebar-tools-plan.md）：显示布局工具段与屏幕设置页都住「方块」
+ * 页，图层面板在工具段里，进入/退出显示模式走「方块」页的入口行；本类不再自绘任何 chrome。</p>
+ * <p>Split out of {@link io.github.y15173334444.create_schematic_compute.blocks.MonitorScreen MonitorScreen} (roadmap step 2): the display-layout
+ * mode's canvas rendering, element dragging, layer state and presence reporting live here;
+ * {@code MonitorScreen} keeps the node-graph mode and forwards the canvas-stage input to
+ * this class while display mode is active. The rest of the interface lives in the graph
+ * editor's right-edge sidebar (docs/monitor-sidebar-tools-plan.md): the tool page and the
+ * Screen Settings page are sidebar sections, the layer list sits in the tool page, and the
+ * rail item enters and leaves the mode; this class draws no chrome of its own.</p>
  *
- * <p><b>行为零变更</b>：本次拆分是纯搬迁 + 机械引用重写——原来经由内部类隐式访问的屏幕状态
- * （{@code width}/{@code height}/{@code blockPos}/{@code editor}）改为经 {@link Host} 接缝获取。
- * 显示模式的工具栏条（&lt; Graph / Settings / S,R）仍由 {@code renderDisplayArea} 内部绘制，
- * 与原实现逐字一致；切换按钮依旧只在节点图模式绘制。</p>
- * <p><b>Behaviour-preserving</b>: a pure move with mechanical rewrites of the implicit
- * outer-class accesses into the {@link Host} seam. The display-mode toolbar strip (&lt; Graph /
- * Settings / S,R) is still drawn inside {@code renderDisplayArea}, verbatim from the original;
- * the display toggle button remains graph-mode-only, as before.</p>
+ * <p>输入经 {@link GraphEditor.Host#canvasInput()} 的接管进来：图编辑器的守卫链先跑完侧栏列
+ * 各守卫，轮到画布时才交给 {@link #handleClick} 与 {@link #handleCanvasKey}。</p>
+ * <p>Input arrives through the {@link GraphEditor.Host#canvasInput()} takeover: the graph
+ * editor's guard chain runs the sidebar column's guards first and hands over only at the
+ * canvas turn ({@link #handleClick} and {@link #handleCanvasKey}).</p>
  */
 public final class MonitorDisplayEditor {
-    /** 独立 logger：不引用 (root) 包的 @Mod 类——其静态初始化依赖 MC 注册表，
-     *  而 LoggerFactory 不依赖注册表，headless/JUnit 下也能安全完成类初始化。日志名为本类 FQCN。
-     *  Same-name standalone logger: never references the @Mod class — its static init needs
-     *  the Minecraft registries, while LoggerFactory does not, so class init stays safe in
-     *  plain JUnit too. The log name is this class's FQCN. */
-    private static final Logger LOGGER = LoggerFactory.getLogger(MonitorDisplayEditor.class);
-
     /** 宿主：屏幕侧提供的最小接口 / Host: the minimal screen-side surface. */
     public interface Host {
         int screenWidth();
@@ -60,8 +54,6 @@ public final class MonitorDisplayEditor {
         BlockPos blockPos();
         void sendOp(GraphOp op);
         UUID playerUUID();
-        /** mouseDragged 未被显示模式消费时的屏幕级兜底 / screen-level mouse fallthrough. */
-        boolean screenMouseDragged(double mx, double my, int btn, double dx, double dy);
         /** 打开独立像素编辑器（v1.2.6+）/ open the standalone pixel editor. */
         void openPixelEditor(GraphNode node);
     }
@@ -69,8 +61,6 @@ public final class MonitorDisplayEditor {
     private final Host host;
     /** 图层面板协作对象（拓扑 P7 三分；构造器内装配——依赖已赋值的 host）。 */
     private final MonitorLayerPanel layers;
-    /** 设置面板协作对象（拓扑 P7 三分；构造器内装配——依赖已赋值的 host）。 */
-    private final MonitorSettingsPanel settings;
     /** 显示区画布协作对象（拓扑 P7 三分；构造器内装配——依赖已赋值的 host）。 */
     private final MonitorDisplayCanvas canvas;
 
@@ -102,17 +92,130 @@ public final class MonitorDisplayEditor {
     public MonitorDisplayEditor(Host host) {
         this.host = host;
         this.layers = new MonitorLayerPanel(this);
-        this.settings = new MonitorSettingsPanel(this);
         this.canvas = new MonitorDisplayCanvas(this);
     }
 
     // ── 屏幕侧接缝 / screen-side seam ──
 
     public boolean active() { return active; }
-    public void setActive(boolean v) { active = v; }
-    public boolean settingsOpen() { return settings.isOpen(); }
-    public void openSettings() { settings.open(); }
-    public void closeSettings() { settings.close(); }
+    /** 进入显示布局模式（「方块」页随即换装成工具段）。 / Enters display-layout mode (the
+     *  Block page turns into the tools section right away). */
+    public void enterDisplayMode() { active = true; }
+
+    /** 退出显示布局模式：落定进行中的元素拖拽、取消图层排序、清空选中，并关掉当前板块；调用方
+     *  {@code GraphSidebar.exitDisplayMode()} 随即落回「方块」页，侧栏保持展开。
+     *  <p>Leaves display-layout mode: lands an in-progress element drag, cancels a layer
+     *  reorder, clears the selection and closes the open section; the caller
+     *  {@code GraphSidebar.exitDisplayMode()} then lands back on the Block page with the
+     *  sidebar still open.</p> */
+    public void leaveDisplayMode() {
+        if (draggedDisplayNode != null) {
+            shipLayout(draggedDisplayNode);
+            draggedDisplayNode = null;
+        }
+        layers.resetLayerDragState();
+        active = false;
+        selectedDisplayNode = null;
+        host.editor().sidebar.close();
+    }
+
+    // ── 图层与选中（工具页经数据缝调用）/ layers and selection (the tool page calls in through the seam) ──
+
+    /** 图里的显示元素个数 / how many display elements the graph holds. */
+    public int layerCount() { return layers.count(); }
+
+    /** 在给定矩形内画图层列表 / draws the layer list inside the rect. */
+    public void renderLayers(GuiGraphics g, int x, int y, int width, int height, double mx, double my) {
+        layers.render(g, mx, my, x, y, width, height);
+    }
+
+    /** 图层列表内的点击 / a click inside the layer list. */
+    public boolean layersClick(double mx, double my, int button) { return layers.click(mx, my, button); }
+
+    /** 图层列表内的拖动推进 / drag progress inside the layer list. */
+    public boolean layersDrag(double my) { return layers.drag(my); }
+
+    /** 图层列表内的拖动收尾。 / Drag end inside the layer list. */
+    public boolean layersRelease() {
+        boolean consumed = layers.release();
+        // 排序收尾时不存在元素拖拽；置空是原松手路径的同款防御。
+        // No element drag can coexist with a reorder; clearing it mirrors the old release path.
+        if (consumed) draggedDisplayNode = null;
+        return consumed;
+    }
+
+    /** 图层列表内滚轮 / wheel over the layer list. */
+    public void layersScroll(double dy) { layers.scrollBy(dy); }
+
+    /** Esc 取消进行中的图层排序；返回 true = 有拖拽被取消。
+     *  Esc cancels an in-progress layer reorder; true when a drag was cancelled. */
+    public boolean cancelLayerDrag() { return layers.cancelDrag(); }
+
+    /** 当前选中的元素节点 id；-1 = 无。 / The selected element's node id; -1 = none. */
+    public int selectedLayerId() {
+        GraphNode n = liveSelected();
+        return n != null ? n.id : -1;
+    }
+
+    /** 元素是否被队友占用（软锁）。 / Whether a teammate holds the element (soft lock). */
+    public boolean layerLocked(int nodeId) { return host.editor().isDisplayNodeLocked(nodeId); }
+
+    /** 元素的显示缩放；节点不在时为 1。 / The element's display scale; 1 when the node is gone. */
+    public float layerScale(int nodeId) {
+        GraphNode n = findNode(nodeId);
+        return n != null ? n.displayScale : 1f;
+    }
+
+    /** 元素的显示旋转（度）；节点不在时为 0。 / The element's display rotation in degrees; 0
+     *  when the node is gone. */
+    public float layerRotation(int nodeId) {
+        GraphNode n = findNode(nodeId);
+        return n != null ? n.displayRotation : 0f;
+    }
+
+    /** 改元素的缩放/旋转：null = 不改该字段；{@code ship} 为 true 时同时发布局 op。
+     *  <p>Sets an element's scale/rotation; null leaves that field alone, and {@code ship}
+     *  also ships the layout op.</p> */
+    public void setLayerScaleRotation(int nodeId, Float scale, Float rotation, boolean ship) {
+        GraphNode n = findNode(nodeId);
+        if (n == null) return;
+        boolean changed = false;
+        if (scale != null && scale != n.displayScale) { n.displayScale = scale; changed = true; }
+        if (rotation != null && rotation != n.displayRotation) { n.displayRotation = rotation; changed = true; }
+        if (changed) {
+            // 画布与世界渲染都直接读节点字段；bump 代际让画布的元素缓存重建。
+            // The canvas and the world renderer read the node's fields directly; bumping the
+            // generation rebuilds the canvas's element cache.
+            host.be().getNodeGraph().bumpGeneration();
+        }
+        if (ship) shipLayout(n);
+    }
+
+    private GraphNode findNode(int nodeId) {
+        return host.be() != null ? host.be().getNodeGraph().findNode(nodeId) : null;
+    }
+
+    /** 按 id 重取活着的选中节点。整图同步替换后 selectedDisplayNode 可能指向旧图的孤儿——
+     *  按 id 映射到当前图，映射不到（已删）则视为无选中。
+     *  <p>Re-fetches the live selected node by id. After a whole-graph sync the selection
+     *  can point at an orphan of the old graph — it maps onto the current graph by id, and a
+     *  missing id (deleted) reads as no selection.</p> */
+    private GraphNode liveSelected() {
+        if (selectedDisplayNode == null) return null;
+        GraphNode cur = findNode(selectedDisplayNode.id);
+        if (cur != null) selectedDisplayNode = cur;
+        return cur;
+    }
+
+    /** 发布一个元素的布局（松手 / 应用时的最终 op）。 / Ships one element's layout (the final
+     *  op on release or apply). */
+    private void shipLayout(GraphNode n) {
+        sendOp(GraphOp.setDisplayLayout(
+            host.blockPos(), -1, n.id,
+            n.layoutX, n.layoutY,
+            n.displayScale, n.displayRotation,
+            n.moveScale, host.playerUUID()));
+    }
     /** 转移标记消费一次即复位 / consume the transfer flag once. */
     public boolean consumeSkipLeave() { boolean t = transferToPixelEditor; transferToPixelEditor = false; return t; }
     public void markPixelEditorTransfer() { transferToPixelEditor = true; }
@@ -144,148 +247,88 @@ public final class MonitorDisplayEditor {
         boolean shadowActive = host.editor().dragStream.hasFreshOverlay(owner);
         if (shadowActive) host.editor().dragStream.beginFrame(host.editor().getGraph(), owner);
         canvas.renderDisplayArea(g, mx, my);
-        layers.renderLayerPanel(g, mx, my);
         // 显示模式绘制显示区协作叠加层（队友光标 + 拖拽描边），不再绘制节点图光标
         // Display mode draws the display-area collaboration overlay instead of the graph overlay
         renderDisplayPresence(g);
         if (shadowActive) host.editor().dragStream.endFrame(host.editor().getGraph());
-    }
-
-    /** 设置面板浮层（显示模式与节点图模式都要画）/ settings overlay. */
-    public void renderSettingsOverlay(GuiGraphics g, int mx, int my) {
-        if (settings.isOpen()) settings.renderSettingsPanel(g, mx, my);
+        // 显示模式带完整侧栏，画在显示画布之上（图模式里这一步在 editor.renderBg 内）。
+        // Display mode carries the full sidebar, drawn above the display canvas (in graph mode
+        // this step lives inside editor.renderBg).
+        host.editor().sidebar.render(g, mx, my);
     }
 
     // ── 输入路由 / input routing ──
 
     /** 显示模式鼠标点击。返回 true = 已消费。/ display-mode click. */
     public boolean handleClick(double mx, double my, int btn) {
-        if (settings.isOpen()) return settings.handleSettingsClick(mx, my, btn);
         return canvas.handleDisplayAreaClick(mx, my, btn);
     }
 
     public void handleMouseMoved(double mx, double my) {
-        if (layers.handleLayerScrollbarDrag(mx, my)) return;
         // 记录最近鼠标屏幕坐标（存在包用）/ track the last mouse position for the presence packet
         lastDisplayMouseX = (float) mx;
         lastDisplayMouseY = (float) my;
-        // Layer drag-and-drop — handled here AND in mouseDragged
-        // (Minecraft may call either depending on version/patches)
-        if (layers.dragMove(my)) return;
         if (draggedDisplayNode != null) canvas.updateDisplayDrag(mx, my);
     }
 
-    public boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) {
-        if (layers.dragMove(my)) return true;
-        // Display-area dragging — updated in BOTH mouseDragged and mouseMoved (touchscreens
-        // only emit mouseDragged during drags; without this the local render freezes on touch)
+    public boolean handleMouseDragged(double mx, double my) {
+        // 元素拖拽在 mouseDragged 与 mouseMoved 里都要更新：触屏拖动期间只产生 mouseDragged
+        // 事件，只挂 mouseMoved 会让触屏的本地渲染冻结、松手才同步。
+        // The element drag updates from BOTH mouseDragged and mouseMoved: touchscreens only emit
+        // mouseDragged during drags, so a mouseMoved-only path would freeze the local render on
+        // touch until release.
         if (draggedDisplayNode != null) { canvas.updateDisplayDrag(mx, my); return true; }
-        return host.screenMouseDragged(mx, my, btn, dx, dy);
+        return false;
     }
 
     public boolean handleMouseReleased(double mx, double my) {
-        if (layers.endScrollbarDrag()) return true;
-        if (layers.isDragActive()) {
-            layers.applyLayerReorder();
-            layers.resetLayerDragState();
-            draggedDisplayNode = null;
-            return true;
-        }
-        if (layers.isPressed()) layers.resetLayerDragState();
         if (draggedDisplayNode != null) {
-            sendOp(GraphOp.setDisplayLayout(
-                host.blockPos(), -1, draggedDisplayNode.id,
-                draggedDisplayNode.layoutX, draggedDisplayNode.layoutY,
-                draggedDisplayNode.displayScale, draggedDisplayNode.displayRotation,
-                draggedDisplayNode.moveScale, host.playerUUID()));
+            shipLayout(draggedDisplayNode);
+            draggedDisplayNode = null;
         }
-        draggedDisplayNode = null;
         return true;
     }
 
-    public boolean handleMouseScrolled(double mx, double sy) {
-        if (layers.inPanelX(mx)) layers.scrollBy(sy);
+    /** 显示模式的滚轮只喂侧栏（页内滚动、节点库菜单、文件列表、终端历史），不落到图画的缩放。
+     *  Display-mode wheel feeds the sidebar only (page scrolling, node-library menu, file list,
+     *  console history) and never reaches the graph canvas's zoom. */
+    public boolean handleMouseScrolled(double mx, double my, double sy) {
+        host.editor().sidebar.mouseScrolled(mx, my, sy);
         return true;
     }
 
-    /** 键盘：返回 null 表示显示模式未消费（屏幕继续走自己的路径）。
-     *  null = display mode did not consume the key; the screen continues its own path. */
-    public Boolean handleKeyPressed(int key, int sc, int mod) {
-        var sr = settings.tryKeyPressed(key, sc, mod);
-        if (sr != null) return sr;
-        // ── 仅设置面板打开（未处于显示布局模式）时，这里只允许"面板自己消化掉"的按键到此为止：
-        // 其余按键必须交还屏幕 → 节点图编辑区，否则节点图的输入框会完全收不到按键
-        // （设置面板在离开显示模式后并不关闭，所以只有显示器这个设备会持续触发）。
-        // 这与原 MonitorScreen 的语义一致：原代码在 displayMode == false 时会继续往下走到
-        // editor.keyPressed(...)，而拆分后这里曾无条件返回 true，把按键吞掉了。
-        // When only the settings panel is open (not display mode), return null for anything the
-        // panel did not consume so the screen can forward it to the node-graph editor. The panel
-        // stays open after leaving display mode, which is why only the monitor misbehaved.
-        if (!active) return null;
-        // ESC cancels an in-progress layer drag
-        if (key == 256 && layers.isDragging()) {
-            layers.resetLayerDragState();
-            return true;
-        }
-        if (editingS) {
-            if (key == 256) { editingS = false; return true; }
-            if (key == 257 || key == 335) {
-                try { selectedDisplayNode.displayScale = Math.max(0.01f, Float.parseFloat(editSBuf)); }
-                catch (Exception e) { LOGGER.debug("Hex input parse", e); }
-                sendOp(GraphOp.setDisplayLayout(
-                    host.blockPos(), -1, selectedDisplayNode.id,
-                    selectedDisplayNode.layoutX, selectedDisplayNode.layoutY,
-                    selectedDisplayNode.displayScale, selectedDisplayNode.displayRotation,
-                    selectedDisplayNode.moveScale, host.playerUUID()));
-                editingS = false; return true;
-            }
-            if (key == 259 && editSBuf.length() > 0) { editSBuf = editSBuf.substring(0, editSBuf.length() - 1); return true; }
-            return true;
-        }
-        if (editingR) {
-            if (key == 256) { editingR = false; return true; }
-            if (key == 257 || key == 335) {
-                try { selectedDisplayNode.displayRotation = Float.parseFloat(editRBuf) % 360f; }
-                catch (Exception e) { LOGGER.debug("Hex input parse", e); }
-                sendOp(GraphOp.setDisplayLayout(
-                    host.blockPos(), -1, selectedDisplayNode.id,
-                    selectedDisplayNode.layoutX, selectedDisplayNode.layoutY,
-                    selectedDisplayNode.displayScale, selectedDisplayNode.displayRotation,
-                    selectedDisplayNode.moveScale, host.playerUUID()));
-                editingR = false; return true;
-            }
-            if (key == 259 && editRBuf.length() > 0) { editRBuf = editRBuf.substring(0, editRBuf.length() - 1); return true; }
-            return true;
-        }
-        if (key == 256) { setActive(false); return true; } // ESC → back to the graph editor
+    /** 画布段按键：图编辑器的守卫链跑完侧栏列各守卫（终端、文件页、侧栏页、节点库搜索框、
+     *  书签、取色器、图名框）之后交到这里。Esc 退出显示模式，其余吞掉——节点字段与画布
+     *  序列引擎不接收显示模式的键。
+     *  <p>Canvas-stage keys: the graph editor's guard chain hands over here once the sidebar
+     *  column's guards (console, Files page, sidebar pages, node-library search, bookmarks,
+     *  colour picker, graph-name box) have run. Esc leaves display mode and everything else is
+     *  swallowed — node fields and the canvas sequence engine never see display-mode keys.</p> */
+    public boolean handleCanvasKey(int key, int sc, int mod) {
+        if (key == 256) { leaveDisplayMode(); return true; } // ESC -> back to the graph editor
         return true;
     }
-
-    public boolean handleCharTyped(char ch, int mod) {
-        var cr = settings.tryCharTyped(ch, mod);
-        if (cr != null) return cr;
-        if (editingS && (Character.isDigit(ch) || ch == '.' || ch == '-')) {
-            if (editSBuf.length() < 8) editSBuf += ch; return true;
-        }
-        if (editingR && (Character.isDigit(ch) || ch == '.' || ch == '-')) {
-            if (editRBuf.length() < 8) editRBuf += ch; return true;
-        }
-        return false;
+    /** 画布段字符（接线位置同 {@link #handleCanvasKey}）：显示模式的字符一律吞掉——它们不该
+     *  落进看不见的节点字段；侧栏页的输入框在守卫链更靠前的位置已经收过字。
+     *  <p>Canvas-stage characters (wired where {@link #handleCanvasKey} is): every
+     *  display-mode character is swallowed — none may land in an invisible node field; the
+     *  sidebar pages' fields already took theirs earlier in the guard chain.</p> */
+    public boolean handleCanvasChar(char ch, int mod) {
+        return true;
     }
 
     /** 关界面前补发未落定的拖拽/图层排序（等不到 mouseReleased）。
      *  Flush in-progress display drags / layer reorders on close. */
     public void preClose() {
+        // 工具段里未落定的缩放/旋转先提交。
+        // The tools section's pending scale/rotation commits first.
+        host.editor().sidebar.flushPending();
         if (host.be() == null) return;
         if (layers.isDragActive()) {
             layers.applyLayerReorder();
         }
         if (draggedDisplayNode != null) {
-            sendOp(GraphOp.setDisplayLayout(
-                host.blockPos(), -1, draggedDisplayNode.id,
-                draggedDisplayNode.layoutX, draggedDisplayNode.layoutY,
-                draggedDisplayNode.displayScale, draggedDisplayNode.displayRotation,
-                draggedDisplayNode.moveScale, host.playerUUID()));
+            shipLayout(draggedDisplayNode);
             draggedDisplayNode = null;
         }
     }
@@ -314,20 +357,11 @@ public final class MonitorDisplayEditor {
 
     // ── Layer panel state ──（已按拓扑 P7 迁出至 MonitorLayerPanel / moved to MonitorLayerPanel）
 
-    // ── Display mode inline editing ──（共享状态：画布点击写、键盘路由读写 → 包级 / shared:
-    // written by the canvas click, read/written by the key router → package level）
-    boolean editingS = false, editingR = false;
-    String editSBuf = "", editRBuf = "";
-
     // ── Phase 2: Display area render cache ──（已随拓扑 P7 迁至 MonitorDisplayCanvas /
     //  moved to MonitorDisplayCanvas）
 
-    // ── Settings panel state ──（已按拓扑 P7 迁出至 MonitorSettingsPanel / moved to MonitorSettingsPanel）
-
-    // ── Fast number formatting to avoid String.format allocation in hot paths (Phase 1) ──
     public static String ff0(float v) { return Integer.toString(Math.round(v)); }
     public static String ff1(float v) { return Float.toString((float)Math.round(v * 10) / 10); }
-    public static String ff2(float v) { return Float.toString((float)Math.round(v * 100) / 100); }
     public static String ff3(float v) { return Float.toString((float)Math.round(v * 1000) / 1000); }
 
     /** 每帧推进显示布局的远端插值（与节点模式 renderBg 的 remote* 同款 smoothstep，步进 0.12）。
@@ -451,26 +485,40 @@ public final class MonitorDisplayEditor {
     //  the presence overlay）
     record DisplayArea(int x, int y, int w, int h) {}
     DisplayArea computeDisplayArea() {
-        int margin = MONITOR_MARGIN;
-        // 模式条并入顶栏后，显示区只让出顶栏本体 + 4px 边距（原工具条占位行已收回）。
-        // With the strip merged into the top bar, the display area clears only the bar
-        // itself + a 4px margin (the old toolbar row is reclaimed).
-        int topOffset = GraphEditor.TOP_BAR_H + 4;
-        int availW = host.screenWidth() - 2 * margin;
-        int availH = host.screenHeight() - margin - topOffset;
-        float aspect = 16f / 9f;
-        MonitorBeView mbe = host.be();
-        if (mbe != null && mbe.getScreenLength() > 0.001f)
-            aspect = mbe.getScreenWidth() / mbe.getScreenLength();
-        int dw, dh;
-        if (availW / aspect <= availH) { dw = availW; dh = (int)(availW / aspect); }
-        else { dh = availH; dw = (int)(availH * aspect); }
-        return new DisplayArea((host.screenWidth() - dw) / 2, (host.screenHeight() - dh) / 2 + topOffset / 2, dw, dh);
+        // 画布在浮窗左缘以内的剩余区域里取最大的屏幕比例矩形（纯函数，headless 可测）。
+        // 宽长比取生效值：设置页的草稿预览也会改画幅。
+        // The canvas takes the largest screen-aspect rect inside the room left of the open
+        // flyout (a pure, headless-testable function). The aspect reads the effective values,
+        // so the settings page's draft preview changes the canvas's shape too.
+        float sw = getEffectiveScreenW(), sl = getEffectiveScreenL();
+        float aspect = sw > 0.001f && sl > 0.001f ? sw / sl : 16f / 9f;
+        GraphEditor ed = host.editor();
+        int rightEdge = ed != null ? ed.sidebar.flyoutLeftEdge() : host.screenWidth();
+        int[] r = DisplayLayoutGeometry.area(host.screenWidth(), host.screenHeight(), rightEdge,
+            0, aspect, MONITOR_MARGIN);
+        return new DisplayArea(r[0], r[1], r[2], r[3]);
     }
 
-    /** Get effective screen dimensions, using preview overrides when settings panel is open */
-    float getEffectiveScreenW() { return settings.previewW() >= 0 ? settings.previewW() : (host.be() != null ? host.be().getScreenWidth() : 1.5f); }
-    float getEffectiveScreenL() { return settings.previewL() >= 0 ? settings.previewL() : (host.be() != null ? host.be().getScreenLength() : 1.2f); }
+    /** 侧栏「屏幕设置」页草稿对 2D 画布的宽/长预览覆写（负 = 未覆写）。 / The sidebar Screen
+     *  Settings page's draft width/length override for the 2D canvas (negative = no override). */
+    private float pagePreviewW = -1, pagePreviewL = -1;
+
+    /** 草稿宽/长覆写 2D 显示画布的比例；负值撤销覆写（设置页经数据缝调用）。
+     *  The draft width/length overrides the 2D display canvas's aspect; a negative value
+     *  clears it (the settings page calls in through the data seam). */
+    public void setScreenPreview(float width, float length) { pagePreviewW = width; pagePreviewL = length; }
+
+    /** 取生效的屏幕尺寸：侧栏「屏幕设置」页草稿的预览覆写，其次是方块实体的值。
+     *  Effective screen size: the sidebar Screen Settings page's draft preview override, then
+     *  the block entity's values. */
+    float getEffectiveScreenW() {
+        if (pagePreviewW >= 0) return pagePreviewW;
+        return host.be() != null ? host.be().getScreenWidth() : 1.5f;
+    }
+    float getEffectiveScreenL() {
+        if (pagePreviewL >= 0) return pagePreviewL;
+        return host.be() != null ? host.be().getScreenLength() : 1.2f;
+    }
 
     /** Compute content area insets matching the 3D renderer's 0.04-block bezel margin.
      *  Returns {contentX, contentY, contentW, contentH} within the given DisplayArea. */
@@ -503,18 +551,6 @@ public final class MonitorDisplayEditor {
     /** Returns clicked layer index in full sorted list, or -1 if no hit */
     // （行命中与拖拽排序助手已按拓扑 P7 迁出至 MonitorLayerPanel /
     //   the row-hit and drag-reorder helpers live in MonitorLayerPanel）
-
-    /** 设置面板点击（显示模式由 handleClick 转发；节点图模式下面板打开时由屏幕直接路由——
-     *  本公开签名是 MonitorScreen 的既有接缝，冻结为门面）。
-     *  Settings-panel click: forwarded by handleClick in display mode, routed directly by
-     *  the screen when only the panel is open — this public signature is MonitorScreen's
-     *  existing seam, frozen as a facade. */
-    public boolean handleSettingsClick(double mx, double my, int btn) {
-        return settings.handleSettingsClick(mx, my, btn);
-    }
-
-    // ── Settings panel ──（渲染/保存/复选框/点击一族已按拓扑 P7 迁出至 MonitorSettingsPanel /
-    //                      the render / save / checkbox / click family lives in MonitorSettingsPanel）
 
     record DisplayElement(int nodeId, NodeType type, String text, float value, int[] pixels,
         String label, float x, float y, float scale, float rotation, int color, int imgW, int imgH) {}
@@ -585,9 +621,21 @@ public final class MonitorDisplayEditor {
             GraphNode na = graph.findNode(a.nodeId()), nb = graph.findNode(b.nodeId());
             int la = na != null ? na.layerIndex : 0;
             int lb = nb != null ? nb.layerIndex : 0;
-            return Integer.compare(lb, la); // descending: higher layerIndex = front = rendered last
+            return compareDrawOrder(la, lb);
         });
         return list;
+    }
+
+    /** 显示画布的绘制序：layerIndex 升序 = 从后往前画，最后画的在最前（与世界 / HUD 渲染同序）。
+     *  图层列表按同一语义降序排（上方 = layerIndex 更高 = 最前）。
+     *  Draw order of the editor canvas: ascending layerIndex = back to front, the last drawn
+     *  being the front-most (the same order as the world and HUD renderers). The layer list
+     *  sorts descending on the same semantics (top row = higher layerIndex = front-most).
+     *  @param a 前者 layerIndex / the first layer index
+     *  @param b 后者 layerIndex / the second layer index
+     *  @return 比较结果 / the comparison */
+    static int compareDrawOrder(int a, int b) {
+        return Integer.compare(a, b);
     }
 
     /** Clamp IMAGE normalized position using rotated-AABB-aware bounds,

@@ -47,15 +47,21 @@ final class GraphSidebar {
     /** 板块：NONE=面板收起（图标条仍在）。书签/设置/直控不入板块枚举。
      *  Sections: NONE = panel collapsed (the rail stays). Bookmarks/settings/toggles
      *  are not sections. */
-    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, BLOCK_PANEL, MONITOR, TERMINAL }
+    enum Section { NONE, GRAPH, NODES, FILES, RADAR_VISUAL, RADAR_SCAN, BLOCK_PANEL, AMPLIFIER_MONITOR, MONITOR_SETTINGS, MONITOR, TERMINAL }
 
-    /** 图标条项目（自上而下；设置沉底）。
-     *  Rail items (top to bottom; settings docked at the bottom). */
-    private enum RailItem { EXPAND, NODES, GRAPH, BOOKMARKS, SNAP, TBAR, FILES, MONITOR, TERMINAL, SETTINGS }
+    /** 图标条项目（自上而下；设置沉底）。包级：项目表的测试要读。
+     *  Rail items (top to bottom; settings docked at the bottom). Package-private: the
+     *  item-table test reads it. */
+    enum RailItem { EXPAND, NODES, GRAPH, BOOKMARKS, SNAP, TBAR, FILES, MONITOR, TERMINAL, SETTINGS }
 
-    private static final List<RailItem> PAGE_ITEMS = List.of(RailItem.NODES, RailItem.GRAPH,
+    /** 全部宿主共有的翻页项（「显示布局」不再是图标条项：它住在「方块」页里）。
+     *  The page items every host has (Display Layout is no longer a rail item: it lives
+     *  inside the Block page). */
+    private static final List<RailItem> COMMON_PAGE_ITEMS = List.of(RailItem.NODES, RailItem.GRAPH,
         RailItem.BOOKMARKS, RailItem.SNAP, RailItem.TBAR, RailItem.FILES, RailItem.MONITOR, RailItem.TERMINAL);
     private int railPage;
+
+    private List<RailItem> pageItems() { return COMMON_PAGE_ITEMS; }
 
     private final GraphEditor ed;
     private Section open = Section.NONE;
@@ -90,6 +96,16 @@ final class GraphSidebar {
      *  page (API-registered; the page object drops on leaving). */
     private BlockSettingsPage blockSettingsPage;
     private String blockSettingsTitle = "";
+    /** 全息显示器「屏幕设置」页（页内草稿；离开即丢弃）。 / The monitor's Screen Settings
+     *  page (an in-page draft; leaving discards it). */
+    private MonitorSettingsPage monitorSettings;
+    /** 全息显示器「方块」页里的显示布局工具段（只在显示布局模式进行中存在；离开即丢弃）。
+     *  The monitor's display-layout tools section inside the Block page (alive only while
+     *  display-layout mode runs; dropped on leaving). */
+    private DisplayToolsPanel displayTools;
+    /** 功放电脑「监听音频」页（只有滚动状态；离开即丢弃）。 / The amplifier computer's Monitor
+     *  Audio page (scroll state only; dropped on leaving). */
+    private AmplifierMonitorPanel amplifierMonitor;
 
     GraphSidebar(GraphEditor ed) { this.ed = ed; }
 
@@ -111,9 +127,25 @@ final class GraphSidebar {
             radarVisual = null;
             radarScan = null;
         }
+        if (open != s && open == Section.AMPLIFIER_MONITOR) amplifierMonitor = null;
         if (open != s && open == Section.BLOCK_PANEL) {
             blockSettingsPage = null;
             blockSettingsTitle = "";
+        }
+        if (open != s && open == Section.MONITOR_SETTINGS) {
+            // 草稿随页丢弃：先撤销它对 2D 显示画布的宽/长预览覆写。
+            // The draft drops with the page: first clear its width/length preview override
+            // on the 2D display canvas.
+            if (monitorSettings != null) monitorSettings.discard();
+            monitorSettings = null;
+        }
+        if (open == Section.GRAPH && s != Section.GRAPH && displayTools != null) {
+            // 离开「方块」页（显示布局模式下就是离开工具段）：提交未落定的缩放/旋转，
+            // 取消未完成的排序。
+            // Leaving the Block page (the tool section in display-layout mode): commit its
+            // pending scale/rotation and cancel an unfinished reorder.
+            displayTools.leaving();
+            displayTools = null;
         }
         open = s;
         if (s == Section.BLOCK_PANEL && blockSettingsPage == null) {
@@ -130,6 +162,28 @@ final class GraphSidebar {
                 radarVisual = new RadarVisualPanel(source, this::backToBlockSection);
             } else {
                 radarScan = new RadarScanPanel(source, this::backToBlockSection);
+            }
+        }
+        if (s == Section.AMPLIFIER_MONITOR) {
+            AmplifierMonitorSource source = ed.host.amplifierMonitorSource();
+            // 页只能经「方块」页的入口行打开；数据缝缺席是非法路径。
+            // The page only opens through the Block page's entry row; a missing data seam is
+            // an illegal path.
+            if (source == null) open = Section.GRAPH;
+            else amplifierMonitor = new AmplifierMonitorPanel(source, this::backToBlockSection);
+        }
+        if (s == Section.MONITOR_SETTINGS) {
+            DisplayToolsSource source = ed.host.displayToolsSource();
+            // 页只能经入口行打开；数据缝缺席同样是非法路径，退回「方块」板块。
+            // The page only opens through its entry rows; a missing data seam is the same
+            // illegal path, so fall back to the Block section.
+            if (source == null) {
+                open = Section.GRAPH;
+            } else {
+                // 取消/应用/返回总是回「方块」页（显示布局模式下该页即工具段）。
+                // Cancel/Apply/Back always return to the Block page (in display-layout mode
+                // that page is the tools section).
+                monitorSettings = new MonitorSettingsPage(source, this::backFromSettings);
             }
         }
         if (s != Section.NONE) flyoutOpenedAt = System.currentTimeMillis(); // 弹出动画 / pop animation
@@ -153,7 +207,7 @@ final class GraphSidebar {
     private int expandedRailWidth() {
         var mc = Minecraft.getInstance();
         int widest = Math.max(mc.font.width(expandLabel()), mc.font.width(railLabel(RailItem.SETTINGS)));
-        for (RailItem k : PAGE_ITEMS) widest = Math.max(widest, mc.font.width(railLabel(k)));
+        for (RailItem k : pageItems()) widest = Math.max(widest, mc.font.width(railLabel(k)));
         return 3 + 16 + 4 + widest + 6;
     }
 
@@ -210,7 +264,7 @@ final class GraphSidebar {
         var screen = ed.host.asScreen();
         int w = width();
         int expandHeight = railExpanded ? SidebarRailLayout.ITEM_HEIGHT : expandTabHeight();
-        return new SidebarRailLayout(screen.width - w, w, screen.height, expandHeight, PAGE_ITEMS.size(), railPage);
+        return new SidebarRailLayout(screen.width - w, w, screen.height, expandHeight, pageItems().size(), railPage);
     }
 
     private int[] panelRect() {
@@ -268,26 +322,51 @@ final class GraphSidebar {
         return new int[]{x + i * (bw + gap), blockToggleTop() + BLOCK_ROW_PITCH, bw, BLOCK_ROW_H};
     }
 
-    /** 方块机制行动作矩形（渲染与命中同用）：0=视觉效果，1=扫描设置。
-     *  两行直控之后。 / Block-mechanic row rects (shared by render + hit): 0 = visual
-     *  effects, 1 = scan settings, after the two direct-toggle rows. */
+    /** 宿主在「方块」页的直控行数：雷达 2（模式/锁定、三个过滤），全息显示器 1（HUD 模式），
+     *  其余 0。 / How many direct-toggle rows a host has on the Block page: radar 2 (mode/lock,
+     *  the three filters), monitor 1 (HUD mode), everyone else 0. */
+    private int blockDirectRows() {
+        if (ed.host.supportsRadarSettings()) return 2;
+        if (ed.host.supportsDisplayTools()) return 1;
+        return 0;
+    }
+
+    /** 宿主的机制入口行数：雷达 2（视觉效果/扫描设置），全息显示器 2（屏幕设置/显示布局），
+     *  其余 0。 / How many mechanic-entry rows a host has: radar 2 (visual effects / scan
+     *  settings), monitor 2 (screen settings / display layout), everyone else 0. */
+    private int blockEntryRows() {
+        if (ed.host.supportsRadarSettings()) return 2;
+        if (ed.host.supportsDisplayTools()) return 2;
+        if (ed.host.supportsAmplifierMonitor()) return 1;
+        return 0;
+    }
+
+    /** 全息显示器的 HUD 模式直控行（整行一个开关，渲染与命中同用）。
+     *  The monitor's HUD-mode direct-toggle row (one full-width switch; shared by render + hit). */
+    int[] blockHudRect() {
+        int[] p = panelRect();
+        return new int[]{p[0] + 8, blockToggleTop(), PANEL_W - 16, BLOCK_ROW_H};
+    }
+
+    /** 方块机制行动作矩形（渲染与命中同用）：雷达 0=视觉效果、1=扫描设置；全息显示器
+     *  0=屏幕设置、1=显示布局。直控行之后。 / Block-mechanic row rects (shared by render +
+     *  hit): radar 0 = visual effects, 1 = scan settings; monitor 0 = screen settings,
+     *  1 = display layout. After the direct-toggle rows. */
     int[] blockRowRect(int i) {
         int[] p = panelRect();
-        int top = blockToggleTop() + 2 * BLOCK_ROW_PITCH;
+        int top = blockToggleTop() + blockDirectRows() * BLOCK_ROW_PITCH;
         return new int[]{p[0] + 8, top + i * BLOCK_ROW_PITCH, PANEL_W - 16, BLOCK_ROW_H};
     }
 
-    /** 第三方方块设置页入口行（API 注册；渲染与命中同用）：排在雷达机制行之后（无雷达
-     *  时紧跟图名/返回键）。/ Third-party Block settings entry rows (API-registered; shared
-     *  by render + hit): after the radar mechanic rows, or right under the name/back row on
-     *  hosts without radar pages.
+    /** 第三方方块设置页入口行（API 注册；渲染与命中同用）：排在本宿主的机制行（直控 +
+     *  入口）之后，没有机制行的宿主紧跟图名/返回键。/ Third-party Block settings entry rows
+     *  (API-registered; shared by render + hit): after this host's mechanic rows (direct
+     *  toggles + entries), or right under the name/back row on hosts without any.
      *  @param i 面板序位 / the panel index
      *  @return 行矩形 / the row rect */
     int[] blockPanelRowRect(int i) {
         int[] p = panelRect();
-        int top = ed.host.supportsRadarSettings()
-            ? blockToggleTop() + 3 * BLOCK_ROW_PITCH
-            : blockToggleTop();
+        int top = blockToggleTop() + (blockDirectRows() + blockEntryRows()) * BLOCK_ROW_PITCH;
         return new int[]{p[0] + 8, top + i * BLOCK_ROW_PITCH, PANEL_W - 16, BLOCK_ROW_H};
     }
 
@@ -315,12 +394,19 @@ final class GraphSidebar {
      *  left edge when none is open. */
     private int flyoutLeft() {
         int rx = railX();
-        if (open == Section.GRAPH || open == Section.FILES || open == Section.BLOCK_PANEL) return rx - PANEL_W;
+        if (open == Section.GRAPH || open == Section.FILES || open == Section.BLOCK_PANEL
+            || open == Section.AMPLIFIER_MONITOR || open == Section.MONITOR_SETTINGS) return rx - PANEL_W;
         if (open == Section.MONITOR) return rx - PerfMonitorLayout.width(rx);
         if (open == Section.TERMINAL) return rx - TERM_W;
         if (open == Section.NODES) return (int) (rx - 2 - Math.max(ed.renderer.menuWidth(), 161));
         return rx;
     }
+
+    /** 浮窗左缘的对外只读面：显示布局画布按它让位（渲染与命中同用这一份几何）。
+     *  The flyout's left edge for outsiders: the display-layout canvas yields to it (render
+     *  and hit-testing share this one geometry).
+     *  @return 浮窗左缘的 x / the flyout's left edge */
+    int flyoutLeftEdge() { return flyoutLeft(); }
 
     /** 按压曲线：1（刚按下）→ 0（回弹完），不是被按下的项目则为 0。
      *  Press curve: 1 at the click falling to 0 (0 for any other item). */
@@ -365,6 +451,37 @@ final class GraphSidebar {
         if (ed.viewBookmarks.panelVisible()) ed.viewBookmarks.closePanel();
     }
 
+    /** 显示布局模式是否进行中（宿主没给数据缝 = 没有显示模式）。 / Whether display-layout
+     *  mode is active (a host without the seam has no display mode). */
+    private boolean displayModeActive() {
+        DisplayToolsSource source = ed.host.displayToolsSource();
+        return source != null && source.displayModeActive();
+    }
+
+    /** 显示布局模式下点开会先退出显示布局模式的图标条项目：全部面板项（「方块」是模式所在，
+     *  「展开/吸附/工具栏」是开关不是面板）。
+     *  Rail items whose click leaves display-layout mode first — every panel item (Block is
+     *  where the mode lives, and expand/snap/toolbar are toggles, not panels). */
+    private static boolean retractsMode(RailItem k) {
+        return k == RailItem.BOOKMARKS || k == RailItem.NODES || k == RailItem.FILES
+            || k == RailItem.MONITOR || k == RailItem.TERMINAL || k == RailItem.SETTINGS;
+    }
+
+    /** 图标条在显示布局模式下切到别的面板前先收回模式：落定工具段并走数据缝退模式（数据缝的退
+     *  模式会收起侧栏）；随后的目标面板由调用方打开。
+     *  Retracts display-layout mode before the rail switches to another panel: settles the
+     *  tools section and leaves the mode through the data seam (the seam's leave closes the
+     *  sidebar); the caller opens the target panel next. */
+    private void retractDisplayModeForPanel() {
+        if (displayTools != null) {
+            displayTools.leaving();
+            displayTools = null;
+        }
+        DisplayToolsSource source = ed.host.displayToolsSource();
+        if (source == null) return;
+        source.leaveDisplayMode();
+    }
+
     // ── 渲染 / render ──
 
     void render(GuiGraphics g, int mx, int my) {
@@ -379,6 +496,8 @@ final class GraphSidebar {
         if (open == Section.RADAR_VISUAL) renderRadarPanel(g, mx, my, true);
         if (open == Section.RADAR_SCAN) renderRadarPanel(g, mx, my, false);
         if (open == Section.BLOCK_PANEL) renderBlockSettingsPanel(g, mx, my);
+        if (open == Section.AMPLIFIER_MONITOR) renderAmplifierMonitorPanel(g, mx, my);
+        if (open == Section.MONITOR_SETTINGS) renderMonitorSettingsPanel(g, mx, my);
         if (open == Section.FILES) renderFilesPanel(g, mx, my);
         if (open == Section.MONITOR) renderMonitorPanel(g, mx, my);
         if (open == Section.TERMINAL) renderTerminalPanel(g, mx, my);
@@ -399,7 +518,7 @@ final class GraphSidebar {
         railPage = layout.page();
         drawRailTextTab(g, mx, my, layout.expand());
         for (int i = layout.firstItem(); i < layout.endItem(); i++) {
-            RailItem item = PAGE_ITEMS.get(i);
+            RailItem item = pageItems().get(i);
             drawRailButton(g, mx, my, item, layout.item(i), railItemLit(item));
         }
         if (layout.pageCount() > 1) {
@@ -413,7 +532,9 @@ final class GraphSidebar {
         return switch (item) {
             case NODES -> open == Section.NODES;
             case GRAPH -> open == Section.GRAPH || open == Section.RADAR_VISUAL
-                || open == Section.RADAR_SCAN || open == Section.BLOCK_PANEL;
+                || open == Section.RADAR_SCAN || open == Section.BLOCK_PANEL
+                || open == Section.MONITOR_SETTINGS
+                || open == Section.AMPLIFIER_MONITOR;
             case BOOKMARKS -> ed.viewBookmarks.panelVisible();
             case SNAP -> ed.gridSnapEnabled;
             case FILES -> open == Section.FILES;
@@ -705,7 +826,6 @@ final class GraphSidebar {
         "................",
     };
 
-    /** 终端：窗框 + 提示符「>_」。/ Terminal: a window frame with the ">_" prompt. */
     private static final String[] ICON_TERMINAL = {
         "................",
         "................",
@@ -787,6 +907,10 @@ final class GraphSidebar {
      *  filter switches (players/mobs/Sable), then the Visual Effects and Scan Settings
      *  rows. The body itself is drawn by GraphEditor (the name-edit lifecycle lives there). */
     private void renderGraphPanel(GuiGraphics g, int mx, int my) {
+        // 显示布局模式进行中：同一「方块」页换装成工具段（页面不再另设板块）。
+        // While display-layout mode runs the Block page itself becomes the tools section
+        // (there is no separate page).
+        if (inlineTools() != null) { renderDisplayToolsPanel(g, mx, my); return; }
         var mc = Minecraft.getInstance();
         int[] p = panelRect();
         g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
@@ -811,6 +935,28 @@ final class GraphSidebar {
             }
             drawBlockRow(g, mx, my, blockRowRect(0), I18n.get("gui.create_schematic_compute.radar.visual_effects"), 5, false, false);
             drawBlockRow(g, mx, my, blockRowRect(1), I18n.get("gui.create_schematic_compute.radar.settings_title"), 6, false, false);
+        }
+        // 全息显示器的方块机制行：HUD 模式直控（点击立即发包）、「屏幕设置」入口与
+        // 「显示布局」入口（进入显示布局模式，同一页随即换装成工具段）。
+        // The monitor's block-mechanic rows: the HUD-mode direct toggle (ships at once), the
+        // Screen Settings entry and the Display Layout entry (enters display-layout mode; the
+        // same page then turns into the tools section).
+        if (ed.host.supportsDisplayTools()) {
+            DisplayToolsSource source = ed.host.displayToolsSource();
+            if (source != null) {
+                drawBlockRow(g, mx, my, blockHudRect(), I18n.get("gui.create_schematic_compute.monitor.hud_mode"),
+                    0, true, source.hudMode());
+            }
+            drawBlockRow(g, mx, my, blockRowRect(0), I18n.get("gui.create_schematic_compute.monitor.settings_title"),
+                1, false, false);
+            drawBlockRow(g, mx, my, blockRowRect(1), I18n.get("gui.create_schematic_compute.sidebar.display_layout"),
+                2, false, false);
+        }
+        // 功放电脑的监听音频入口（打开侧栏「监听音频」页）。
+        // The amplifier computer's Monitor Audio entry (opens the sidebar page).
+        if (ed.host.supportsAmplifierMonitor()) {
+            drawBlockRow(g, mx, my, blockRowRect(0), I18n.get("gui.create_schematic_compute.amplifier.monitor_title"),
+                3, false, false);
         }
         // 第三方方块设置页入口（API 注册；全部宿主可见）。
         // Third-party Block settings entries (API-registered; visible on every host).
@@ -936,6 +1082,105 @@ final class GraphSidebar {
      *  drop the draft. */
     private void backToBlockSection() {
         setSection(Section.GRAPH);
+    }
+
+    /** 全息显示器「屏幕设置」页：页框 + 标题交给侧栏，草稿与控件都在页对象里；取消/应用回
+     *  「方块」页。 / The monitor's Screen Settings page: the rail draws its frame and title,
+     *  the page object owns the draft and widgets; Cancel/Apply return to the Block page. */
+    private void renderMonitorSettingsPanel(GuiGraphics g, double mx, double my) {
+        int[] p = panelRect();
+        g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
+        g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
+        g.drawString(Minecraft.getInstance().font,
+            "§l" + I18n.get("gui.create_schematic_compute.monitor.settings_title"),
+            p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+        if (monitorSettings != null) {
+            var mc = Minecraft.getInstance();
+            monitorSettings.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my, 0f);
+        }
+    }
+
+    /** 屏幕设置页的出口：回「方块」页（显示布局模式下该页即工具段）。 / Screen Settings'
+     *  exit: back to the Block page (which is the tools section in display-layout mode). */
+    private void backFromSettings() {
+        setSection(Section.GRAPH);
+    }
+
+    /** 功放电脑「监听音频」页：页框 + 标题交给侧栏，列表与滚动都在页对象里。
+     *  The amplifier computer's Monitor Audio page: the rail draws the frame and title; the
+     *  page object owns the list and its scrolling. */
+    private void renderAmplifierMonitorPanel(GuiGraphics g, double mx, double my) {
+        int[] p = panelRect();
+        g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
+        g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
+        g.drawString(Minecraft.getInstance().font,
+            "§l" + I18n.get("gui.create_schematic_compute.amplifier.monitor_title"),
+            p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+        if (amplifierMonitor != null) {
+            var mc = Minecraft.getInstance();
+            amplifierMonitor.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my, 0f);
+        }
+    }
+
+    /** 打开屏幕设置页（「方块」页的入口行或工具段的操作行）。 / Opens Screen Settings (from
+     *  the Block page's entry row or the tools section's action row). */
+    private void openSettings() {
+        setSection(Section.MONITOR_SETTINGS);
+    }
+
+    /** 「方块」页里的显示布局工具段：只在模式进行中取得到；首次取用时建页对象。
+     *  The display-layout tools section inside the Block page: reachable only while the mode
+     *  runs; the page object is built on first use.
+     *  @return 工具段或 null / the tools section, or null */
+    private DisplayToolsPanel inlineTools() {
+        if (open != Section.GRAPH) return null;
+        if (displayTools != null) return displayTools;
+        DisplayToolsSource source = ed.host.displayToolsSource();
+        if (source == null || !source.displayModeActive()) return null;
+        displayTools = new DisplayToolsPanel(source, this::exitDisplayMode, this::openSettings);
+        return displayTools;
+    }
+
+    /** 退出显示布局模式（返回行与键盘路由的 Esc 出口）：先落定工具段，再退模式，最后落回
+     *  「方块」页（模式已退，页面换回图模式的机制行，侧栏不收起）。
+     *  Leaves display-layout mode (the Back row and the key router's Esc exit): settle the
+     *  tools section, leave the mode, then land back on the Block page (the mode is off, the
+     *  page shows the graph-mode mechanic rows again, and the sidebar stays open). */
+    private void exitDisplayMode() {
+        if (displayTools != null) {
+            displayTools.leaving();
+            displayTools = null;
+        }
+        DisplayToolsSource source = ed.host.displayToolsSource();
+        if (source == null) return;
+        long opened = flyoutOpenedAt;
+        source.leaveDisplayMode(); // 数据缝的退模式会收起侧栏 / the seam's leave closes the sidebar
+        setSection(Section.GRAPH);
+        // 浮窗并没真的关过：保留原打开时刻，不重播滑出动画。
+        // The flyout never really closed: keep its opening instant so the slide does not replay.
+        flyoutOpenedAt = opened;
+    }
+
+    /** 关界面前：提交页内未落定的编辑（工具段的缩放/旋转）。 / Before the screen closes:
+     *  commit the pages' pending edits (the tools section's scale/rotation). */
+    void flushPending() {
+        if (open == Section.GRAPH && displayTools != null) displayTools.commitPending();
+    }
+
+    /** 全息显示器「方块」页的显示布局工具段：页框 + 标题交给侧栏，控件与图层列表在页对象里。
+     *  The display-layout tools section of the monitor's Block page: the rail draws its frame
+     *  and title; the page object owns the controls and the layer list. */
+    private void renderDisplayToolsPanel(GuiGraphics g, double mx, double my) {
+        int[] p = panelRect();
+        g.fill(p[0], p[1], p[0] + p[2], p[1] + p[3], NodeRenderer.withAlpha(NodeRenderer.PBG(), 0xEE));
+        g.renderOutline(p[0], p[1], p[2], p[3], NodeRenderer.CSB());
+        g.drawString(Minecraft.getInstance().font,
+            "§l" + I18n.get("gui.create_schematic_compute.sidebar.display_layout"),
+            p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
+        if (displayTools != null) {
+            var mc = Minecraft.getInstance();
+            displayTools.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my, 0f);
+        }
     }
 
     // ── 「文件」面板（分视图：主视图 + 导入 / 导出 / 新建确认三子视图；居中弹窗退役，
@@ -1362,18 +1607,47 @@ final class GraphSidebar {
         return exportNameBox.charTyped(ch, mod);
     }
 
-    /** 雷达设置页键盘（路由紧随文件页之后）：Esc/返回键回「方块」页，Enter 提交，
-     *  其余（Tab 轮转、输入框、方向键步进）归页对象。
-     *  Radar-page keyboard (right after the Files panel in the router): Esc/Back returns to
-     *  the Block page, Enter commits, everything else (Tab cycling, text fields, arrow
-     *  stepping) belongs to the page object. */
-    boolean radarKey(int key, int sc, int mod) {
+    /** 侧栏设置页键盘（雷达两页、全息显示器屏幕设置页、第三方方块设置页；路由紧随文件页
+     *  之后）：Esc/返回键回「方块」页，Enter 提交，其余（Tab 轮转、输入框、方向键步进）归页对象。
+     *  Sidebar settings-page keyboard (the radar pages, the monitor's Screen Settings page and
+     *  the third-party Block pages; right after the Files panel in the router): Esc/Back
+     *  returns to the Block page, Enter commits, everything else (Tab cycling, text fields,
+     *  arrow stepping) belongs to the page object. */
+    boolean pageKey(int key, int sc, int mod) {
         // 第三方方块设置页（API）：Esc 回「方块」，Enter 结束输入，其余归页对象。
         // Third-party Block settings pages (API): Esc returns to Block, Enter ends
         // editing, everything else belongs to the page.
         if (open == Section.BLOCK_PANEL) {
             if (key == 256) { backToBlockSection(); return true; }
             if (blockSettingsPage != null) blockSettingsPage.keyPressed(key, sc, mod);
+            return true;
+        }
+        // 全息显示器「屏幕设置」页：Esc 丢弃草稿，Enter = 应用。
+        // The monitor's Screen Settings page: Esc drops the draft, Enter applies.
+        if (open == Section.MONITOR_SETTINGS) {
+            if (key == 256) { backToBlockSection(); return true; }
+            if (key == 257) {
+                if (monitorSettings != null) monitorSettings.submit();
+                return true;
+            }
+            if (monitorSettings != null) monitorSettings.keyPressed(key, sc, mod);
+            return true;
+        }
+        // 「方块」页的显示布局工具段（模式进行中）：Esc 先提交未落定的缩放/旋转、取消排序
+        // 拖拽，再退出显示布局模式；其余按键归工具段。
+        // The tools section inside the Block page (while the mode runs): Esc first commits
+        // pending scale/rotation and cancels a reorder drag, then leaves display-layout mode;
+        // every other key belongs to the section.
+        if (open == Section.GRAPH && inlineTools() != null) {
+            if (key == 256) { exitDisplayMode(); return true; }
+            displayTools.keyPressed(key, sc, mod);
+            return true;
+        }
+        // 功放电脑「监听音频」页：Esc 回「方块」页，其余吞掉（页里没有输入框）。
+        // The amplifier computer's Monitor Audio page: Esc returns to the Block page and
+        // everything else is swallowed (the page has no fields).
+        if (open == Section.AMPLIFIER_MONITOR) {
+            if (key == 256) backToBlockSection();
             return true;
         }
         if (open != Section.RADAR_VISUAL && open != Section.RADAR_SCAN) return false;
@@ -1388,11 +1662,19 @@ final class GraphSidebar {
         return true;
     }
 
-    /** 雷达设置页字符输入（输入框聚焦时全归框）。 / Radar-page character input (the
-     *  focused field takes everything). */
-    boolean radarChar(char ch, int mod) {
+    /** 侧栏设置页字符输入（输入框聚焦时全归框）。 / Sidebar settings-page character input
+     *  (the focused field takes everything). */
+    boolean pageChar(char ch, int mod) {
         if (open == Section.BLOCK_PANEL && blockSettingsPage != null)
             return blockSettingsPage.charTyped(ch, mod);
+        if (open == Section.MONITOR_SETTINGS && monitorSettings != null) {
+            monitorSettings.charTyped(ch, mod);
+            return true;
+        }
+        if (open == Section.GRAPH && inlineTools() != null) {
+            displayTools.charTyped(ch, mod);
+            return true;
+        }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             radarVisual.charTyped(ch, mod);
             return true;
@@ -1404,11 +1686,20 @@ final class GraphSidebar {
         return false;
     }
 
-    /** 雷达设置页拖动（滑块与预览转轨）。返回是否有页在消费。 / Radar-page dragging
-     *  (sliders and the preview orbit); true when a page consumes it. */
-    boolean radarDrag(double mx, double my, int btn, double dx, double dy) {
+    /** 侧栏设置页拖动（滑块与预览转轨）。返回是否有页在消费。 / Sidebar settings-page
+     *  dragging (sliders and the preview orbit); true when a page consumes it. */
+    boolean pageDrag(double mx, double my, int btn, double dx, double dy) {
         if (open == Section.BLOCK_PANEL && blockSettingsPage != null)
             return blockSettingsPage.mouseDragged(mx, my, btn, dx, dy);
+        if (open == Section.MONITOR_SETTINGS && monitorSettings != null) {
+            return monitorSettings.mouseDragged(mx, my, btn, dx, dy);
+        }
+        if (open == Section.GRAPH && inlineTools() != null) {
+            return displayTools.mouseDragged(mx, my, btn, dx, dy);
+        }
+        if (open == Section.AMPLIFIER_MONITOR && amplifierMonitor != null) {
+            return amplifierMonitor.mouseDragged(my);
+        }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             return radarVisual.mouseDragged(mx, my, btn, dx, dy);
         }
@@ -1418,10 +1709,19 @@ final class GraphSidebar {
         return false;
     }
 
-    /** 雷达设置页拖动结束。 / Radar-page drag end. */
-    boolean radarRelease(double mx, double my, int btn) {
+    /** 侧栏设置页拖动结束。 / Sidebar settings-page drag end. */
+    boolean pageRelease(double mx, double my, int btn) {
         if (open == Section.BLOCK_PANEL && blockSettingsPage != null)
             return blockSettingsPage.mouseReleased(mx, my, btn);
+        if (open == Section.MONITOR_SETTINGS && monitorSettings != null) {
+            return monitorSettings.mouseReleased(mx, my, btn);
+        }
+        if (open == Section.GRAPH && inlineTools() != null) {
+            return displayTools.mouseReleased(mx, my, btn);
+        }
+        if (open == Section.AMPLIFIER_MONITOR && amplifierMonitor != null) {
+            return amplifierMonitor.mouseReleased();
+        }
         if (open == Section.RADAR_VISUAL && radarVisual != null) {
             return radarVisual.mouseReleased(mx, my, btn);
         }
@@ -1641,7 +1941,7 @@ final class GraphSidebar {
         }
         drawPerfButton(g, f, perfActionRect(p, layout, false), mx, my,
             I18n.get(ed.perfBench.hasLastResults() ? "gui.create_schematic_compute.perfbench.rerun"
-                : "gui.create_schematic_compute.perfbench.run"), true);
+                : "gui.create_schematic_compute.perfbench.run"), ed.host.canStartPerfTest());
     }
 
     private static void drawPerfButton(GuiGraphics g, Font f, int[] r, int mx, int my, String text, boolean active) {
@@ -2186,6 +2486,18 @@ final class GraphSidebar {
 
     private boolean clickRailItem(RailItem k) {
         pressedItem = k; pressedAt = System.currentTimeMillis(); // 弹出回弹 / pop feedback
+        // 显示布局模式只属于「方块」页：点开任何别的面板（书签/节点库/文件/性能监视器/终端/设置）
+        // 先收回显示布局模式（工具段与显示画布退出），该面板在图模式上打开；「设置」是整屏界面，
+        // 先落回「方块」页再开。
+        // Display-layout mode belongs to the Block page: opening any other panel (bookmarks,
+        // node library, files, performance monitor, terminal, settings) retracts the mode first
+        // (the tools section and the display canvas step back) and the panel opens over the
+        // graph editor; settings is a full-screen view, so it lands on the Block page before
+        // opening.
+        if (displayModeActive() && retractsMode(k)) {
+            retractDisplayModeForPanel();
+            if (k == RailItem.SETTINGS) setSection(Section.GRAPH);
+        }
         switch (k) {
             case EXPAND -> railExpanded = !railExpanded; // 只调图标条宽度 / width toggle only
             case NODES -> {
@@ -2239,7 +2551,7 @@ final class GraphSidebar {
             if (rail.pageButton(true).contains(mx, my)) return turnRailPage(rail, true, btn);
         }
         for (int i = rail.firstItem(); i < rail.endItem(); i++) {
-            if (rail.item(i).contains(mx, my)) return clickRailItem(PAGE_ITEMS.get(i));
+            if (rail.item(i).contains(mx, my)) return clickRailItem(pageItems().get(i));
         }
         if (mx >= rail.x() && mx < rail.x() + rail.width() && my >= 0 && my < rail.height()) return true;
         if (open == Section.NODES && ed.renderer.isMenuHit(mx, my)) {
@@ -2249,6 +2561,13 @@ final class GraphSidebar {
         if (open == Section.GRAPH) {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                // 显示布局模式下同一页是工具段：点击全部归它（方块机制行此时不画）。
+                // In display-layout mode this page is the tools section: clicks all belong to
+                // it (the block-mechanic rows are not drawn then).
+                if (inlineTools() != null) {
+                    displayTools.mouseClicked(mx, my, btn);
+                    return true;
+                }
                 // 第三方方块设置页入口（API 注册；所有宿主都查）。
                 // Third-party Block settings entries (API-registered; checked on every host).
                 if (btn == 0) {
@@ -2262,6 +2581,44 @@ final class GraphSidebar {
                             return true;
                         }
                     }
+                }
+                // 全息显示器的方块机制行：HUD 直控立即发包，「屏幕设置」开页，「显示布局」
+                // 进入显示布局模式（同一页随即换装成工具段）。
+                // The monitor's block-mechanic rows: the HUD toggle ships at once, Screen
+                // Settings opens the page and Display Layout enters display-layout mode (the
+                // same page then turns into the tools section).
+                if (ed.host.supportsDisplayTools() && btn == 0) {
+                    DisplayToolsSource source = ed.host.displayToolsSource();
+                    if (source != null && inRect(blockHudRect(), mx, my)) {
+                        ed.unfocusNameEdit();
+                        pressBlockRow(0);
+                        source.toggleHudMode();
+                        return true;
+                    }
+                    if (inRect(blockRowRect(0), mx, my)) {
+                        pressBlockRow(1);
+                        ed.unfocusNameEdit();
+                        ed.commitFocusedEnterActions();
+                        setSection(Section.MONITOR_SETTINGS);
+                        return true;
+                    }
+                    if (source != null && inRect(blockRowRect(1), mx, my)) {
+                        pressBlockRow(2);
+                        ed.unfocusNameEdit();
+                        ed.commitFocusedEnterActions();
+                        closeBookmarksFlyout(); // 收掉可能开着的书签面板 / collapse any open bookmark panel
+                        source.enterDisplayMode();
+                        return true;
+                    }
+                }
+                // 功放电脑：监听音频入口开侧栏页。
+                // The amplifier computer's Monitor Audio entry opens the sidebar page.
+                if (ed.host.supportsAmplifierMonitor() && btn == 0 && inRect(blockRowRect(0), mx, my)) {
+                    pressBlockRow(3);
+                    ed.unfocusNameEdit();
+                    ed.commitFocusedEnterActions();
+                    setSection(Section.AMPLIFIER_MONITOR);
+                    return true;
                 }
                 // 图名下的直控（多目标/自动/玩家/生物/结构）：立即发包。
                 // The direct toggles under the name (multi/single, auto/manual, filters) ship immediately.
@@ -2319,6 +2676,20 @@ final class GraphSidebar {
                 return true;
             }
         }
+        if (open == Section.AMPLIFIER_MONITOR) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (amplifierMonitor != null) amplifierMonitor.mouseClicked(mx, my, btn);
+                return true;
+            }
+        }
+        if (open == Section.MONITOR_SETTINGS) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (monitorSettings != null) monitorSettings.mouseClicked(mx, my, btn);
+                return true;
+            }
+        }
         if (open == Section.FILES) {
             // 分视图点击（主视图动作行 / 导入列表 / 导出改名 / 新建确认），面板内一律吞。
             // Sub-view clicks (main action rows / import list / export rename / new-graph
@@ -2339,7 +2710,9 @@ final class GraphSidebar {
             var layout = new PerfMonitorLayout.Vertical(p[3], monitorStatus().rows());
             if (layout.actionsFit()) {
                 if (showingReport() && inRect(perfActionRect(p, layout, true), mx, my)) perfCopy();
-                else if (inRect(perfActionRect(p, layout, false), mx, my)) ed.perfBench.start();
+                // 宿主可以禁用「开始」（显示布局模式下测不了节点画布）。
+                // A host may disable Start (display-layout mode cannot measure the node canvas).
+                else if (ed.host.canStartPerfTest() && inRect(perfActionRect(p, layout, false), mx, my)) ed.perfBench.start();
             }
             return true;
         }
@@ -2353,6 +2726,9 @@ final class GraphSidebar {
                 return true;
             }
         }
+        // 点到侧栏之外：工具段里输入框的编辑就此结束（提交并失焦）。
+        // A click outside the sidebar ends a field edit in the tools section (commit and blur).
+        if (open == Section.GRAPH && displayTools != null) displayTools.defocus();
         return false;
     }
 
@@ -2374,6 +2750,27 @@ final class GraphSidebar {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
                 if (blockSettingsPage != null) blockSettingsPage.scrollWheel(mx, my, sy);
+                return true;
+            }
+        }
+        if (open == Section.MONITOR_SETTINGS) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (monitorSettings != null) monitorSettings.scrollWheel(mx, my, sy);
+                return true;
+            }
+        }
+        if (open == Section.AMPLIFIER_MONITOR) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                if (amplifierMonitor != null) amplifierMonitor.scrollWheel(mx, my, sy);
+                return true;
+            }
+        }
+        if (open == Section.GRAPH && inlineTools() != null) {
+            int[] p = panelRect();
+            if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                displayTools.scrollWheel(mx, my, sy);
                 return true;
             }
         }

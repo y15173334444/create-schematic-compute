@@ -106,9 +106,9 @@ void pollGamepadBindings() {
         // EXPORT box focused every key belongs to the box — the terminal-row precedent:
         // a focused input beats the guard chain).
         if (ed.sidebar.filesKey(key, sc, mod)) return true;
-        // 雷达设置页键盘（Esc/Enter 由页层处理，其余归聚焦控件）。
-        // Radar-page keyboard (Esc/Enter handled by the page; the rest belongs to the focus).
-        if (ed.sidebar.radarKey(key, sc, mod)) return true;
+        // 侧栏设置页键盘（Esc/Enter 由页层处理，其余归聚焦控件）。
+        // Sidebar settings-page keyboard (Esc/Enter handled by the page; the rest belongs to the focus).
+        if (ed.sidebar.pageKey(key, sc, mod)) return true;
         var graph = ed.getGraph();
         // 键位绑定查表用的修饰键快照 / modifier snapshot for the binding lookups
         boolean modC = net.minecraft.client.gui.screens.Screen.hasControlDown();
@@ -135,6 +135,13 @@ void pollGamepadBindings() {
         // 顶栏名称框键盘（Esc/Enter 提交并失焦，其余交给 EditBox）
         // Top-bar name box keyboard (Esc/Enter commit + unfocus, the rest to the EditBox).
         if (ed.topBarNameEdit != null && ed.topBarNameEdit.isFocused()) return topBarNameKey(key, sc, mod);
+        // 宿主接管画布段（显示器显示布局模式）：侧栏列与图名框的按键已处理完，其余交给宿主；
+        // 节点字段与画布序列引擎不接收。
+        // A host takes over the canvas stage (the monitor's display-layout mode): the sidebar
+        // column and the graph-name box have had their keys, the rest goes to the host, and
+        // node fields and the canvas sequence engine get nothing.
+        GraphEditor.CanvasInput canvas = ed.host.canvasInput();
+        if (canvas != null) return canvas.key(key, sc, mod);
         for (var st : ed.nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.keyPressed(key, sc, mod);
         // 键盘动作序列引擎（画布交互态 —— 输入框聚焦已在前转发 return）：
         // 完整命中 → 分发执行；前缀推进 → 消费等待；无关键 → 落到后续硬编码键处理。
@@ -390,8 +397,8 @@ void clearEditBoxFocusForConsole() {
         // 「文件」面板 EXPORT 改名框聚焦时字符全归框。/ The focused EXPORT name box takes
         // every character.
         if (ed.sidebar.filesChar(ch, mod)) return true;
-        // 雷达设置页输入框聚焦时字符全归框。/ The focused radar-page field takes every character.
-        if (ed.sidebar.radarChar(ch, mod)) return true;
+        // 侧栏设置页输入框聚焦时字符全归框。/ The focused sidebar-page field takes every character.
+        if (ed.sidebar.pageChar(ch, mod)) return true;
         // 键序刚打开的菜单吞掉开菜单键的字符（防搜索框吃到一部分输入）。标志只在
         // 紧随其后的本次 charTyped 有效——keyPressed 入口已先行作废旧标志，开菜单
         // 键不产生字符（如 Home）也不会滞留误吞下一个输入。
@@ -419,6 +426,10 @@ void clearEditBoxFocusForConsole() {
         if (ed.viewBookmarks.handleChar(ch)) return true;
         if (ed.colorPicker.isVisible()) return ed.colorPicker.charTyped(ch, mod);
         if (ed.topBarNameEdit != null && ed.topBarNameEdit.isFocused()) return ed.topBarNameEdit.charTyped(ch, mod);
+        // 宿主接管画布段的字符（接线位置同 keyPressed）。
+        // A host takes over canvas-stage characters (wired where keyPressed hands over).
+        GraphEditor.CanvasInput canvas = ed.host.canvasInput();
+        if (canvas != null) return canvas.charTyped(ch, mod);
         for (var st : ed.nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.charTyped(ch, mod);
         return false;
     }
