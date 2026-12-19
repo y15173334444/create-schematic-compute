@@ -170,9 +170,11 @@
 | Feature / 功能 | Description / 说明 |
 |----------------|-------------------|
 | 📡 Device Scan / 设备扫描 | Scan 1-128 blocks for programmable blocks / 扫描1-128格可编程方块 |
-| ✏️ One-Click Edit / 一键编辑 | Open native GUI instantly / 即时打开原生GUI |
+| 🗺️ 2D Plane / 2D平面 | Top-down plane centred on the player: every device is a marker at its world position, coloured by type with a legend; wheel zooms, drag pans, north-up ⇄ heading-up toggle / 以玩家为中心的俯视平面：每台设备按世界坐标落点，按类型着色并带图例；滚轮缩放、拖动平移，北朝上 ⇄ 朝向朝上可切换 |
+| 🔍 Search / 搜索 | Search by custom name, block type or coordinates: matches stay lit with name labels, the rest dim; ↑/↓ cycle, Enter opens / 按自定义名、类型名或坐标搜索：命中保持高亮并显示名称标签，其余变暗；↑/↓ 切换、回车打开 |
+| ✏️ Select & Edit / 选中即编 | Click a marker to select, double-click or Enter to open the native GUI / 单击标记选中，双击或回车打开原生GUI |
 | 📦 All 12 Blocks / 全12方块 | Monitor, Blueprint, Program, Radar, Seat, Sensor, SpeedProxy, Transmission, CNC Gearbox, Kinetic Gauge, Amplifier, Speaker |
-| 🔄 Sable Compatible / Sable兼容 | Sub-level scanning with rotation correction / 子世界扫描+旋转修正 |
+| 🔄 Sable Compatible / Sable兼容 | Devices on Sable structures are scanned and plotted at their world position (rotation and scale corrected) / Sable 结构上的设备经扫描按世界坐标落点（含旋转与缩放修正） |
 
 ---
 

@@ -4,6 +4,7 @@ import io.github.y15173334444.create_schematic_compute.blocks.*;
 import io.github.y15173334444.create_schematic_compute.network.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.I18n;
@@ -56,13 +57,22 @@ import io.github.y15173334444.create_schematic_compute.client.editor.NodeRendere
  *       服务器通过 Sable 网络响应发现的无线（跨维度）设备。</li>
  * </ul>
  *
+ * <p>Devices are shown on a 2D top-down plane centred on the player
+ * ({@link TerminalPlaneView}, geometry in {@link TerminalPlane}): each device is a marker
+ * at its world position. Clicking selects, double-click or Enter opens; the search box
+ * highlights the matches and dims the rest.
+ *
  * <p>此界面具有位置感知能力：当玩家移动超过 {@value #MOVE_THRESHOLD} 格后，
  * 会自动重新扫描。
+ *
+ * <p>设备显示在以玩家为中心的 2D 俯视平面上（{@link TerminalPlaneView}，几何在
+ * {@link TerminalPlane}）：每台设备是落在其世界坐标上的标记。单击选中，双击或回车打开；
+ * 搜索框高亮命中、其余变暗。
  *
  * <p>编辑设备时会打开其原生界面，包裹在 {@link TerminalWrapper} 中，
  * 这样关闭内部界面后玩家会回到此终端界面而非游戏世界。
  */
-public class PortableTerminalScreen extends Screen {
+public class PortableTerminalScreen extends Screen implements TerminalPlaneView.Host {
     /** 独立 logger：不引用 (root) 包的 @Mod 类——其静态初始化依赖 MC 注册表，
      *  而 LoggerFactory 不依赖注册表，headless/JUnit 下也能安全完成类初始化。日志名为本类 FQCN。
      *  Same-name standalone logger: never references the @Mod class — its static init needs
@@ -131,21 +141,46 @@ public class PortableTerminalScreen extends Screen {
     private int scanRange;
     /** Text field widget for entering the scan range / 输入扫描范围的文本框控件 */
     private EditBox rangeInput;
-    /** 设备搜索框：按自定义名 / 类型名 / 坐标过滤设备列表（不区分大小写）。
-     *  Device search box: filters the list by custom name / type name / coordinates
-     *  (case-insensitive). */
+    /** 设备搜索框：按自定义名 / 类型名 / 坐标过滤设备（不区分大小写）；平面上命中高亮、其余变暗。
+     *  Device search box: filters by custom name / type name / coordinates (case-insensitive);
+     *  on the plane the matches are highlighted and the rest dimmed. */
     private EditBox searchInput;
     /** Persisted scan range across screen open/close cycles / 跨屏幕开关周期持久化的扫描范围 */
     private static int savedScanRange = 16;
-    // Scroll state / 滚动状态
-    /** Current scroll offset (how many items scrolled past) / 当前滚动偏移（已滚过的条目数） */
-    private int scrollOff = 0;
-    /** Whether the scrollbar thumb is being dragged / 滚动条滑块是否正在被拖拽 */
-    private boolean scrollbarDragging = false;
-    /** Y-coordinate where the scroll drag started / 滚动拖拽开始时的 Y 坐标 */
-    private double scrollDragStartY = 0;
-    /** scrollOff value at the start of the drag / 拖拽开始时的 scrollOff 值 */
-    private int scrollDragStartOff = 0;
+    /** 面板占屏幕的比例（宽高同值）。适配缩放跟着平面高度走，面板越大扫描区在屏上越大。
+     *  The panel's share of the screen (width and height alike). The fit zoom follows the plane's
+     *  height, so a larger panel means a larger scan square on screen. */
+    static final double PANEL_SHARE = 0.92;
+
+    private static int panelSize(int screenPx) { return (int)(screenPx * PANEL_SHARE); }
+
+    /** 面板宽封顶在「面板高 + 40」：适配缩放跟着平面高度走，再宽也只是在扫描区两侧留空白，
+     *  反而稀释操作区的占比（2026-12-19 实机反馈「操作窗口占比小」）；留 40px 给标题栏里的输入行。
+     *  The panel width is capped at "panel height + 40": the fit zoom follows the plane's height,
+     *  so extra width only leaves dead space beside the scan square and dilutes the operating area's
+     *  share (live feedback 2026-12-19); the 40px host the input row in the title bar.
+     *  @param w screen width / 屏幕宽
+     *  @param h screen height / 屏幕高 */
+    static int panelWidth(int w, int h) { return Math.min(panelSize(w), panelSize(h) + 40); }
+
+    /** The 2D plane view: camera, selection, rendering and input of the plane area. Its state
+     *  lives with this screen, so the view resumes after returning from a device editor.
+     *  2D 平面视图：平面区域的相机、选中、渲染与输入。状态随本屏幕存活，
+     *  从设备编辑器返回后原样接续。 */
+    private final TerminalPlaneView plane = new TerminalPlaneView();
+    /** Bumps once per rescan (local scan or Sable merge): cache key of the derived plane data.
+     *  每重扫一次（本地扫描或 Sable 合并）加一：平面派生数据的缓存键。 */
+    private int devicesVersion;
+    /** Bumps once per search-box text change: cache key of the filter and the search coupling.
+     *  搜索框文本每变化一次加一：过滤缓存与搜索联动的版本号。 */
+    private int queryVersion;
+    private String lastSearchText = "";
+    private String queryCache = "";
+    /** Filter cache: rebuilt only when the query or the device list changes (the old list
+     *  re-filtered — toLowerCase plus coordinate strings for every device — every frame).
+     *  过滤缓存：只在关键词或设备列表变化时重算（旧列表每帧对全部设备 toLowerCase + 拼坐标串）。 */
+    private int filterDevicesVersion = -1, filterQueryVersion = -1;
+    private List<DeviceEntry> filterCache = new ArrayList<>();
 
     /** Discovered devices (local + Sable merged) / 已发现的设备（本地 + Sable 合并） */
     private List<DeviceEntry> devices = new ArrayList<>();
@@ -180,7 +215,9 @@ public class PortableTerminalScreen extends Screen {
      *
      * 不可变记录，保存已发现设备的元数据。
      *
-     * @param pos          block position in-world / 方块在世界中的坐标
+     * @param pos          for a local device its world position; for a Sable device the position
+     *                    in the sub-level's own coordinate space (what the device screens take)
+     *                    本地设备为世界坐标；Sable 设备为子层级本地坐标（打开设备界面用）
      * @param name         display name (localized) / 显示名称（已本地化）
      * @param beClass      concrete BlockEntity class / 具体的 BlockEntity 类
      * @param sable        whether discovered via Sable network (wireless) /
@@ -189,14 +226,34 @@ public class PortableTerminalScreen extends Screen {
      *                      Sable 设备时表示距离（米），否则为 -1
      * @param subLevelId   sub-level ID for Sable devices (0 = not Sable) /
      *                     Sable 设备的子关卡 ID（0 表示非 Sable）
+     * @param worldPos     the device's world position, where the plane plots it (equals
+     *                    {@code pos} for local devices)
+     *                    设备的世界坐标，平面据此落点（本地设备等于 {@code pos}）
      */
-    private record DeviceEntry(BlockPos pos, String name, Class<?> beClass, boolean sable, float sableDistance, long subLevelId) {
+    record DeviceEntry(BlockPos pos, String name, Class<?> beClass, boolean sable, float sableDistance, long subLevelId,
+                       BlockPos worldPos) {
         /** Convenience constructor for local (non-Sable) devices.
          *  本地（非 Sable）设备的便捷构造器。 */
         DeviceEntry(BlockPos pos, String name, Class<?> beClass) {
-            this(pos, name, beClass, false, -1, 0);
+            this(pos, name, beClass, false, -1, 0, pos);
+        }
+
+        /** Identity that survives a rescan: two scans of the same device yield the same key.
+         *  重扫后不变的身份：同一设备两次扫描得到同一个键。 */
+        DeviceKey key() { return new DeviceKey(pos, subLevelId); }
+
+        /** Match on the display name or the world coordinates, in either the "x y z" or the
+         *  displayed "x, y, z" form ({@code lowerQuery} is already lower-cased).
+         *  按显示名或世界坐标匹配；坐标支持 "x y z" 与界面显示的 "x, y, z" 两种写法。 */
+        boolean matches(String lowerQuery) {
+            if (name.toLowerCase(Locale.ROOT).contains(lowerQuery)) return true;
+            return (worldPos.getX() + " " + worldPos.getY() + " " + worldPos.getZ()).contains(lowerQuery)
+                || (worldPos.getX() + ", " + worldPos.getY() + ", " + worldPos.getZ()).contains(lowerQuery);
         }
     }
+
+    /** 设备的身份键：位置 + 子关卡 ID。 / A device's identity: position plus sub-level ID. */
+    record DeviceKey(BlockPos pos, long subLevelId) {}
 
     /**
      * Constructs a new Portable Terminal screen.
@@ -265,6 +322,7 @@ public class PortableTerminalScreen extends Screen {
      * 每客户端 tick 调用。检查玩家是否移动了足够远的距离以触发重新扫描。
      */
     @Override public void tick() {
+        syncQueryVersion();
         // Use Manhattan-like sum of deltas for cheap per-tick movement detection
         // 使用曼哈顿式的差值之和，以较低开销进行每 tick 移动检测
         double dx = Math.abs(player.getX() - lastScanX);
@@ -351,24 +409,44 @@ public class PortableTerminalScreen extends Screen {
         // Sable 距离由服务器合成，本地条目的 sableDistance 为 -1。
         devices.sort(Comparator.comparingDouble(d ->
             d.sable ? d.sableDistance * d.sableDistance : d.pos.distSqr(playerPos)));
+        devicesVersion++;
+    }
+
+    /** 搜索框的关键词（已去空白、转小写）；搜索框尚未创建时为空串。随 {@link #syncQueryVersion}
+     *  更新，渲染每帧读取不产生新字符串。
+     *  The search-box query (trimmed, lower-cased); empty while the box does not exist yet.
+     *  Updated by {@link #syncQueryVersion}, so the per-frame read allocates nothing. */
+    private String queryText() { return queryCache; }
+
+    /** 关键词版本号：搜索框文本与上次看到的不同就加一，同时刷新关键词缓存（渲染与 tick 都会查）。
+     *  Query version: bumps whenever the search-box text differs from the last one seen and
+     *  refreshes the query cache (checked from both render and tick). */
+    private void syncQueryVersion() {
+        String text = searchInput == null ? "" : searchInput.getValue();
+        if (!text.equals(lastSearchText)) {
+            lastSearchText = text;
+            queryCache = text.trim().toLowerCase(Locale.ROOT);
+            queryVersion++;
+        }
     }
 
     /** 按搜索框内容过滤设备列表（自定义名 / 类型名 / 坐标，不区分大小写；空查询返回全部）。
-     *  渲染与点击命中必须共用本方法的输出，否则行号错位会打开错误的设备。
+     *  结果按「关键词版本 + 设备列表版本」缓存，只在两者变化时重算——平面的渲染、搜索联动与
+     *  键盘切换都读这同一份缓存。
      *  Filter the device list by the search box (custom name / type name / coordinates,
-     *  case-insensitive; an empty query returns everything). Rendering AND click
-     *  hit-testing must both consume this method's output, or row indices desync and
-     *  the wrong device opens. */
-    private java.util.List<DeviceEntry> filteredDevices() {
-        String q = searchInput != null ? searchInput.getValue().trim().toLowerCase() : "";
-        if (q.isEmpty()) return devices;
-        var out = new java.util.ArrayList<DeviceEntry>();
-        for (var d : devices) {
-            if (d.name.toLowerCase().contains(q)
-                || (d.pos.getX() + " " + d.pos.getY() + " " + d.pos.getZ()).contains(q))
-                out.add(d);
+     *  case-insensitive; an empty query returns everything). Cached by "query version +
+     *  device-list version" and recomputed only when either changes — the plane's rendering,
+     *  search coupling and keyboard cycling all read this one cache. */
+    private List<DeviceEntry> filteredDevices() {
+        String q = queryText();
+        if (filterDevicesVersion != devicesVersion || filterQueryVersion != queryVersion) {
+            List<DeviceEntry> out = new ArrayList<>();
+            if (!q.isEmpty()) for (var d : devices) if (d.matches(q)) out.add(d);
+            filterCache = out;
+            filterDevicesVersion = devicesVersion;
+            filterQueryVersion = queryVersion;
         }
-        return out;
+        return q.isEmpty() ? devices : filterCache;
     }
 
     /**
@@ -393,7 +471,10 @@ public class PortableTerminalScreen extends Screen {
                 // subLevelId != 0 indicates this is a genuine Sable (wireless) entry
                 // subLevelId != 0 表示这是一个真正的 Sable（无线）条目
                 boolean isSable = se.subLevelId() != 0;
-                devices.add(new DeviceEntry(se.localPos(), se.name(), cls, isSable, se.distance(), se.subLevelId()));
+                // 平面按包里的世界坐标落点；pos 保持子层级本地坐标（打开设备界面用）
+                // The plane plots the packet's world position; pos stays plot-local (the device screens use it)
+                devices.add(new DeviceEntry(se.localPos(), se.name(), cls, isSable, se.distance(), se.subLevelId(),
+                    se.worldPos()));
             } else {
                 // 未识别的设备类不得静默丢弃 —— 服务端明明扫到了，列表却没有，排查成本极高
                 // （变速器/齿轮箱就因此从结构列表里消失了很久）。
@@ -407,6 +488,7 @@ public class PortableTerminalScreen extends Screen {
         BlockPos playerPos = player.blockPosition();
         devices.sort(Comparator.comparingDouble(d ->
             d.sable ? d.sableDistance * d.sableDistance : d.pos.distSqr(playerPos)));
+        devicesVersion++;
     }
 
     /**
@@ -453,10 +535,11 @@ public class PortableTerminalScreen extends Screen {
     // ── 渲染逻辑 ──
 
     /**
-     * Main render entry point. Delegates to {@link #renderDeviceList} for the
-     * full-screen overlay with scrolling device list.
+     * Main render entry point: the panel (title bar doubling as the input row, close button) and
+     * the two text boxes, then the 2D plane area through {@link TerminalPlaneView}.
      *
-     * 主渲染入口。委托给 {@link #renderDeviceList} 绘制带滚动设备列表的全屏覆盖层。
+     * 主渲染入口：面板（标题栏兼作输入行、关闭钮）与两个文本框，然后平面区域交给
+     * {@link TerminalPlaneView}。
      *
      * @param g  the GuiGraphics context / GuiGraphics 绘图上下文
      * @param mx mouse X in screen coordinates / 屏幕坐标下的鼠标 X
@@ -465,20 +548,11 @@ public class PortableTerminalScreen extends Screen {
      */
     @Override
     public void render(GuiGraphics g, int mx, int my, float pt) {
-        renderDeviceList(g, mx, my, pt);
-    }
-
-    /**
-     * Renders the device list overlay: background, title bar, close button,
-     * range input, scrollable device entries with edit buttons, and scrollbar.
-     *
-     * 渲染设备列表覆盖层：背景、标题栏、关闭按钮、范围输入、可滚动的设备条目及编辑按钮、滚动条。
-     */
-    private void renderDeviceList(GuiGraphics g, int mx, int my, float pt) {
         int w = width, h = height;
-        // Panel is 80% of screen size, centered / 面板占屏幕 80%，居中
-        int cw = (int)(w * 0.8), ch = (int)(h * 0.8);
+        int cw = panelWidth(w, h), ch = panelSize(h);
         int cx = (w - cw) / 2, cy = (h - ch) / 2;
+        TerminalPlaneView.Layout layout = TerminalPlaneView.layout(cx, cy, cw, ch,
+            TerminalPlaneView.headingLabelW(mc.font), mc.font.width(I18n.get("gui.create_schematic_compute.terminal.range")));
 
         // Semi-transparent backdrop dims the world behind the panel
         // 半透明背景遮罩将面板背后的世界变暗
@@ -488,10 +562,13 @@ public class PortableTerminalScreen extends Screen {
         // Panel border — gold-brown outline / 面板边框 — 金棕色轮廓
         g.renderOutline(cx, cy, cw, ch, NodeRenderer.CSB());
 
-        // Title bar — slightly lighter warm tone / 标题栏 — 稍亮的暖色调
+        // Title bar — slightly lighter warm tone; it doubles as the input row
+        // 标题栏 — 稍亮的暖色调；同时充当输入行
         g.fill(cx + 2, cy + 2, cx + cw - 2, cy + 20, NodeRenderer.PHT());
-        // Title text — gold bold / 标题文字 — 金色粗体
-        g.drawString(mc.font, "§6§l" + title.getString(), cx + 6, cy + 6, 0xFFFFFFFF);
+        // Title text — gold bold, taking only the width the layout spares (dropped on a narrow bar)
+        // 标题文字 — 金色粗体，只用布局让出的宽度（窄栏下不显示）
+        if (layout.titleW() > 0)
+            g.drawString(mc.font, mc.font.plainSubstrByWidth("§6§l" + title.getString(), layout.titleW()), cx + 6, cy + 7, 0xFFFFFFFF);
 
         // Close button (X) — top-right corner of the panel / 关闭按钮 (X) — 面板右上角
         int closeX = cx + cw - 18, closeY = cy + 2;
@@ -499,10 +576,9 @@ public class PortableTerminalScreen extends Screen {
         g.renderOutline(closeX, closeY, 16, 16, 0xFF8B5333);
         g.drawString(mc.font, "§cX", closeX + 5, closeY + 4, 0xFFFFFFFF);
 
-        // Range input row / 范围输入行
-        int tby = cy + 26;
-        g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.terminal.range") + ":", cx + 6, tby + 6, 0xFFCCCCCC);
-        rangeInput.setX(cx + 40); rangeInput.setY(tby + 3); rangeInput.setWidth(44);
+        // Range input — in the title bar, right of the title / 范围输入 — 在标题栏内、标题右侧
+        g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.terminal.range") + ":", layout.rangeX(), cy + 7, 0xFFCCCCCC);
+        rangeInput.setX(layout.rangeInputX()); rangeInput.setY(cy + 5); rangeInput.setWidth(44);
         rangeInput.render(g, mx, my, pt);
         // Parse the text field value each frame — cheap for a 3-char string.
         // If valid and changed, update scanRange and flag a rescan.
@@ -510,78 +586,26 @@ public class PortableTerminalScreen extends Screen {
         // 如果有效且已更改，则更新 scanRange 并标记需要重新扫描。
         try { int v = Integer.parseInt(rangeInput.getValue()); if (v >= 1 && v <= 128 && v != scanRange) { scanRange = v; needsRescan = true; } } catch (NumberFormatException ignored) {}
 
-        // Search input — same row, right of the range input / 搜索框 — 同一行，范围输入右侧
-        int searchW = Math.max(80, cw - 40 - 44 - 130);
-        searchInput.setX(cx + 96); searchInput.setY(tby + 3); searchInput.setWidth(searchW);
+        // Search input — in the title bar too, left of the heading / recenter buttons. The plane
+        // view owns their shared geometry, so the box never runs under the buttons.
+        // 搜索框 — 同在标题栏内，朝向钮与「回到玩家」钮的左侧。几何由平面视图统一给出，不会压到按钮。
+        syncQueryVersion();
+        searchInput.setX(layout.searchX()); searchInput.setY(cy + 5); searchInput.setWidth(layout.searchW());
         searchInput.render(g, mx, my, pt);
 
-        // Device list area / 设备列表区域
-        int listY = tby + 28;
-        int listH = ch - 58;
-        g.fill(cx + 4, listY, cx + cw - 4, listY + listH, NodeRenderer.PINS());
-        g.renderOutline(cx + 4, listY, cw - 8, listH, 0xFF3A3832);
-
-        var shown = filteredDevices();
-        if (shown.isEmpty()) {
-            // Centered "no devices" message when the list is empty
-            // 列表为空时居中显示"无设备"消息
-            String msg = I18n.get("gui.create_schematic_compute.terminal.no_devices");
-            g.drawString(mc.font, "§7" + msg, cx + (cw - mc.font.width(msg)) / 2, cy + ch / 2, 0xFF888888);
-        } else {
-            int itemH = 22;
-            int visItems = listH / itemH;
-            int maxScroll = Math.max(0, shown.size() - visItems);
-            // Clamp scroll offset to valid range / 将滚动偏移钳制在有效范围内
-            if (scrollOff < 0) scrollOff = 0;
-            if (scrollOff > maxScroll) scrollOff = maxScroll;
-            for (int i = scrollOff; i < Math.min(shown.size(), scrollOff + visItems); i++) {
-                var dev = shown.get(i);
-                int ri = i - scrollOff;
-                int iy = listY + 2 + ri * itemH;
-                // Alternating row background for readability / 交替行背景以提高可读性
-                if (ri % 2 == 0) g.fill(cx + 6, iy, cx + cw - 6, iy + itemH, 0xFF222020);
-                // Sable devices show purple [Sable] tag and distance; local devices show coordinates
-                // Sable 设备显示紫色 [Sable] 标签和距离；本地设备显示坐标
-                // 名称过长时截断（类型名+自定义名拼接后变长），避免压到右侧编辑按钮/距离标注。
-                // Truncate over-long names (type name + custom name got longer) so they
-                // don't overrun the edit button / the distance tag.
-                String rowName = mc.font.plainSubstrByWidth(dev.name, Math.max(40, cw - 164));
-                String label = dev.sable
-                    ? "§d[Sable]§r " + rowName + " §7(" + (int) dev.sableDistance + "m)"
-                    : rowName + " §8" + dev.pos.getX() + ", " + dev.pos.getY() + ", " + dev.pos.getZ();
-                g.drawString(mc.font, label, cx + 10, iy + 5, 0xFFCCCCCC);
-                // Edit button per row / 每行的编辑按钮
-                int eX = cx + cw - 58, eY = iy + 2;
-                boolean eHover = mx >= eX && mx <= eX + 50 && my >= eY && my <= eY + 18;
-                // Hover highlight — brighter green when mouse is over the button
-                // 悬停高亮 — 鼠标悬停时变亮绿色
-                g.fill(eX, eY, eX + 50, eY + 18, eHover ? 0xFF4A5A2A : 0xFF3A4A1A);
-                g.renderOutline(eX, eY, 50, 18, 0xFF6A8A3A);
-                g.drawString(mc.font, eHover ? "§a" + I18n.get("gui.create_schematic_compute.terminal.edit") : "§2" + I18n.get("gui.create_schematic_compute.terminal.edit"), eX + 10, eY + 4, 0xFFFFFFFF);
-            }
-            // Scrollbar rendering — only visible when content overflows
-            // 滚动条渲染 — 仅在内容溢出时可见
-            if (maxScroll > 0) {
-                int sbX = cx + cw - 8, sbY = listY;
-                // Scrollbar track / 滚动条轨道
-                g.fill(sbX, sbY, sbX + 6, sbY + listH, NodeRenderer.PBG());
-                // Thumb size proportional to visible fraction, min 12px tall
-                // 滑块大小与可见比例成正比，最小 12px 高
-                float thumbH = Math.max(12, listH * (float) visItems / shown.size());
-                float thumbY = sbY + (float) scrollOff / maxScroll * (listH - thumbH);
-                g.fill(sbX + 1, (int) thumbY, sbX + 5, (int)(thumbY + thumbH), NodeRenderer.CSB());
-            }
-        }
+        // The plane area: grid, markers, labels, detail card, legend and the two buttons.
+        // 平面区域：网格、标记、标签、详情卡、图例与两枚按钮。
+        plane.render(g, mx, my, this, layout, w, h);
     }
 
     // ── Input ──
     // ── 输入处理 ──
 
     /**
-     * Handles left-click: close button, scrollbar thumb drag initiation,
-     * and edit button clicks.
+     * Handles a left-click: the close button first, then the plane area (its buttons, markers,
+     * a pan start); anything else goes to the text boxes.
      *
-     * 处理左键点击：关闭按钮、滚动条滑块拖拽开始、编辑按钮点击。
+     * 处理左键点击：先关闭按钮，再平面区域（按钮、标记、平移起点）；其余交给文本框。
      *
      * @param mx  mouse X in screen coordinates / 屏幕坐标下的鼠标 X
      * @param my  mouse Y in screen coordinates / 屏幕坐标下的鼠标 Y
@@ -593,115 +617,62 @@ public class PortableTerminalScreen extends Screen {
         // Only handle left-clicks; pass other buttons to super
         // 只处理左键点击；其他按键传递给父类
         if (btn != 0) return super.mouseClicked(mx, my, btn);
-        int cw = (int)(width * 0.8), ch = (int)(height * 0.8);
+        int cw = panelWidth(width, height), ch = panelSize(height);
         int cx = (width - cw) / 2, cy = (height - ch) / 2;
 
         // Close button hit test / 关闭按钮命中测试
         if (mx >= cx + cw - 18 && mx <= cx + cw - 2 && my >= cy + 2 && my <= cy + 18) {
             onClose(); return true;
         }
-        int listY = cy + 54, listH = ch - 58, itemH = 22;
-        int visItems = listH / itemH;
-        // Click hit-test must run against the SAME filtered list the renderer drew,
-        // or row indices desync and the wrong device opens.
-        // 命中测试必须针对与渲染相同的过滤后列表，否则行号错位会打开错误的设备。
-        var shown = filteredDevices();
-        // Scrollbar thumb drag detection
-        // Recalculate thumb geometry to perform hit test against it.
-        // 滚动条滑块拖拽检测
-        // 重新计算滑块几何信息以进行命中测试。
-        int maxScroll = Math.max(0, shown.size() - visItems);
-        if (maxScroll > 0) {
-            int sbX = cx + cw - 8;
-            // 与渲染一致：滑块几何按过滤后的列表计算 / matches the renderer: thumb geometry from the filtered list
-            float thumbH = Math.max(12, listH * (float) visItems / shown.size());
-            float thumbY = listY + (float) scrollOff / maxScroll * (listH - thumbH);
-            if (mx >= sbX && mx <= sbX + 6 && my >= thumbY && my <= thumbY + thumbH) {
-                scrollbarDragging = true;
-                scrollDragStartY = my;
-                scrollDragStartOff = scrollOff;
-                return true;
-            }
-        }
-        // Edit button hit test — iterate visible rows / 编辑按钮命中测试 — 遍历可见行
-        for (int i = scrollOff; i < Math.min(shown.size(), scrollOff + visItems); i++) {
-            int iy = listY + 2 + (i - scrollOff) * itemH;
-            int eX = cx + cw - 58;
-            if (mx >= eX && mx <= eX + 50 && my >= iy + 2 && my <= iy + 20) {
-                requestEdit(shown.get(i));
-                return true;
-            }
-        }
+        if (plane.mouseClicked(mx, my, btn, this)) return true;
         return super.mouseClicked(mx, my, btn);
     }
 
     /**
-     * Handles mouse drag. If the scrollbar is being dragged, updates the scroll
-     * offset proportionally to the drag distance.
+     * Plane panning (a press on empty space that moved past the threshold); otherwise the text
+     * boxes' own drag handling.
      *
-     * 处理鼠标拖拽。如果正在拖拽滚动条，则按拖拽距离成比例更新滚动偏移。
-     *
-     * @return true if scrollbar drag was handled / 滚动条拖拽被处理则返回 true
+     * 平面平移（空白处按下并拖过阈值）；否则交给文本框自己的拖拽处理。
      */
     @Override
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
-        if (scrollbarDragging) {
-            int listH = (int)(height * 0.8) - 58;
-            int visItems = listH / 22;
-            // Scrollbar geometry must match the filtered list too / 滚动条几何同样必须对齐过滤后的列表
-            int total = filteredDevices().size();
-            int maxScroll = Math.max(0, total - visItems);
-            if (maxScroll > 0) {
-                float thumbH = Math.max(12, listH * (float) visItems / total);
-                // Map mouse delta to scroll offset: the fraction of the track the
-                // mouse moved times the total scroll range.
-                // 将鼠标增量映射到滚动偏移：鼠标在轨道上移动的比例乘以总滚动范围。
-                float delta = (float) (my - scrollDragStartY) / (listH - thumbH);
-                int newOff = scrollDragStartOff + Math.round(delta * maxScroll);
-                if (newOff < 0) newOff = 0;
-                if (newOff > maxScroll) newOff = maxScroll;
-                scrollOff = newOff;
-            }
-            return true;
-        }
+        if (plane.mouseDragged(mx, my, this)) return true;
         return super.mouseDragged(mx, my, btn, dx, dy);
     }
 
     /**
-     * Ends scrollbar dragging on mouse release.
+     * Ends a plane pan; a click in place on empty space clears the selection.
      *
-     * 鼠标释放时结束滚动条拖拽。
-     *
-     * @return true if scrollbar drag was active / 滚动条拖拽处于活动状态则返回 true
+     * 结束平面平移；空白处原地点击则取消选中。
      */
     @Override
     public boolean mouseReleased(double mx, double my, int btn) {
-        if (scrollbarDragging) { scrollbarDragging = false; return true; }
+        if (plane.mouseReleased()) return true;
         return super.mouseReleased(mx, my, btn);
     }
 
     /**
-     * Handles mouse wheel scrolling. Each notch scrolls one device row.
+     * The wheel over the plane zooms it about the cursor; elsewhere it is left alone.
      *
-     * 处理鼠标滚轮滚动。每格滚轮滚动一行设备条目。
+     * 平面内滚轮以光标为锚缩放；平面外不处理。
      *
      * @param sx horizontal scroll amount (unused) / 水平滚动量（未使用）
-     * @param sy vertical scroll amount — positive = up, negative = down /
-     *           垂直滚动量 — 正 = 上滚，负 = 下滚
-     * @return always true (scroll always consumed) / 始终返回 true（滚动始终被消费）
+     * @param sy vertical scroll amount — positive = up (zoom in) / 垂直滚动量 — 正 = 上滚（放大）
+     * @return true if the wheel was consumed / 滚轮被消费则返回 true
      */
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
-        // sy > 0 means scroll up → decrease offset (scroll toward top)
-        // sy > 0 表示上滚 → 减小偏移（向顶部滚动）
-        scrollOff += (sy > 0) ? -1 : 1;
-        return true;
+        if (plane.mouseScrolled(mx, my, sy, this)) return true;
+        return super.mouseScrolled(mx, my, sx, sy);
     }
 
     /**
-     * Handles key presses. ESC (key 256) closes the screen.
+     * Handles key presses. ESC closes the screen (unfocusing a focused search box first).
+     * ↑/↓ and Enter belong to the plane view (cycling the selection, opening it) and are taken
+     * before the text boxes, so they work while the search box is focused.
      *
-     * 处理按键。ESC（键码 256）关闭界面。
+     * 处理按键。ESC 关闭界面（搜索框聚焦时先失焦）。↑/↓ 与回车归平面视图（切换选中、打开），
+     * 先于文本框取用——搜索框聚焦时同样有效。
      *
      * @param key the GLFW key code / GLFW 按键码
      * @return true if the key was handled / 按键被处理则返回 true
@@ -714,8 +685,25 @@ public class PortableTerminalScreen extends Screen {
             searchInput.setFocused(false); return true;
         }
         if (key == 256) { onClose(); return true; }
+        if (plane.keyPressed(key, this)) return true;
         return super.keyPressed(key, sc, mod);
     }
+
+    // ── Plane view host / 平面视图宿主 ──
+
+    @Override public List<DeviceEntry> devices() { return devices; }
+    /** 关键词非空时返回命中子集，否则 null（视图据此区分「有关键词」与「无关键词」）。
+     *  The matching subset while a query is active, else null (how the view tells "query" from
+     *  "no query"). */
+    @Override public List<DeviceEntry> matches() { return queryText().isEmpty() ? null : filteredDevices(); }
+    @Override public int devicesVersion() { return devicesVersion; }
+    @Override public int queryVersion() { return queryVersion; }
+    @Override public BlockPos playerPos() { return player.blockPosition(); }
+    @Override public double playerYaw() { return player.getYRot(); }
+    @Override public int scanRange() { return scanRange; }
+    @Override public Font font() { return mc.font; }
+    @Override public void open(DeviceEntry dev) { requestEdit(dev); }
+
 
     // ── Native UI ──
     // ── 原生界面打开逻辑 ──
