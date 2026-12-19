@@ -42,6 +42,8 @@
 
 - 监听音频页打开时图标条的「方块」图标常亮，与雷达两页、显示器设置页一致。 / The rail's Block icon now stays lit while the Monitor Audio page is open, matching the radar pages and the monitor's Screen Settings page.
 
+- 功放电脑「监听音频节点」页的底部加了「返回」按钮（与 Esc 同一出口，回「方块」页），不再只靠 Esc；列表与滚动条让出页脚一行。 / The amplifier computer's Monitor Audio Node page gains a Back button at the foot (the same exit as Esc: back to the Block page), so players are no longer left to find Esc; the list and scrollbar yield the foot row.
+
 ### ✨ 图编辑器待机 / Graph Editor Idle Showcase
 
 - 节点图连续两分钟无输入后，用低亮度 3D 示例图取代静止的编辑界面，以降低烧屏风险。镜头巡游、信号沿连线流动，节点介绍随画面移动并淡入淡出。移动鼠标、滚轮、点击或按键即可唤醒；唤醒操作不会编辑图或改变视角。 / After two minutes without input, a dim 3D demo graph replaces the static editor to reduce burn-in risk. The camera tours the nodes, signals travel along the wires, and short captions drift and fade. Move the mouse, scroll, click, or press a key to wake without editing the graph or moving the editor camera.

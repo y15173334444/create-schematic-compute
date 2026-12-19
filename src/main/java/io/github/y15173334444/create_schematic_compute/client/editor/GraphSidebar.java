@@ -170,7 +170,7 @@ final class GraphSidebar {
             // The page only opens through the Block page's entry row; a missing data seam is
             // an illegal path.
             if (source == null) open = Section.GRAPH;
-            else amplifierMonitor = new AmplifierMonitorPanel(source);
+            else amplifierMonitor = new AmplifierMonitorPanel(source, this::backToBlockSection);
         }
         if (s == Section.MONITOR_SETTINGS) {
             DisplayToolsSource source = ed.host.displayToolsSource();
@@ -1118,7 +1118,7 @@ final class GraphSidebar {
             p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
         if (amplifierMonitor != null) {
             var mc = Minecraft.getInstance();
-            amplifierMonitor.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my);
+            amplifierMonitor.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my, 0f);
         }
     }
 

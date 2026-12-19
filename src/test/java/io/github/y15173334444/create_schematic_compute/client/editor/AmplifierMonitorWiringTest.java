@@ -55,9 +55,24 @@ class AmplifierMonitorWiringTest {
             || sidebar.contains("if (ed.host.supportsAmplifierMonitor()) {"), "「方块」页按能力画入口行");
         assertTrue(sidebar.contains("setSection(Section.AMPLIFIER_MONITOR);"), "入口行打开页");
         assertTrue(sidebar.contains("private void renderAmplifierMonitorPanel("), "页框与标题由侧栏绘制");
-        assertTrue(sidebar.contains("new AmplifierMonitorPanel(source)"), "页对象按数据缝建");
+        assertTrue(sidebar.contains("new AmplifierMonitorPanel(source, this::backToBlockSection)"),
+            "页对象按数据缝建；页底返回与 Esc 同一出口（回「方块」页）");
         assertTrue(sidebar.contains("if (open == Section.AMPLIFIER_MONITOR) {\n            if (key == 256) backToBlockSection();"),
             "Esc 回「方块」页");
+        // 页底「返回」按钮：点击优先于列表，列表区与滚动条让出页脚一行。
+        // The foot Back button: its click beats the list, and the list (and scrollbar) yield
+        // the foot row.
+        String panel = read(BASE + "client/editor/AmplifierMonitorPanel.java");
+        assertTrue(panel.contains("Component.translatable(\"gui.create_schematic_compute.back\")"),
+            "页底返回按钮用共用的「返回」文案");
+        assertTrue(panel.contains("backButton.render(g, (int) mx, (int) my, pt);"), "按钮在列表之后绘制（页底）");
+        int backClick = panel.indexOf("if (backButton.mouseClicked(mx, my, btn)) return;");
+        int rowHit = panel.indexOf("if (mx < x || mx > x + w || my < y || my > y + viewH) return;");
+        assertTrue(backClick >= 0 && rowHit > backClick, "点击顺序：页底返回按钮优先于列表与滚动条");
+        assertTrue(panel.contains("viewH = Math.max(ROW_H, h - FOOTER_H - FOOTER_GAP);"),
+            "列表区让出页脚一行（滚动条也按列表区高度算）");
+        assertTrue(sidebar.contains("amplifierMonitor.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my, 0f);"),
+            "页按侧栏传入的矩形排版（页脚在矩形底部）");
         assertTrue(sidebar.contains("if (ed.host.supportsAmplifierMonitor()) return 1;"), "机制入口行数按宿主给");
         // 监听音频页住在「方块」图标之下：打开时该图标常亮，同雷达两页与显示器设置页。
         // The page lives under the Block icon: opening it lights that icon, like the radar
