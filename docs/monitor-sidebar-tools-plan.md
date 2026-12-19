@@ -3,11 +3,12 @@
 > ✅ **代码已落地，待实机验收 / Implemented, pending in-game acceptance**（2026-12-12 立项并完成施工；拍板记录见 §3，实施记录与偏差见 §10）
 > 修订（2026-12-12 实机后）：显示布局不再占图标条，**收进「方块」页**——图模式多一行入口，进入后同一页换装成工具段。§3 的对应拍板已改，原「图标条独立一项」作废。
 > Revision (after in-game testing, 2026-12-12): Display Layout no longer takes a rail slot and **lives in the Block page** — graph mode gains one entry row, and entering the mode turns the same page into the tools section. The matching ruling in §3 is updated; the earlier "own rail item" decision is void.
-> 线：worktree `create-schematic-compute-monitor-settings`，分支 `feat/monitor-block-settings`（基点 `3a7f7d69`；已合入新 main），**未推送**。
+> 线：worktree `create-schematic-compute-monitor-settings`，分支 `feat/monitor-block-settings`（基点 `3a7f7d69`；已合入 main 至 `4dcd5e5e`），合并笔起**未推送**（等用户确认）。
 > 设计以用户三轮追问的拍板为准；本文只做机制级记录，行号不作锚点。
 > ✅ Implemented on 2026-12-12 (opened and built the same day; rulings in §3, implementation log and
 > deviations in §10); in-game acceptance is still pending. Branch `feat/monitor-block-settings` off
-> `3a7f7d69`, unmerged and unpushed. The rulings below are the record; this note is mechanism-level
+> `3a7f7d69`, since merged with main up to `4dcd5e5e`; the merge commit onward is unpushed (awaiting
+> the user's confirmation). The rulings below are the record; this note is mechanism-level
 > only — line numbers are never anchors here.
 
 ## 1. 背景与目标
@@ -291,9 +292,10 @@ HUD 开关不在本页：它是「方块」页的直控行，点击即发包。
 
 - 侧栏在 `GraphEditor` 的字段初始化里构造，那时宿主尚未赋值——原方案因此按宿主惰性算图标条项目表（`GraphSidebar.pageItemsFor`）；修订后项目表恢复为静态八项，该机制退役。
 - 1.21.1 的 `AbstractWidget` 没有 `setXY`；`VertexConsumer` 在 `com.mojang.blaze3d.vertex`。
-- `./gradlew javadoc` 在本分支上是绿的（main 基线未单独复跑）；登记册条目『`javadoc` 任务在 main 基线上原有 5 处错误』可能已过时，留待确认。
+- `./gradlew javadoc` 在本分支上是绿的；2026-12-19 的合并树（含 main `4dcd5e5e` 全部源码，本线不改 `api` 包）上同样绿——0 错误、57 条警告（全在 `api` 包的 `HostCategory` / `HostGraphType` / `HostAdmission` 等）。登记册条目 52『`javadoc` 任务在 main 基线上原有 5 处错误』已不成立，留待确认收档。
+- **2026-12-19 合入 main `4dcd5e5e` 的唯一文本冲突**在 `GraphEditor.mouseDragged`：main 新增的 CUSTOM 滑块/二维面板拖拽行，与本线泛化后的 `sidebar.pageDrag` 同处。解法 = main 的组件拖拽行在前、`pageDrag` 紧随其后；main 侧残留的 `radarDrag` 调用不再保留（本线已把它泛化成 `pageDrag`）。两个拖拽互斥（手势只会从一处开始），先后没有行为差异。
 
 ### 10.4 未做 / 待办
 
 - **实机验收未做**，§8 的实机清单全部待勾。按版面常数，GUI 缩放 4 的 270 像素高窗口里工具段的图层列表只余约 104 像素（3 行）。
-- 已合入新 main（节点库预览线之后）并在合并树上全量重跑；**未推送**（等用户确认）。
+- 已两次合入新 main：节点库预览线之后一次（`067ec7d6`，1804 绿，已随 `3d32710e` 推送）；2026-12-19 再合入终端平面线与附属套件续线之后（`2c4fdfe6`），合并树上 `cleanTest test javadoc` 全量 **1851 绿**（共 1852 例，0 失败、0 错误、1 跳过）。合并笔起**未推送**（等用户确认）。
