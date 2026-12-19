@@ -102,9 +102,12 @@ public final class MonitorDisplayEditor {
      *  Block page turns into the tools section right away). */
     public void enterDisplayMode() { active = true; }
 
-    /** 退出显示布局模式：落定进行中的元素拖拽、取消图层排序、清空选中，并收起侧栏。
+    /** 退出显示布局模式：落定进行中的元素拖拽、取消图层排序、清空选中，并关掉当前板块；调用方
+     *  {@code GraphSidebar.exitDisplayMode()} 随即落回「方块」页，侧栏保持展开。
      *  <p>Leaves display-layout mode: lands an in-progress element drag, cancels a layer
-     *  reorder, clears the selection and closes the sidebar.</p> */
+     *  reorder, clears the selection and closes the open section; the caller
+     *  {@code GraphSidebar.exitDisplayMode()} then lands back on the Block page with the
+     *  sidebar still open.</p> */
     public void leaveDisplayMode() {
         if (draggedDisplayNode != null) {
             shipLayout(draggedDisplayNode);

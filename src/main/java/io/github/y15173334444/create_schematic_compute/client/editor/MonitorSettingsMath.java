@@ -73,9 +73,9 @@ final class MonitorSettingsMath {
     static final Row VIRTUAL = new Row("vis_scale", 0.25f, 4f, 0.05f, false);
     static final Row[] ROWS = {WIDTH, LENGTH, X, Y, Z, ROLL, PITCH, YAW, VIRTUAL};
 
-    /** 选中元素的缩放行（显示布局工具页）/ the selected element's scale row (display-layout tool page). */
+    /** 选中元素的缩放行（显示布局工具段）/ the selected element's scale row (display-layout tools section). */
     static final Row SCALE = new Row("scale", 0.1f, 10f, 0.1f, false);
-    /** 选中元素的旋转行（显示布局工具页）/ the selected element's rotation row (display-layout tool page). */
+    /** 选中元素的旋转行（显示布局工具段）/ the selected element's rotation row (display-layout tools section). */
     static final Row ROTATION = new Row("rotation", 0f, 360f, 1f, false);
 
     /** 把角度折回 0..360（360 归 0）：元素旋转滑块的值域是一整圈，旧值或别人发来的值可能在圈外。

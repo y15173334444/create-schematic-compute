@@ -26,8 +26,10 @@ public interface DisplayToolsSource {
      *  Block page turns into the tools section). */
     void enterDisplayMode();
 
-    /** 退出显示布局模式：清空选中、收起侧栏。 / Leaves display-layout mode: clears the
-     *  selection and closes the sidebar. */
+    /** 退出显示布局模式：清空选中并关掉当前板块。调用方 {@code GraphSidebar.exitDisplayMode()}
+     *  随即落回「方块」页，侧栏并不收起。 / Leaves display-layout mode: clears the selection and
+     *  closes the open section. The caller {@code GraphSidebar.exitDisplayMode()} then lands
+     *  back on the Block page; the sidebar stays open. */
     void leaveDisplayMode();
 
     // ── 屏幕设置 / screen settings ──

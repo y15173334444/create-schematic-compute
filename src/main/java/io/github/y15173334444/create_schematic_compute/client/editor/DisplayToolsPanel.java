@@ -13,13 +13,13 @@ import java.util.List;
 
 /**
  * 「方块」页里的显示布局工具段：显示布局模式进行中时，同一页换装成这块面板，自上而下四段——
- * 操作行（返回图编辑、屏幕设置入口）、图层小标题、占满中间的图层列表（点击选中、拖拽排序、
+ * 操作行（返回方块设置、屏幕设置入口）、图层小标题、占满中间的图层列表（点击选中、拖拽排序、
  * 滚轮滚动）、钉在页底的「选中元素」段（缩放与旋转两行滑块 + 精确输入）。缩放/旋转即时生效：
  * 拖动滑块的过程中只改本地值，松手或输入框回车才发布局 op。无选中时两行置灰；选中元素被队友
  * 占用时同样置灰。
  * <p>The display-layout tools section inside the Block page: while the mode runs the same page
  * wears this panel, in four parts
- * from the top — the action rows (back to the graph editor, the Screen Settings entry), the
+ * from the top — the action rows (back to the Block settings, the Screen Settings entry), the
  * Layers heading, the layer list filling the middle (click to select, drag to reorder, wheel
  * to scroll) and the Selected element section pinned at the foot (scale and rotation as
  * slider + exact-field rows). Scale and rotation apply at once: while a slider moves only the
