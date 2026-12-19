@@ -73,10 +73,15 @@ class CustomNodeEditorFaceTest {
         String t = read(EDITOR);
         assertTrue(read(EDITAREA).contains("TOGGLE_BOOL,\n                            ed.host.getBlockPos(), ed.ownerNodeId(), en.id,\n                            0, null, 0f, 0f, 0, 0, 0, 0, bi, 0f, null,"),
             "CUSTOM BOOL 点击的 op 必须携带 paramIndex=bi");
-        assertTrue(t.contains("addNodeRequest(\n                        host.getBlockPos(), ownerNodeId(), added.id,\n                        selectedMenuType, customMenuId"),
-            "CUSTOM 建点 op 必须携带 customMenuId");
-        assertTrue(t.contains("graph.addNode(selectedMenuType, customMenuId, s2cX(pmx), s2cY(pmy))"),
-            "本地建点走带 id 重载（侧边栏钉住落位后坐标为 pmx/pmy）");
+        // 节点库拖动建点批：建点唯一落点收进 addNodeAtScreen（类型/customId 由磁贴命中
+        // 携带，坐标是虚影左上角的 s2c）。锚点钉语义：CUSTOM 形态的本地建点与 op 都带 id。
+        // Library drag-to-create batch: the single landing is addNodeAtScreen (type/customId
+        // ride the tile hit; the coords are the ghost top-left through s2c). The anchors pin
+        // the semantics: the CUSTOM shape carries the id in both the local add and the op.
+        assertTrue(t.contains("host.getBlockPos(), ownerNodeId(), added.id,\n                type, customId, s2cX(screenX), s2cY(screenY), host.getPlayerUUID()"),
+            "CUSTOM 建点 op 必须携带 customId");
+        assertTrue(t.contains("graph.addNode(type, customId, s2cX(screenX), s2cY(screenY))"),
+            "本地建点走带 id 重载（落点 = 拖放虚影左上角）");
     }
 
     @Test
@@ -84,7 +89,9 @@ class CustomNodeEditorFaceTest {
     void menuExpandsRegistry() throws Exception {
         String t = read(MENU);
         assertTrue(t.contains("cat == NodeCategory.CUSTOM"), "visibleCount/条目循环的 CUSTOM 分支在");
-        assertTrue(t.contains("hoveredCustomId = id;"), "分类循环回填 hoveredCustomId");
+        // 预览磁贴批：浏览/搜索共用一条磁贴循环，CUSTOM 条目在循环内回填 id。
+        // Preview-tile batch: browse/search share one tile loop; a CUSTOM entry backfills its id there.
+        assertTrue(t.contains("hoveredCustomId = pe.customId();"), "磁贴循环回填 hoveredCustomId");
         assertTrue(t.contains("registeredIds()"), "条目源 = 注册表");
     }
 
@@ -94,9 +101,12 @@ class CustomNodeEditorFaceTest {
         String t = read(MENU);
         assertTrue(t.contains("if (cat == NodeCategory.CUSTOM) continue;"),
             "搜索收集循环必须跳过 CUSTOM 类（哨兵混入 = customIds 游标越界）");
-        assertTrue(t.contains("searchHitCustomIds(filter)"), "自定义段走原始 filter 门（非 combined）");
+        assertTrue(t.contains("searchHitCustomIds(rawFilter)"), "自定义段走原始 filter 门（非 combined）");
         assertFalse(t.contains("customCursor"), "游标复用形态退役（两段独立循环）");
-        assertTrue(t.contains("matches.size() + customHits.size()"), "网格索引空间合并计数");
+        // 预览磁贴批：内置命中与自定义命中追加进同一 items 列表（布局单源 = 同一索引空间）。
+        // Preview-tile batch: built-in and custom hits append into the same items list
+        // (one layout source = one index space).
+        assertTrue(t.contains("items.add(new Entry(NodeType.CUSTOM, id"), "两段共享同一布局条目表");
     }
 
     @Test
@@ -119,7 +129,7 @@ class CustomNodeEditorFaceTest {
         }
         assertEquals(1, codeOnly.toString().split("registeredIds()", -1).length - 1,
             "registeredIds() must appear exactly once in code (inside rosteredCustomIds) — no direct-registry bypass");
-        assertTrue(m.contains("new java.util.ArrayList<>(rosteredCustomIds())"),
+        assertTrue(m.contains("new ArrayList<>(rosteredCustomIds())"),
             "the browse-mode entry list builds from the rostered snapshot");
         assertTrue(m.contains("CustomNodeRoster.forHost(rosterHost)"), "名单源 = CustomNodeRoster.forHost(宿主键)");
         assertTrue(m.contains("public void setRosterHost(String hostKey)"), "宿主键注入口在");

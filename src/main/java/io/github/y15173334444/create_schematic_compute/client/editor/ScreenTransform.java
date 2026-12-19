@@ -40,6 +40,44 @@ final class ScreenTransform {
         return Math.round(v);
     }
 
+    /** 多选拖动整组位移（**单一**量化，组内共用）：吸附开 = 把锚点（被点节点）的落点对齐
+     *  网格，整组随同一位移刚性平移；吸附关 = 位移量化到**整数屏幕像素**——渲染原点按 1px
+     *  取整（{@link #px}），只有整组按同一整数像素步进时，所有节点的取整阈值才会在同一
+     *  时刻跨越（逐节点各自取整时，慢拖能看到各节点先后跳 1px）。
+     *  Group drag displacement for a multi-selection (quantized <b>once</b>, shared by every
+     *  node): with snapping on, the anchor (the clicked node) lands on the lattice and the whole
+     *  group translates rigidly; with snapping off, the displacement is quantized to whole
+     *  <b>screen pixels</b> — render origins round to whole pixels ({@link #px}), so only a
+     *  whole-pixel group step makes every node cross its rounding threshold at the same instant
+     *  (per-node rounding shows nodes stepping 1px one after another on slow drags).
+     *  @param rawDx 未量化位移 X（图空间）/ raw displacement X (graph space)
+     *  @param rawDy 未量化位移 Y（图空间）/ raw displacement Y (graph space)
+     *  @param snap 网格吸附是否开启 / whether grid snapping is on
+     *  @param grid 网格尺寸（图空间；≤0 视为无网格）/ grid size (graph space; ≤0 = no lattice)
+     *  @param anchorX 锚点原始 X（图空间）/ anchor origin X (graph space)
+     *  @param anchorY 锚点原始 Y（图空间）/ anchor origin Y (graph space)
+     *  @param zoom 当前缩放 / current zoom
+     *  @return 量化后的整组位移 {dx, dy}（图空间）/ the quantized shared displacement {dx, dy} */
+    static float[] groupDragDelta(float rawDx, float rawDy, boolean snap, float grid,
+                                  float anchorX, float anchorY, float zoom) {
+        float dx, dy;
+        if (snap) {
+            if (grid > 0f) {
+                dx = Math.round((anchorX + rawDx) / grid) * grid - anchorX;
+                dy = Math.round((anchorY + rawDy) / grid) * grid - anchorY;
+            } else {
+                dx = rawDx; dy = rawDy;
+            }
+        } else if (zoom > 0f) {
+            // Math.round(float) → int：整像素步进，组内绝对同步。
+            dx = Math.round(rawDx * zoom) / zoom;
+            dy = Math.round(rawDy * zoom) / zoom;
+        } else {
+            dx = rawDx; dy = rawDy;
+        }
+        return new float[]{dx, dy};
+    }
+
     /** 节点屏幕原点 X（每帧吸附一次）。 / Node screen origin X, snapped once per frame. */
     static int nodeX(NodeRenderer.CoordMapper c2sX, GraphNode n) {
         return px(c2sX.apply(n.x));

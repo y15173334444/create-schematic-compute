@@ -78,8 +78,7 @@ final class NodeWireRenderer {
     }
 
     void renderDraggingWire(GuiGraphics g, NodeGraph graph, int wireFromNode, int wireFromPin,
-                                    float wireEndX, float wireEndY, float camX, float camY, float zoom,
-                                    PinType targetType) {
+                                    float wireEndX, float wireEndY, float camX, float camY, float zoom) {
         var fn = graph.findNode(wireFromNode);
         if(fn==null) return;
         // 源端锚点取自 WireGeometry（与渲染/命中同源）/ source anchor from WireGeometry (shared with render/hit-testing)
@@ -88,11 +87,12 @@ final class NodeWireRenderer {
         float y1 = ScreenTransform.anchorY(c2sY, fn, from, zoom);
         // 自由端跟随光标，不吸附 / the free end follows the cursor, unsnapped
         float x2 = c2sX.apply(wireEndX), y2 = c2sY.apply(wireEndY);
-        // 拖拽预览按声明载荷类型三态着色：源端声明类型优先（频段源含定义同步值），
-        // 悬停目标类型只作源端为浮点时的兜底。
-        // Drag preview tints by declared payload type: the source declaration leads
-        // (band sources include the definition-synced value); the hover target only
-        // fills in when the source is float.
+        // 拖拽预览按源端声明载荷类型三态着色（频段源含定义同步值）。悬停目标不再参与着色
+        // ——「按下方引脚变色」是音频线初上线时的过渡提示，已按拍板移除。
+        // Drag preview tints by the source's declared payload type (band sources include the
+        // definition-synced value). The hovered target no longer participates — the
+        // "colour by the pin underneath" hint was a stopgap from the audio-wire launch and
+        // was removed as ruled.
         PinType source = fn.outputType(wireFromPin);
         if (fn.type == NodeType.BUS_IN || fn.type == NodeType.PRIVATE_IN) {
             PinType synced = fn.type == NodeType.BUS_IN
@@ -104,7 +104,6 @@ final class NodeWireRenderer {
                     .privateType(fn.signalName);
             source = PinType.effective(source, synced);
         }
-        if (source == PinType.FLOAT && targetType != null) source = targetType;
         batch.begin(g);
         bezier(batch, zoom, x1, y1, x2, y2, source == PinType.AUDIO ? NodeRenderer.CWA()
             : source == PinType.VEC3 ? NodeRenderer.CV() : NodeRenderer.CWD());

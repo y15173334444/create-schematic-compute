@@ -104,6 +104,9 @@ final class GraphSidebar {
         // Leaving the Files panel resets the sub-views (reopen lands on MAIN; the name box
         // and scroll state clear with it).
         if (open == Section.FILES && s != Section.FILES) closeFilesView();
+        // 离开节点库：中断进行中的拖动建点（虚影不得越过面板关闭留在屏幕上）。
+        // Leaving the node library aborts an in-flight drag (no ghost may outlive the panel).
+        if (open == Section.NODES && s != Section.NODES) ed.cancelNodeLibraryDrag();
         if (open != s && (open == Section.RADAR_VISUAL || open == Section.RADAR_SCAN)) {
             radarVisual = null;
             radarScan = null;
@@ -295,6 +298,16 @@ final class GraphSidebar {
      *  aim point — that point often sits under the flyout and the new node lands invisible. */
     double[] canvasAim() {
         return new double[]{flyoutLeft() * 0.5, ed.host.asScreen().height * 0.5};
+    }
+
+    /** 点是否落在侧栏（图标条或当前浮窗）上——节点库拖放的「放回原处 = 取消」区。
+     *  Whether the point lands on the sidebar (rail or the open flyout) — the library
+     *  drag's "drop it back = cancel" zone. */
+    boolean overFlyout(double mx, double my) {
+        int rx = railX();
+        if (mx >= rx) return true;
+        if (open == Section.NONE) return false;
+        return mx >= flyoutLeft();
     }
 
     /** 当前浮窗（板块面板 / 钉住节点库）的左缘；没有浮窗时就是图标条左缘。

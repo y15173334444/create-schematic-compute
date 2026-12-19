@@ -193,6 +193,9 @@ void clearEditBoxFocusForConsole() {
             if (key == 259) { ed.renderer.menuSearchBackspace(); return true; }       // Backspace
         } else {
             if (key == 256) { // Esc close menu
+                // 先中断进行中的节点库拖动（虚影不随菜单一起消失会变孤儿）。
+                // Abort an in-flight library drag first (a ghost outliving the menu is an orphan).
+                ed.cancelNodeLibraryDrag();
                 if (ed.showMenu) ed.showMenu = false; else ed.sidebar.close();
                 return true;
             }
