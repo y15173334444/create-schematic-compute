@@ -248,6 +248,13 @@ public final class MonitorDisplayEditor {
         // Display mode draws the display-area collaboration overlay instead of the graph overlay
         renderDisplayPresence(g);
         if (shadowActive) host.editor().dragStream.endFrame(host.editor().getGraph());
+        // 书签面板在显示模式里照常可用：它的绘制原先只挂在图模式的 renderBg 里，输入却已沿
+        // 守卫链先过——不补这一笔，面板开着却看不见，还照常吃点击。层次同图模式（面板在侧栏之下）。
+        // The bookmarks panel stays usable in display mode: its draw call used to live only in
+        // the graph-mode renderBg while its input already ran first in the guard chain — without
+        // this line the panel is open, invisible and still eats clicks. Same stack as graph mode
+        // (the panel under the sidebar).
+        host.editor().viewBookmarks.render(g, mx, my);
         // 显示模式带完整侧栏，画在显示画布之上（图模式里这一步在 editor.renderBg 内）。
         // Display mode carries the full sidebar, drawn above the display canvas (in graph mode
         // this step lives inside editor.renderBg).
@@ -286,11 +293,14 @@ public final class MonitorDisplayEditor {
         return true;
     }
 
-    /** 显示模式的滚轮只喂侧栏（页内滚动、节点库菜单、文件列表、终端历史），不落到图画的缩放。
-     *  Display-mode wheel feeds the sidebar only (page scrolling, node library menu, file list,
-     *  console history) and never reaches the graph canvas's zoom. */
+    /** 显示模式的滚轮喂侧栏与书签面板（页内滚动、节点库菜单、文件列表、终端历史、书签列表），
+     *  不落到图画的缩放。先后同图模式：侧栏先、书签后。
+     *  Display-mode wheel feeds the sidebar and the bookmarks panel (page scrolling, node-library
+     *  menu, file list, console history, the bookmark list) and never reaches the graph canvas's
+     *  zoom. Same order as graph mode: sidebar first, bookmarks after. */
     public boolean handleMouseScrolled(double mx, double my, double sy) {
         host.editor().sidebar.mouseScrolled(mx, my, sy);
+        host.editor().viewBookmarks.handleScroll(mx, sy);
         return true;
     }
 

@@ -230,7 +230,7 @@ class MonitorSidebarWiringTest {
             assertFalse(screen.contains(gone), "显示器不再覆写键盘入口（改由守卫链里的接管处理）：" + gone);
         }
         assertTrue(editor.contains("host.editor().sidebar.render(g, mx, my);"), "显示模式画完整侧栏");
-        assertTrue(editor.contains("host.editor().sidebar.mouseScrolled(mx, my, sy);"), "滚轮只喂侧栏");
+        assertTrue(editor.contains("host.editor().sidebar.mouseScrolled(mx, my, sy);"), "滚轮先喂侧栏");
         assertTrue(editor.contains("DisplayLayoutGeometry.area("), "画布矩形走让位几何的纯函数");
         assertTrue(editor.contains("host.editor().sidebar.close();"), "退出显示模式收起工具页");
         assertFalse(canvas.contains("layers()"), "画布点击路径不再碰图层面板");
@@ -238,6 +238,24 @@ class MonitorSidebarWiringTest {
         for (String gone : new String[]{"host.screenWidth()", "GraphEditor.TOP_BAR_H", "renderLayerPanel("}) {
             assertFalse(layers.contains(gone), "图层面板不再自己贴屏幕右缘定位：" + gone);
         }
+    }
+
+    @Test
+    @DisplayName("显示模式里书签面板画得出来、也收得到滚轮 / the bookmarks panel is drawn and scrollable in display mode")
+    void bookmarksPanelIsDrawnInDisplayMode() throws Exception {
+        String editor = read(BASE + "client/editor/MonitorDisplayEditor.java");
+        int canvas = editor.indexOf("canvas.renderDisplayArea(g, mx, my);");
+        int panel = editor.indexOf("host.editor().viewBookmarks.render(g, mx, my);");
+        int sidebar = editor.indexOf("host.editor().sidebar.render(g, mx, my);");
+        assertTrue(canvas >= 0, "显示画布的绘制入口还在");
+        assertTrue(panel > canvas, "书签面板要画在显示画布之上：它的输入沿守卫链先过，不画就是开着却看不见、还照常吃点击");
+        assertTrue(sidebar > panel, "书签面板画在侧栏之下（层次同图模式的 A=4 覆盖层）");
+        int sidebarWheel = editor.indexOf("host.editor().sidebar.mouseScrolled(mx, my, sy);");
+        int panelWheel = editor.indexOf("host.editor().viewBookmarks.handleScroll(mx, sy);");
+        assertTrue(sidebarWheel >= 0 && panelWheel > sidebarWheel, "显示模式的滚轮先过侧栏、再到书签面板（先后同图模式）");
+        // 图模式的那一笔不能挪走：两处绘制共用同一个面板对象。
+        // The graph-mode draw call must stay: both frames share one panel object.
+        assertTrue(read(EDITOR).contains("viewBookmarks.render(g, mx, my);"), "图模式仍由 renderBg 绘制书签面板");
     }
 
     @Test
