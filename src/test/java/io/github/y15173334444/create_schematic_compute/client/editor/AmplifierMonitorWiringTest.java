@@ -1,29 +1,25 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import com.google.gson.JsonParser;
-import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
-import io.github.y15173334444.create_schematic_compute.graph.MusicMonitorTargets;
-import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
-import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 功放电脑「监听音频」页的接线锚（设计见 docs/amplifier-monitor-sidebar-plan.md）：能力默认
  * 关闭、功放屏幕打开并给出数据缝与设置包；侧栏「方块」页有入口行、页有 Esc 出口；画布上的
- * 旧按钮/浮层不得回潮；候选排序与监听解析走 {@link MusicMonitorTargets} 纯函数；语言键成对。
+ * 旧按钮/浮层不得回潮；语言键成对。候选排序与监听解析的纯函数锚按主代码包镜像放在 graph
+ * 包的 MusicMonitorTargetsTest。
  * <p>Wiring anchors for the amplifier computer's Monitor Audio page (design in
  * docs/amplifier-monitor-sidebar-plan.md): the capability is off by default, the amplifier
  * screen opts in with its data seam and settings packet, the Block page carries the entry
- * row, the page has its Esc exit, the old canvas button/panel stay retired, candidate
- * ordering and target resolution ride the {@link MusicMonitorTargets} pure functions, and
- * the lang keys pair up.</p>
+ * row, the page has its Esc exit, the old canvas button/panel stay retired, and the lang
+ * keys pair up. The pure-function anchors for candidate ordering and target resolution
+ * mirror the main package in the graph package's MusicMonitorTargetsTest.</p>
  */
 class AmplifierMonitorWiringTest {
 
@@ -74,26 +70,6 @@ class AmplifierMonitorWiringTest {
         }
         assertTrue(screen.contains("openNbsEditor"), "双击进 NBS 编辑器的路径保留");
         assertTrue(screen.contains("isPerfTestRunning()"), "性能测试门保留");
-    }
-
-    @Test
-    @DisplayName("候选排序与监听解析：y 升序、id 决胜；自动/悬空回落最上 / candidates sort y-ascending with an id tie-break and the fallback picks the topmost")
-    void monitorTargetsArePureAndOrdered() {
-        NodeGraph g = new NodeGraph();
-        GraphNode lower = g.addNode(NodeType.MUSIC, 0, 300);
-        GraphNode top = g.addNode(NodeType.MUSIC, 0, 100);
-        GraphNode tie = g.addNode(NodeType.MUSIC, 0, 100);
-        g.addNode(NodeType.TEXT, 0, 0); // 非 MUSIC 不进候选 / non-MUSIC nodes stay out
-        List<GraphNode> candidates = MusicMonitorTargets.musicCandidates(g);
-        assertEquals(3, candidates.size(), "只收 MUSIC 节点");
-        assertEquals(top.id, candidates.get(0).id, "y 最小在最上；同 y 时 id 小者在前");
-        assertEquals(tie.id, candidates.get(1).id);
-        assertEquals(lower.id, candidates.get(2).id);
-
-        assertEquals(top.id, MusicMonitorTargets.resolve(g, -1, -1).id, "自动 = 最上");
-        assertEquals(lower.id, MusicMonitorTargets.resolve(g, lower.id, -1).id, "指定有效即用它");
-        assertEquals(top.id, MusicMonitorTargets.resolve(g, 99999, -1).id, "悬空回落最上");
-        assertNull(MusicMonitorTargets.resolve(new NodeGraph(), -1, -1), "空图无目标");
     }
 
     @Test
