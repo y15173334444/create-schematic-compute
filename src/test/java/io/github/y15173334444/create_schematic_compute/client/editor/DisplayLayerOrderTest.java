@@ -46,4 +46,21 @@ class DisplayLayerOrderTest {
         assertTrue(editor.contains("static int compareDrawOrder(int a, int b)"),
             "升序比较器必须存在（降序的旧比较器不得回潮）");
     }
+
+    @Test
+    @DisplayName("画布的点击命中与悬停提示都从尾（最前）往头找 / both the click and the hover hint walk from the tail (front-most)")
+    void canvasHitsWalkFromTheFront() throws Exception {
+        String canvas = Files.readString(Path.of(BASE + "client/editor/MonitorDisplayCanvas.java"));
+        String walk = "for (int i = elements.size() - 1; i >= 0; i--) {";
+        int first = canvas.indexOf(walk);
+        assertTrue(first >= 0, "点击命中必须从尾遍历（最后画的最前）");
+        int hover = canvas.indexOf("// Hover hints");
+        int click = canvas.indexOf("boolean handleDisplayAreaClick");
+        assertTrue(hover >= 0 && click > hover, "悬停提示段在点击入口之前");
+        String hoverBlock = canvas.substring(hover, click);
+        assertTrue(hoverBlock.contains(walk),
+            "悬停提示也必须从尾遍历：从头找会圈住最靠后的元素，与点下去选中的那个不一致");
+        assertTrue(hoverBlock.contains("if (host.editor().isDisplayNodeLocked(elem.nodeId())) continue;"),
+            "队友占用的元素点不中，提示框也不该圈它");
+    }
 }

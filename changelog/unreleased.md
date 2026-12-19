@@ -34,6 +34,8 @@
 
 - 修复：显示布局模式里点图标条的「书签」能开出面板却看不见——书签面板只在图模式下绘制，输入却照常生效，面板所在处（贴顶、侧栏左侧）有一块看不见的区域吞点击，还可能开出看不见的命名框。现在显示布局模式同样绘制书签面板与命名对话框，面板上的滚轮可以滚动列表。 / Fix: in display-layout mode the rail's Bookmarks item opened a panel that was never drawn — the bookmark panel only rendered in graph mode while its input stayed live, so an invisible strip (top of the screen, left of the sidebar) swallowed clicks and could open an invisible name dialog. Display-layout mode now draws the bookmark panel and its name dialog too, and the wheel scrolls the list over the panel.
 
+- 修复：画布上的悬停提示在元素重叠时圈住最靠后的那个，而点下去选中的是最前面的。现在提示与点击同向（都取最前面的元素），队友占用的元素也不再被提示框圈住。 / Fix: with overlapping elements the canvas hover hint outlined the back-most one while a click selected the front-most. The hint now follows the click (front-most first) and no longer outlines an element a teammate holds.
+
 ### ✨ 功放电脑监听音频侧栏 / Amplifier Monitor Audio Sidebar
 
 - 功放电脑的「监听音频节点」设置从画布浮层收进侧栏：「方块」页在图名下多一行入口，点开监听音频页——第一行「自动（图最上方）」，其后每个 MUSIC 节点一行（曲名，空则「未命名曲目」），生效行高亮（被删的监听节点悬空时回落到最上方并高亮「自动」）；点行即时生效，替换掉原来的画布按钮、浮层与滚动条。行数超出页面高度时可滚轮滚动、拖滚动条。 / The amplifier computer's Monitor Audio Node setting leaves its canvas overlay for the sidebar: the Block page gains an entry row under the graph name that opens the Monitor Audio page — the first row is Auto (graph topmost), then one row per MUSIC node (song name, or "Untitled song"), with the effective row highlighted (a deleted pin falls back to the topmost and highlights Auto); a row click applies at once, replacing the old canvas button, panel and scrollbar. When the rows exceed the page height the wheel scrolls the list and the scrollbar drags.

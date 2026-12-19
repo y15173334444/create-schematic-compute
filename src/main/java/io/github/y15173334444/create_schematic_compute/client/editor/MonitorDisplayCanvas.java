@@ -223,10 +223,16 @@ final class MonitorDisplayCanvas {
             }
         }
 
-        // Hover hints (use rotated AABB for accuracy, with bounding-box clamp)
+        // Hover hints (use rotated AABB for accuracy, with bounding-box clamp). 走向与门槛同点击：
+        // 从尾（画布最前）往头找，队友占用的元素跳过——提示框圈住的正是点下去会选中的那个元素。
+        // Hover hints (use rotated AABB for accuracy, with bounding-box clamp). Same walk and gate
+        // as the click: from the tail (canvas front) towards the head, skipping elements a
+        // teammate holds — the hint outlines exactly the element a click would select.
         if (ed.selectedDisplayNode == null) {
             var font2 = Minecraft.getInstance().font;
-            for (var elem : elements) {
+            for (int i = elements.size() - 1; i >= 0; i--) {
+                var elem = elements.get(i);
+                if (host.editor().isDisplayNodeLocked(elem.nodeId())) continue; // 软锁：队友拖拽中 / soft lock
                 float s = guiScale * elem.scale();
                 float hitW, hitH;
                 if (elem.type() == NodeType.IMAGE || elem.type() == NodeType.IMAGE_SEQUENCE) {
