@@ -147,6 +147,21 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
     private EditBox searchInput;
     /** Persisted scan range across screen open/close cycles / 跨屏幕开关周期持久化的扫描范围 */
     private static int savedScanRange = 16;
+    /** 面板占屏幕的比例（宽高同值）。适配缩放跟着平面高度走，面板越大扫描区在屏上越大。
+     *  The panel's share of the screen (width and height alike). The fit zoom follows the plane's
+     *  height, so a larger panel means a larger scan square on screen. */
+    static final double PANEL_SHARE = 0.92;
+
+    private static int panelSize(int screenPx) { return (int)(screenPx * PANEL_SHARE); }
+
+    /** 面板宽封顶在「面板高 + 40」：适配缩放跟着平面高度走，再宽也只是在扫描区两侧留空白，
+     *  反而稀释操作区的占比（2026-12-19 实机反馈「操作窗口占比小」）；留 40px 给标题栏里的输入行。
+     *  The panel width is capped at "panel height + 40": the fit zoom follows the plane's height,
+     *  so extra width only leaves dead space beside the scan square and dilutes the operating area's
+     *  share (live feedback 2026-12-19); the 40px host the input row in the title bar.
+     *  @param w screen width / 屏幕宽
+     *  @param h screen height / 屏幕高 */
+    static int panelWidth(int w, int h) { return Math.min(panelSize(w), panelSize(h) + 40); }
 
     /** The 2D plane view: camera, selection, rendering and input of the plane area. Its state
      *  lives with this screen, so the view resumes after returning from a device editor.
@@ -520,10 +535,10 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
     // ── 渲染逻辑 ──
 
     /**
-     * Main render entry point: the panel chrome (title bar, close button, range row) and the
-     * two text boxes, then the 2D plane area through {@link TerminalPlaneView}.
+     * Main render entry point: the panel (title bar doubling as the input row, close button) and
+     * the two text boxes, then the 2D plane area through {@link TerminalPlaneView}.
      *
-     * 主渲染入口：面板外框（标题栏、关闭钮、范围行）与两个文本框，然后平面区域交给
+     * 主渲染入口：面板（标题栏兼作输入行、关闭钮）与两个文本框，然后平面区域交给
      * {@link TerminalPlaneView}。
      *
      * @param g  the GuiGraphics context / GuiGraphics 绘图上下文
@@ -534,9 +549,10 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
     @Override
     public void render(GuiGraphics g, int mx, int my, float pt) {
         int w = width, h = height;
-        // Panel is 80% of screen size, centered / 面板占屏幕 80%，居中
-        int cw = (int)(w * 0.8), ch = (int)(h * 0.8);
+        int cw = panelWidth(w, h), ch = panelSize(h);
         int cx = (w - cw) / 2, cy = (h - ch) / 2;
+        TerminalPlaneView.Layout layout = TerminalPlaneView.layout(cx, cy, cw, ch,
+            TerminalPlaneView.headingLabelW(mc.font), mc.font.width(I18n.get("gui.create_schematic_compute.terminal.range")));
 
         // Semi-transparent backdrop dims the world behind the panel
         // 半透明背景遮罩将面板背后的世界变暗
@@ -546,10 +562,13 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
         // Panel border — gold-brown outline / 面板边框 — 金棕色轮廓
         g.renderOutline(cx, cy, cw, ch, NodeRenderer.CSB());
 
-        // Title bar — slightly lighter warm tone / 标题栏 — 稍亮的暖色调
+        // Title bar — slightly lighter warm tone; it doubles as the input row
+        // 标题栏 — 稍亮的暖色调；同时充当输入行
         g.fill(cx + 2, cy + 2, cx + cw - 2, cy + 20, NodeRenderer.PHT());
-        // Title text — gold bold / 标题文字 — 金色粗体
-        g.drawString(mc.font, "§6§l" + title.getString(), cx + 6, cy + 6, 0xFFFFFFFF);
+        // Title text — gold bold, taking only the width the layout spares (dropped on a narrow bar)
+        // 标题文字 — 金色粗体，只用布局让出的宽度（窄栏下不显示）
+        if (layout.titleW() > 0)
+            g.drawString(mc.font, mc.font.plainSubstrByWidth("§6§l" + title.getString(), layout.titleW()), cx + 6, cy + 7, 0xFFFFFFFF);
 
         // Close button (X) — top-right corner of the panel / 关闭按钮 (X) — 面板右上角
         int closeX = cx + cw - 18, closeY = cy + 2;
@@ -557,10 +576,9 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
         g.renderOutline(closeX, closeY, 16, 16, 0xFF8B5333);
         g.drawString(mc.font, "§cX", closeX + 5, closeY + 4, 0xFFFFFFFF);
 
-        // Range input row / 范围输入行
-        int tby = cy + 26;
-        g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.terminal.range") + ":", cx + 6, tby + 6, 0xFFCCCCCC);
-        rangeInput.setX(cx + 40); rangeInput.setY(tby + 3); rangeInput.setWidth(44);
+        // Range input — in the title bar, right of the title / 范围输入 — 在标题栏内、标题右侧
+        g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.terminal.range") + ":", layout.rangeX(), cy + 7, 0xFFCCCCCC);
+        rangeInput.setX(layout.rangeInputX()); rangeInput.setY(cy + 5); rangeInput.setWidth(44);
         rangeInput.render(g, mx, my, pt);
         // Parse the text field value each frame — cheap for a 3-char string.
         // If valid and changed, update scanRange and flag a rescan.
@@ -568,12 +586,11 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
         // 如果有效且已更改，则更新 scanRange 并标记需要重新扫描。
         try { int v = Integer.parseInt(rangeInput.getValue()); if (v >= 1 && v <= 128 && v != scanRange) { scanRange = v; needsRescan = true; } } catch (NumberFormatException ignored) {}
 
-        // Search input — same row, left of the heading / recenter buttons. The plane view owns
-        // their shared geometry, so the box never runs under the buttons.
-        // 搜索框 — 同一行，朝向钮与「回到玩家」钮的左侧。几何由平面视图统一给出，搜索框不会压到按钮。
+        // Search input — in the title bar too, left of the heading / recenter buttons. The plane
+        // view owns their shared geometry, so the box never runs under the buttons.
+        // 搜索框 — 同在标题栏内，朝向钮与「回到玩家」钮的左侧。几何由平面视图统一给出，不会压到按钮。
         syncQueryVersion();
-        TerminalPlaneView.Layout layout = TerminalPlaneView.layout(cx, cy, cw, ch, mc.font);
-        searchInput.setX(layout.searchX()); searchInput.setY(tby + 3); searchInput.setWidth(layout.searchW());
+        searchInput.setX(layout.searchX()); searchInput.setY(cy + 5); searchInput.setWidth(layout.searchW());
         searchInput.render(g, mx, my, pt);
 
         // The plane area: grid, markers, labels, detail card, legend and the two buttons.
@@ -600,7 +617,7 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
         // Only handle left-clicks; pass other buttons to super
         // 只处理左键点击；其他按键传递给父类
         if (btn != 0) return super.mouseClicked(mx, my, btn);
-        int cw = (int)(width * 0.8), ch = (int)(height * 0.8);
+        int cw = panelWidth(width, height), ch = panelSize(height);
         int cx = (width - cw) / 2, cy = (height - ch) / 2;
 
         // Close button hit test / 关闭按钮命中测试

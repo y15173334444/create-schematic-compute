@@ -52,10 +52,14 @@ final class TerminalPlaneView {
     private static final String TYPE_KEY_PREFIX = K + "type.";
 
     /** 扫描区离视口边缘的留白（px）。 / Margin between the scan square and the viewport edge (px). */
-    private static final int FIT_MARGIN = 10;
+    private static final int FIT_MARGIN = 8;
     /** 平面下方保留的高度：详情条 + 图例。 / Height kept under the plane: detail card + legend. */
-    private static final int BOTTOM_H = 46;
-    private static final int CARD_H = 26, LEGEND_H = 14;
+    private static final int BOTTOM_H = 40;
+    private static final int CARD_H = 24, LEGEND_H = 12;
+    /** 标题栏兼作输入行时的宽度分配：标题上限与下限、搜索框下限、范围输入框宽。
+     *  Width budget of the title bar doubling as the input row: title cap and floor, search floor,
+     *  range box. */
+    private static final int TITLE_MAX_W = 160, TITLE_MIN_W = 48, SEARCH_MIN_W = 80, RANGE_INPUT_W = 44;
     /** 方块标记半宽（7 px）。 / Half size of the square marker (7 px). */
     private static final int MARKER_HALF = 3;
     /** 菱形标记半宽（9 px）。 / Half size of the diamond marker (9 px). */
@@ -110,24 +114,57 @@ final class TerminalPlaneView {
     }
 
     /**
-     * 面板布局：顶行的搜索框与两枚按钮、平面、详情条。按钮宽取两种朝向文案的较宽者，
-     * 切换朝向时搜索框不跳。渲染与点击共用。
-     * Panel layout: the top row's search box and two buttons, the plane and the detail card.
-     * The heading button is as wide as the longer of its two labels, so the search box does not
-     * jump when the heading toggles. Shared by rendering and clicks.
+     * 面板布局：标题栏兼作输入行（标题 · 范围 · 搜索 · 朝向钮 · 回中钮，关闭钮在其右），其下是
+     * 平面与详情条。标题让位保搜索框不小于下限；朝向钮宽取两种文案的较宽者，切换时搜索框不跳。
+     * 输入行并进标题栏、底部条压薄，都是为了让平面拿到尽可能多的高度——适配缩放跟着高度走，
+     * 平面越高，扫描区在屏上越大（2026-12-19 实机反馈「操作窗口占比小」）。渲染与点击共用。
+     * <br>Panel layout: the title bar doubles as the input row (title · range · search · heading
+     * button · recenter button, the close button to their right), then the plane and the detail
+     * card. The title yields so the search box keeps its floor; the heading button is as wide as the
+     * longer of its two labels, so the search box does not jump when it toggles. Folding the inputs
+     * into the title bar and slimming the bottom strip both hand height to the plane — the fit zoom
+     * follows the height, so a taller plane means a larger scan square on screen (live feedback
+     * 2026-12-19: the operating area was too small). Shared by rendering and clicks.
+     *
+     * @param titleW        width the title text may use, 0 = dropped / 标题可用宽度，0 = 不显示
+     * @param rangeX        left of the range label / 范围标签左缘
+     * @param rangeInputX   left of the range input box / 范围输入框左缘
+     * @param searchX       left of the search box / 搜索框左缘
+     * @param searchW       width of the search box / 搜索框宽
+     * @param headingLabelW width of the heading button's label ({@link #headingLabelW}) /
+     *                    朝向钮文案宽
+     * @param rangeLabelW   width of the range label / 范围标签宽
      */
-    record Layout(int searchX, int searchW, Rect headingBtn, Rect recenterBtn, Rect plane, Rect card) {}
+    record Layout(int titleW, int rangeX, int rangeInputX, int searchX, int searchW,
+                  Rect headingBtn, Rect recenterBtn, Rect plane, Rect card) {}
 
-    static Layout layout(int cx, int cy, int cw, int ch, Font font) {
-        int rowY = cy + 26 + 3;
-        Rect recenter = new Rect(cx + cw - 6 - 16, rowY, 16, 14);
-        int headW = Math.max(font.width(I18n.get(K + "heading_north")), font.width(I18n.get(K + "heading_view"))) + 10;
-        Rect heading = new Rect(recenter.x - 6 - headW, rowY, headW, 14);
-        int searchX = cx + 96;
-        int searchW = Math.max(60, heading.x - 8 - searchX);
-        Rect plane = new Rect(cx + 4, cy + 54, cw - 8, Math.max(40, ch - 58 - BOTTOM_H));
+    static Layout layout(int cx, int cy, int cw, int ch, int headingLabelW, int rangeLabelW) {
+        int barY = cy + 5;
+        // 回中钮贴着关闭钮（关闭钮占 [cw-18, cw-2]）左侧 / the recenter button hugs the close button
+        Rect recenter = new Rect(cx + cw - 40, barY, 16, 14);
+        int headW = headingLabelW + 10;
+        Rect heading = new Rect(recenter.x - 6 - headW, barY, headW, 14);
+        int searchRight = heading.x - 6;
+        int rangeW = rangeLabelW + 4 + RANGE_INPUT_W;
+        // 标题让位到不足下限就整个不显示，不留几个字的残标题
+        // A title squeezed under its floor is dropped whole rather than left as a stub
+        int spare = Math.min(TITLE_MAX_W, searchRight - SEARCH_MIN_W - 8 - rangeW - 8 - (cx + 6));
+        int titleW = spare < TITLE_MIN_W ? 0 : spare;
+        int rangeX = cx + 6 + titleW + (titleW > 0 ? 8 : 0);
+        int searchX = rangeX + rangeW + 8;
+        Rect plane = new Rect(cx + 4, cy + 24, cw - 8, Math.max(40, ch - 24 - 4 - BOTTOM_H));
         Rect card = new Rect(cx + 4, plane.y + plane.h + 2, cw - 8, CARD_H);
-        return new Layout(searchX, searchW, heading, recenter, plane, card);
+        // 极窄面板上标题已让位、搜索框也保不住下限：剩多少给多少，绝不压到朝向钮
+        // On a very narrow panel the title has already yielded and the floor cannot be kept:
+        // the box takes what is left and never runs under the heading button
+        return new Layout(titleW, rangeX, rangeX + rangeLabelW + 4, searchX,
+            Math.max(0, searchRight - searchX), heading, recenter, plane, card);
+    }
+
+    /** 朝向钮文案取两种朝向里较宽的一个，切换时按钮不跳宽。 / The heading button is sized by the
+     *  longer of its two labels, so it keeps its width when toggled. */
+    static int headingLabelW(Font font) {
+        return Math.max(font.width(I18n.get(K + "heading_north")), font.width(I18n.get(K + "heading_view")));
     }
 
     /** 类型路由键 → 图例文案键（驼峰转下划线小写）。 / Type route key → legend text key (camel → snake). */
@@ -619,17 +656,17 @@ final class TerminalPlaneView {
         int countX = right - 6 - countW - (sel != null ? EDIT_W + 5 : 0);
         if (sel == null) {
             String hint = font.plainSubstrByWidth(t("hint"), Math.max(40, countX - card.x() - 12));
-            g.drawString(font, hint, card.x() + 6, card.y() + 15, th.textMuted(), false);
+            g.drawString(font, hint, card.x() + 6, card.y() + 13, th.textMuted(), false);
         } else {
             g.fill(card.x(), card.y(), right, bottom, NodeRenderer.withAlpha(th.hover(), 0x40));
             g.renderOutline(card.x(), card.y(), card.w(), card.h(), th.hoverOutline());
-            drawShape(g, card.x() + 9, card.y() + 9, TYPE_COLORS[typeIdx[selIdx]], sel.sable());
+            drawShape(g, card.x() + 9, card.y() + 8, TYPE_COLORS[typeIdx[selIdx]], sel.sable());
             String name = font.plainSubstrByWidth(sel.name(), Math.max(40, countX - (card.x() + 18) - 8));
-            g.drawString(font, name, card.x() + 18, card.y() + 4, th.textBright(), false);
+            g.drawString(font, name, card.x() + 18, card.y() + 3, th.textBright(), false);
             String info = font.plainSubstrByWidth(infoLine(h, sel, selIdx, true), Math.max(40, card.w() - EDIT_W - 34));
-            g.drawString(font, info, card.x() + 18, card.y() + 15, th.textMuted(), false);
+            g.drawString(font, info, card.x() + 18, card.y() + 13, th.textMuted(), false);
 
-            editBtn = new Rect(right - EDIT_W - 5, card.y() + 4, EDIT_W, EDIT_H);
+            editBtn = new Rect(right - EDIT_W - 5, card.y() + 3, EDIT_W, EDIT_H);
             boolean hover = editBtn.contains(mx, my);
             g.fill(editBtn.x(), editBtn.y(), editBtn.x() + EDIT_W, editBtn.y() + EDIT_H,
                 NodeRenderer.withAlpha(NodeRenderer.ACC(), hover ? 0x66 : 0x38));
@@ -638,7 +675,7 @@ final class TerminalPlaneView {
             g.drawString(font, label, editBtn.x() + (EDIT_W - font.width(label)) / 2, editBtn.y() + 5,
                 hover ? th.textBright() : th.text(), false);
         }
-        g.drawString(font, countText, countX, card.y() + 4, th.textMuted(), false);
+        g.drawString(font, countText, countX, card.y() + 3, th.textMuted(), false);
         drawLegend(g, font, devs, card.x(), bottom + 2, card.w());
     }
 
@@ -693,18 +730,18 @@ final class TerminalPlaneView {
         for (int k = 0; k < TYPE_COLORS.length; k++) {
             if (!present[k]) continue;
             String label = t("type." + typeSuffix(k < TYPE_KEYS.length ? TYPE_KEYS[k] : "Other"));
-            g.fill(at, y + 4, at + 7, y + 11, TYPE_COLORS[k]);
-            g.drawString(font, label, at + 10, y + 3, th.textMuted(), false);
+            g.fill(at, y + 3, at + 7, y + 10, TYPE_COLORS[k]);
+            g.drawString(font, label, at + 10, y + 2, th.textMuted(), false);
             at += 10 + font.width(label) + 12;
         }
         if (anySable) {
             // 空心紫菱形：外圈紫、内芯回填面板底色 / hollow purple diamond: purple ring over the panel colour
-            diamond(g, at + 4, y + 7, DIAMOND_HALF, SABLE_RING);
-            diamond(g, at + 4, y + 7, DIAMOND_HALF - 1, th.panelBg());
-            g.drawString(font, t("sable"), at + 12, y + 3, th.textMuted(), false);
+            diamond(g, at + 4, y + 6, DIAMOND_HALF, SABLE_RING);
+            diamond(g, at + 4, y + 6, DIAMOND_HALF - 1, th.panelBg());
+            g.drawString(font, t("sable"), at + 12, y + 2, th.textMuted(), false);
         }
         g.disableScissor();
-        g.drawString(font, gridText, right - gridW, y + 3, th.textMuted(), false);
+        g.drawString(font, gridText, right - gridW, y + 2, th.textMuted(), false);
     }
 
     private static String typeSuffix(String typeKey) {
