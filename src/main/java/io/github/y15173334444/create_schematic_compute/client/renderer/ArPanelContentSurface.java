@@ -98,15 +98,18 @@ public final class ArPanelContentSurface {
             RenderSystem.setProjectionMatrix(
                 new Matrix4f().setOrtho(0, CANVAS_W, CANVAS_H, 0, 1000, 32000),
                 VertexSorting.ORTHOGRAPHIC_Z);
-            // modelview 必须置单位阵：GUI 轮到自己绘制才做这一步，RenderGuiEvent.Pre 时
-            // 仍是相机变换——不置的话画布坐标被相机矩阵甩飞（2026-12-20 实机：测试图案全丢、
-            // 只剩清屏色与一块错位填充盖住半张 FBO 的两色分界）。
-            // The modelview must go identity: the GUI pass only does this when it starts
-            // drawing, so at RenderGuiEvent.Pre it still carries the camera transform —
-            // without this the canvas coordinates are flung away by the camera matrix
-            // (2026-12-20 in-game: the test pattern vanished, leaving the clear colour and
-            // a mis-transformed fill covering half the FBO — the two-tone split).
-            mv.identity();
+            // modelview 必须与原版 GUI 轮一致：translation(0, 0, 10000 − guiFarPlane)
+            //（GameRenderer.render 反汇编实证）——把画布 z=0 挪进正交可见窗的负 z 区。
+            // 置单位阵是错的：z=0 落在近平面之外被整批裁掉（2026-12-20 实机第二轮：只剩
+            // 清屏色）；挂相机变换则坐标甩飞（第一轮：错位填充盖半张 FBO）。
+            // The modelview must match the vanilla GUI pass: translation(0, 0,
+            // 10000 − guiFarPlane) (proven from the GameRenderer.render bytecode) — it
+            // moves the canvas z=0 into the ortho window's negative-z band. Identity is
+            // wrong: z=0 falls outside the near plane and the whole batch is clipped
+            // (2026-12-20 round two: only the clear colour); the camera transform flings
+            // the coordinates away (round one: a mis-placed fill over half the FBO).
+            mv.translation(0, 0, 10000.0f
+                - net.neoforged.neoforge.client.ClientHooks.getGuiFarPlane());
             RenderSystem.applyModelViewMatrix();
             GuiGraphics g = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
             painter.paint(g, mc, CANVAS_W, CANVAS_H);
