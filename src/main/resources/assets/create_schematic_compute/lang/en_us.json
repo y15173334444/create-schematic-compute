@@ -212,6 +212,7 @@
   "commands.create_schematic_compute.cscperf.empty": "The host's evaluator has no recorded costs yet (has the graph run?).",
   "commands.create_schematic_compute.cscperf.no_target": "Look at a graph host block (within 6 blocks) to read its per-node costs.",
   "commands.create_schematic_compute.cscbudget.denied": "Adjusting the formula budget requires OP",
+  "commands.create_schematic_compute.cscarspike.spawned": "AR panel spawned at %s (batch-0 test pattern)",
   "gui.create_schematic_compute.editorkeys.pan": "Pan canvas",
   "gui.create_schematic_compute.editorkeys.context_menu": "Context menu",
   "gui.create_schematic_compute.editorkeys.delete": "Delete hovered node",

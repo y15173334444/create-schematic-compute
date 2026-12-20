@@ -118,8 +118,25 @@ public class ClientSetup {
     @net.neoforged.bus.api.SubscribeEvent
     public static void registerEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(SchematicCompute.CONTROL_SEAT_ENTITY.get(), NoRenderEntityRenderer::new);
+        event.registerEntityRenderer(SchematicCompute.AR_PANEL_ENTITY.get(),
+            io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelRenderer::new);
         event.registerBlockEntityRenderer(SchematicCompute.CNC_GEARBOX_BE.get(), CncGearboxRenderer::new);
         event.registerBlockEntityRenderer(SchematicCompute.TRANSMISSION_BE.get(), TransmissionRenderer::new);
+    }
+
+    /**
+     * AR 图面板内容面的离屏绘制入口（GUI 阶段，世界管线收工之后——方案 D7 与
+     * {@code monitor-hud-mode-design.md} §八的区分点）。仅在世界中时跑；主菜单不跑。
+     * Offscreen entry for the AR panel content surface (GUI stage, after the world
+     * pipeline is done — the plan's D7 distinction from {@code monitor-hud-mode-design.md}
+     * §8). Runs only in-world; never on the main menu.
+     */
+    @net.neoforged.bus.api.SubscribeEvent
+    public static void onRenderGuiPre(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return;
+        io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface
+            .renderOffscreen(mc);
     }
 
     /** 不渲染任何东西的实体渲染器 */

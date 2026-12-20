@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute;
 
 import io.github.y15173334444.create_schematic_compute.blocks.*;
+import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.github.y15173334444.create_schematic_compute.entity.ControlSeatEntity;
 import io.github.y15173334444.create_schematic_compute.items.PortableTerminalItem;
 import com.simibubi.create.api.schematic.nbt.SafeNbtWriterRegistry;
@@ -94,6 +95,14 @@ public class SchematicCompute {
     public static final DeferredHolder<EntityType<?>, EntityType<ControlSeatEntity>> CONTROL_SEAT_ENTITY =
             ENTITIES.register("control_seat", () -> EntityType.Builder.of(ControlSeatEntity::new, MobCategory.MISC)
                     .sized(0.001f, 0.001f).noSummon().noSave().build("control_seat"));
+
+    // AR 图面板（世界悬浮图编辑窗口，多人同见同操作；持久化，见 ArPanelEntity）
+    // The AR graph panel (floating graph-editor window, shared multiplayer; persistent,
+    // see ArPanelEntity).
+    public static final DeferredHolder<EntityType<?>, EntityType<ArPanelEntity>> AR_PANEL_ENTITY =
+            ENTITIES.register("ar_panel", () -> EntityType.Builder.of(ArPanelEntity::new, MobCategory.MISC)
+                    .sized(ArPanelEntity.PANEL_WIDTH, ArPanelEntity.PANEL_HEIGHT)
+                    .noSummon().clientTrackingRange(128).updateInterval(2).build("ar_panel"));
 
     // 显示器
     public static final DeferredHolder<Block, MonitorBlock> MONITOR_BLOCK =

@@ -1,0 +1,83 @@
+package io.github.y15173334444.create_schematic_compute.entity;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.Level;
+
+/**
+ * AR 图面板：世界里悬浮的图编辑窗口（多人同见同操作）。
+ * The AR graph panel: a floating graph-editor window in the world (shared by all players).
+ *
+ * <p>图身份 = (level, {@link #getGraphPos()})，与 {@code GraphOp} 一致——面板只是视图，
+ * 编辑仍走既有 op 链路。位姿：世界锚定（实体 pos + yRot/xRot）或 Sable 锚定
+ * （批 3 引入子级 UUID + 局部位姿）。无物理、可存档。</p>
+ * <p>Graph identity is (level, {@link #getGraphPos()}), matching {@code GraphOp} — the
+ * panel is only a view; edits still ride the existing op pipeline. Pose: world-anchored
+ * (entity pos + yRot/xRot) or Sable-anchored (sub-level UUID + local pose, batch 3).
+ * No physics; persistent.</p>
+ */
+public class ArPanelEntity extends Entity {
+
+    /** 面板默认尺寸（方块，5:3，与虚拟画布 1280×768 同比）。
+     *  Default panel size in blocks (5:3, matching the 1280×768 virtual canvas). */
+    public static final float PANEL_WIDTH = 2.0f;
+    public static final float PANEL_HEIGHT = 1.2f;
+
+    private static final EntityDataAccessor<BlockPos> GRAPH_POS =
+        SynchedEntityData.defineId(ArPanelEntity.class, EntityDataSerializers.BLOCK_POS);
+
+    public ArPanelEntity(EntityType<?> type, Level level) {
+        super(type, level);
+        this.noPhysics = true;
+    }
+
+    /** 宿主图方块坐标（图身份的一半）/ the host graph block position (half the identity). */
+    public BlockPos getGraphPos() {
+        return this.entityData.get(GRAPH_POS);
+    }
+
+    /** 服务端设置宿主图方块坐标 / server-side setter for the host graph block position. */
+    public void setGraphPos(BlockPos pos) {
+        this.entityData.set(GRAPH_POS, pos);
+    }
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(GRAPH_POS, BlockPos.ZERO);
+    }
+
+    @Override
+    protected void readAdditionalSaveData(CompoundTag tag) {
+        if (tag.contains("GraphPos", CompoundTag.TAG_INT_ARRAY)) {
+            int[] a = tag.getIntArray("GraphPos");
+            if (a.length == 3) setGraphPos(new BlockPos(a[0], a[1], a[2]));
+        }
+    }
+
+    @Override
+    protected void addAdditionalSaveData(CompoundTag tag) {
+        BlockPos p = getGraphPos();
+        tag.putIntArray("GraphPos", new int[] {p.getX(), p.getY(), p.getZ()});
+    }
+
+    @Override
+    public boolean shouldBeSaved() {
+        // 面板是世界资产（召唤后常驻），需要落盘；与 ControlSeatEntity 的 noSave 相反。
+        // The panel is a world asset (summoned once, stays); it must persist — the
+        // opposite of ControlSeatEntity's noSave.
+        return true;
+    }
+
+    @Override
+    public boolean isPickable() {
+        // 批 1 起右键打开编辑器（射线命中走自有的面板四边形求交，这里给个基础可点性）
+        // Right-click opens the editor from batch 1 on (ray hits use the panel quad
+        // intersection; basic pickability here).
+        return true;
+    }
+}

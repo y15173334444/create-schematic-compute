@@ -105,6 +105,32 @@ public final class SchematicComputeCommands {
                     ctx.getSource().sendSuccess(() -> Component.literal(line), false);
                 return 1;
             }));
+        // 批 0 渲染管脚刀尖的临时召唤口（批 1 换成终端「AR 弹出」入口后可退役）：
+        // 在视线前方生成 AR 图面板，内容为离屏测试图案。
+        // Batch-0 render-spike summoner (retire once batch 1 lands the terminal "AR pop-up"
+        // entry): spawns the AR panel in front of the view, content = the offscreen test
+        // pattern.
+        dispatcher.register(Commands.literal("cscarspike")
+            .requires(src -> src.hasPermission(2))
+            .executes(ctx -> {
+                ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                // 面板中心放在视线前方 3 格（眼高出发）；实体朝向 = 背对玩家（内容面朝玩家）
+                // Panel centre 3 blocks along the view (from eye height); the entity faces
+                // the player (content side toward them).
+                var look = sp.getLookAngle();
+                var eye = sp.getEyePosition();
+                var panel = new io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity(
+                    SchematicCompute.AR_PANEL_ENTITY.get(), sp.level());
+                panel.setPos(eye.x + look.x * 3.0, eye.y + look.y * 3.0, eye.z + look.z * 3.0);
+                panel.setYRot(sp.getYRot() + 180f);
+                panel.setXRot(-sp.getXRot());
+                panel.setGraphPos(net.minecraft.core.BlockPos.ZERO);
+                sp.level().addFreshEntity(panel);
+                ctx.getSource().sendSuccess(() -> Component.translatable(
+                    "commands.create_schematic_compute.cscarspike.spawned",
+                    panel.blockPosition().toShortString()), true);
+                return 1;
+            }));
     }
 
     /** /cscperf 汇总格式化（纯函数，headless 可锚）：per-node EMA 降序 top-N，行式
