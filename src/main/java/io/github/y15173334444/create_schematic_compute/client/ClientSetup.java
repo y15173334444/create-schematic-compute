@@ -54,6 +54,19 @@ public class ClientSetup {
             io.github.y15173334444.create_schematic_compute.network.ConsoleResponsePacket.clientHandler =
                 GraphConsole::deliverToOpenEditor;
             PortableTerminalItem.screenOpener = p -> Minecraft.getInstance().setScreen(new PortableTerminalScreen(p));
+            // AR 图面板：实体右键/召唤回包都开 AR 交互屏（common 类只持钩子，不 import client）
+            // AR graph panel: entity right-click and the summon reply both open the AR
+            // interaction screen (the common class holds the hook only, never imports client).
+            io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity.screenOpener =
+                panel -> Minecraft.getInstance().setScreen(new ArGraphScreen(panel));
+            io.github.y15173334444.create_schematic_compute.network.ArPanelOpenPacket.clientHandler =
+                entityId -> {
+                    var lvl = Minecraft.getInstance().level;
+                    if (lvl != null && lvl.getEntity(entityId)
+                        instanceof io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity panel) {
+                        Minecraft.getInstance().setScreen(new ArGraphScreen(panel));
+                    }
+                };
             // 宿主套件（波 2）：把泛用屏开启实现注册进 api 门面的 client-only 钩子
             // （专用服务器上钩子恒空，openEditor 在服务端抛 ISE）——api 包不 import
             // client 类件的纪律由这条委托边维持。

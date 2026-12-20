@@ -131,7 +131,7 @@ final class GraphViewBookmarks {
     /** 面板 x（弹出动画期间加上从图标条底滑出的偏移；渲染与命中同源一起动）。
      *  Panel x (during the pop animation it carries the slide-out offset from under the
      *  rail; the single source moves render and hit-testing together). */
-    private int panelX() { return ed.host.asScreen().width - PANEL_W - 4 - ed.sidebar.width()
+    private int panelX() { return ed.host.canvasWidth() - PANEL_W - 4 - ed.sidebar.width()
         + ed.sidebar.flyoutDx(PANEL_W + 4); }
     private int panelH(int totalRows) { return TITLE_H + BTN_ROW_H + 6 + Math.max(Math.min(totalRows, MAX_ROWS), 1) * ROW_H + 10; }
     /** 面板贴顶（侧栏浮窗默认从顶部排起，不再挂在右下角）。
@@ -268,8 +268,8 @@ final class GraphViewBookmarks {
     private static final int DLG_BTN_W = (DLG_W - 24) / 2, DLG_BTN_H = 18;
 
     /** 对话框左上角。 / Dialog top-left corner. */
-    private int dlgX() { return (ed.host.asScreen().width - DLG_W) / 2; }
-    private int dlgY() { return (ed.host.asScreen().height - DLG_H) / 2; }
+    private int dlgX() { return (ed.host.canvasWidth() - DLG_W) / 2; }
+    private int dlgY() { return (ed.host.canvasHeight() - DLG_H) / 2; }
     /** 确认/取消按钮矩形 {x,y,w,h}（并排于对话框底部）。 / Confirm/Cancel button rects {x,y,w,h} (side by side at the bottom). */
     private int[] confirmRect() { return new int[]{dlgX() + 8, dlgY() + 54, DLG_BTN_W, DLG_BTN_H}; }
     private int[] cancelRect() { return new int[]{dlgX() + DLG_W - 8 - DLG_BTN_W, dlgY() + 54, DLG_BTN_W, DLG_BTN_H}; }

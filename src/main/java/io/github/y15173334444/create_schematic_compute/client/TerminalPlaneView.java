@@ -46,6 +46,9 @@ final class TerminalPlaneView {
         Font font();
         /** 打开设备（详情卡「编辑」钮 / 双击 / 回车）。 / Opens a device (card Edit / double-click / Enter). */
         void open(DeviceEntry dev);
+        /** AR 弹出该设备的图编辑器（详情卡「AR」钮）。 / AR pop-up of this device's graph editor
+         *  (the card's AR button). */
+        default void openAr(DeviceEntry dev) {}
     }
 
     private static final String K = "gui.create_schematic_compute.terminal.";
@@ -72,6 +75,8 @@ final class TerminalPlaneView {
     private static final double WHEEL_STEP = 1.2;
     private static final int MAX_LABEL_W = 180, LABEL_PAD_X = 2, LABEL_H = 10, LABEL_GAP = 2;
     private static final int EDIT_W = 44, EDIT_H = 18;
+    /** 「AR」钮宽（高同编辑钮）/ the AR button width (height matches Edit). */
+    private static final int AR_W = 28;
 
     /** Sable 紫描边：内容色，固定不随主题（延续旧列表的紫色 [Sable] 标记）。
      *  The Sable purple ring: a content colour, fixed regardless of theme (carries over the old
@@ -209,7 +214,7 @@ final class TerminalPlaneView {
     /** 上一帧的布局、平面与相机，输入事件在两帧之间到达时沿用。 / Last frame's layout, plane and
      *  camera, reused by input arriving between frames. */
     private Layout lastLayout;
-    private Rect plane, editBtn;
+    private Rect plane, editBtn, arBtn;
     private double phi, c, s, minZoom;
     private int count;
     private boolean anyVisible;
@@ -644,6 +649,7 @@ final class TerminalPlaneView {
         Rect card = L.card();
         int right = card.x() + card.w(), bottom = card.y() + card.h();
         editBtn = null;
+        arBtn = null;
         g.fill(card.x(), card.y() - 1, right, card.y(), NodeRenderer.withAlpha(th.sysBorder(), 0x70));
 
         String countText = t(matches != null ? "match_count" : "device_count",
@@ -653,7 +659,7 @@ final class TerminalPlaneView {
         DeviceEntry sel = selIdx >= 0 ? devs.get(selIdx) : null;
         // 计数恒在卡片首行右端；有「编辑」钮时让到钮的左侧
         // The count always sits at the card's top right, left of the Edit button when there is one
-        int countX = right - 6 - countW - (sel != null ? EDIT_W + 5 : 0);
+        int countX = right - 6 - countW - (sel != null ? EDIT_W + AR_W + 9 : 0);
         if (sel == null) {
             String hint = font.plainSubstrByWidth(t("hint"), Math.max(40, countX - card.x() - 12));
             g.drawString(font, hint, card.x() + 6, card.y() + 13, th.textMuted(), false);
@@ -663,10 +669,11 @@ final class TerminalPlaneView {
             drawShape(g, card.x() + 9, card.y() + 8, TYPE_COLORS[typeIdx[selIdx]], sel.sable());
             String name = font.plainSubstrByWidth(sel.name(), Math.max(40, countX - (card.x() + 18) - 8));
             g.drawString(font, name, card.x() + 18, card.y() + 3, th.textBright(), false);
-            String info = font.plainSubstrByWidth(infoLine(h, sel, selIdx, true), Math.max(40, card.w() - EDIT_W - 34));
+            String info = font.plainSubstrByWidth(infoLine(h, sel, selIdx, true), Math.max(40, card.w() - EDIT_W - AR_W - 38));
             g.drawString(font, info, card.x() + 18, card.y() + 13, th.textMuted(), false);
 
             editBtn = new Rect(right - EDIT_W - 5, card.y() + 3, EDIT_W, EDIT_H);
+            arBtn = new Rect(editBtn.x() - AR_W - 4, card.y() + 3, AR_W, EDIT_H);
             boolean hover = editBtn.contains(mx, my);
             g.fill(editBtn.x(), editBtn.y(), editBtn.x() + EDIT_W, editBtn.y() + EDIT_H,
                 NodeRenderer.withAlpha(NodeRenderer.ACC(), hover ? 0x66 : 0x38));
@@ -674,6 +681,16 @@ final class TerminalPlaneView {
             String label = t("edit");
             g.drawString(font, label, editBtn.x() + (EDIT_W - font.width(label)) / 2, editBtn.y() + 5,
                 hover ? th.textBright() : th.text(), false);
+            // 「AR」钮：AR 弹出该设备的图编辑器（全屏「编辑」旁新增入口，方案 D2）
+            // The AR button: AR pop-up of this device's graph editor (the new entry beside
+            // the full-screen Edit, plan D2).
+            boolean arHover = arBtn.contains(mx, my);
+            g.fill(arBtn.x(), arBtn.y(), arBtn.x() + AR_W, arBtn.y() + EDIT_H,
+                NodeRenderer.withAlpha(NodeRenderer.ACC(), arHover ? 0x66 : 0x38));
+            g.renderOutline(arBtn.x(), arBtn.y(), AR_W, EDIT_H, arHover ? th.accentBright() : NodeRenderer.ACC());
+            String arLabel = t("ar");
+            g.drawString(font, arLabel, arBtn.x() + (AR_W - font.width(arLabel)) / 2, arBtn.y() + 5,
+                arHover ? th.textBright() : th.text(), false);
         }
         g.drawString(font, countText, countX, card.y() + 3, th.textMuted(), false);
         drawLegend(g, font, devs, card.x(), bottom + 2, card.w());
@@ -830,6 +847,11 @@ final class TerminalPlaneView {
         if (editBtn != null && editBtn.contains(mx, my)) {
             DeviceEntry d = selectedDevice(h);
             if (d != null) h.open(d);
+            return true;
+        }
+        if (arBtn != null && arBtn.contains(mx, my)) {
+            DeviceEntry d = selectedDevice(h);
+            if (d != null) h.openAr(d);
             return true;
         }
         if (!plane.contains(mx, my)) return false;

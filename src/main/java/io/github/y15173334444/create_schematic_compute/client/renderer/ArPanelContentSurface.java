@@ -61,6 +61,11 @@ public final class ArPanelContentSurface {
         painter = p;
     }
 
+    /** 复位到批 0 测试图案（交互屏关闭时回调）/ reset to the batch-0 test pattern (on screen close). */
+    public static void resetContentPainter() {
+        painter = ArPanelContentSurface::paintSpike;
+    }
+
     /** 当前离屏目标（诊断用，可能为 null）/ current offscreen target (diagnostics; may be null). */
     public static RenderTarget target() {
         return target;

@@ -31,6 +31,17 @@ public class ArPanelEntity extends Entity {
     private static final EntityDataAccessor<BlockPos> GRAPH_POS =
         SynchedEntityData.defineId(ArPanelEntity.class, EntityDataSerializers.BLOCK_POS);
 
+    /** 客户端开屏钩子（ClientSetup 注入；common 类不 import client 类——同 PortableTerminalItem 先例）。
+     *  Client screen-opening hook (injected by ClientSetup; the common class never imports
+     *  client classes — the PortableTerminalItem precedent). */
+    @FunctionalInterface
+    public interface ScreenOpener {
+        void open(ArPanelEntity panel);
+    }
+
+    /** 仅客户端赋值 / assigned on the client only. */
+    public static ScreenOpener screenOpener;
+
     public ArPanelEntity(EntityType<?> type, Level level) {
         super(type, level);
         this.noPhysics = true;
@@ -79,5 +90,18 @@ public class ArPanelEntity extends Entity {
         // Right-click opens the editor from batch 1 on (ray hits use the panel quad
         // intersection; basic pickability here).
         return true;
+    }
+
+    @Override
+    public net.minecraft.world.InteractionResult interact(
+            net.minecraft.world.entity.player.Player player, net.minecraft.world.InteractionHand hand) {
+        // 客户端右键 = 打开 AR 交互屏；服务端只回 CONSUME（编辑走既有 op 通道，不经实体）
+        // Client right-click opens the AR interaction screen; the server only answers
+        // CONSUME (edits ride the existing op channel, never the entity).
+        if (player.level().isClientSide && screenOpener != null) {
+            screenOpener.open(this);
+            return net.minecraft.world.InteractionResult.SUCCESS;
+        }
+        return net.minecraft.world.InteractionResult.CONSUME;
     }
 }

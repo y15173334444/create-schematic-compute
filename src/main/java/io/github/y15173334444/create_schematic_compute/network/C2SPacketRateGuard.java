@@ -153,6 +153,13 @@ public class C2SPacketRateGuard {
      *  capping leave-broadcast spam. */
     public static final Policy LEAVE = new Policy(6, 0.5);
 
+    /** AR 图面板召唤（终端「AR 弹出」）：合法节奏与开编辑器同款（一分钟几次）；突发 3、
+     *  回填 0.5/s——每次召唤都可能新建实体 + 回开屏包，不能当高频输入。 / AR panel summon
+     *  (the terminal's "AR pop-up"): the same legitimate pace as opening an editor (a few
+     *  per minute); burst 3, refill 0.5/s — each summon may spawn an entity and reply with
+     *  an open-screen packet, so it is not a high-frequency input. */
+    public static final Policy AR_PANEL_SUMMON = new Policy(3, 0.5);
+
     /** 保存/编译请求：服务端环检测 + 落盘 + 全量同步（O(图大小)，且同步发给全部编辑者——
      *  放大）。合法节奏 = 保存-检查-微调循环，约每 4-10 秒一次；突发 5 容纳一次迭代里的
      *  连续保存，回填 0.25/s（每 4 秒 1 次）覆盖密集保存循环。 / Save/compile request: the

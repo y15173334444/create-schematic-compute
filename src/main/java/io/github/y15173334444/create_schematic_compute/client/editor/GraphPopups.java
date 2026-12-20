@@ -48,10 +48,10 @@ final class GraphPopups {
         if (System.currentTimeMillis() >= importFeedbackUntil || ed.saveFeedbackText.isEmpty()) return;
         var mc = Minecraft.getInstance();
         int tw = mc.font.width(ed.saveFeedbackText) + 20;
-        int fy = NodeRenderer.isToolbarBottom() ? ed.host.asScreen().height - 60 : 26;
-        g.fill(ed.host.asScreen().width / 2 - tw / 2, fy, ed.host.asScreen().width / 2 + tw / 2, fy + 18, 0xCC2A3A2A);
-        g.renderOutline(ed.host.asScreen().width / 2 - tw / 2, fy, tw, 18, 0xFF6A8A4A);
-        g.drawString(mc.font, ed.saveFeedbackText, ed.host.asScreen().width / 2 - tw / 2 + 10, fy + 4, EditorTheme.get().textBright(), false);
+        int fy = NodeRenderer.isToolbarBottom() ? ed.host.canvasHeight() - 60 : 26;
+        g.fill(ed.host.canvasWidth() / 2 - tw / 2, fy, ed.host.canvasWidth() / 2 + tw / 2, fy + 18, 0xCC2A3A2A);
+        g.renderOutline(ed.host.canvasWidth() / 2 - tw / 2, fy, tw, 18, 0xFF6A8A4A);
+        g.drawString(mc.font, ed.saveFeedbackText, ed.host.canvasWidth() / 2 - tw / 2 + 10, fy + 4, EditorTheme.get().textBright(), false);
     }
 
     /** 热栏弹窗矩形（单源）：渲染（renderHotbarPopup）与点击判定共用同一计算——两处各
@@ -121,7 +121,7 @@ final class GraphPopups {
         if (editingCommentColorNode == null || commentButtons == null) return;
         int pw = 200, ph = 74;
         int px = 8;
-        int py = Math.max(4, (ed.host.asScreen().height - ph) / 2);
+        int py = Math.max(4, (ed.host.canvasHeight() - ph) / 2);
         g.fill(px, py, px + pw, py + ph, NodeRenderer.PBG());
         g.renderOutline(px, py, pw, ph, EditorTheme.get().sysBorder());
         String[] labels = {
@@ -184,7 +184,7 @@ final class GraphPopups {
         && !(ed.colorPicker.isVisible() && ed.colorPicker.contains((int)mx, (int)my))) {
         int pw = 200, ph = 74;
         int px = 8;
-        int py = Math.max(4, (ed.host.asScreen().height - ph) / 2);
+        int py = Math.max(4, (ed.host.canvasHeight() - ph) / 2);
         if (mx < px || mx > px + pw || my < py || my > py + ph) {
             closeCommentColorPopup();
             return true;

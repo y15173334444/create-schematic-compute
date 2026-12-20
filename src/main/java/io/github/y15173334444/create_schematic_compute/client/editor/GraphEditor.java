@@ -102,6 +102,12 @@ public class GraphEditor {
         void toggleRunning(boolean start);
         boolean isRunning();
         Screen asScreen();
+        /** 画布虚拟宽（编辑器坐标空间）；默认 = 真实屏幕宽。AR 面板覆盖为离屏画布尺寸。
+         *  Virtual canvas width (editor coordinate space); defaults to the real screen
+         *  width. The AR panel overrides it with the offscreen canvas size. */
+        default int canvasWidth() { return asScreen().width; }
+        /** 画布虚拟高；默认 = 真实屏幕高。/ Virtual canvas height; defaults to the real screen height. */
+        default int canvasHeight() { return asScreen().height; }
         default void pushUndoSnapshot() {}
         default void performUndo() {}
         default void performRedo() {}
@@ -1856,7 +1862,7 @@ public class GraphEditor {
         // Phase 2: update render generation tracking (used by MonitorScreen cache)
         lastRenderedGen = graph.graphGeneration;
         lastRenderedCamX = camX; lastRenderedCamY = camY; lastRenderedZoom = zoom;
-        lastRenderedScreenW = host.asScreen().width; lastRenderedScreenH = host.asScreen().height;
+        lastRenderedScreenW = host.canvasWidth(); lastRenderedScreenH = host.canvasHeight();
 
         // ── A=0: Grid ──
         renderer.renderGrid(g, camX, camY, zoom, lastRenderedScreenW, lastRenderedScreenH);
@@ -1953,7 +1959,7 @@ public class GraphEditor {
             // only the top HUD stays in the recording (input is already locked by the screen, so
             // the buttons are inert — hidden purely to keep the recorded frame clean).
             if (!isInSubGraph() && !perfBench.isRunning()) {
-                renderer.renderButtons(g, true, host.isRunning(), cycleWarning, saveFeedbackUntil, host.asScreen().width, host.asScreen().height);
+                renderer.renderButtons(g, true, host.isRunning(), cycleWarning, saveFeedbackUntil, host.canvasWidth(), host.canvasHeight());
                 // 网格吸附/书签/工具栏位置三键已迁往图标条；封装导入/导出按钮已迁往侧边栏「文件」面板。
                 // Grid snap / bookmarks / toolbar position moved into the rail; the encap
                 // import/export buttons moved into the sidebar Files panel.
@@ -2221,7 +2227,7 @@ public class GraphEditor {
             // The rebound pan button never acts on chrome: no panning over the toolbar,
             // the sub-graph Back button or the bottom-right corner buttons.
             if (panOnlyClick) {
-                int scrW = host.asScreen().width, scrH = host.asScreen().height;
+                int scrW = host.canvasWidth(), scrH = host.canvasHeight();
                 int toolY = NodeRenderer.toolbarBtnY(scrH);
                 boolean overToolbar = !isInSubGraph() && my >= toolY && my <= toolY + 18 && mx >= 4
                     && mx <= host.toolbarWidth();
@@ -2522,7 +2528,7 @@ public class GraphEditor {
         // Sub-graph Back click lives in the sidebar "Block" section (GraphSidebar.backRect).
         // 工具栏按钮（子图模式下隐藏） (Toolbar buttons, hidden in sub-graph mode)
         if (!isInSubGraph()) {
-            int btnY = NodeRenderer.toolbarBtnY(host.asScreen().height);
+            int btnY = NodeRenderer.toolbarBtnY(host.canvasHeight());
             if(mx>=4&&mx<=22&&my>=btnY&&my<=btnY+18){host.asScreen().onClose();return true;}
             if(mx>=26&&mx<=78&&my>=btnY&&my<=btnY+18){recompile(graph);return true;}
             if(mx>=82&&mx<=130&&my>=btnY&&my<=btnY+18){
@@ -3200,8 +3206,8 @@ public class GraphEditor {
         // The incremental anchor keeps the graph point under the cursor fixed.
         float oz = zoom;
         zoom = ScreenTransform.zoomStep(oz, sy);
-        camX = ScreenTransform.anchorPanX(camX, mx, host.asScreen().width, oz, zoom);
-        camY = ScreenTransform.anchorPanY(camY, my, host.asScreen().height, oz, zoom);
+        camX = ScreenTransform.anchorPanX(camX, mx, host.canvasWidth(), oz, zoom);
+        camY = ScreenTransform.anchorPanY(camY, my, host.canvasHeight(), oz, zoom);
         return true;
     }
 
@@ -3217,8 +3223,8 @@ public class GraphEditor {
         if (perfBench.isRunning()) return;
         float oz = zoom;
         zoom = ScreenTransform.pinchStep(oz, scale);
-        camX = ScreenTransform.anchorPanX(camX, cx, host.asScreen().width, oz, zoom);
-        camY = ScreenTransform.anchorPanY(camY, cy, host.asScreen().height, oz, zoom);
+        camX = ScreenTransform.anchorPanX(camX, cx, host.canvasWidth(), oz, zoom);
+        camY = ScreenTransform.anchorPanY(camY, cy, host.canvasHeight(), oz, zoom);
     }
 
     /** 侧边栏「方块」板块体（原顶栏整条搬入）：主图 = 图名编辑；子图 = 模式标识 + 返回。

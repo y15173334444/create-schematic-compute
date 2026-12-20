@@ -200,7 +200,7 @@ final class GraphSidebar {
      *  Current rail width (collapsed = 22px icons only; expanded = icon + label). */
     int width() { return railExpanded ? expandedRailWidth() : RAIL_W; }
 
-    private int railX() { return ed.host.asScreen().width - width(); }
+    private int railX() { return ed.host.canvasWidth() - width(); }
 
     /** 展开态宽度：图标 16 + 间距 4 + 最长标签 + 两侧留白（按当前语言实测）。
      *  Expanded width: icon 16 + gap 4 + the widest label + padding (measured live). */
@@ -276,7 +276,7 @@ final class GraphSidebar {
             case MONITOR -> PerfMonitorLayout.width(railX());
             default -> PANEL_W;
         };
-        return new int[]{railX() - pw + flyoutDx(pw), 0, pw, ed.host.asScreen().height};
+        return new int[]{railX() - pw + flyoutDx(pw), 0, pw, ed.host.canvasHeight()};
     }
 
     /** 「方块」板块图名行矩形（渲染与命中同用）。
@@ -376,7 +376,7 @@ final class GraphSidebar {
      *  the free gap left of any open flyout, half height). It no longer follows the last
      *  aim point — that point often sits under the flyout and the new node lands invisible. */
     double[] canvasAim() {
-        return new double[]{flyoutLeft() * 0.5, ed.host.asScreen().height * 0.5};
+        return new double[]{flyoutLeft() * 0.5, ed.host.canvasHeight() * 0.5};
     }
 
     /** 点是否落在侧栏（图标条或当前浮窗）上——节点库拖放的「放回原处 = 取消」区。
@@ -490,7 +490,7 @@ final class GraphSidebar {
         if (sub && !wasInSubGraph && open == Section.NONE) { closeBookmarksFlyout(); setSection(Section.GRAPH); }
         wasInSubGraph = sub;
 
-        int w = ed.host.asScreen().width, h = ed.host.asScreen().height;
+        int w = ed.host.canvasWidth(), h = ed.host.canvasHeight();
         int rx = railX();
         if (open == Section.GRAPH) renderGraphPanel(g, mx, my);
         if (open == Section.RADAR_VISUAL) renderRadarPanel(g, mx, my, true);

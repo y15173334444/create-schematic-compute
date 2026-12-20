@@ -210,6 +210,12 @@ public class AllPackets {
         registrar.playToServer(ScanSablePacket.TYPE, ScanSablePacket.CODEC,
                 rateLimited(ScanSablePacket.TYPE, C2SPacketRateGuard.SCAN_SABLE, ScanSablePacket::handle));
         registrar.playToClient(ScanSableResponsePacket.TYPE, ScanSableResponsePacket.CODEC, ScanSableResponsePacket::handle);
+        // AR 图面板：终端「AR 弹出」召唤（C→S）与召唤完成开屏（S→C）
+        // AR graph panel: the terminal's "AR pop-up" summon (C→S) and the summon-done
+        // open-screen reply (S→C).
+        registrar.playToServer(ArPanelSummonPacket.TYPE, ArPanelSummonPacket.CODEC,
+                rateLimited(ArPanelSummonPacket.TYPE, C2SPacketRateGuard.AR_PANEL_SUMMON, ArPanelSummonPacket::handle));
+        registrar.playToClient(ArPanelOpenPacket.TYPE, ArPanelOpenPacket.CODEC, ArPanelOpenPacket::handle);
         // v1.2.4+: Multiplayer collaboration
         // 批 2：编辑 op opt-in 丢弃回执——限流拒绝以 REJECT 契约回执发回（堵 pendingLocalOps
         // 静默泄漏），其余类型无客户端挂起状态、保持静默。
