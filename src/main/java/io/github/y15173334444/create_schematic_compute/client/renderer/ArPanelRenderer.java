@@ -67,7 +67,7 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
         Vector3f[] c = ArPanelBasis.corners(basis, hw, hh);
         VertexConsumer content = buffer.getBuffer(
             net.minecraft.client.renderer.RenderType.entityTranslucent(ArPanelContentSurface.TEXTURE_LOCATION));
-        emitQuad(content, m, c);
+        emitQuad(content, m, c, basis.normal());
 
         // 细边框：四条加厚线（SCREEN_PIXEL 同款 POSITION_COLOR，自发光）
         // Thin border: four thick lines (SCREEN_PIXEL-style POSITION_COLOR, self-lit).
@@ -81,14 +81,18 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
 
     private static long lastTexDiagNs = 0L;
 
-    private static void emitQuad(VertexConsumer buf, Matrix4f m, Vector3f[] c) {
+    private static void emitQuad(VertexConsumer buf, Matrix4f m, Vector3f[] c, Vector3f normal) {
         float[][] uv = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
         for (int i = 0; i < 4; i++) {
             buf.addVertex(m, c[i].x, c[i].y, c[i].z)
                 .setUv(uv[i][0], uv[i][1])
                 .setColor(255, 255, 255, 255)
                 .setUv1(0, 0) // overlay = NO_OVERLAY
-                .setUv2(ArPanelRenderTypes.FULLBRIGHT_UV, ArPanelRenderTypes.FULLBRIGHT_UV);
+                .setUv2(ArPanelRenderTypes.FULLBRIGHT_UV, ArPanelRenderTypes.FULLBRIGHT_UV)
+                // NEW_ENTITY 格式含 Normal 元素——漏设会 Missing elements in vertex: Normal（2026-12-20 崩溃实证）
+                // The NEW_ENTITY format carries a Normal element — missing it throws
+                // "Missing elements in vertex: Normal" (crash-proven 2026-12-20).
+                .setNormal(normal.x, normal.y, normal.z);
         }
     }
 
