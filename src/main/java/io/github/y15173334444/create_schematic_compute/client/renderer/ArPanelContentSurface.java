@@ -53,7 +53,7 @@ public final class ArPanelContentSurface {
     private static TextureTarget target;
     private static FboTexture texture;
     private static ContentPainter painter = ArPanelContentSurface::paintSpike;
-    private static boolean contentReadbackLogged;
+    private static int copyTextureId;
 
     private ArPanelContentSurface() {}
 
@@ -116,19 +116,38 @@ public final class ArPanelContentSurface {
             GuiGraphics g = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
             painter.paint(g, mc, CANVAS_W, CANVAS_H);
             g.flush();
-            // 一次性 readback：确认 FBO 内容（图案背景应深蓝 ~15 21 38）。
-            // One-shot readback to confirm the FBO content (the pattern background
-            // should read dark navy ~15 21 38).
-            if (!contentReadbackLogged) {
-                contentReadbackLogged = true;
-                java.nio.ByteBuffer px = org.lwjgl.BufferUtils.createByteBuffer(4);
-                com.mojang.blaze3d.platform.GlStateManager._readPixels(
-                    2, 2, 1, 1, org.lwjgl.opengl.GL11.GL_RGBA,
-                    org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
-                SchematicCompute.LOGGER.info(
-                    "[ardiag] fbo(2,2) after pattern = {} {} {} (expect navy)",
-                    px.get(0) & 0xFF, px.get(1) & 0xFF, px.get(2) & 0xFF);
+            // 降级链 ②（monitor-hud-mode-design §8.1 同款裁定）：本环境采样「当过渲染目标
+            // 的纹理」不出正确内容（2026-12-20 实证：FBO 读回品红、同 id 采样恒酒红；而
+            // 原版泥土纹理同路径正常）——画完把 FBO 复制进普通纹理，世界 quad 采样副本。
+            // Fallback chain step 2 (the §8.1-blessed workaround): in this environment,
+            // sampling a texture that has served as a render target yields wrong content
+            // (2026-12-20: the FBO reads back magenta while the same id samples as constant
+            // wine; the vanilla dirt texture through the identical path renders fine). Copy
+            // the FBO into a plain texture after painting; the world quad samples the copy.
+            // 裸 GL 仅此一处（glTexImage2D 初始化 + glCopyTexSubImage2D），例外理由与文档一致。
+            if (copyTextureId == 0) {
+                copyTextureId = com.mojang.blaze3d.platform.GlStateManager._genTexture();
+                com.mojang.blaze3d.platform.GlStateManager._bindTexture(copyTextureId);
+                org.lwjgl.opengl.GL11.glTexImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
+                    org.lwjgl.opengl.GL11.GL_RGBA8, CANVAS_W, CANVAS_H, 0,
+                    org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE,
+                    (java.nio.ByteBuffer) null);
+                org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_LINEAR);
+                org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL11.GL_TEXTURE_MAG_FILTER, org.lwjgl.opengl.GL11.GL_LINEAR);
+                org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL11.GL_TEXTURE_WRAP_S, org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE);
+                org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL11.GL_TEXTURE_WRAP_T, org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE);
+                texture.pointTo(copyTextureId);
             }
+            // FBO 仍绑在 READ 面（bindWrite 绑 GL_FRAMEBUFFER = 读写两面）——此刻复制
+            // The FBO is still bound on the read side (bindWrite binds GL_FRAMEBUFFER =
+            // both) — copy now.
+            com.mojang.blaze3d.platform.GlStateManager._bindTexture(copyTextureId);
+            org.lwjgl.opengl.GL11.glCopyTexSubImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
+                0, 0, 0, 0, CANVAS_W, CANVAS_H);
         } finally {
             mv.popMatrix();
             RenderSystem.applyModelViewMatrix();
