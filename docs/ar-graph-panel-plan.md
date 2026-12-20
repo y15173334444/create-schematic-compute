@@ -78,9 +78,11 @@
   `sendOp`、perf 锁、idle 唤醒等既有生命周期；图能力面取 `HostGraphScreen` 同款（通用图编辑）。
 - 鼠标事件坐标 = 当前指针射线 ∩ 面板 quad 的 UV × 虚拟画布尺寸 → `handleMouse*`
   （`AbstractGraphScreen` 的 `mouseClicked` 等是 final，转发口 `handleMouse*` 可覆盖）。
-- 虚拟画布尺寸：GraphEditor 变换读 `host.asScreen().width/height`（约 32 处）。
-  实施二选一：对 `asScreen()` 尺寸说真话（FBO 尺寸=窗口尺寸）或加 `canvasW/H` 小缝；
-  以「EditBox/侧栏零改动可用」为准。
+- 虚拟画布尺寸：GraphEditor 变换读 `host.asScreen().width/height`（编辑包内 24 处）。
+  **已定案（批 1）**：加 `Host.canvasWidth()/canvasHeight()` 小缝（默认 = 真实屏幕宽高，
+  24 处机械替换）；`ArGraphScreen` 覆盖为 1280×768。选缝不选「对尺寸说真话」的原因：
+  面板宽高比要固定 5:3（多人同看不能随各自窗口比例变形），EditBox/侧栏几何跟着
+  `c2sX/s2cY` 走、零改动可用。
 - **转视角**：按住修饰键（拟 RMB/Alt）暂握鼠标旋转相机——复用 `ControlSeatInputHandler`
   已导出的 `LocalPlayerMixin.turn()` 原始鼠标增量。
 - **拖面板**：抓面板头栏 → 相机平面内拖；拖动中滚轮推拉深度。Esc 关交互界面，面板留在世界。
