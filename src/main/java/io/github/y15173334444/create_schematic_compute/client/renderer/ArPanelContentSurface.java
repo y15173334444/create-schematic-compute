@@ -96,7 +96,8 @@ public final class ArPanelContentSurface {
             target.setClearColor(0.06f, 0.08f, 0.14f, 0.92f);
             target.clear(Minecraft.ON_OSX);
             RenderSystem.setProjectionMatrix(
-                new Matrix4f().setOrtho(0, CANVAS_W, CANVAS_H, 0, 1000, 32000),
+                new Matrix4f().setOrtho(0, CANVAS_W, CANVAS_H, 0, 1000,
+                    net.neoforged.neoforge.client.ClientHooks.getGuiFarPlane()),
                 VertexSorting.ORTHOGRAPHIC_Z);
             // modelview 必须与原版 GUI 轮一致：translation(0, 0, 10000 − guiFarPlane)
             //（GameRenderer.render 反汇编实证）——把画布 z=0 挪进正交可见窗的负 z 区。
@@ -159,9 +160,11 @@ public final class ArPanelContentSurface {
             lastDiagLogNs = System.nanoTime();
             var proj = RenderSystem.getProjectionMatrix();
             var mv = RenderSystem.getModelViewStack();
+            float far = net.neoforged.neoforge.client.ClientHooks.getGuiFarPlane();
             SchematicCompute.LOGGER.info(
-                "[ardiag] paint ran w={} h={} proj.m22={} proj.m32={} mv.m32={} fbo={}",
-                w, h, proj.m22(), proj.m32(), mv.m32(), target != null ? target.frameBufferId : -1);
+                "[ardiag] paint ran w={} h={} proj.m22={} proj.m32={} mv.m32={} far={} fbo={}",
+                w, h, proj.m22(), proj.m32(), mv.m32(), far,
+                target != null ? target.frameBufferId : -1);
         }
         g.fill(0, 0, w, h, 0xFFFF00FF);                       // ① magenta z=0
         g.fill(0, h / 2, w, h, -15000, 0xFFFFFF00);           // ② yellow z=-15000
@@ -176,9 +179,28 @@ public final class ArPanelContentSurface {
         buf.addVertex(m, 0, h / 2, -15000).setColor(0, 255, 0, 255);
         mc.renderBuffers().bufferSource().endBatch();
         g.drawString(mc.font, "DIAG", 20, 20, 0xFFFFFFFF, false); // ④ text
+        // ⑥ 终极判据：画完直接读 FBO 像素（FBO 仍绑定）——「画进 FBO 了吗」与「显示链路」
+        //    分离定案。左上 (2,2) 应品红、下方 (2, h-2) 应黄。
+        // The decisive readback: sample the FBO right after painting (still bound) —
+        // separates "did the draws land in the FBO" from "does the display show it".
+        // (2,2) should be magenta, (2, h-2) yellow.
+        if (System.nanoTime() - lastDiagLogNs < 100_000_000L) {
+            java.nio.ByteBuffer px = org.lwjgl.BufferUtils.createByteBuffer(4);
+            com.mojang.blaze3d.platform.GlStateManager._readPixels(
+                2, 2, 1, 1, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
+            int tl = px.get(0) & 0xFF | (px.get(1) & 0xFF) << 8 | (px.get(2) & 0xFF) << 16;
+            px.clear();
+            com.mojang.blaze3d.platform.GlStateManager._readPixels(
+                2, h - 2, 1, 1, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
+            int bl = px.get(0) & 0xFF | (px.get(1) & 0xFF) << 8 | (px.get(2) & 0xFF) << 16;
+            SchematicCompute.LOGGER.info(
+                "[ardiag] fbo readback topLeft=0x{}{} bottomLeft=0x{}{} (magenta=FF00FF yellow=00FFFF)",
+                Integer.toHexString(tl | 0x1000000).substring(1),
+                "", Integer.toHexString(bl | 0x1000000).substring(1), "");
+        }
     }
 
-    private static long lastDiagLogNs = Long.MIN_VALUE;
+    private static long lastDiagLogNs = 0L;
 
     /** 原批 0 测试图案（DIAG 收案后还原）/ the original batch-0 pattern (restore after DIAG). */
     private static void paintSpikeReal(GuiGraphics g, Minecraft mc, int w, int h) {
