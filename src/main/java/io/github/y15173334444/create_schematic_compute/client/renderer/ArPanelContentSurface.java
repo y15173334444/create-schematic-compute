@@ -84,7 +84,13 @@ public final class ArPanelContentSurface {
      */
     public static void renderOffscreen(Minecraft mc) {
         ensureReady(mc);
+        // 画前先清空共享批次里可能滞留的顶点：它们归属主目标，绑 FBO 后再 flush 会画进离屏
+        // Drain any vertices still parked in the shared batch first: they belong to the main
+        // target — flushing after the FBO is bound would paint them offscreen.
+        mc.renderBuffers().bufferSource().endBatch();
         Matrix4f prevProj = RenderSystem.getProjectionMatrix();
+        var mv = RenderSystem.getModelViewStack();
+        mv.pushMatrix();
         try {
             target.bindWrite(true);
             target.setClearColor(0.06f, 0.08f, 0.14f, 0.92f);
@@ -92,10 +98,22 @@ public final class ArPanelContentSurface {
             RenderSystem.setProjectionMatrix(
                 new Matrix4f().setOrtho(0, CANVAS_W, CANVAS_H, 0, 1000, 32000),
                 VertexSorting.ORTHOGRAPHIC_Z);
+            // modelview 必须置单位阵：GUI 轮到自己绘制才做这一步，RenderGuiEvent.Pre 时
+            // 仍是相机变换——不置的话画布坐标被相机矩阵甩飞（2026-12-20 实机：测试图案全丢、
+            // 只剩清屏色与一块错位填充盖住半张 FBO 的两色分界）。
+            // The modelview must go identity: the GUI pass only does this when it starts
+            // drawing, so at RenderGuiEvent.Pre it still carries the camera transform —
+            // without this the canvas coordinates are flung away by the camera matrix
+            // (2026-12-20 in-game: the test pattern vanished, leaving the clear colour and
+            // a mis-transformed fill covering half the FBO — the two-tone split).
+            mv.identity();
+            RenderSystem.applyModelViewMatrix();
             GuiGraphics g = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
             painter.paint(g, mc, CANVAS_W, CANVAS_H);
             g.flush();
         } finally {
+            mv.popMatrix();
+            RenderSystem.applyModelViewMatrix();
             target.unbindWrite();
             RenderSystem.setProjectionMatrix(prevProj, VertexSorting.ORTHOGRAPHIC_Z);
             // 主目标重绑（防御：任何中途异常都不能把 FBO 留成当前写入目标）
