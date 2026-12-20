@@ -54,6 +54,15 @@ public class ClientSetup {
             io.github.y15173334444.create_schematic_compute.network.ConsoleResponsePacket.clientHandler =
                 GraphConsole::deliverToOpenEditor;
             PortableTerminalItem.screenOpener = p -> Minecraft.getInstance().setScreen(new PortableTerminalScreen(p));
+            // AR 图面板内容面的离屏入口：显式挂游戏总线（仓内 ServerStopping/LoggingOut 同款
+            // 范式）——@EventBusSubscriber 默认总线存疑，2026-12-20 实机零触发实证后改走这里。
+            // The offscreen entry for the AR panel content surface: explicit game-bus
+            // registration (the repo's ServerStopping/LoggingOut playbook) — the
+            // @EventBusSubscriber default bus proved unreliable (zero invocations
+            // in-game on 2026-12-20), so the hook lives here.
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                net.neoforged.neoforge.client.event.RenderGuiEvent.Pre.class,
+                ClientSetup::onRenderGuiPre);
             // AR 图面板：实体右键/召唤回包都开 AR 交互屏（common 类只持钩子，不 import client）
             // AR graph panel: entity right-click and the summon reply both open the AR
             // interaction screen (the common class holds the hook only, never imports client).
@@ -140,17 +149,24 @@ public class ClientSetup {
     /**
      * AR 图面板内容面的离屏绘制入口（GUI 阶段，世界管线收工之后——方案 D7 与
      * {@code monitor-hud-mode-design.md} §八的区分点）。仅在世界中时跑；主菜单不跑。
+     * 注册走 clientSetup 里的 {@code NeoForge.EVENT_BUS.addListener}（游戏总线显式挂）。
      * Offscreen entry for the AR panel content surface (GUI stage, after the world
      * pipeline is done — the plan's D7 distinction from {@code monitor-hud-mode-design.md}
-     * §8). Runs only in-world; never on the main menu.
+     * §8). Runs only in-world; never on the main menu. Registered on the game bus via
+     * {@code NeoForge.EVENT_BUS.addListener} in clientSetup.
      */
-    @net.neoforged.bus.api.SubscribeEvent
     public static void onRenderGuiPre(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
+        if (SchematicCompute.LOGGER.isDebugEnabled() || !renderGuiHookSeen) {
+            renderGuiHookSeen = true;
+            SchematicCompute.LOGGER.info("[ardiag] RenderGuiEvent.Pre hook fired");
+        }
         io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface
             .renderOffscreen(mc);
     }
+
+    private static boolean renderGuiHookSeen;
 
     /** 不渲染任何东西的实体渲染器 */
     public static class NoRenderEntityRenderer extends EntityRenderer<ControlSeatEntity> {
