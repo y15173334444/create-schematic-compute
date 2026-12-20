@@ -60,13 +60,17 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
                 tex.getId(), fboTex, tex.getClass().getSimpleName(), tex.getId() == fboTex);
         }
 
-        // 内容 quad（TL→TR→BR→BL，UV v=0 在上）——走原版 entityTranslucent 通道
-        // （自定义 RenderType 的 shader/格式配对在 Veil 下可疑，先用最标准的纹理通道）
-        // Content quad (TL→TR→BR→BL, UV v=0 at the top) via the vanilla entityTranslucent
-        // path (the custom RenderType's shader/format pairing is suspect under Veil).
+        // 内容 quad（TL→TR→BR→BL，UV v=0 在上）——NeoForge unlit 通道：
+        // 自发光面板不能乘光照贴图（uv1/uv2 归属填错 = 采到暗光 = 暗红/黑，2026-12-20
+        // 实证）；getUnlitTranslucent 明示「fullbright quads look correct」。
+        // Content quad (TL→TR→BR→BL, UV v=0 at the top) on the NeoForge unlit path:
+        // a self-lit panel must not multiply the lightmap (wrong uv1/uv2 slot = dark
+        // sample = maroon/black, proven 2026-12-20); getUnlitTranslucent is documented
+        // for exactly "fullbright quads look correct".
         Vector3f[] c = ArPanelBasis.corners(basis, hw, hh);
         VertexConsumer content = buffer.getBuffer(
-            net.minecraft.client.renderer.RenderType.entityTranslucent(ArPanelContentSurface.TEXTURE_LOCATION));
+            net.neoforged.neoforge.client.NeoForgeRenderTypes.getUnlitTranslucent(
+                ArPanelContentSurface.TEXTURE_LOCATION));
         emitQuad(content, m, c, basis.normal());
 
         // 细边框：四条加厚线（SCREEN_PIXEL 同款 POSITION_COLOR，自发光）
