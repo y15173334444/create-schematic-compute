@@ -145,65 +145,10 @@ public final class ArPanelContentSurface {
     /** 批 0 测试图案：诊断采样路径的五件套（镜像判据/色阶/棋盘/边角/标题）。
      *  Batch-0 test pattern: five diagnostics for the sampling path (mirror check, colour
      *  bars, checkerboard, corner marks, title). */
+    /** 批 0 测试图案：诊断采样路径的五件套（镜像判据/色阶/棋盘/边角/标题）。
+     *  Batch-0 test pattern: five diagnostics for the sampling path (mirror check, colour
+     *  bars, checkerboard, corner marks, title). */
     private static void paintSpike(GuiGraphics g, Minecraft mc, int w, int h) {
-        // ── DIAG 暂时替换图案（读数矩阵，定案后还原）────────────────────────────
-        // ① 品红全屏 z=0（GuiGraphics 默认 z）② 黄下半 z=-15000（6 参 fill）
-        // ③ 绿上半：绕开 GuiGraphics、直接 bufferSource 原始顶点 z=-15000
-        // ④ 白字 ⑤ 每秒一条矩阵日志。
-        // 读数：全亮=全通；只品红=z0 可见 z 负不可见；只黄绿=z0 被裁；只绿=GuiGraphics
-        // 路径坏；全黑且主屏出现品红=FBO 解绑失败画进主帧；全黑主屏干净=落点在别处。
-        // DIAG — readout matrix (restore the pattern once pinned):
-        // (1) magenta full-canvas z=0; (2) yellow bottom half z=-15000 (6-arg fill);
-        // (3) green top half raw vertices at z=-15000 bypassing GuiGraphics;
-        // (4) white text; (5) one matrix log line per second.
-        if (System.nanoTime() - lastDiagLogNs > 1_000_000_000L) {
-            lastDiagLogNs = System.nanoTime();
-            var proj = RenderSystem.getProjectionMatrix();
-            var mv = RenderSystem.getModelViewStack();
-            float far = net.neoforged.neoforge.client.ClientHooks.getGuiFarPlane();
-            SchematicCompute.LOGGER.info(
-                "[ardiag] paint ran w={} h={} proj.m22={} proj.m32={} mv.m32={} far={} fbo={}",
-                w, h, proj.m22(), proj.m32(), mv.m32(), far,
-                target != null ? target.frameBufferId : -1);
-        }
-        g.fill(0, 0, w, h, 0xFFFF00FF);                       // ① magenta z=0
-        g.fill(0, h / 2, w, h, -15000, 0xFFFFFF00);           // ② yellow z=-15000
-        // ③ green raw quad z=-15000, bypassing GuiGraphics entirely
-        var buf = mc.renderBuffers().bufferSource()
-            .getBuffer(net.minecraft.client.renderer.RenderType.gui());
-        com.mojang.blaze3d.vertex.PoseStack pose = new com.mojang.blaze3d.vertex.PoseStack();
-        var m = pose.last().pose();
-        buf.addVertex(m, 0, 0, -15000).setColor(0, 255, 0, 255);
-        buf.addVertex(m, w, 0, -15000).setColor(0, 255, 0, 255);
-        buf.addVertex(m, w, h / 2, -15000).setColor(0, 255, 0, 255);
-        buf.addVertex(m, 0, h / 2, -15000).setColor(0, 255, 0, 255);
-        mc.renderBuffers().bufferSource().endBatch();
-        g.drawString(mc.font, "DIAG", 20, 20, 0xFFFFFFFF, false); // ④ text
-        // ⑥ 终极判据：画完直接读 FBO 像素（FBO 仍绑定）——「画进 FBO 了吗」与「显示链路」
-        //    分离定案。左上 (2,2) 应品红、下方 (2, h-2) 应黄。
-        // The decisive readback: sample the FBO right after painting (still bound) —
-        // separates "did the draws land in the FBO" from "does the display show it".
-        // (2,2) should be magenta, (2, h-2) yellow.
-        if (System.nanoTime() - lastDiagLogNs < 100_000_000L) {
-            java.nio.ByteBuffer px = org.lwjgl.BufferUtils.createByteBuffer(4);
-            com.mojang.blaze3d.platform.GlStateManager._readPixels(
-                2, 2, 1, 1, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
-            int tl = px.get(0) & 0xFF | (px.get(1) & 0xFF) << 8 | (px.get(2) & 0xFF) << 16;
-            px.clear();
-            com.mojang.blaze3d.platform.GlStateManager._readPixels(
-                2, h - 2, 1, 1, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
-            int bl = px.get(0) & 0xFF | (px.get(1) & 0xFF) << 8 | (px.get(2) & 0xFF) << 16;
-            SchematicCompute.LOGGER.info(
-                "[ardiag] fbo readback topLeft=0x{}{} bottomLeft=0x{}{} (magenta=FF00FF yellow=00FFFF)",
-                Integer.toHexString(tl | 0x1000000).substring(1),
-                "", Integer.toHexString(bl | 0x1000000).substring(1), "");
-        }
-    }
-
-    private static long lastDiagLogNs = 0L;
-
-    /** 原批 0 测试图案（DIAG 收案后还原）/ the original batch-0 pattern (restore after DIAG). */
-    private static void paintSpikeReal(GuiGraphics g, Minecraft mc, int w, int h) {
         // L/R 镜像判据：观者沿 -normal 看去，屏幕左应是小 u（左缘画 L、右缘画 R）
         // Mirror check: for a viewer along -normal the screen-left must be small u
         // (paint L at the left edge, R at the right edge).

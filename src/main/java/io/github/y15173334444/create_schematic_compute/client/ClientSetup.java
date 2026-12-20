@@ -158,9 +158,9 @@ public class ClientSetup {
     public static void onRenderGuiPre(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
-        if (SchematicCompute.LOGGER.isDebugEnabled() || !renderGuiHookSeen) {
+        if (!renderGuiHookSeen) {
             renderGuiHookSeen = true;
-            SchematicCompute.LOGGER.info("[ardiag] RenderGuiEvent.Pre hook fired");
+            SchematicCompute.LOGGER.info("[ardiag] RenderGuiEvent.Pre hook fired (once)");
         }
         io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface
             .renderOffscreen(mc);
