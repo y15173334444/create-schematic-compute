@@ -168,11 +168,14 @@ public final class ArPanelContentSurface {
             target = new TextureTarget(CANVAS_W, CANVAS_H, true, Minecraft.ON_OSX);
             texture = new FboTexture(target.getColorTextureId());
             mc.getTextureManager().register(TEXTURE_LOCATION, texture);
-        } else {
-            // FBO 重建/resize 后 color 纹理 id 可能变：包装体跟随
-            // After an FBO rebuild/resize the color texture id may change: the wrapper follows.
-            texture.pointTo(target.getColorTextureId());
         }
+        // 注意：此处**不能**在后续帧把包装体 re-point 回 FBO 纹理——复制纹理接管后
+        // （renderOffscreen 的 pointTo(copyTextureId)）那样做会把采样源每帧踢回坏路径
+        // （2026-12-20 实证：texId 恒等于 fboTexId、面板恒酒红）。
+        // Note: never re-point the wrapper back at the FBO texture on later frames —
+        // once the copy texture takes over (pointTo(copyTextureId) in renderOffscreen),
+        // doing so stomps the sampling source back onto the bad path every frame
+        // (2026-12-20: texId stayed equal to fboTexId and the panel stayed wine).
     }
 
     /** 批 0 测试图案：诊断采样路径的五件套（镜像判据/色阶/棋盘/边角/标题）。
