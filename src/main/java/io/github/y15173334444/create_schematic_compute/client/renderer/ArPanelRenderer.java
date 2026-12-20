@@ -49,10 +49,24 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
         float hh = ArPanelEntity.PANEL_HEIGHT / 2f;
         Matrix4f m = poseStack.last().pose();
 
-        // 内容 quad（TL→TR→BR→BL，UV v=0 在上）
-        // Content quad (TL→TR→BR→BL, UV v=0 at the top).
+        if (System.nanoTime() - lastTexDiagNs > 2_000_000_000L) {
+            lastTexDiagNs = System.nanoTime();
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            var tex = mc.getTextureManager().getTexture(ArPanelContentSurface.TEXTURE_LOCATION);
+            int fboTex = ArPanelContentSurface.target() != null
+                ? ArPanelContentSurface.target().getColorTextureId() : -1;
+            io.github.y15173334444.create_schematic_compute.SchematicCompute.LOGGER.info(
+                "[ardiag] quad texId={} fboTexId={} texClass={} (match={})",
+                tex.getId(), fboTex, tex.getClass().getSimpleName(), tex.getId() == fboTex);
+        }
+
+        // 内容 quad（TL→TR→BR→BL，UV v=0 在上）——走原版 entityTranslucent 通道
+        // （自定义 RenderType 的 shader/格式配对在 Veil 下可疑，先用最标准的纹理通道）
+        // Content quad (TL→TR→BR→BL, UV v=0 at the top) via the vanilla entityTranslucent
+        // path (the custom RenderType's shader/format pairing is suspect under Veil).
         Vector3f[] c = ArPanelBasis.corners(basis, hw, hh);
-        VertexConsumer content = buffer.getBuffer(ArPanelRenderTypes.CONTENT);
+        VertexConsumer content = buffer.getBuffer(
+            net.minecraft.client.renderer.RenderType.entityTranslucent(ArPanelContentSurface.TEXTURE_LOCATION));
         emitQuad(content, m, c);
 
         // 细边框：四条加厚线（SCREEN_PIXEL 同款 POSITION_COLOR，自发光）
@@ -65,12 +79,15 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
         }
     }
 
+    private static long lastTexDiagNs = 0L;
+
     private static void emitQuad(VertexConsumer buf, Matrix4f m, Vector3f[] c) {
         float[][] uv = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
         for (int i = 0; i < 4; i++) {
             buf.addVertex(m, c[i].x, c[i].y, c[i].z)
                 .setUv(uv[i][0], uv[i][1])
                 .setColor(255, 255, 255, 255)
+                .setUv1(0, 0) // overlay = NO_OVERLAY
                 .setUv2(ArPanelRenderTypes.FULLBRIGHT_UV, ArPanelRenderTypes.FULLBRIGHT_UV);
         }
     }
