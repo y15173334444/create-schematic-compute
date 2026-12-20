@@ -86,7 +86,8 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
     private static long lastTexDiagNs = 0L;
 
     private static void emitQuad(VertexConsumer buf, Matrix4f m, Vector3f[] c, Vector3f normal) {
-        float[][] uv = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        // V 翻转：纹理行 0 = FBO 底 = 画布底（flip V: texture row 0 is the canvas bottom）
+        float[][] uv = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
         for (int i = 0; i < 4; i++) {
             buf.addVertex(m, c[i].x, c[i].y, c[i].z)
                 .setUv(uv[i][0], uv[i][1])

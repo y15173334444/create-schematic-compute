@@ -54,6 +54,7 @@ public final class ArPanelContentSurface {
     private static FboTexture texture;
     private static ContentPainter painter = ArPanelContentSurface::paintSpike;
     private static int copyTextureId;
+    private static boolean readback2Logged;
 
     private ArPanelContentSurface() {}
 
@@ -148,6 +149,26 @@ public final class ArPanelContentSurface {
             com.mojang.blaze3d.platform.GlStateManager._bindTexture(copyTextureId);
             org.lwjgl.opengl.GL11.glCopyTexSubImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
                 0, 0, 0, 0, CANVAS_W, CANVAS_H);
+            // 三点一次性 readback（GL 原点在左下）：(640,384) 应底色、(100,28) 应红色阶、
+            // (200,618) 应棋盘亮格——定「酒红底」之谜是画侧还是显示侧。
+            // One-shot three-point readback (GL origin bottom-left): (640,384) should be
+            // the background, (100,28) the red bar, (200,618) the light checker square —
+            // to pin whether the wine background is painted or displayed wrong.
+            if (!readback2Logged) {
+                readback2Logged = true;
+                int[][] pts = {{640, 384}, {100, 28}, {200, 618}};
+                StringBuilder sb = new StringBuilder();
+                for (int[] pt : pts) {
+                    java.nio.ByteBuffer px = org.lwjgl.BufferUtils.createByteBuffer(4);
+                    com.mojang.blaze3d.platform.GlStateManager._readPixels(
+                        pt[0], pt[1], 1, 1, org.lwjgl.opengl.GL11.GL_RGBA,
+                        org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
+                    sb.append(' ').append(pt[0]).append(',').append(pt[1])
+                        .append("=rgb(").append(px.get(0) & 0xFF).append(',')
+                        .append(px.get(1) & 0xFF).append(',').append(px.get(2) & 0xFF).append(')');
+                }
+                SchematicCompute.LOGGER.info("[ardiag] fbo points:{}", sb);
+            }
         } finally {
             mv.popMatrix();
             RenderSystem.applyModelViewMatrix();
