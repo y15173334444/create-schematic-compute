@@ -156,18 +156,22 @@ public final class ArPanelContentSurface {
             // to pin whether the wine background is painted or displayed wrong.
             if (!readback2Logged) {
                 readback2Logged = true;
-                int[][] pts = {{640, 384}, {100, 28}, {200, 618}};
-                StringBuilder sb = new StringBuilder();
-                for (int[] pt : pts) {
-                    java.nio.ByteBuffer px = org.lwjgl.BufferUtils.createByteBuffer(4);
-                    com.mojang.blaze3d.platform.GlStateManager._readPixels(
-                        pt[0], pt[1], 1, 1, org.lwjgl.opengl.GL11.GL_RGBA,
-                        org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
-                    sb.append(' ').append(pt[0]).append(',').append(pt[1])
-                        .append("=rgb(").append(px.get(0) & 0xFF).append(',')
-                        .append(px.get(1) & 0xFF).append(',').append(px.get(2) & 0xFF).append(')');
+                // 整幅 FBO 16×9 降采样网格：每点 rrggbb 十六进制，行内空格分隔
+                // Full 16x9 downsampled grid of the FBO: rrggbb hex per cell
+                StringBuilder sb = new StringBuilder("\n[ardiag] fbo grid 16x9 (GL origin bottom-left):\n");
+                for (int gy = 8; gy >= 0; gy--) {
+                    for (int gx = 0; gx < 16; gx++) {
+                        java.nio.ByteBuffer px = org.lwjgl.BufferUtils.createByteBuffer(4);
+                        com.mojang.blaze3d.platform.GlStateManager._readPixels(
+                            gx * CANVAS_W / 16 + 2, gy * CANVAS_H / 9 + 2, 1, 1,
+                            org.lwjgl.opengl.GL11.GL_RGBA,
+                            org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
+                        sb.append(String.format("%02x%02x%02x ",
+                            px.get(0) & 0xFF, px.get(1) & 0xFF, px.get(2) & 0xFF));
+                    }
+                    sb.append('\n');
                 }
-                SchematicCompute.LOGGER.info("[ardiag] fbo points:{}", sb);
+                SchematicCompute.LOGGER.info(sb.toString());
             }
         } finally {
             mv.popMatrix();
