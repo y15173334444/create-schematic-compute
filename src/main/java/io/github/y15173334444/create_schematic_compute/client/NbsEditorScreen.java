@@ -620,12 +620,100 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
      *  Top-bar widths (icon buttons 20, text buttons 36 — compact; field feedback: the
      *  text buttons were too crowded). */
     private static final int[] TOP_BTN_W = {20, 36, 20, 20, 20, 20, 36};
-    /** 图标钮字形：× ? ▤ ↷ ↶（保存/视图保持文字——主操作与模式指示要可读）。
-     *  ▤ = 文件钮：导入/导出两键并成一枚，点开文件菜单（新建/导入/导出）。
-     *  Icon glyphs (save / view stay textual — the primary action and the mode indicator
-     *  need to read). ▤ = the file button: import & export merged into one icon opening
-     *  the file menu (new / import / export). */
-    private static final String IC_CLOSE = "×", IC_GUIDE = "?", IC_FILE = "▤", IC_REDO = "↷", IC_UNDO = "↶";
+
+    /** 顶栏像素图标边长（10×10，与层行图标同族点阵风格）。
+     *  Top-bar pixel-icon edge (10×10, the same hand-drawn pixel style as the layer-row icons). */
+    static final int TOP_ICON_SIZE = 10;
+
+    /**
+     * 顶栏图标钮的 10×10 字符串位图（{@code '#'} = 着色、{@code '.'} = 透明；null = 文字钮）。
+     * 界面符号钮全部改像素点阵：关闭 / 指南 / 文件 / 重做 / 撤销；保存与视图（模式指示）
+     * 按既有口径保留文字。
+     * <p>The top-bar icon buttons' 10×10 string bitmaps ({@code '#'} = tinted, {@code '.'} =
+     * transparent; null = a text button). The symbol buttons become pixel-drawn glyphs —
+     * close / guide / file / redo / undo — while Save and the view toggle keep text per the
+     * existing rule (the primary action and the mode indicator stay readable).</p>
+     */
+    static final String[][] TOP_BAR_ICONS = {
+        { // TB_CLOSE — ×
+            "##......##",
+            "###....###",
+            ".###..###.",
+            "..######..",
+            "...####...",
+            "...####...",
+            "..######..",
+            ".###..###.",
+            "###....###",
+            "##......##"
+        },
+        null, // TB_SAVE 保留文字 / stays textual
+        { // TB_GUIDE — ?
+            "..######..",
+            ".##....##.",
+            "##......##",
+            "........##",
+            ".......##.",
+            "......##..",
+            ".....##...",
+            ".....##...",
+            "..........",
+            ".....##..."
+        },
+        { // TB_FILE — 文件夹（文件菜单：新建/导入/导出）/ folder (file menu: new / import / export)
+            "..........",
+            ".###......",
+            "#...######",
+            "#........#",
+            "#........#",
+            "#........#",
+            "#........#",
+            "#........#",
+            "##########",
+            ".........."
+        },
+        { // TB_REDO — →
+            "..........",
+            "..........",
+            "....##....",
+            "....###...",
+            "....####..",
+            ".#########",
+            "....####..",
+            "....###...",
+            "....##....",
+            ".........."
+        },
+        { // TB_UNDO — ←
+            "..........",
+            "..........",
+            "....##....",
+            "...###....",
+            "..####....",
+            "#########.",
+            "..####....",
+            "...###....",
+            "....##....",
+            ".........."
+        },
+        null  // TB_VIEW 保留文字 / stays textual
+    };
+
+    /** 逐行按连续段填充 10×10 图标位图。 / Blit a 10×10 icon bitmap row by row in runs. */
+    private static void drawTopBarIcon(GuiGraphics g, int x, int y, int icon, int color) {
+        String[] bmp = TOP_BAR_ICONS[icon];
+        if (bmp == null) return;
+        for (int r = 0; r < bmp.length; r++) {
+            String row = bmp[r];
+            int c = 0;
+            while (c < row.length()) {
+                if (row.charAt(c) != '#') { c++; continue; }
+                int start = c;
+                while (c < row.length() && row.charAt(c) == '#') c++;
+                g.fill(x + start, y + r, x + c, y + r + 1, color);
+            }
+        }
+    }
 
     /** 顶栏按钮矩形表：右起排布（右留 4px、按钮间 2px），y=4、高 18。
      *  Top-bar rects, right to left (4px right margin, 2px gaps), y=4, h=18. */
@@ -690,20 +778,27 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
             g.drawString(font, title, 6, 10, C_TEXT, false);
         }
 
-        String[] labels = {
-            IC_CLOSE,
-            I18n.get("gui.create_schematic_compute.nbs_save"),
-            IC_GUIDE,
-            IC_FILE,
-            IC_REDO,
-            IC_UNDO,
-            I18n.get(view == View.ROLL ? "gui.create_schematic_compute.nbs_view_roll"
-                                       : "gui.create_schematic_compute.nbs_view_lane"),
-        };
         int[][] r = topBarRects(width);
         for (int i = 0; i < r.length; i++) {
             boolean on = (i == TB_GUIDE && showGuide) || (i == TB_FILE && fileMenuOpen);
-            button(g, r[i][0], r[i][1], r[i][2], r[i][3], labels[i], mx, my, on);
+            if (TOP_BAR_ICONS[i] != null) {
+                // 像素图标钮：底 + 描边 + 居中点阵图标（与层行 iconButton 同口径）
+                // Pixel icon button: bg + outline + centred bitmap glyph (same as iconButton).
+                boolean hover = inRect(r[i][0], r[i][1], r[i][2], r[i][3], mx, my);
+                g.fill(r[i][0], r[i][1], r[i][0] + r[i][2], r[i][1] + r[i][3],
+                    on ? C_BTN_ON() : (hover ? C_HOVER() : C_BTN()));
+                g.renderOutline(r[i][0], r[i][1], r[i][2], r[i][3], C_BORDER());
+                drawTopBarIcon(g, r[i][0] + (r[i][2] - TOP_ICON_SIZE) / 2,
+                    r[i][1] + (r[i][3] - TOP_ICON_SIZE) / 2, i, C_TEXT);
+            } else {
+                String label = switch (i) {
+                    case TB_SAVE -> I18n.get("gui.create_schematic_compute.nbs_save");
+                    case TB_VIEW -> I18n.get(view == View.ROLL ? "gui.create_schematic_compute.nbs_view_roll"
+                                                               : "gui.create_schematic_compute.nbs_view_lane");
+                    default -> "";
+                };
+                button(g, r[i][0], r[i][1], r[i][2], r[i][3], label, mx, my, on);
+            }
         }
 
         if (System.currentTimeMillis() < feedbackUntil && !feedbackText.isEmpty()) {

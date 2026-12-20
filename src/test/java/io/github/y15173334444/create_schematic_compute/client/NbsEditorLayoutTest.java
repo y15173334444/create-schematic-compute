@@ -34,6 +34,26 @@ class NbsEditorLayoutTest {
     }
 
     @Test
+    @DisplayName("top-bar symbol buttons use 10×10 pixel bitmaps; save/view stay text / 顶栏符号钮为像素位图、保存与视图保留文字")
+    void testTopBarPixelIcons() {
+        assertEquals(NbsEditorScreen.topBarRects(400).length, NbsEditorScreen.TOP_BAR_ICONS.length);
+        for (int i = 0; i < NbsEditorScreen.TOP_BAR_ICONS.length; i++) {
+            String[] bmp = NbsEditorScreen.TOP_BAR_ICONS[i];
+            if (i == NbsEditorScreen.TB_SAVE || i == NbsEditorScreen.TB_VIEW) {
+                assertNull(bmp, "save and the view toggle stay textual");
+                continue;
+            }
+            assertNotNull(bmp, "symbol button " + i + " has a pixel icon");
+            assertEquals(NbsEditorScreen.TOP_ICON_SIZE, bmp.length, "icon height");
+            for (String row : bmp) {
+                assertEquals(NbsEditorScreen.TOP_ICON_SIZE, row.length(), "icon row width");
+                for (int c = 0; c < row.length(); c++)
+                    assertTrue(row.charAt(c) == '#' || row.charAt(c) == '.', "bitmap uses only # and .");
+            }
+        }
+    }
+
+    @Test
     @DisplayName("file menu rows tile under the file button, right edges aligned / 文件菜单贴文件钮下方、右缘对齐、行首尾相接")
     void testFileMenuRects() {
         int width = 400;
