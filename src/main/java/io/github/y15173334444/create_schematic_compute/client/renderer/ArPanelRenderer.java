@@ -70,7 +70,7 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
         Vector3f[] c = ArPanelBasis.corners(basis, hw, hh);
         VertexConsumer content = buffer.getBuffer(
             net.neoforged.neoforge.client.NeoForgeRenderTypes.getUnlitTranslucent(
-                ArPanelContentSurface.TEXTURE_LOCATION));
+                net.minecraft.resources.ResourceLocation.parse("minecraft:textures/block/dirt.png"))); // DIAG: known-good vanilla texture
         emitQuad(content, m, c, basis.normal());
 
         // 细边框：四条加厚线（SCREEN_PIXEL 同款 POSITION_COLOR，自发光）

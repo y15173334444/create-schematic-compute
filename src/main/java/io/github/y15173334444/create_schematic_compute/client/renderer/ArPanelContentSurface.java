@@ -53,6 +53,7 @@ public final class ArPanelContentSurface {
     private static TextureTarget target;
     private static FboTexture texture;
     private static ContentPainter painter = ArPanelContentSurface::paintSpike;
+    private static boolean contentReadbackLogged;
 
     private ArPanelContentSurface() {}
 
@@ -115,6 +116,19 @@ public final class ArPanelContentSurface {
             GuiGraphics g = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
             painter.paint(g, mc, CANVAS_W, CANVAS_H);
             g.flush();
+            // 一次性 readback：确认 FBO 内容（图案背景应深蓝 ~15 21 38）。
+            // One-shot readback to confirm the FBO content (the pattern background
+            // should read dark navy ~15 21 38).
+            if (!contentReadbackLogged) {
+                contentReadbackLogged = true;
+                java.nio.ByteBuffer px = org.lwjgl.BufferUtils.createByteBuffer(4);
+                com.mojang.blaze3d.platform.GlStateManager._readPixels(
+                    2, 2, 1, 1, org.lwjgl.opengl.GL11.GL_RGBA,
+                    org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
+                SchematicCompute.LOGGER.info(
+                    "[ardiag] fbo(2,2) after pattern = {} {} {} (expect navy)",
+                    px.get(0) & 0xFF, px.get(1) & 0xFF, px.get(2) & 0xFF);
+            }
         } finally {
             mv.popMatrix();
             RenderSystem.applyModelViewMatrix();
