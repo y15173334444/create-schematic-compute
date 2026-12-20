@@ -71,7 +71,9 @@ class NbsSongTest {
         NbsSong s = NbsSong.read(handEncodedV5());
         assertEquals(5, s.version);
         assertEquals("A", s.songName);
-        assertEquals(10, s.songLength);
+        // 头部记录 10 但只有一个 tick 0 音符：曲长以音符范围为准（过期头部被归一）
+        // The header says 10 but there is only a tick-0 note: length follows the notes.
+        assertEquals(1, s.songLength, "songLength normalises to the note extent (stale header ignored)");
         assertEquals(1000, s.tempo);
         assertTrue(s.loop);
         assertEquals(2, s.maxLoopCount);
@@ -123,7 +125,6 @@ class NbsSongTest {
         s.originalAuthor = "OA";
         s.description = "DESC";
         s.tempo = 1250;
-        s.songLength = 20;
         s.loop = true;
         s.maxLoopCount = 5;
         s.loopStartTick = 4;
@@ -146,6 +147,7 @@ class NbsSongTest {
 
         byte[] bytes = s.write();
         NbsSong r = NbsSong.read(bytes);
+        assertEquals(52, s.songLength, "tail notes pin the header length");
         assertEquals(s, r, "v5 round trip must preserve all fields");
         assertEquals(4, r.noteCount());
         // sparse ticks preserved
@@ -215,6 +217,33 @@ class NbsSongTest {
         s.putNote(9, 0, 0, 33, 100, 100, 0);
         assertEquals(9, s.maxTick());
         assertEquals(10, s.computeLength());
+    }
+
+    @Test
+    @DisplayName("曲长随尾部音符增删，并在保存/重开后仍生效 / songLength follows tail edits across save/reopen")
+    void songLengthFollowsTailEditsAcrossSaveReopen() {
+        NbsSong s = new NbsSong();
+        s.putNote(0, 0, 0, 45, 100, 100, 0);
+        s.putNote(10, 0, 0, 45, 100, 100, 0);
+        assertEquals(11, s.songLength, "placing a tail note updates the header length");
+
+        // 退出编辑器再进入同款往返（旧实现把曲长冻结在首次回填值，尾部编辑不再改长度）
+        // The exit-and-re-enter round trip (the old code froze the length on first back-fill).
+        NbsSong reopened = NbsSong.read(s.write());
+        assertEquals(11, reopened.songLength, "round-trip keeps the derived length");
+        reopened.removeNote(10, 0);
+        assertEquals(1, reopened.songLength, "removing the tail note shrinks the length (no blank tail)");
+        reopened.putNote(30, 0, 0, 45, 100, 100, 0);
+        assertEquals(31, reopened.songLength, "adding a farther tail note grows the length (no truncation)");
+        reopened.moveNote(0, 0, 40, 0);
+        assertEquals(41, reopened.songLength, "moving a note farther out updates the length");
+        reopened.removeNote(30, 0);
+        reopened.removeNote(40, 0);
+        assertEquals(0, reopened.songLength, "an emptied song has length 0");
+        // 写出永远写出当前音符范围，不携带任何过期缓存
+        // write() always emits the current note extent, never a stale cached value.
+        reopened.putNote(7, 0, 0, 45, 100, 100, 0);
+        assertEquals(8, NbsSong.read(reopened.write()).songLength);
     }
 
     @Test

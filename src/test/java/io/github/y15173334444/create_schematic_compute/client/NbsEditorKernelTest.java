@@ -32,6 +32,24 @@ class NbsEditorKernelTest {
     }
 
     @Test
+    void songLengthFollowsNoteEditsAndUndo() {
+        NbsSong song = newSong();
+        NbsEditorKernel k = new NbsEditorKernel(song);
+
+        k.toggleNote(5, 0, 45, 0);
+        assertEquals(6, song.songLength, "placing a note extends the length to its tick + 1");
+        k.toggleNote(20, 0, 45, 0);
+        assertEquals(21, song.songLength, "a farther tail note extends it again");
+        assertTrue(k.performUndo());
+        assertEquals(6, song.songLength, "undoing the tail note shrinks the length back");
+        assertTrue(k.performRedo());
+        assertEquals(21, song.songLength, "redo restores the tail length");
+        assertTrue(k.performUndo());
+        assertTrue(k.performUndo());
+        assertEquals(0, song.songLength, "an emptied song reports length 0");
+    }
+
+    @Test
     void setLayerMutedTogglesAndUndoRestores() {
         NbsSong song = newSong();
         NbsEditorKernel k = new NbsEditorKernel(song);

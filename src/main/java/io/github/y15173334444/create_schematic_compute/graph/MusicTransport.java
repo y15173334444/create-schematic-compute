@@ -66,7 +66,10 @@ public final class MusicTransport {
         playing = true;
         finishedPulse = false;
         if (song != null) {
-            int passEnd = song.songLength > 0 ? song.songLength : song.computeLength();
+            // 曲长以音符范围为准（头部 songLength 可能过期——尾音留白/截断的根因）
+            // Length follows the note extent (the header songLength can be stale — the
+            // root of the blank-tail / truncation defect).
+            int passEnd = song.computeLength();
             if (passEnd > 0 && head >= passEnd) head = 0f;
         }
         nextFire = (int) Math.ceil(head);
@@ -158,7 +161,7 @@ public final class MusicTransport {
         finishedPulse = false;
         if (!playing || song == null || dt <= 0) return out;
 
-        int passEnd = song.songLength > 0 ? song.songLength : song.computeLength();
+        int passEnd = song.computeLength();   // 轨长恒随音符范围 / length always follows the notes
         if (passEnd <= 0) { playing = false; finishedPulse = true; return out; }
 
         float tps = Math.max(0.01f, song.tempo / 100f);

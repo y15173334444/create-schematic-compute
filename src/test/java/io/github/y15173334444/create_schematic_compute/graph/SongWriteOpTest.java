@@ -140,9 +140,8 @@ class SongWriteOpTest {
         NbsSong src = sampleSong();
         src.addLayer();
         src.layers.get(1).name = "bass";
-        src.putNote(8, 1, 2, 33, 70, 100, -30);
-        src.songLength = src.computeLength();   // 读回时 songLength=0 会回填曲长——对齐期望
-                                                // read() back-fills songLength when 0 — align the expectation
+        src.putNote(8, 1, 2, 33, 70, 100, -30);   // 曲长随尾音自动同步（computeLength=9）/ length auto-syncs
+        src.songLength = src.computeLength();     // 写出/读入同口径的显式对齐 / explicit alignment
 
         NodeGraph g = new NodeGraph();
         GraphNode music = g.addNode(NodeType.MUSIC, 0, 0);

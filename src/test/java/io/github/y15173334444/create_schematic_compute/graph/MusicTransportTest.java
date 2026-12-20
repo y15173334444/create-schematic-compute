@@ -66,6 +66,28 @@ class MusicTransportTest {
     }
 
     @Test
+    @DisplayName("播放长度以音符范围为准，过期头部 songLength 不截断也不留白 / stale header length ignored")
+    void staleHeaderLengthIgnored() {
+        // 过期偏短的头部：旧实现会截断尾部音符 / stale shorter header used to truncate the tail
+        NbsSong shortHeader = song(0, 10);
+        shortHeader.songLength = 2;
+        MusicTransport tr = new MusicTransport();
+        tr.play(0);
+        List<NoteEvent> all = new ArrayList<>();
+        for (int i = 0; i < 12; i++) all.addAll(tr.advance(shortHeader, DT));
+        assertEquals(2, all.size(), "the tick-10 note still fires despite the shorter stale header");
+        assertFalse(tr.isPlaying(), "playback ends at the note extent");
+
+        // 过期偏长的头部：旧实现会在尾部留白 / stale longer header used to leave a blank tail
+        NbsSong longHeader = song(0);
+        longHeader.songLength = 100;
+        MusicTransport tr2 = new MusicTransport();
+        tr2.play(0);
+        for (int i = 0; i < 3; i++) tr2.advance(longHeader, DT);
+        assertFalse(tr2.isPlaying(), "playback stops at the note extent, not at the stale header");
+    }
+
+    @Test
     @DisplayName("静音层不展开（预览/世界播放同源过滤）/ muted layers never expand")
     void mutedLayerSkipped() {
         NbsSong s = new NbsSong();

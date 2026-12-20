@@ -103,6 +103,31 @@ class NbsLaneViewTest {
     }
 
     @Test
+    @DisplayName("层列表可视带外的行不绘制（滚动后不再有幽灵行盖住面板头按钮）/ out-of-band layer rows are clipped")
+    void testLayerRowVisibility() {
+        int listTop = 28 + 18, listBottom = 300 - 26, rh = 20;
+        assertFalse(NbsEditorScreen.layerRowVisible(listTop - rh, rh, listTop, listBottom),
+            "the row just above the list (scrolled past) must not paint over the header");
+        assertFalse(NbsEditorScreen.layerRowVisible(listTop - 1, rh, listTop, listBottom));
+        assertTrue(NbsEditorScreen.layerRowVisible(listTop, rh, listTop, listBottom), "first row starts at the list top");
+        assertTrue(NbsEditorScreen.layerRowVisible(listBottom - rh, rh, listTop, listBottom),
+            "the last fully fitting row shows");
+        assertFalse(NbsEditorScreen.layerRowVisible(listBottom - rh + 1, rh, listTop, listBottom),
+            "a row spilling past the list bottom is hidden");
+        // 滚一层后层 0 落在 listTop − rh（旧实现会画到面板头），层 1 顶在 listTop
+        // After one notch layer 0 sits at listTop − rh (the old ghost row); layer 1 starts at listTop.
+        for (int scroll = 0; scroll < 4; scroll++) {
+            for (int i = 0; i < 6; i++) {
+                int y = listTop + (i - scroll) * rh;
+                if (NbsEditorScreen.layerRowVisible(y, rh, listTop, listBottom)) {
+                    assertTrue(y >= listTop && y + rh <= listBottom,
+                        "a visible row never overlaps the panel header or the transport bar");
+                }
+            }
+        }
+    }
+
+    @Test
     @DisplayName("tick mapping is linear in pxPerTick / tick 映射随像素每 tick 线性")
     void testTickAt() {
         var grid = new NbsLaneGrid();

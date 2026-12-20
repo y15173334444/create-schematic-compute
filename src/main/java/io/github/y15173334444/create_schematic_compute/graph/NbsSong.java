@@ -161,12 +161,15 @@ public final class NbsSong {
         ensureLayerIndex(layer);
         Note n = new Note(tick, layer, instrument, key, velocity, panning, pitch);
         notes.put(pack(tick, layer), n);
+        syncSongLength();
         return n;
     }
 
     /** 删除 (tick,layer) 音符。返回是否删除了内容。 */
     public boolean removeNote(int tick, int layer) {
-        return notes.remove(pack(tick, layer)) != null;
+        boolean removed = notes.remove(pack(tick, layer)) != null;
+        if (removed) syncSongLength();
+        return removed;
     }
 
     /** 移动音符到新 (tick,layer)；若目标已有音符则替换。 */
@@ -176,6 +179,7 @@ public final class NbsSong {
         ensureLayerIndex(toLayer);
         n.tick = toTick; n.layer = toLayer;
         notes.put(pack(toTick, toLayer), n);
+        syncSongLength();
         return n;
     }
 
@@ -202,6 +206,7 @@ public final class NbsSong {
         }
         notes.clear();
         notes.putAll(rebuilt);
+        syncSongLength();
     }
 
     /** 移动一层（层重排）：from → to，其余层顺移；音符层号随之改写（键随层号重建）。
@@ -221,11 +226,23 @@ public final class NbsSong {
         }
         notes.clear();
         notes.putAll(rebuilt);
+        syncSongLength();
     }
 
-    /** 曲长（tick）= 音符末 tick + 1；无音符为 0。 */
+    /** 曲长（tick）= 音符末 tick + 1；无音符为 0。曲长的唯一真相源——头部 {@code songLength}
+     *  只是它的缓存，由所有音符变更路径（及读入/写出）自动同步，否则退出再进入后新增/删除
+     *  尾部音符不会改变曲目长度（留白或截断，实测反馈）。
+     *  Song length (ticks) = last note tick + 1, 0 when empty. The single source of truth —
+     *  the header {@code songLength} is only its cache, kept in sync by every note-mutating
+     *  path (and read/write), otherwise adding/removing tail notes after re-entering the
+     *  editor no longer changes the song length (blank tail or truncation, field feedback). */
     public int computeLength() {
         return notes.isEmpty() ? 0 : maxTick() + 1;
+    }
+
+    /** 将头部曲长缓存同步到 {@link #computeLength()}。 / sync the header length cache. */
+    private void syncSongLength() {
+        songLength = computeLength();
     }
 
     /** 深拷贝（节点复制/粘贴用）。Deep copy for node copy/paste. */
@@ -323,6 +340,7 @@ public final class NbsSong {
     /** 完整写出（header + notes + layers + custom instruments）。 */
     private byte[] writeFull() {
         ByteArrayOutputStream bos = new ByteArrayOutputStream(256);
+        syncSongLength();                   // 头部曲长恒等于音符范围 / header length always follows the notes
         writeShort(bos, 0);
         bos.write(5);
         bos.write(vanillaInstrumentCount & 0xFF);
@@ -483,7 +501,7 @@ public final class NbsSong {
             int maxLayer = -1;
             for (Note n : s.notes.values()) if (n.layer > maxLayer) maxLayer = n.layer;
             while (s.layers.size() <= maxLayer) s.layers.add(new Layer());
-            if (s.songLength == 0) s.songLength = s.computeLength();
+            s.syncSongLength();    // 文件头的曲长可能过期：以读到的音符范围为准 / header may be stale
             return s;
         } catch (java.nio.BufferUnderflowException e) {
             throw new IllegalArgumentException("NBS: truncated or malformed data", e);

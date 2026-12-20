@@ -456,7 +456,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     /** 滚动条映射（单一真相源，渲染与命中共用）：横 = 时间轴（tick）。
      *  返回 {总量, 可见量, 位置}。 */
     private int[] hScrollState() {
-        int total = Math.max(kernel.song().songLength, kernel.song().computeLength()) + 16;
+        int total = kernel.song().computeLength() + 16;
         float ppt = view == View.ROLL ? roll.pxPerTick() : laneGrid.pxPerTick();
         int visible = Math.max(1, (int) Math.ceil(gridW() / ppt));
         float st = view == View.ROLL ? roll.scrollTick() : laneGrid.scrollTick();
@@ -737,7 +737,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
         float tps = Math.max(0.01f, kernel.song().tempo / 100f);
         int headT = (int) preview.head;
-        int len = Math.max(kernel.song().songLength, kernel.song().computeLength());
+        int len = kernel.song().computeLength();
         String pos = String.format("tick %d / %d  %d:%02d", headT, len,
             (int) (preview.head / tps) / 60, (int) (preview.head / tps) % 60);
         g.drawString(font, pos, r[TR_TEMPO][0] + 46, y + 9, C_TEXT, false);
@@ -880,6 +880,17 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         drawLayerIcon(g, x + (w - 10) / 2, y + (h - 10) / 2, icon);
     }
 
+    /** 层列表行是否完全落在列表可视带内（渲染与命中共用）。
+     *  曾写 y < listTop - rh：滚动后紧贴上方的一行仍被画出，盖住面板头的标题与 {@code +}
+     *  加层钮（层列模式实测反馈）。
+     *  Whether a layer-list row fits entirely inside the visible band (shared by rendering
+     *  and hit-testing). The check used to be {@code y < listTop - rh}, so the row just
+     *  above the list stayed painted after scrolling and covered the panel header's title
+     *  and {@code +} add-layer button (field feedback in lane mode). */
+    static boolean layerRowVisible(int y, int rowH, int listTop, int listBottom) {
+        return y >= listTop && y <= listBottom - rowH;
+    }
+
     private void renderLayerPanel(GuiGraphics g, int mx, int my) {
         int bottom = height - TRANSPORT_H;
         g.fill(0, TOP_H, PANEL_W, bottom, C_PANEL());
@@ -902,34 +913,41 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         int[][] br = layerRowButtons(rowW, rh);
         int nameW = br[0][0] - 6;
         var layers = kernel.song().layers;
-        for (int i = 0; i < layers.size(); i++) {
-            int y = listTop + (i - layerScroll) * rh;
-            if (y < listTop - rh || y > listBottom - rh) continue;
-            boolean sel = i == currentLayer;
-            int color = sel ? C_SEL() : (inRect(4, y, rowW, rh, mx, my) ? C_HOVER() : C_PANEL());
-            g.fill(4, y, PANEL_W - 8, y + rh - 1, color);
-            if (nameEditLayer == i) {
-                // 名称 = 点击进通用输入框（行内改名）/ name edits through the common input box
-                layerNameBox.setWidth(nameW);      // 宽度贴名称列，不盖行内按钮 / fit the name column
-                layerNameBox.setX(8); layerNameBox.setY(y + (rh - 12) / 2);
-                layerNameBox.render(g, mx, my, pt0());
-            } else {
-                String name = layers.get(i).name.isEmpty()
-                    ? I18n.get("gui.create_schematic_compute.nbs_layer") + " " + (i + 1) : layers.get(i).name;
-                g.drawString(font, font.plainSubstrByWidth(name, nameW), 8, y + (rh - 8) / 2,
-                    layers.get(i).locked ? C_TEXT_DIM : C_TEXT, false);
+        // 裁剪到列表可视带：任何一行都不得画进面板头（遮罩兜底）/ clip to the list band
+        // so no row can paint over the panel header (the mask fallback).
+        g.enableScissor(0, listTop, PANEL_W, listBottom);
+        try {
+            for (int i = 0; i < layers.size(); i++) {
+                int y = listTop + (i - layerScroll) * rh;
+                if (!layerRowVisible(y, rh, listTop, listBottom)) continue;
+                boolean sel = i == currentLayer;
+                int color = sel ? C_SEL() : (inRect(4, y, rowW, rh, mx, my) ? C_HOVER() : C_PANEL());
+                g.fill(4, y, PANEL_W - 8, y + rh - 1, color);
+                if (nameEditLayer == i) {
+                    // 名称 = 点击进通用输入框（行内改名）/ name edits through the common input box
+                    layerNameBox.setWidth(nameW);      // 宽度贴名称列，不盖行内按钮 / fit the name column
+                    layerNameBox.setX(8); layerNameBox.setY(y + (rh - 12) / 2);
+                    layerNameBox.render(g, mx, my, pt0());
+                } else {
+                    String name = layers.get(i).name.isEmpty()
+                        ? I18n.get("gui.create_schematic_compute.nbs_layer") + " " + (i + 1) : layers.get(i).name;
+                    g.drawString(font, font.plainSubstrByWidth(name, nameW), 8, y + (rh - 8) / 2,
+                        layers.get(i).locked ? C_TEXT_DIM : C_TEXT, false);
+                }
+                for (int b = 0; b < br.length; b++) {
+                    boolean hov = inRect(4 + br[b][0], y + br[b][1], br[b][2], br[b][3], mx, my);
+                    if (hov) hoverTip = b == LR_MUTE && layers.get(i).muted
+                        ? I18n.get("gui.create_schematic_compute.nbs_lr_unmute") : layerRowTip(b);
+                    // 音频钮字形随静音态换：有声 = 声波，静音 = 斜线（底色高亮口径不变）
+                    // The audio button swaps glyphs with the mute state: audible = waveform,
+                    // muted = slash (the lit-background policy is unchanged).
+                    int icon = b == LR_MUTE ? (layers.get(i).muted ? LR_MUTE : LR_SOUND) : b;
+                    iconButton(g, 4 + br[b][0], y + br[b][1], br[b][2], br[b][3], icon, hov,
+                        (b == LR_LOCK && layers.get(i).locked) || (b == LR_MUTE && layers.get(i).muted));
+                }
             }
-            for (int b = 0; b < br.length; b++) {
-                boolean hov = inRect(4 + br[b][0], y + br[b][1], br[b][2], br[b][3], mx, my);
-                if (hov) hoverTip = b == LR_MUTE && layers.get(i).muted
-                    ? I18n.get("gui.create_schematic_compute.nbs_lr_unmute") : layerRowTip(b);
-                // 音频钮字形随静音态换：有声 = 声波，静音 = 斜线（底色高亮口径不变）
-                // The audio button swaps glyphs with the mute state: audible = waveform,
-                // muted = slash (the lit-background policy is unchanged).
-                int icon = b == LR_MUTE ? (layers.get(i).muted ? LR_MUTE : LR_SOUND) : b;
-                iconButton(g, 4 + br[b][0], y + br[b][1], br[b][2], br[b][3], icon, hov,
-                    (b == LR_LOCK && layers.get(i).locked) || (b == LR_MUTE && layers.get(i).muted));
-            }
+        } finally {
+            g.disableScissor();
         }
     }
 
@@ -1831,7 +1849,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         int nameW = br[0][0] - 6;
         for (int i = 0; i < layers.size(); i++) {
             int y = listTop + (i - layerScroll) * rh;
-            if (y < listTop || y > listBottom - rh) continue;
+            if (!layerRowVisible(y, rh, listTop, listBottom)) continue;
             if (!inRect(4, y, rowW, rh, mx, my)) continue;
             for (int b = 0; b < br.length; b++) {
                 if (inRect(4 + br[b][0], y + br[b][1], br[b][2], br[b][3], mx, my)) {
