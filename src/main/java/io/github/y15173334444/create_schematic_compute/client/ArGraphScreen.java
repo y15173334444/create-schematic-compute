@@ -178,6 +178,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public void handleMouseMoved(double mx, double my) {
+        if (isPerfTestRunning()) return;
         if (looking) {
             applyLook(mx, my);
             return;
@@ -196,6 +197,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleMouseClicked(double mx, double my, int btn) {
+        if (isPerfTestRunning()) return true;
         if (looking) return true; // 转视角期间吞点击 / swallow clicks while looking
         float[] uv = hitCanvas(mx, my);
         if (uv == null) return false;
@@ -204,6 +206,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleMouseReleased(double mx, double my, int btn) {
+        if (isPerfTestRunning()) return true;
         if (looking) return true;
         float[] uv = hitCanvas(mx, my);
         if (uv == null) {
@@ -215,6 +218,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) {
+        if (isPerfTestRunning()) return true;
         if (looking) {
             applyLook(mx, my);
             return true;
@@ -232,6 +236,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleMouseScrolled(double mx, double my, double sx, double sy) {
+        if (isPerfTestRunning()) return true;
         if (looking) return true;
         float[] uv = hitCanvas(mx, my);
         if (uv == null) return false;
@@ -240,6 +245,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleKeyPressed(int key, int sc, int mod) {
+        if (isPerfTestRunning()) return true;
         // Alt 按下 = 转视角开始；其余键盘（含字符进 EditBox）走默认路由
         // Alt down = start look-around; other keys (chars into EditBoxes included) route
         // as usual.
@@ -253,6 +259,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleKeyReleased(int key, int sc, int mod) {
+        if (isPerfTestRunning()) return true;
         if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_ALT || key == org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_ALT) {
             looking = false;
             return true;
