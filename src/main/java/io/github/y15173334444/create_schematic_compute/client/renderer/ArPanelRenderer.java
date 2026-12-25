@@ -45,8 +45,10 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
         ArPanelBasis.Basis basis = ArPanelBasis.fromYawPitchDeg(entityYaw, entity.getXRot());
         ArPanelBasis.assertRightHanded(basis);
 
+        // 面板宽固定、高随画布宽高比（画布=窗口尺寸，见 ArPanelContentSurface.canvasW）
+        // Fixed panel width; height follows the canvas aspect (canvas = window size).
         float hw = ArPanelEntity.PANEL_WIDTH / 2f;
-        float hh = ArPanelEntity.PANEL_HEIGHT / 2f;
+        float hh = hw * ArPanelContentSurface.canvasH() / (float) ArPanelContentSurface.canvasW();
         Matrix4f m = poseStack.last().pose();
 
         if (System.nanoTime() - lastTexDiagNs > 2_000_000_000L) {

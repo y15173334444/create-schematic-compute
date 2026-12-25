@@ -32,10 +32,23 @@ import org.joml.Matrix4f;
  */
 public final class ArPanelContentSurface {
 
-    /** 虚拟画布尺寸（1280×768 = 5:3，与面板 2.0×1.2 同比）。
-     *  Virtual canvas size (1280×768 = 5:3, matching the 2.0×1.2 panel). */
-    public static final int CANVAS_W = 1280;
-    public static final int CANVAS_H = 768;
+    /** 画布尺寸 = 窗口物理像素。Sable 内嵌的 Veil 4.0 会重编原版 shader（含 GUI），
+     *  实测其变换以**窗口尺寸**为界：画布大于窗口的部分被裁掉（2026-12-25 FBO 网格实证
+     *  = 只画进左下窗口大小的一块，scissor/投影均无辜）。画布与窗口同框即零损耗；
+     *  代价 = 面板宽高比随窗口（面板 quad 跟随，见 ArPanelRenderer）。
+     *  Canvas size = the window's physical pixels. Veil 4.0 (nested in Sable) recompiles
+     *  the vanilla shaders (GUI included) and its transform is bounded by the window size:
+     *  anything drawn beyond the window dims gets clipped (2026-12-25 FBO grid: content
+     *  landed only in the bottom-left window-sized block, scissor and projection both
+     *  innocent). Matching the canvas to the window loses nothing; the cost is that the
+     *  panel aspect follows the window (the quad follows, see ArPanelRenderer). */
+    public static int canvasW() {
+        return Math.max(2, Minecraft.getInstance().getWindow().getWidth());
+    }
+
+    public static int canvasH() {
+        return Math.max(2, Minecraft.getInstance().getWindow().getHeight());
+    }
 
     /** 世界 quad 采样的纹理位置（TextureManager 注册口；{@code FboTexture} 包 FBO 的 GL id）。
      *  Texture location sampled by the world quad (registered with the TextureManager;
@@ -54,6 +67,7 @@ public final class ArPanelContentSurface {
     private static FboTexture texture;
     private static ContentPainter painter = ArPanelContentSurface::paintSpike;
     private static int copyTextureId;
+    private static int copyW, copyH;
     private static boolean readback2Logged;
     private static boolean projProbeLogged;
 
@@ -87,6 +101,7 @@ public final class ArPanelContentSurface {
      */
     public static void renderOffscreen(Minecraft mc) {
         ensureReady(mc);
+        final int cw = canvasW(), ch = canvasH();
         // 画前先清空共享批次里可能滞留的顶点：它们归属主目标，绑 FBO 后再 flush 会画进离屏
         // Drain any vertices still parked in the shared batch first: they belong to the main
         // target — flushing after the FBO is bound would paint them offscreen.
@@ -107,7 +122,7 @@ public final class ArPanelContentSurface {
             target.setClearColor(0.06f, 0.08f, 0.14f, 0.92f);
             target.clear(Minecraft.ON_OSX);
             RenderSystem.setProjectionMatrix(
-                new Matrix4f().setOrtho(0, CANVAS_W, CANVAS_H, 0, 1000,
+                new Matrix4f().setOrtho(0, cw, ch, 0, 1000,
                     net.neoforged.neoforge.client.ClientHooks.getGuiFarPlane()),
                 VertexSorting.ORTHOGRAPHIC_Z);
             // modelview 必须与原版 GUI 轮一致：translation(0, 0, 10000 − guiFarPlane)
@@ -124,7 +139,7 @@ public final class ArPanelContentSurface {
                 - net.neoforged.neoforge.client.ClientHooks.getGuiFarPlane());
             RenderSystem.applyModelViewMatrix();
             GuiGraphics g = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
-            painter.paint(g, mc, CANVAS_W, CANVAS_H);
+            painter.paint(g, mc, cw, ch);
             if (!projProbeLogged) {
                 var p1 = RenderSystem.getProjectionMatrix();
                 SchematicCompute.LOGGER.info(
@@ -150,11 +165,15 @@ public final class ArPanelContentSurface {
             // wine; the vanilla dirt texture through the identical path renders fine). Copy
             // the FBO into a plain texture after painting; the world quad samples the copy.
             // 裸 GL 仅此一处（glTexImage2D 初始化 + glCopyTexSubImage2D），例外理由与文档一致。
-            if (copyTextureId == 0) {
-                copyTextureId = com.mojang.blaze3d.platform.GlStateManager._genTexture();
+            if (copyTextureId == 0 || copyW != cw || copyH != ch) {
+                if (copyTextureId == 0) {
+                    copyTextureId = com.mojang.blaze3d.platform.GlStateManager._genTexture();
+                }
+                copyW = cw;
+                copyH = ch;
                 com.mojang.blaze3d.platform.GlStateManager._bindTexture(copyTextureId);
                 org.lwjgl.opengl.GL11.glTexImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
-                    org.lwjgl.opengl.GL11.GL_RGBA8, CANVAS_W, CANVAS_H, 0,
+                    org.lwjgl.opengl.GL11.GL_RGBA8, cw, ch, 0,
                     org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE,
                     (java.nio.ByteBuffer) null);
                 org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
@@ -172,7 +191,7 @@ public final class ArPanelContentSurface {
             // both) — copy now.
             com.mojang.blaze3d.platform.GlStateManager._bindTexture(copyTextureId);
             org.lwjgl.opengl.GL11.glCopyTexSubImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
-                0, 0, 0, 0, CANVAS_W, CANVAS_H);
+                0, 0, 0, 0, cw, ch);
             // 三点一次性 readback（GL 原点在左下）：(640,384) 应底色、(100,28) 应红色阶、
             // (200,618) 应棋盘亮格——定「酒红底」之谜是画侧还是显示侧。
             // One-shot three-point readback (GL origin bottom-left): (640,384) should be
@@ -187,7 +206,7 @@ public final class ArPanelContentSurface {
                     for (int gx = 0; gx < 16; gx++) {
                         java.nio.ByteBuffer px = org.lwjgl.BufferUtils.createByteBuffer(4);
                         com.mojang.blaze3d.platform.GlStateManager._readPixels(
-                            gx * CANVAS_W / 16 + 2, gy * CANVAS_H / 9 + 2, 1, 1,
+                            gx * cw / 16 + 2, gy * ch / 9 + 2, 1, 1,
                             org.lwjgl.opengl.GL11.GL_RGBA,
                             org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
                         sb.append(String.format("%02x%02x%02x ",
@@ -213,10 +232,18 @@ public final class ArPanelContentSurface {
      *  Lazily create the FBO and register its wrapper with the TextureManager (a resize
      *  only re-points the GL id; no re-registration). */
     private static void ensureReady(Minecraft mc) {
+        int w = canvasW(), h = canvasH();
         if (target == null) {
-            target = new TextureTarget(CANVAS_W, CANVAS_H, true, Minecraft.ON_OSX);
+            target = new TextureTarget(w, h, true, Minecraft.ON_OSX);
             texture = new FboTexture(target.getColorTextureId());
             mc.getTextureManager().register(TEXTURE_LOCATION, texture);
+        } else if (target.width != w || target.height != h) {
+            // 窗口尺寸变了 → FBO 随窗重建（resize 换 GL 纹理 id，包装体跟随；复制品
+            // 在 renderOffscreen 里按尺寸差重建）
+            // The window resized: rebuild the FBO at the new size (resize swaps the GL
+            // texture id and the wrapper follows; the copy re-allocates in renderOffscreen).
+            target.resize(w, h, Minecraft.ON_OSX);
+            texture.pointTo(target.getColorTextureId());
         }
         // 注意：此处**不能**在后续帧把包装体 re-point 回 FBO 纹理——复制纹理接管后
         // （renderOffscreen 的 pointTo(copyTextureId)）那样做会把采样源每帧踢回坏路径

@@ -52,9 +52,10 @@ public class ArGraphScreen extends HostGraphScreen {
         return minecraft.level.getEntity(panelId) instanceof ArPanelEntity p ? p : null;
     }
 
-    // ── 画布缝：离屏画布尺寸（与世界面板 5:3 同比）/ the canvas seam: offscreen size (5:3) ──
-    @Override public int canvasWidth() { return ArPanelContentSurface.CANVAS_W; }
-    @Override public int canvasHeight() { return ArPanelContentSurface.CANVAS_H; }
+    // ── 画布缝：离屏画布尺寸（= 窗口物理像素，见 ArPanelContentSurface.canvasW）
+    //    The canvas seam: the offscreen size (= window pixels, see canvasW). ──
+    @Override public int canvasWidth() { return ArPanelContentSurface.canvasW(); }
+    @Override public int canvasHeight() { return ArPanelContentSurface.canvasH(); }
 
     @Override
     public void added() {
@@ -223,8 +224,9 @@ public class ArGraphScreen extends HostGraphScreen {
         ArPanelBasis.Basis basis = ArPanelBasis.fromYawPitchDeg(p.getYRot(), p.getXRot());
         Vector3f localOrigin = new Vector3f(
             (float) (eye.x - pos.x), (float) (eye.y - pos.y), (float) (eye.z - pos.z));
-        float[] uv = ArPanelBasis.rayUv(localOrigin, dir, basis,
-            ArPanelEntity.PANEL_WIDTH / 2f, ArPanelEntity.PANEL_HEIGHT / 2f);
+        float halfW = ArPanelEntity.PANEL_WIDTH / 2f;
+        float halfH = halfW * canvasHeight() / (float) canvasWidth();
+        float[] uv = ArPanelBasis.rayUv(localOrigin, dir, basis, halfW, halfH);
         if (uv == null) return null;
         return new float[] {uv[0] * canvasWidth(), uv[1] * canvasHeight()};
     }
