@@ -1,7 +1,9 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
@@ -44,6 +46,34 @@ class SubGraphNodeAckTest implements GraphEditor.Host {
 
     private void acknowledge(GraphOp request, int assigned) {
         handleAck(new GraphEditAckPacket(BlockPos.ZERO, request.tempId(), assigned, 1));
+    }
+
+    @Test
+    void bothBlueprintPortsSurviveServerRepliesAndReload() {
+        var parent = root.addNode(NodeType.ENCAPSULATION, 0, 0);
+        var server = new NodeGraph();
+        var owner = server.addNode(NodeType.ENCAPSULATION, 0, 0);
+        owner.subGraph = new NodeGraph();
+        owner.subGraph.nextNodeId = 7;
+        var census = NodeAdmission.census(server);
+        editor.setNodeFilter(BlockNodeAllowances.BLUEPRINT::allows);
+        editor.enterSubGraph(parent);
+        for (var type : List.of(NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT)) {
+            assertTrue(editor.nodeFilter.test(type));
+            drop(type);
+            var request = sent.getLast();
+            assertEquals(owner.id, request.ownerNodeId());
+            var refusal = NodeAdmission.violation(request, BlockNodeAllowances.BLUEPRINT, census, owner.subGraph);
+            if (refusal != null) editor.onRemoteOp(GraphOp.reject(request, getPlayerUUID()));
+            else acknowledge(request, OpExecutor.apply(owner.subGraph, request).id);
+        }
+        editor.exitSubGraph();
+        assertEquals(2, parent.subGraph.nodes.size(), "both ports must survive the server replies");
+        assertEquals(1, parent.inputs());
+        assertEquals(1, parent.outputs());
+        var restored = NodeGraph.load(server.save(null), null).findNode(owner.id);
+        assertEquals(parent.inputPinId(0), restored.inputPinId(0));
+        assertEquals(parent.outputPinId(0), restored.outputPinId(0));
     }
 
     @Test

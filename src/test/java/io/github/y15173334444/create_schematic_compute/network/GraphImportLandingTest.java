@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
+import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.EditSessionTarget;
 import io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
@@ -150,6 +151,53 @@ class GraphImportLandingTest {
         String err = EditSessionRegistry.applyGraphImportBytes(null, target, 999, 0, 0, wrap("blueprint", frag));
         assertNotNull(err);
         assertTrue(err.contains("encap missing"));
+    }
+
+    @Test
+    void blueprintImportsBothPortsOnlyIntoAnEncapsulation() throws Exception {
+        var fragment = new NodeGraph();
+        fragment.addNode(NodeType.ENCAP_INPUT, 0, 0);
+        fragment.addNode(NodeType.ENCAP_OUTPUT, 50, 0);
+        var bytes = wrap("blueprint", fragment);
+        var target = new StubTarget(new NodeGraph(), BlockNodeAllowances.BLUEPRINT);
+        var owner = target.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        int version = target.graph.topoVersion();
+        assertNotNull(EditSessionRegistry.applyGraphImportBytes(null, target, -1, 0, 0, bytes));
+        assertNull(EditSessionRegistry.applyGraphImportBytes(null, target, owner.id, 0, 0, bytes));
+        assertEquals(1, owner.inputs());
+        assertEquals(1, owner.outputs());
+        assertEquals(1, target.graph.nodes.size());
+        assertTrue(target.graph.topoVersion() > version);
+    }
+
+    @Test
+    void insertingAPortAboveAnExistingOnePreservesTheOuterWire() throws Exception {
+        var target = new StubTarget(new NodeGraph(), BlockNodeAllowances.BLUEPRINT);
+        var source = target.graph.addNode(NodeType.CONST, 0, 0);
+        var owner = target.graph.addNode(NodeType.ENCAPSULATION, 100, 0);
+        owner.subGraph = new NodeGraph();
+        owner.subGraph.addNode(NodeType.ENCAP_INPUT, 0, 100);
+        assertTrue(target.graph.addConnection(source.id, 0, owner.id, 0));
+        var originalPin = owner.inputPinId(0);
+        var fragment = new NodeGraph();
+        fragment.addNode(NodeType.ENCAP_INPUT, 0, 0);
+        assertNull(EditSessionRegistry.applyGraphImportBytes(
+            null, target, owner.id, 0, 0, wrap("blueprint", fragment)));
+        assertEquals(originalPin, owner.inputPinId(1));
+        assertEquals(originalPin, target.graph.connections.getFirst().toPinId);
+        assertEquals(1, target.graph.connections.getFirst().toPin);
+    }
+
+    @Test
+    void anOrdinaryNodeCannotOwnAnImportedSubGraph() throws Exception {
+        var fragment = new NodeGraph();
+        fragment.addNode(NodeType.CONST, 0, 0);
+        var target = new StubTarget(new NodeGraph(), BlockNodeAllowances.BLUEPRINT);
+        var ordinary = target.graph.addNode(NodeType.CONST, 100, 0);
+        assertNotNull(EditSessionRegistry.applyGraphImportBytes(
+            null, target, ordinary.id, 0, 0, wrap("blueprint", fragment)));
+        assertNull(ordinary.subGraph);
+        assertFalse(target.dirty);
     }
 
     @Test

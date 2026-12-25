@@ -1,9 +1,12 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
 import io.github.y15173334444.create_schematic_compute.graph.OpType;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
 import net.minecraft.client.gui.screens.Screen;
@@ -88,6 +91,28 @@ class GraphCopyAckTest {
         host.ed.history.opRedo();
         assertEquals(source.customId, host.graph.findNode(7).customId);
         assertEquals(source.customId, host.sent.getLast().customNodeId());
+    }
+
+    @Test
+    void copiedPortsAndTheirWireReachAnEmptyServerSubGraph() {
+        var host = new Host();
+        var source = host.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        source.subGraph = new NodeGraph();
+        var input = source.subGraph.addNode(NodeType.ENCAP_INPUT, 0, 0);
+        var output = source.subGraph.addNode(NodeType.ENCAP_OUTPUT, 100, 0);
+        assertTrue(source.subGraph.addConnection(input.id, 0, output.id, 0));
+        host.ed.selectedNodes.add(source);
+        assertTrue(host.ed.sel.duplicateSelection());
+        host.handleAck(new GraphEditAckPacket(host.getBlockPos(), host.sent.getFirst().tempId(), 7, 1));
+        var serverSub = new NodeGraph();
+        for (var op : host.sent) {
+            if (op.ownerNodeId() != 7) continue;
+            assertNull(NodeAdmission.violation(op, BlockNodeAllowances.BLUEPRINT, java.util.Set.of(), serverSub));
+            OpExecutor.apply(serverSub, op);
+        }
+        assertEquals(2, serverSub.nodes.size());
+        assertEquals(NodeType.ENCAP_INPUT, serverSub.findNode(serverSub.connections.getFirst().fromId).type);
+        assertEquals(NodeType.ENCAP_OUTPUT, serverSub.findNode(serverSub.connections.getFirst().toId).type);
     }
 
     @Test

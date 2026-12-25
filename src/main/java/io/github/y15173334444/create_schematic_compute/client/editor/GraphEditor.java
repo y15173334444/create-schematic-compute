@@ -5,6 +5,7 @@ import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorP
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorUtils;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
 import io.github.y15173334444.create_schematic_compute.graph.NodeConnection;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -1141,7 +1142,7 @@ public class GraphEditor {
         camX = 0; camY = 0; zoom = 1f;
         clearScopeUi();
         // 子图过滤器：允许 ENCAP_INPUT, ENCAP_OUTPUT 及所有非 I/O 节点 (Sub-graph filter: allow ENCAP_INPUT, ENCAP_OUTPUT and all non-I/O nodes)
-        nodeFilter = nt -> nt == NodeType.ENCAP_INPUT || nt == NodeType.ENCAP_OUTPUT
+        nodeFilter = nt -> NodeAdmission.isEncapsulationPort(nt)
             || (nt != NodeType.REDSTONE_IN && nt != NodeType.REDSTONE_OUT
                 && nt != NodeType.PRIVATE_IN && nt != NodeType.PRIVATE_OUT
                 && nt != NodeType.BUS_IN && nt != NodeType.BUS_OUT
