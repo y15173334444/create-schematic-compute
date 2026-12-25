@@ -317,6 +317,47 @@ class GraphConsoleCoreTest {
         assertEquals("line-" + (GraphConsole.Core.MAX_OUTPUT_LINES + 9), out.get(out.size() - 1));
     }
 
+    @Test
+    @DisplayName("终端输出按时间正序，滚动到边界后不越界 / chronological output with bounded scrollback")
+    void outputWindowFollowsAndScrolls() {
+        GraphConsole.Core c = newCore();
+        c.receiveServerLines(List.of("A", "B", "C", "D", "E", "F"));
+        assertEquals(List.of("D", "E", "F"), c.visibleOutput(3));
+        c.scrollOutput(1);
+        assertEquals(List.of("A", "B", "C"), c.visibleOutput(3));
+        c.scrollOutput(0);
+        assertEquals(List.of("A", "B", "C"), c.visibleOutput(3));
+        c.scrollOutput(1);
+        assertEquals(List.of("A", "B", "C"), c.visibleOutput(3));
+        c.receiveServerLines(List.of("G"));
+        assertEquals(List.of("A", "B", "C"), c.visibleOutput(3));
+        c.scrollOutput(-1);
+        assertEquals(List.of("D", "E", "F"), c.visibleOutput(3));
+        c.scrollOutput(-1);
+        assertEquals(List.of("E", "F", "G"), c.visibleOutput(3));
+        assertTrue(c.visibleOutput(0).isEmpty());
+        assertEquals(c.outputSnapshot(), c.visibleOutput(10));
+    }
+
+    @Test
+    @DisplayName("回看时允许旧行淘汰，提交命令后回到底部 / scrollback handles eviction and follows a new command")
+    void outputWindowSurvivesEvictionAndResetsOnSubmit() {
+        GraphConsole.Core c = newCore();
+        c.focus();
+        for (int i = 0; i < GraphConsole.Core.MAX_OUTPUT_LINES; i++) {
+            c.receiveServerLines(List.of("line-" + i));
+        }
+        c.scrollOutput(1);
+        List<String> window = c.visibleOutput(3);
+        c.receiveServerLines(List.of("one", "two"));
+        assertEquals(window, c.visibleOutput(3));
+        c.receiveServerLines(java.util.Collections.nCopies(GraphConsole.Core.MAX_OUTPUT_LINES, "new"));
+        assertEquals(List.of("new", "new", "new"), c.visibleOutput(3));
+        c.paste("help");
+        c.keyPressed(ENTER, 0, 0);
+        assertEquals(List.of("new", "new", "> help"), c.visibleOutput(3));
+    }
+
     private static void type(GraphConsole.Core c, String s) {
         for (char ch : s.toCharArray()) c.charTyped(ch, 0);
     }

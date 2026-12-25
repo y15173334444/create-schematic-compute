@@ -134,6 +134,8 @@ public class GraphConsole {
          *  to the live position). */
         private String draft = "";
         private final ArrayList<String> output = new ArrayList<>();
+        /** 距最新行的偏移，零表示跟随输出。 / Lines above the tail, zero follows new output. */
+        private int outputScroll;
         /** 提交后等待服务端响应（外观标记；限流拒绝 = 永无响应，下一次提交自然覆盖——
          *  超时提示为暂缓项）。 / Set after submit while awaiting the server response
          *  (cosmetic; a rate-limit rejection means no response ever arrives and the next
@@ -249,6 +251,7 @@ public class GraphConsole {
             draft = "";
             input.setLength(0);
             caret = 0;
+            outputScroll = 0;
             addOutput("> " + raw);
             awaitingResponse = true;
             wiring.querySender().accept(raw);
@@ -307,8 +310,25 @@ public class GraphConsole {
         }
 
         private void addOutput(String line) {
+            // 回看时保持当前行，直到旧行被挤出。 / Anchor scrollback until the oldest lines expire.
+            if (outputScroll > 0 && outputScroll < MAX_OUTPUT_LINES) outputScroll++;
             output.add(line);
             while (output.size() > MAX_OUTPUT_LINES) output.remove(0);
+        }
+
+        /** 滚轮每次翻三行，纯横向滚动不翻页。 / Move three lines per vertical wheel event. */
+        public void scrollOutput(double sy) {
+            if (sy > 0) outputScroll = Math.min(output.size(), outputScroll + 3);
+            if (sy < 0) outputScroll = Math.max(0, outputScroll - 3);
+        }
+
+        /** 按时间顺序返回可见行，面板大小变化后重新限制滚动范围。
+         *  Return visible rows in chronological order, clamping scrollback after panel resizes. */
+        public List<String> visibleOutput(int rows) {
+            int count = Math.clamp(rows, 0, output.size());
+            outputScroll = Math.min(outputScroll, output.size() - count);
+            int end = output.size() - outputScroll;
+            return new ArrayList<>(output.subList(end - count, end));
         }
 
         // ── 渲染层读取面 / the render-layer read face ─────────────────────────────

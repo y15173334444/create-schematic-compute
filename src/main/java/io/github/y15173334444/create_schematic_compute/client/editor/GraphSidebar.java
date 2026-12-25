@@ -2387,13 +2387,6 @@ final class GraphSidebar {
 
     // ── 终端控制台面板 / terminal console panel ──
 
-    /** 输出区滚动偏移（0 = 贴底跟新行）。输入行与输出环都住在
-     *  {@code ed.console.core}（第十二轮：控制台整块搬进侧栏，`/` 叠加层退役）。
-     *  The output scroll offset (0 = pinned to the bottom, following new lines). The input
-     *  row and the output ring live in {@code ed.console.core} (round 12: the console moved
-     *  into the sidebar, the "/" overlay retired). */
-    private int consoleScroll = 0;
-
     /** 终端输入行矩形（渲染与命中同源，挂在面板底部）。/ The input-row rect (render + hit
      *  single source, docked at the panel's bottom). */
     private int[] inputRowRect() {
@@ -2432,15 +2425,11 @@ final class GraphSidebar {
         int[] ir = inputRowRect();
         int top = p[1] + 26, bottom = ir[1] - 6, rowH = 10;
         int rows = Math.max(0, (bottom - top) / rowH);
-        var lines = core.outputSnapshot();
-        int maxScroll = Math.max(0, lines.size() - rows);
-        if (consoleScroll > maxScroll) consoleScroll = maxScroll;
-        if (consoleScroll < 0) consoleScroll = 0;
-        for (int i = 0; i < rows; i++) {
-            int idx = lines.size() - 1 - consoleScroll - i;
-            if (idx < 0) break;
-            String s = lines.get(idx);
-            g.drawString(mc.font, mc.font.plainSubstrByWidth(s, ir[2]), p[0] + 8, top + i * rowH, EditorTheme.get().textMuted(), false);
+        var lines = core.visibleOutput(rows);
+        int firstY = top + (rows - lines.size()) * rowH;
+        for (int i = 0; i < lines.size(); i++) {
+            String s = lines.get(i);
+            g.drawString(mc.font, mc.font.plainSubstrByWidth(s, ir[2]), p[0] + 8, firstY + i * rowH, EditorTheme.get().textMuted(), false);
         }
         g.fill(ir[0], ir[1], ir[0] + ir[2], ir[1] + ir[3], EditorTheme.get().insetBg());
         g.renderOutline(ir[0], ir[1], ir[2], ir[3], core.isFocused() ? NodeRenderer.ACC() : EditorTheme.get().panelBorder());
@@ -2788,7 +2777,7 @@ final class GraphSidebar {
             // history (exact clamping happens on the render frame)
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
-                consoleScroll += sy > 0 ? 3 : -3;
+                ed.console.core.scrollOutput(sy);
                 return true;
             }
         }
