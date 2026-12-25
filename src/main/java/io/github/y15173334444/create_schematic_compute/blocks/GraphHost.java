@@ -88,8 +88,8 @@ public class GraphHost {
     private final Set<String> lastBusOutKeys = new HashSet<>();
     /** 服务端权威求值快照（客户端渲染读取）。 / Server-authoritative eval snapshot (client rendering). */
     public volatile EvalSnapshot cachedEvalSnapshot = EvalSnapshot.EMPTY;
-    /** 上次下发的求值快照（「变化才发」门控基线，服务端宿主生命周期）。
-     *  Last shipped eval snapshot (the send-on-change baseline; server host lifetime). */
+    /** 本次运行中最近广播的求值快照，仅服务端写入。
+     *  Last snapshot broadcast in the current run, set only on the server. */
     private EvalSnapshot lastSentEvalSnapshot;
     /** 首次 tick 注册 BUS 守卫。 / First-tick BUS registration guard. */
     private boolean busRegistrationPending = true;
@@ -902,7 +902,7 @@ public class GraphHost {
         // about to be replaced wholesale, so skipping this leaks references.
         unregisterBusChannels(graph);
         graph = src.graph;
-        running = src.running;
+        updateRunningState(src.running);
         runtimeState.clear();
     }
 
@@ -952,23 +952,29 @@ public class GraphHost {
 
     /** 向追踪客户端广播求值快照——<b>内容变化才发</b>（flipflop 差分同款）：求值快照是节点值
      *  数据面，每刻重发不变内容正是「暂停时总线数据面反复刷新」的来源。新追踪玩家的首帧由
-     *  ChunkWatch 补发（SchematicCompute），不由每刻广播兜底。
+     *  ChunkWatchEvent.Sent 在区块包之后补发（SchematicCompute）。
      *  Broadcast the eval snapshot to tracking players — <b>only when its content changed</b>
      *  (same discipline as the flipflop diff). Reshipping unchanged values every tick is what
      *  kept the bus data plane "refreshing" while playback was paused; a newly tracking player
-     *  gets their first frame from the ChunkWatch backfill (SchematicCompute) instead of riding
-     *  a per-tick broadcast. */
+     *  gets their first frame after the chunk packet via ChunkWatchEvent.Sent (SchematicCompute). */
     public void broadcastEvalSnapshot() {
         if (lvl() instanceof ServerLevel sl && evaluator != null) {
             evaluator.saveDebugTimes(runtimeState);
             var snapshot = evaluator.captureSnapshot();
-            cachedEvalSnapshot = snapshot;
-            if (snapshot.sameContent(lastSentEvalSnapshot)) return;
-            lastSentEvalSnapshot = snapshot;
+            if (!cacheForBroadcast(snapshot)) return;
             PacketDistributor.sendToPlayersTrackingChunk(sl, new ChunkPos(pos()),
                 new ClientboundGraphEvalPacket(pos(), snapshot.outputs(), snapshot.debugTimes(),
                     snapshot.subOutputs(), snapshot.subDebugTimes(), snapshot.formulaSpreads()));
         }
+    }
+
+    /** 保留最新求值结果，返回是否需要向追踪玩家广播。
+     *  Cache the latest evaluation and decide whether tracking players need a broadcast. */
+    boolean cacheForBroadcast(EvalSnapshot snapshot) {
+        cachedEvalSnapshot = snapshot;
+        if (snapshot.sameContent(lastSentEvalSnapshot)) return false;
+        lastSentEvalSnapshot = snapshot;
+        return true;
     }
 
     // ── 全量同步 / full sync ──
@@ -1248,7 +1254,7 @@ public class GraphHost {
                 }
             }
         }
-        if (t.contains("running")) running = t.getBoolean("running");
+        if (t.contains("running")) updateRunningState(t.getBoolean("running"));
         if (t.contains("runtime")) {
             // 运行时状态完整恢复（pid/延时/触发器/脉冲/调试时间/触发电平/子图）：
             // 方块实体随状态翻转重建（如数控齿轮箱离合 setBlock）或存档重载时，
@@ -1275,7 +1281,18 @@ public class GraphHost {
     public boolean isRunning() { return running; }
 
     /** @see GraphBlockEntity#setRunning */
-    public void setRunning(boolean r) { running = r; markDirty(); }
+    public void setRunning(boolean r) { updateRunningState(r); markDirty(); }
+
+    private void updateRunningState(boolean next) {
+        // 停机期间加入的玩家没有收到旧快照。重新启动时使服务端旧快照失效，首刻即使同值也要发。
+        // Clients joining while stopped missed the previous run. Invalidate the server cache on
+        // restart so the first evaluation broadcasts even an identical value. Keep client history.
+        if (next && !running && lastSentEvalSnapshot != null) {
+            lastSentEvalSnapshot = null;
+            cachedEvalSnapshot = EvalSnapshot.EMPTY;
+        }
+        running = next;
+    }
 
     /** @see GraphBlockEntity#graphHasCycles */
     public boolean graphHasCycles() { return graph.hasCycles(); }
