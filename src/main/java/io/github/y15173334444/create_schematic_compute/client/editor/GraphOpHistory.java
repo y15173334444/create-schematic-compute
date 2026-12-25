@@ -1,6 +1,8 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
-import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
+import io.github.y15173334444.create_schematic_compute.graph.OpType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,20 +21,8 @@ import org.slf4j.LoggerFactory;
  * (ADD_NODE_REQUEST ACK rewires temp IDs across the stacks, selection, expansion, edit states
  * and drag state).
  *
- * <p><b>行为零变更</b>：方法体逐字搬迁，编辑器状态经传入的 {@code ed} 引用访问（同包，
- * {@code encapsulationParent} / {@code resizingComment} 放宽到包级）。{@code UndoEntry} 的
- * op 引用可变（服务端 ID 重映射就地改写），旧值在记录时捕获。
- * <b>Behaviour-preserving</b>: bodies moved verbatim; editor state is reached through the
- * passed-in {@code ed} reference (same package; {@code encapsulationParent} /
- * {@code resizingComment} widened to package level). The {@code UndoEntry} op reference is
- * mutable (server ID remapping rewrites it in place); old values are captured at record time.</p>
- *
- * <p>外部契约不变：{@code GraphEditor} 保留 {@code recordOp} / {@code beginUndoBatch} /
- * {@code endUndoBatch}（编辑器内部约 14 处 + NodeEditStateFactory 约 17 处调用）与
- * {@code remapNodeId}（Host 的 handleAck 调用）作为一行委托。
- * External contracts unchanged: {@code GraphEditor} keeps one-line delegates for
- * {@code recordOp} / {@code beginUndoBatch} / {@code endUndoBatch} (~14 internal + ~17 factory
- * call sites) and {@code remapNodeId} (called by the Host's handleAck).</p>
+ * <p>操作的宿主决定撤销、重做与回执的目标图。历史条目保存的 ID 随服务端回执更新。
+ * The recorded owner determines where to undo, redo and apply an ACK. History follows server IDs.</p>
  */
 final class GraphOpHistory {
     /** 独立 logger：不引用 (root) 包的 @Mod 类——其静态初始化依赖 MC 注册表，
@@ -106,6 +96,13 @@ final class GraphOpHistory {
      *  If inside a batch, the op is deferred until endUndoBatch(). */
     void recordOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp op,
                           float oldX, float oldY, float oldVal, String oldStr) {
+        // 重做恢复原节点，不能重新申请一个 ID。回执到达前先保存本地号，随后与连线一起改号。
+        // Redo restores the original node. Store the local ID until the ACK rekeys it and its wires.
+        if (op.type() == OpType.ADD_NODE_REQUEST) {
+            op = new GraphOp(OpType.ADD_NODE, op.graphPos(), op.ownerNodeId(), op.tempId(),
+                0, op.nodeType(), op.x(), op.y(), 0, 0, 0, 0, 0, 0f,
+                null, 0, 0, 0, 0, null, 0, 0, 0, null, 0L, op.actor(), 0, null, op.customNodeId());
+        }
         var entry = new UndoEntry(op, oldX, oldY, oldVal, oldStr);
         if (batchDepth > 0) {
             currentBatch.add(entry);
@@ -125,13 +122,6 @@ final class GraphOpHistory {
         return switch (op.type()) {
             case ADD_NODE -> new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                 io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE, bp, oid, op.targetNodeId(), uid);
-            case ADD_NODE_REQUEST -> {
-                // Use targetNodeId if ACK has remapped it; fall back to oldVal (local node id)
-                // 如果 ACK 已重映射则用 targetNodeId；否则用 oldVal（本地节点 ID）
-                int nid = op.targetNodeId() > 0 ? op.targetNodeId() : (int)e.oldVal;
-                yield new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                    io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE, bp, oid, nid, uid);
-            }
             case REMOVE_NODE -> {
                 // CUSTOM（公开 API 波 1 批 C）：撤销恢复的 ADD_NODE 必须携带快照里的 cid
                 //（快照类型门要求一致；内置类型该位 null）。cid 从撤销快照字符串里解析
@@ -163,13 +153,10 @@ final class GraphOpHistory {
                     pids != null ? pids[0] : null, pids != null ? pids[1] : null, uid);
             }
             case REMOVE_CONN -> {
-                // 旧值：oldX=fromId, oldY=fromPin, oldVal=toId；toPin 在 op 上。
-                // pinId 在 op.stringValue()（与正向 REMOVE_CONN 同一编码）。
-                // Old values: oldX=fromId, oldY=fromPin, oldVal=toId; toPin rides on the op.
-                // pinIds live in op.stringValue() (same encoding as the forward REMOVE_CONN).
+                // 使用回执更新后的端点。/ Use the endpoints updated by the ACK.
                 var pids = io.github.y15173334444.create_schematic_compute.graph.GraphOp.parseConnPinIds(op.stringValue());
                 yield io.github.y15173334444.create_schematic_compute.graph.GraphOp.addConn(bp, oid,
-                    (int)e.oldX, (int)e.oldY, (int)e.oldVal, op.toPin(),
+                    op.fromId(), op.fromPin(), op.toId(), op.toPin(),
                     pids != null ? pids[0] : null, pids != null ? pids[1] : null, uid);
             }
             case SET_PARAM -> io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(bp, oid, op.targetNodeId(), op.paramIndex(), e.oldVal, uid);
@@ -250,6 +237,31 @@ final class GraphOpHistory {
         return net.minecraft.world.item.ItemStack.EMPTY;
     }
 
+    /** 撤销和重做按记录的宿主定位，切换画布不改变目标图。
+     *  Undo and redo target the recorded owner even after a canvas switch. */
+    private void applyAndSend(GraphOp op) {
+        var graph = ed.graphForOwner(op.ownerNodeId());
+        if (graph == null || (op.type() == OpType.ADD_NODE && graph.findNode(op.targetNodeId()) != null)) return;
+        OpExecutor.apply(graph, op);
+        if (op.ownerNodeId() >= 0) ed.host.getGraph().invalidateTopo();
+        if (op.type() == OpType.REMOVE_NODE)
+            ed.remoteApplier.afterNodeRemoval(op.ownerNodeId() == ed.ownerNodeId(), op.targetNodeId());
+        ed.sendOp(op);
+    }
+
+    /** 被拒的临时号可被其他节点复用，不能再被旧历史引用。
+     *  A rejected placeholder ID can be reused. Remove stale references from history. */
+    void discardRejectedAdd(java.util.function.Predicate<GraphOp> rejected) {
+        java.util.function.Predicate<UndoEntry> discard = e -> {
+            if (!e.isBatch()) return rejected.test(e.op);
+            e.batch.removeIf(child -> rejected.test(child.op));
+            return e.batch.isEmpty();
+        };
+        undoStack2.removeIf(discard);
+        redoStack2.removeIf(discard);
+        currentBatch.removeIf(discard);
+    }
+
     /** Undo last entry (single op or batch). One Ctrl+Z = one call.
      *  撤销最后一个条目（单条 op 或批量组）。一次 Ctrl+Z = 一次调用。 */
     void opUndo() {
@@ -265,8 +277,7 @@ final class GraphOpHistory {
                 var rev = reverseOp(e);
                 if (rev != null) {
                     redone.add(e);
-                    io.github.y15173334444.create_schematic_compute.graph.OpExecutor.apply(ed.getGraph(), rev);
-                    ed.sendOp(rev);
+                    applyAndSend(rev);
                 }
             }
             // Push entire batch as one redo entry
@@ -276,8 +287,7 @@ final class GraphOpHistory {
             var rev = reverseOp(entry);
             if (rev != null) {
                 redoStack2.add(entry);
-                io.github.y15173334444.create_schematic_compute.graph.OpExecutor.apply(ed.getGraph(), rev);
-                ed.sendOp(rev);
+                applyAndSend(rev);
             }
         }
     }
@@ -293,129 +303,37 @@ final class GraphOpHistory {
             var redone = new java.util.ArrayList<UndoEntry>();
             for (var e : batch) {
                 redone.add(e);
-                io.github.y15173334444.create_schematic_compute.graph.OpExecutor.apply(ed.getGraph(), e.op);
-                ed.sendOp(e.op);
+                applyAndSend(e.op);
             }
             undoStack2.add(new UndoEntry(redone));
         } else {
             undoStack2.add(entry);
-            io.github.y15173334444.create_schematic_compute.graph.OpExecutor.apply(ed.getGraph(), entry.op);
-            ed.sendOp(entry.op);
+            applyAndSend(entry.op);
         }
     }
 
-    /** Remap a client-assigned temp node ID to the server-assigned real ID
-     *  (ACK for ADD_NODE_REQUEST). Updates every reference: nodes, connections,
-     *  undo/redo stacks, and UI selections.
-     *  将客户端分配的临时节点 ID 重映射为服务端分配的真实 ID（ADD_NODE_REQUEST 的 ACK）。
-     *  更新所有引用：节点、连线、撤销/重做栈和 UI 选择。
-     *  @param ack 服务端发送的 ACK 包，包含 tempId 和 assignedId / server ACK packet with tempId and assignedId */
-    void remapNodeId(io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket ack) {
-        int tid = ack.tempId(), rid = ack.assignedId();
-        if (tid == rid) return;
-        // **用户图**而非 getGraph()：性能测试期间 getGraph() 是临时图，ACK 重映射落在它上面
-        // 会改错图（用户图重映射被吞、临时图节点被改号）。
-        // The **user graph**, not getGraph(): during a perf test getGraph() is the temporary
-        // graph, and remapping there would corrupt the wrong graph (the user graph's remap is
-        // skipped, scratch nodes get renumbered).
-        var graph = ed.userGraph();
-        var node = graph.findNode(tid);
-        if (node == null) return; // already gone or already remapped
-        // 图面手术收进变更口（治本批拆分项 3）：节点改号 + 连接**换新对象**
-        // （fromId/toId final——原地改端点编译期封死）+ 版本信号（口内收口）。
-        // The graph surgery converges into the change method (split item 3): the node
-        // renumbers, the connections **swap in new objects** (fromId/toId are final —
-        // in-place endpoint rewrites are compile-time dead) and the version signal fires
-        // inside the port.
-        graph.remapNodeId(tid, rid);
-        // 防止客户端 nextNodeId 漂移：服务端分配的 rid 可能比本地计数器大
-        // Prevent client nextNodeId drift: server-assigned rid may be larger than local counter
+    /** 以建点请求的归属图为准。封装父节点属于主图，不得替换成同号的子节点。
+     *  Resolve the graph from the add request. A same-ID child must never replace its parent. */
+    void remapNodeId(int scope, int tid, int rid) {
+        var graph = ed.graphForOwner(scope);
+        if (graph == null) return;
         graph.nextNodeId = Math.max(graph.nextNodeId, rid + 1);
-        // Update undo/redo stacks (ops targeting or referencing this temp node ID)
-        // ADD_NODE_REQUEST entries store the temp ID in op.tempId(), not op.targetNodeId().
-        // 更新 undo/redo 栈（目标或引用此临时节点 ID 的操作）。
-        // ADD_NODE_REQUEST 条目将临时 ID 存储在 op.tempId() 中，而非 op.targetNodeId()。
-        for (var entry : undoStack2) {
-            if (entry.isBatch()) {
-                for (var be : entry.batch) {
-                    remapEntryOp(be, tid, rid);
-                }
-            } else {
-                remapEntryOp(entry, tid, rid);
-            }
+        if (graph.findNode(tid) != null) {
+            graph.remapNodeId(tid, rid);
+            if (graph == ed.userGraph()) ed.remapUiNodeId(tid, rid);
         }
-        for (var entry : redoStack2) {
-            if (entry.isBatch()) {
-                for (var be : entry.batch) {
-                    remapEntryOp(be, tid, rid);
-                }
-            } else {
-                remapEntryOp(entry, tid, rid);
-            }
-        }
-        // UI selections
-        if (ed.selectedNode != null && ed.selectedNode.id == tid) ed.selectedNode = node;
-        ed.selectedNodes.removeIf(n -> n.id == tid);
-        ed.selectedNodes.add(node); // add with remapped node identity
-        var expand = ed.expandedNodeIds.remove(tid);
-        if (expand) ed.expandedNodeIds.add(rid);
-        var state = ed.nodeEditStatesById.remove(tid);
-        if (state != null) ed.nodeEditStatesById.put(rid, state);
-        if (ed.draggingNode != null && ed.draggingNode.id == tid) ed.draggingNode = node;
-        if (ed.wireFromNode == tid) ed.wireFromNode = rid;
-        if (ed.encapsulationParent != null && ed.encapsulationParent.id == tid) ed.encapsulationParent = node;
-        if (ed.resizingComment != null && ed.resizingComment.id == tid) ed.resizingComment = node;
-        // 版本信号由 remapNodeId 变更口收口（拆分项 3）。/ The version signal is carried by
-        // the remapNodeId change method (split item 3).
+        // 本地节点可能已被撤销，重做栈仍需要服务端 ID。
+        // An optimistic undo can already have removed the node. Redo still needs the server ID.
+        for (var entry : undoStack2) remapEntryOp(entry, scope, tid, rid);
+        for (var entry : redoStack2) remapEntryOp(entry, scope, tid, rid);
+        for (var entry : currentBatch) remapEntryOp(entry, scope, tid, rid);
     }
 
-    /** Return a copy of {@code op} with {@code targetNodeId} replaced.
-     *  返回 op 的副本，将其 targetNodeId 替换为指定值。
-     *  @param op 原始操作 / original operation
-     *  @param newId 新的目标节点 ID / new target node ID
-     *  @return 修改了 targetNodeId 的操作副本 / copy of op with targetNodeId replaced */
-    private static io.github.y15173334444.create_schematic_compute.graph.GraphOp withTargetId(
-        io.github.y15173334444.create_schematic_compute.graph.GraphOp op, int newId) {
-        return new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-            op.type(), op.graphPos(), op.ownerNodeId(), newId,
-            op.tempId(), op.nodeType(), op.x(), op.y(),
-            op.fromId(), op.fromPin(), op.toId(), op.toPin(),
-            op.paramIndex(), op.paramValue(), op.stringValue(),
-            op.colorBg(), op.colorBorder(), op.colorText(),
-            op.sortB(), op.bands(), op.keyIndex(), op.imageFrameIndex(),
-            op.hotbarSlot(), op.itemStack(), op.editVersion(), op.actor());
-    }
-
-    /** Return a copy of {@code op} with {@code fromId}/{@code toId} replaced.
-     *  返回 op 的副本，将其 fromId/toId 替换为指定值。
-     *  @param op 原始操作 / original operation
-     *  @param newFromId 新的来源节点 ID / new source node ID
-     *  @param newToId 新的目标节点 ID / new target node ID
-     *  @return 修改了 fromId/toId 的操作副本 / copy of op with fromId/toId replaced */
-    private static io.github.y15173334444.create_schematic_compute.graph.GraphOp withFromToId(
-        io.github.y15173334444.create_schematic_compute.graph.GraphOp op, int newFromId, int newToId) {
-        return new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-            op.type(), op.graphPos(), op.ownerNodeId(), op.targetNodeId(),
-            op.tempId(), op.nodeType(), op.x(), op.y(),
-            newFromId, op.fromPin(), newToId, op.toPin(),
-            op.paramIndex(), op.paramValue(), op.stringValue(),
-            op.colorBg(), op.colorBorder(), op.colorText(),
-            op.sortB(), op.bands(), op.keyIndex(), op.imageFrameIndex(),
-            op.hotbarSlot(), op.itemStack(), op.editVersion(), op.actor());
-    }
-
-    /** Remap one UndoEntry's op when the server assigns real ID for temp ID.
-     *  当服务器为临时 ID 分配真实 ID 时，重映射单个 UndoEntry 的操作。 */
-    private static void remapEntryOp(UndoEntry be, int tid, int rid) {
-        var op = be.op;
-        // ADD_NODE_REQUEST: temp ID is in tempId(), targetNodeId is 0 placeholder
-        if (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE_REQUEST
-            && op.tempId() == tid) {
-            be.op = withTargetId(op, rid);
-            return;
+    private static void remapEntryOp(UndoEntry entry, int scope, int tid, int rid) {
+        if (entry.isBatch()) {
+            for (var child : entry.batch) remapEntryOp(child, scope, tid, rid);
+        } else {
+            entry.op = GraphEditor.remapOpIds(entry.op, tid, rid, scope);
         }
-        if (op.targetNodeId() == tid) be.op = withTargetId(op, rid);
-        if (op.fromId() == tid) be.op = withFromToId(op, rid, op.toId());
-        if (op.toId() == tid) be.op = withFromToId(op, op.fromId(), rid);
     }
 }

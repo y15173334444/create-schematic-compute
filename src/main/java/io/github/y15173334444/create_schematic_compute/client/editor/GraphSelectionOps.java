@@ -48,10 +48,13 @@ final class GraphSelectionOps {
         /** 待发送连线：tempIds + 稳定 pinId / pending wire: tempIds + stable pinIds */
         record PendingConn(int fromId, String fromPinId, int fromPin,
                            int toId, String toPinId, int toPin) {}
-        final java.util.Map<Integer, Integer> tempToReal = new java.util.HashMap<>(); // tempId → realId (-1 = pending)
-        final java.util.List<GraphNode> nodes = new java.util.ArrayList<>();
+        // ACK 原地改写节点 id，复制组要保留原始临时键和复制顺序。
+        // ACKs mutate node ids in place. Keep the original keys and copy order.
+        final java.util.Map<Integer, GraphNode> nodes = new java.util.LinkedHashMap<>();
+        final java.util.Map<Integer, Integer> tempToReal = new java.util.HashMap<>(); // -1 待定 / pending
         final java.util.List<PendingConn> conns = new java.util.ArrayList<>(); // tempIds + pinIds
-        final int oid; final net.minecraft.core.BlockPos gpos; final java.util.UUID uid;
+        int oid;
+        final net.minecraft.core.BlockPos gpos; final java.util.UUID uid;
         PendingCopyGroup(int oid, net.minecraft.core.BlockPos gpos, java.util.UUID uid) {
             this.oid = oid; this.gpos = gpos; this.uid = uid;
         }
@@ -62,12 +65,45 @@ final class GraphSelectionOps {
 
     int nextCopyGroupId = 1;
 
+    /** 只接收本图的回执。主图封装改号时，子图复制组跟随改号。
+     *  Match replies within their graph. A renumbered main-graph owner carries its copy groups along. */
+    void onNodeAssigned(int scope, int tid, int rid) {
+        resolveCopyNode(scope, tid, rid);
+    }
+
+    /** 封装被拒则丢弃子图组；组内单点被拒时保留其余节点，跳过缺端点的连线。
+     *  Drop groups under a rejected owner. For one rejected node, keep its peers and skip dangling wires. */
+    void onNodeRejected(int scope, int tid) {
+        resolveCopyNode(scope, tid, 0);
+    }
+
+    private void resolveCopyNode(int scope, int tid, int rid) {
+        for (var it = pendingCopyGroups.values().iterator(); it.hasNext(); ) {
+            var g = it.next();
+            if (scope == -1 && g.oid == tid) {
+                if (rid > 0) g.oid = rid;
+                else it.remove();
+                continue;
+            }
+            if (g.oid != scope || !g.tempToReal.replace(tid, -1, rid)) continue;
+            if (rid == 0) {
+                g.nodes.remove(tid);
+                g.tempToReal.remove(tid);
+            }
+            if (g.allRemapped()) {
+                it.remove();
+                if (!g.nodes.isEmpty()) flushCopyGroup(g);
+            }
+        }
+    }
+
     /** 服务端 ACK 到达后，发送复制节点的所有数据 op 和连接。
      *  Called after server ACK assigns real IDs to all nodes in a copy batch.
      *  Sends all data ops (params, formula, displayText, comment, image, debug) + connections. */
     void flushCopyGroup(PendingCopyGroup g) {
-        for (var dup : g.nodes) {
-            int realId = g.tempToReal.get(dup.id);
+        for (var entry : g.nodes.entrySet()) {
+            var dup = entry.getValue();
+            int realId = g.tempToReal.get(entry.getKey());
             if (realId < 0) continue;
             // 参数 / params
             if (dup.params != null) {
@@ -166,10 +202,11 @@ final class GraphSelectionOps {
         }
         // 封装节点含子图时，递归发送子图内所有节点/连线/数据
         // For ENCAPSULATION nodes with sub-graphs, recursively send all subGraph content
-        for (var dup : g.nodes) {
+        for (var entry : g.nodes.entrySet()) {
+            var dup = entry.getValue();
             if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION
                 && dup.subGraph != null && !dup.subGraph.nodes.isEmpty()) {
-                int encapRealId = g.tempToReal.get(dup.id);
+                int encapRealId = g.tempToReal.get(entry.getKey());
                 if (encapRealId > 0) ed.sendSubGraphOps(dup.subGraph, encapRealId, g.gpos, g.uid);
             }
         }
@@ -341,7 +378,7 @@ final class GraphSelectionOps {
             graph.adoptNode(dup);
             idMap.put(n.id, dup.id);
             newNodes.add(dup);
-            group.nodes.add(dup);
+            group.nodes.put(tempId, dup);
             group.tempToReal.put(tempId, -1); // pending
             // 复制展开状态（本地） / Copy expand state (local only)
             if (n.expanded) {
@@ -349,8 +386,8 @@ final class GraphSelectionOps {
                 ed.nodeEditStatesById.put(dup.id, ed.createEditState(dup));
             }
             // 发送 ADD_NODE_REQUEST（服务端分配真实 ID）/ Send ADD_NODE_REQUEST (server assigns real ID)
-            var anOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(gpos, oid, tempId, dup.type, dup.x, dup.y, uid);
-            ed.sendOp(anOp); ed.recordOp(anOp, 0, 0, dup.id, null); // oldVal=localId
+            var anOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(gpos, oid, tempId, dup.type, dup.customId, dup.x, dup.y, uid);
+            ed.sendOp(anOp); ed.recordOp(anOp, 0, 0, 0, null);
         }
         // 复制选中节点之间的连接（本地 + 待发送，带稳定 pinId）。pinId 解析失败回落索引
         // ——与 buildFragment「导出不丢线」同纪律；落线结果不得静默丢弃。
