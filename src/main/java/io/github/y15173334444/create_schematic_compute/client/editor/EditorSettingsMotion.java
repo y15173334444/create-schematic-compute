@@ -1,11 +1,9 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 /**
- * 设置面板的动效时钟：170ms ease-out cubic，与侧栏浮窗同一条曲线（{@code GraphSidebar.slideProgress}
- * 是私有方法，两份合并留作后续）。纯函数，时间由调用方传入，headless 可测。
- * The settings panel's motion clock: 170 ms ease-out cubic — the same curve as the sidebar flyouts
- * ({@code GraphSidebar.slideProgress} is private; merging the two is a follow-up). Pure functions,
- * the caller supplies the clock, headless-testable.
+ * 设置面板与侧栏浮窗共用的 170ms 三次缓出曲线。调用方传入时间，便于无界面测试。
+ * The settings panel and sidebar flyouts share a 170 ms cubic ease-out curve.
+ * Callers supply the clock for headless tests.
  */
 final class EditorSettingsMotion {
 
@@ -22,6 +20,13 @@ final class EditorSettingsMotion {
         if (dt >= DURATION_MS) return 1f;
         float t = dt / (float) DURATION_MS;
         return 1f - (1f - t) * (1f - t) * (1f - t);
+    }
+
+    /** 浮窗距就位还差的像素数；系统时钟回拨时直接就位。
+     *  Remaining travel in pixels for a sidebar flyout. Settle immediately if the clock rolls back. */
+    static int flyoutOffset(long openedAt, long nowMs, int distance) {
+        if (nowMs < openedAt) return 0;
+        return Math.round((1f - progress(openedAt, nowMs)) * distance);
     }
 
     /** 是否仍在过渡中（startMs < 0 表示没有进行中的过渡）。 / Whether a transition is still

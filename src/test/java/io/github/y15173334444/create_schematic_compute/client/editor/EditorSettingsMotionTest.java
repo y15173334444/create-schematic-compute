@@ -19,6 +19,14 @@ class EditorSettingsMotionTest {
     }
 
     @Test
+    void sidebarUsesTheSameCurveButSettlesOnClockRollback() {
+        assertEquals(0, EditorSettingsMotion.flyoutOffset(1000, 999, 100));
+        assertEquals(100, EditorSettingsMotion.flyoutOffset(1000, 1000, 100));
+        assertEquals(13, EditorSettingsMotion.flyoutOffset(1000, 1085, 100)); // 12.5px 四舍五入 / round 12.5 px
+        assertEquals(0, EditorSettingsMotion.flyoutOffset(1000, 1170, 100));
+    }
+
+    @Test
     void runningOnlyInsideTheWindow() {
         assertFalse(EditorSettingsMotion.running(-1, 0));
         assertTrue(EditorSettingsMotion.running(0, 0));
