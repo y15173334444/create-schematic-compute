@@ -1618,19 +1618,7 @@ public class GraphEditor {
             }
         }
         if (keepAliveEntries != null) dragStream.submit(keepAliveEntries);
-        var snap = host.getCachedEvalSnapshot();
-        if (snap == null || snap == io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY) return;
-        var graph = getGraph();
-        boolean inSub = isInSubGraph();
-        int encapId = inSub ? encapsulationParent.id : -1;
-        for (GraphNode n : graph.nodes) {
-            if (n.type != NodeType.DEBUG_PROBE) continue;
-            if (n.probeFrozen) continue;
-            float v = inSub ? snap.getSub(encapId, n.id, 0) : snap.get(n.id, 0);
-            n.probeHistory[n.probeHead] = v;
-            n.probeHead = (n.probeHead + 1) % n.probeHistory.length;
-            if (n.probeCount < n.probeHistory.length) n.probeCount++;
-        }
+        GraphChartEditor.sampleProbes(getGraph(), host.getCachedEvalSnapshot(), ownerNodeId(), host.isRunning());
     }
 
     /** 读方上游跟随（跨图连续入口）：频道定义**版本戳变化**即把定义镜像进本图读方槽
@@ -1930,7 +1918,8 @@ public class GraphEditor {
             // ── A=3: Regular node bodies (sorted by B ascending, comments excluded — rendered at A=1) ──
             renderer.evalSnapshot = host.getCachedEvalSnapshot();
             if (renderer.evalSnapshot == null) renderer.evalSnapshot = io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY;
-            renderer.currentEncapId = isInSubGraph() ? encapsulationParent.id : -1;
+            renderer.currentEncapId = ownerNodeId();
+            renderer.graphRunning = host.isRunning();
             // 构建封装占用者表（主图中哪些封装节点内有玩家在编辑）
             // Build encapsulation occupant map (which encap nodes have players editing inside)
             updateEncapOccupants();
@@ -1953,7 +1942,7 @@ public class GraphEditor {
             // only the top HUD stays in the recording (input is already locked by the screen, so
             // the buttons are inert — hidden purely to keep the recorded frame clean).
             if (!isInSubGraph() && !perfBench.isRunning()) {
-                renderer.renderButtons(g, true, host.isRunning(), cycleWarning, saveFeedbackUntil, host.asScreen().width, host.asScreen().height);
+                renderer.renderButtons(g, true, renderer.graphRunning, cycleWarning, saveFeedbackUntil, host.asScreen().width, host.asScreen().height);
                 // 网格吸附/书签/工具栏位置三键已迁往图标条；封装导入/导出按钮已迁往侧边栏「文件」面板。
                 // Grid snap / bookmarks / toolbar position moved into the rail; the encap
                 // import/export buttons moved into the sidebar Files panel.

@@ -918,6 +918,8 @@
   "param.create_schematic_compute.autoScale": "AutoScale",
   "gui.create_schematic_compute.debug.not_running": "Not Running",
   "gui.create_schematic_compute.debug.sampling": "Sampling...",
+  "gui.create_schematic_compute.debug.no_samples": "No samples",
+  "gui.create_schematic_compute.debug.last_sample": "Last sample",
   "gui.create_schematic_compute.debug.frozen": "FROZEN",
   "gui.create_schematic_compute.debug.clear_history": "Clear History",
   "gui.create_schematic_compute.debug.freeze": "Freeze",

@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -18,6 +19,52 @@ final class GraphChartEditor {
 
     GraphChartEditor(GraphEditor ed) {
         this.ed = ed;
+    }
+
+    /** 停机、冻结或快照缺项时保留上次读数。 / Retain the last reading on stop, freeze or missing data. */
+    record ProbeReading(float value, boolean live) {}
+
+    /** 没有读数时返回 null，不能用 get/getSub 的默认零值代替。
+     *  Return null for a missing reading. The zero fallback of get/getSub would be ambiguous. */
+    static ProbeReading probeReading(GraphNode n, EvalSnapshot snap, int encapId, boolean running) {
+        if (!n.probeFrozen && snap != null) {
+            var outputs = encapId < 0 ? snap.outputs() : snap.subOutputs().get(encapId);
+            float[] pins = outputs == null ? null : outputs.get(n.id);
+            if (pins != null && pins.length > 0) return new ProbeReading(pins[0], running);
+        }
+        return n.probeCount == 0 ? null : new ProbeReading(lastSample(n), false);
+    }
+
+    private static float lastSample(GraphNode n) {
+        return n.probeHistory[(n.probeHead + n.probeHistory.length - 1) % n.probeHistory.length];
+    }
+
+    private static void appendSample(GraphNode n, float value) {
+        n.probeHistory[n.probeHead] = value;
+        n.probeHead = (n.probeHead + 1) % n.probeHistory.length;
+        if (n.probeCount < n.probeHistory.length) n.probeCount++;
+    }
+
+    /** 每 tick 从当前图的服务端快照采样。 / Sample the active graph's server snapshot each tick. */
+    static void sampleProbes(NodeGraph graph, EvalSnapshot snap, int encapId, boolean running) {
+        if (!running || snap == null || snap == EvalSnapshot.EMPTY) return;
+        for (GraphNode n : graph.nodes) {
+            if (n.type != NodeType.DEBUG_PROBE || n.probeFrozen) continue;
+            var reading = probeReading(n, snap, encapId, running);
+            if (reading != null && reading.live()) appendSample(n, reading.value());
+        }
+    }
+
+    /** 双击时保留两个 tick 之间刚显示的值，不重复追加相同的末点。
+     *  Freeze a reading displayed between ticks without duplicating the last point. */
+    static void toggleProbeFreeze(GraphNode n, EvalSnapshot snap, int encapId, boolean running) {
+        if (!n.probeFrozen) {
+            var reading = probeReading(n, snap, encapId, running);
+            if (reading != null && (n.probeCount == 0 || Float.compare(lastSample(n), reading.value()) != 0)) {
+                appendSample(n, reading.value());
+            }
+        }
+        n.probeFrozen = !n.probeFrozen;
     }
 
     /** 正在拖拽的控制点所属节点 ID / node ID of control point being dragged */
@@ -92,7 +139,7 @@ final class GraphChartEditor {
                 }
                 // DEBUG_PROBE 双击切换冻结
                 if (hover != null && hover.type == NodeType.DEBUG_PROBE) {
-                    hover.probeFrozen = !hover.probeFrozen;
+                    toggleProbeFreeze(hover, ed.host.getCachedEvalSnapshot(), ed.ownerNodeId(), ed.host.isRunning());
                     return true;
                 }
             }
