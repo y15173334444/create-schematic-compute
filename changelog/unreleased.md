@@ -10,6 +10,11 @@
 > batches follow the three review documents; the plan and deferral rationale live in
 > `docs/1.3.0-debt-cleanup-plan.md`.
 
+### 图编辑器侧栏终端 / Graph editor terminal
+
+- 终端输入行支持 Ctrl+V（macOS 为 ⌘V）。粘贴只插入第一行，按回车才发送。 / Paste with Ctrl+V (⌘V on macOS). Only the first line is inserted. Press Enter to send it.
+- 多行回复按时间从上到下显示。滚轮回看期间，新回复会保留当前阅读位置，横向滚动不再翻页。提交命令后自动回到最新输出。 / Replies now read from top to bottom. New replies preserve your position in scrollback, and horizontal scrolling no longer moves the output. Sending a command returns to the latest lines.
+
 ### ✨ 便携终端：2D 平面搜索 / Portable Terminal: 2D Plane Search
 
 - 便携终端的设备列表改为**以玩家为中心的 2D 俯视平面**：每台设备是落在其世界坐标上的标记（按设备类型着色，底部图例只列当前出现的类型；Sable 结构上的设备为紫描边菱形），玩家处画朝向箭头，世界对齐网格带坐标刻度、扫描区画边界方框。滚轮以光标为锚缩放，空白处拖动平移，「回到玩家」钮复位；朝向可在北朝上与朝向朝上之间切换（本次游戏内记住）。单击标记选中并在平面下方显示详情卡（名称、坐标、距离、高差），双击或回车打开设备界面；多处设备重叠时带数量角标，重复点击在同一叠里循环；高差超过 8 格的设备变暗并带 ▲/▼ 角标。从设备编辑器返回后缩放、平移、朝向、搜索词与选中项全部保持。 / The portable terminal's device list is replaced by a **2D top-down plane centred on the player**: every device is a marker at its world position (coloured by device type, with a legend listing only the types present; devices on Sable structures are purple-ringed diamonds), a heading arrow marks the player, and a world-aligned grid with coordinate ticks plus the scan-area border give the scale. The wheel zooms about the cursor, dragging empty space pans, and the back-to-player button resets the view; the heading toggles between north-up and heading-up (remembered for the session). Clicking a marker selects it and shows a detail card under the plane (name, coordinates, distance, height gap); double-click or Enter opens the device. Overlapping devices carry a count badge and repeated clicks cycle through the stack; devices more than 8 blocks above or below dim and get a ▲/▼ chevron. Zoom, pan, heading, query and selection all survive returning from a device editor.
