@@ -190,10 +190,10 @@ public class GraphConsole {
                 case KEY_BACKSPACE -> deleteBefore();
                 case KEY_DELETE -> deleteAfter();
                 case KEY_LEFT -> {
-                    if (caret > 0) caret--;
+                    if (caret > 0) caret = input.offsetByCodePoints(caret, -1);
                 }
                 case KEY_RIGHT -> {
-                    if (caret < input.length()) caret++;
+                    if (caret < input.length()) caret = input.offsetByCodePoints(caret, 1);
                 }
                 case KEY_HOME -> caret = 0;
                 case KEY_END -> caret = input.length();
@@ -218,6 +218,23 @@ public class GraphConsole {
                 caret++;
             }
             return true;
+        }
+
+        /** 只插入首行，不触发提交。长度上限按 UTF-16 计，不能截断代理对。
+         *  Insert only the first line, without submitting. Respect the UTF-16 cap without splitting pairs. */
+        public void paste(String text) {
+            if (!focused) return;
+            for (int i = 0; i < text.length() && input.length() < MAX_INPUT; ) {
+                int cp = text.codePointAt(i);
+                if (cp == '\n' || cp == '\r' || cp == 0x2028 || cp == 0x2029) break;
+                int size = Character.charCount(cp);
+                if (input.length() + size > MAX_INPUT) break;
+                if (!Character.isISOControl(cp) && Character.getType(cp) != Character.SURROGATE) {
+                    input.insert(caret, text, i, i + size);
+                    caret += size;
+                }
+                i += size;
+            }
         }
 
         /** 提交：trim、空行拒绝、原样发送（不解释命令名——服务端唯一真相源）；本地回显 +
@@ -252,13 +269,14 @@ public class GraphConsole {
 
         private void deleteBefore() {
             if (caret == 0) return;
-            input.deleteCharAt(caret - 1);
-            caret--;
+            int before = input.offsetByCodePoints(caret, -1);
+            input.delete(before, caret);
+            caret = before;
         }
 
         private void deleteAfter() {
             if (caret >= input.length()) return;
-            input.deleteCharAt(caret);
+            input.delete(caret, input.offsetByCodePoints(caret, 1));
         }
 
         private void historyUp() {

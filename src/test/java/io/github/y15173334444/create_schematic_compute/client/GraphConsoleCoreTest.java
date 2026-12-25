@@ -223,6 +223,45 @@ class GraphConsoleCoreTest {
         assertEquals(GraphConsole.Core.MAX_INPUT, c.inputLine().length(), "超限字符被忽略 / over-cap chars ignored");
     }
 
+    @Test
+    @DisplayName("粘贴只在聚焦时插入首行，不自动提交 / paste inserts the first line at the caret without submitting")
+    void pasteHonoursFocusAndCaret() {
+        GraphConsole.Core c = newCore();
+        c.paste("ignored");
+        assertEquals("", c.inputLine());
+        c.focus();
+        type(c, "hp");
+        c.keyPressed(LEFT, 0, 0);
+        c.paste("e\u007fl\r\nhosts");
+        assertEquals("help", c.inputLine());
+        assertEquals(3, c.caretIndex());
+        assertTrue(sent.isEmpty());
+        c.keyPressed(ENTER, 0, 0);
+        assertEquals(List.of("help"), sent);
+    }
+
+    @Test
+    @DisplayName("粘贴与编辑保留完整字符并遵守长度上限 / paste and edits keep code points intact at the cap")
+    void pasteRespectsInputLimit() {
+        GraphConsole.Core c = newCore();
+        c.focus();
+        String prefix = "a".repeat(GraphConsole.Core.MAX_INPUT - 2);
+        c.paste(prefix + "🌍tail");
+        assertEquals(prefix + "🌍", c.inputLine());
+        c.keyPressed(LEFT, 0, 0);
+        assertEquals(prefix.length(), c.caretIndex());
+        c.keyPressed(RIGHT, 0, 0);
+        c.keyPressed(BACKSPACE, 0, 0);
+        assertEquals(prefix, c.inputLine());
+        c.paste("🌍");
+        c.keyPressed(LEFT, 0, 0);
+        c.keyPressed(DELETE, 0, 0);
+        c.paste("中🌍");
+        assertEquals(prefix + "中", c.inputLine());
+        c.paste("bcd");
+        assertEquals(prefix + "中b", c.inputLine());
+    }
+
     // ── 4. 历史导航 / history navigation ────────────────────────────────────────────
 
     @Test

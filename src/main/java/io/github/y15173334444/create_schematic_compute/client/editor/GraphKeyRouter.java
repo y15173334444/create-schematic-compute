@@ -99,7 +99,13 @@ void pollGamepadBindings() {
         // While the sidebar terminal input row has focus, every key belongs to the console
         // core (Esc blurs, Enter submits, editing/history); a focused input beats the rest of
         // the guard chain (Screen's ESC close included). Blurred keys pass straight through.
-        if (ed.console.core.isFocused()) return ed.console.core.keyPressed(key, sc, mod);
+        if (ed.console.core.isFocused()) {
+            if (net.minecraft.client.gui.screens.Screen.isPaste(key)) {
+                ed.console.core.paste(net.minecraft.client.Minecraft.getInstance().keyboardHandler.getClipboard());
+                return true;
+            }
+            return ed.console.core.keyPressed(key, sc, mod);
+        }
         // 「文件」面板分视图键盘（子视图 Esc 回主视图；EXPORT 改名框聚焦时按键全归框——
         // 沿终端输入行先例：聚焦输入优先于守卫链）。
         // The Files-panel sub-view keyboard (Esc in a sub-view returns to MAIN; with the
