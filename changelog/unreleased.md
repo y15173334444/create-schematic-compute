@@ -18,6 +18,19 @@
 
 - 终端输入行支持 Ctrl+V（macOS 为 ⌘V）。粘贴只插入第一行，按回车才发送。 / Paste with Ctrl+V (⌘V on macOS). Only the first line is inserted. Press Enter to send it.
 - 多行回复按时间从上到下显示。滚轮回看期间，新回复会保留当前阅读位置，横向滚动不再翻页。提交命令后自动回到最新输出。 / Replies now read from top to bottom. New replies preserve your position in scrollback, and horizontal scrolling no longer moves the output. Sending a command returns to the latest lines.
+- 发送命令 5 秒后仍无回复时，终端提示重试。迟到的回复仍会显示，命令不会自动重发。 / The terminal suggests retrying after five seconds without a reply. Late replies still appear, and commands are never resent automatically.
+
+### 封装子图 / Encapsulated graphs
+
+- 修复了在蓝图子图中添加封装输入或封装输出后，节点随即消失的问题。复制、撤销恢复和导入子图接口时也会保留它们。 / Fixed encapsulation inputs and outputs disappearing right after placement in a blueprint subgraph. Copying, restoring and importing these ports now works in new subgraphs too.
+- 修复在封装子图里新建或拖入节点时，子节点与父封装编号相同可能导致的编辑器崩溃。连续建点、复制节点或切回主图后撤销和重做时，编辑会保留在原来的图里。 / Fixed an editor crash when a new node inside an encapsulation shared its parent's ID. Rapid drops, duplication, undo and redo now target the original graph even after you switch views.
+
+### 信号探针与公式 / Signal probes and formulas
+
+- 修复了重进世界后恒定信号可能一直没有读数的问题。设备重新启动后，即使信号与停机前相同，探针也能收到首次读数。 / Fixed missing readings for constant signals after rejoining a world. Probes also receive the first reading after a restart even when the signal is unchanged.
+- 信号探针会区分「暂无采样」、上次采样和真实零值。停机或缺少读数时趋势图暂停更新，双击冻结会保留当前读数。 / Signal probes distinguish missing data from the last sample and an actual zero. The chart pauses when the graph stops or a reading is missing. Double-clicking freezes the displayed value.
+- 公式编辑器对每处未配对的括号只提示一次，其他语法错误照常显示。 / The formula editor reports each unmatched parenthesis once and still shows unrelated syntax errors.
+- 在游戏或服务端的 JVM 启动参数中添加 `-Dcsc.disableFormulaNative` 可强制使用 Java 公式解释器。移除参数并重启即可恢复自动检测。 / Add `-Dcsc.disableFormulaNative` to the game or server JVM options to force the Java formula interpreter. Remove the flag and restart to restore automatic detection.
 
 ### ✨ 便携终端：2D 平面搜索 / Portable Terminal: 2D Plane Search
 
