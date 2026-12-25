@@ -63,8 +63,13 @@ public class FormulaParser {
                           COMMENT, AT_OUTPUT, ASSIGN, UNKNOWN,
                           LBRACE, RBRACE, KEYWORD, SWIZZLE, SEMICOLON }
 
-    /** A lexical token with [start, end) character offsets in the source string.
-     *  词法单元，携带源字符串中的 [start, end) 字符偏移。 */
+    /**
+     * 词法单元及其在源字符串中的范围。 / A lexical token and its span in the source string.
+     * @param start 从零计的起始偏移（含） / zero-based start offset, inclusive
+     * @param end 结束偏移（不含） / end offset, exclusive
+     * @param type 词法单元类型 / token type
+     * @param text 词法单元文本，分量访问时不含前导点 / token text, omitting the leading dot for swizzles
+     */
     public record Token(int start, int end, TokType type, String text) {}
 
     private static final Logger LOGGER = LoggerFactory.getLogger(FormulaParser.class);
@@ -72,11 +77,17 @@ public class FormulaParser {
     /** RPN token representing a function call. */
     record FunctionToken(String name, int arity) {}
 
-    /** 双字符/逻辑运算符的 RPN token(==、!=、&lt;=、>=、&amp;&amp;、||、一元 !)。
-     *  RPN token for two-char / logical operators (==, !=, &lt;=, >=, &amp;&amp;, ||, unary !). */
+    /**
+     * 双字符或逻辑运算符的 RPN 词法单元。 / RPN token for a two-character or logical operator.
+     * @param op 运算符文本 / operator text ({@code ==}, {@code !=}, {@code <=}, {@code >=},
+     *           {@code &&}, {@code ||}, {@code !})
+     */
     public record OpToken(String op) {}
 
-    /** 分量访问 RPN token(v.x → 弹出向量压入分量)。 / Swizzle RPN token (v.x → pop vector, push component). */
+    /**
+     * 分量访问的 RPN 词法单元。 / RPN token for a vector swizzle.
+     * @param comps 不含前导点的分量序列，如 {@code xy} / component sequence without the dot, e.g. {@code xy}
+     */
     public record SwizzleToken(String comps) {}
 
     /** 控制流关键字(repeat/while/if/else/break/continue)。 / Control-flow keywords. */
@@ -147,8 +158,14 @@ public class FormulaParser {
     /** Issue severity / 问题严重程度 */
     public enum Severity { ERROR, WARN }
 
-    /** A validation issue with source location and message.
-     *  校验问题，包含源位置和消息。 */
+    /**
+     * 校验问题及其源位置。 / A validation issue and its source location.
+     * @param line 从零计的行号 / zero-based line number
+     * @param col 从零计的行内起始列 / zero-based starting column within the line
+     * @param length 标记的字符数，未指定范围时为零 / number of characters marked, or zero for no span
+     * @param severity 问题严重程度 / issue severity
+     * @param message 问题描述 / diagnostic message
+     */
     public record FormulaIssue(int line, int col, int length, Severity severity, String message) {}
 
     /** 公式校验（委托，正文在 FormulaValidator）/ formula validation (delegates; body in FormulaValidator). */

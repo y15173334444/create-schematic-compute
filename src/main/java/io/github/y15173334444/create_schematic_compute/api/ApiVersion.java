@@ -70,11 +70,14 @@ public record ApiVersion(int major, int minor, int patch) implements Comparable<
     }
 
     /**
-     * 判断本版本是否不低于给定档位（语义即 {@code compareTo(new ApiVersion(...)) >= 0}）：
-     * 附属模组用它守门 —— 声称需要的 API 档位高于本模组提供的版本时自行降级或明确报错。
-     * <p>Whether this version is at least the given tier ({@code compareTo(new
-     * ApiVersion(...)) >= 0}): addons gate on it — degrade or fail with a clear
-     * message when the tier they require exceeds the version this mod provides.</p>
+     * 按主版本号、次版本号、补丁号的顺序检查本版本是否满足最低版本要求。
+     * <p>Checks the minimum API version by comparing major, minor and patch numbers in order.</p>
+     *
+     * @param major 最低版本的主版本号 / major number of the minimum version
+     * @param minor 最低版本的次版本号 / minor number of the minimum version
+     * @param patch 最低版本的补丁号 / patch number of the minimum version
+     * @return 本版本等于或高于指定版本时为 {@code true}
+     *         / {@code true} if this version equals or exceeds the specified version
      */
     public boolean isAtLeast(int major, int minor, int patch) {
         return compareTo(new ApiVersion(major, minor, patch)) >= 0;

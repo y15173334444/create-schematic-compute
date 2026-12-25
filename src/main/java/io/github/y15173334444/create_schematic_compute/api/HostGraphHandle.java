@@ -4,30 +4,24 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.HolderLookup;
 
 /**
- * 引擎柄（宿主套件波 2）：{@code HostGraphs.bind} 交给第三方宿主 BE 的不透明句柄，
- * 也是宿主与引擎之间的全部驱动面 —— tick 推进、NBT 读写（含客户端包的全量同步门控，
- * 组合线同款）与生命周期转发。宿主 BE 自己的 tick()/write()/read()/onLoad()/
- * onChunkUnloaded()/remove()（或 setRemoved()）各一行转发到这里即可，图域对象
- * 永不经第三方之手。
- * The engine handle (host suite, wave 2): the opaque handle {@code HostGraphs.bind}
- * hands to the third-party host BE, and the entire drive surface between host and
- * engine — tick advancement, NBT read/write (with the client-packet full-sync gate,
- * the composition line's policy), and lifecycle forwards. The host BE's tick() /
- * write() / read() / onLoad() / onChunkUnloaded() / remove() (or setRemoved()) each
- * forward one line here; graph-domain objects never reach third-party code.
+ * {@link HostGraphs#bind} 返回的引擎句柄。宿主方块实体通过此句柄转发每个 tick、
+ * NBT 读写和生命周期事件，无需直接操作图域对象。
+ * <p>The engine handle returned by {@link HostGraphs#bind}. The host block entity
+ * forwards ticks, NBT reads and writes, and lifecycle events through this handle
+ * without accessing graph objects directly.</p>
  *
- * <p><b>NBT/同步接线口径</b>（第三方 BE 的原版管线写法）：{@code getUpdateTag(r)} =
- * {@code handle.save(new CompoundTag(), r, false)}（全图随包，SyncedGraphBlockEntity
- * 口径）；{@code getUpdatePacket()} = {@code ClientboundBlockEntityDataPacket.create(this)}；
- * {@code handleUpdateTag(tag, r)} = {@code handle.load(tag, r)}。继承 Create 系 BE
- * （write/read 带 clientPacket）的宿主照组合线：write 里调 {@link #save}、read 里调
- * {@link #load}，门控已在柄内。</p>
- * <p><b>NBT/sync wiring</b> (the vanilla pipeline for third-party BEs): {@code
- * getUpdateTag(r)} = {@code handle.save(new CompoundTag(), r, false)} (full graph on
- * the wire); {@code getUpdatePacket()} = {@code ClientboundBlockEntityDataPacket.create(this)};
- * {@code handleUpdateTag(tag, r)} = {@code handle.load(tag, r)}. Hosts extending Create
- * BEs (whose write/read carry clientPacket) follow the composition line: call {@link #save}
- * in write, {@link #load} in read — the gate lives inside the handle.</p>
+ * <p>使用原版同步流程时，在 {@code getUpdateTag(r)} 中创建 {@code CompoundTag tag}，
+ * 调用 {@code handle.save(tag, r, false)} 写入完整数据，再返回 {@code tag}。
+ * {@code getUpdatePacket()} 返回 {@code ClientboundBlockEntityDataPacket.create(this)}，
+ * {@code handleUpdateTag(tag, r)} 调用 {@code handle.load(tag, r)}。继承 Create 方块实体的
+ * 宿主在 {@code write} 中向 {@link #save} 传递原有的 {@code clientPacket} 标志，
+ * 在 {@code read} 中调用 {@link #load}。</p>
+ * <p>For vanilla sync, create a {@code CompoundTag tag} in {@code getUpdateTag(r)}, call
+ * {@code handle.save(tag, r, false)} to write the full data, then return {@code tag}.
+ * Return {@code ClientboundBlockEntityDataPacket.create(this)} from {@code getUpdatePacket()}
+ * and call {@code handle.load(tag, r)} in {@code handleUpdateTag(tag, r)}. Hosts extending
+ * Create block entities pass the original {@code clientPacket} flag from {@code write}
+ * to {@link #save} and call {@link #load} from {@code read}.</p>
  */
 public interface HostGraphHandle {
 
@@ -36,14 +30,30 @@ public interface HostGraphHandle {
      *  super.tick() first). */
     void tick();
 
-    /** 写图/运行/运行时 NBT（客户端包仅在显式全量同步挂起时携带整图——组合线门控
-     *  口径，其余包只带 running 标志）。Write graph/running/runtime NBT (client packets
-     *  carry the full graph only while an explicit full sync is pending — the
-     *  composition-line gate; other packets carry just the running flag). */
+    /**
+     * 将宿主状态写入调用方提供的 NBT。完整数据包含图、图代际、运行标志和运行时状态。
+     * <p>Writes host state into the supplied NBT tag. A full write includes the graph,
+     * its generation, the running flag and the runtime state.</p>
+     *
+     * @param tag 接收宿主数据的标签 / destination tag for the host data
+     * @param registries 序列化图时使用的注册表查询器 / registry lookup used to serialize the graph
+     * @param clientPacket 为 {@code false} 时写入完整数据。为 {@code true} 时，只有待执行全量同步才写入
+     *                     完整数据，其余情况仅写入 {@code running}
+     *                     / {@code false} for a full write. With {@code true}, only {@code running}
+     *                     is written unless a full sync is pending
+     */
     void save(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket);
 
-    /** 读图/运行/运行时 NBT（回弹保护在引擎内）。Read graph/running/runtime NBT (the
-     *  bounce-back protection lives in the engine). */
+    /**
+     * 从存档或同步包恢复宿主状态。引擎负责保护客户端正在进行的编辑。
+     * 只含 {@code running} 的更新保留当前图和运行时状态。
+     * <p>Restores host state from saved data or a sync packet. The engine protects ongoing
+     * client edits. An update containing only {@code running} preserves the current graph
+     * and runtime state.</p>
+     *
+     * @param tag 包含宿主数据的源标签 / source tag containing the host data
+     * @param registries 反序列化图时使用的注册表查询器 / registry lookup used to deserialize the graph
+     */
     void load(CompoundTag tag, HolderLookup.Provider registries);
 
     /** BE 加入世界（onLoad 转发位）。The BE joined the world (forward from onLoad). */

@@ -223,6 +223,45 @@ class GraphConsoleCoreTest {
         assertEquals(GraphConsole.Core.MAX_INPUT, c.inputLine().length(), "超限字符被忽略 / over-cap chars ignored");
     }
 
+    @Test
+    @DisplayName("粘贴只在聚焦时插入首行，不自动提交 / paste inserts the first line at the caret without submitting")
+    void pasteHonoursFocusAndCaret() {
+        GraphConsole.Core c = newCore();
+        c.paste("ignored");
+        assertEquals("", c.inputLine());
+        c.focus();
+        type(c, "hp");
+        c.keyPressed(LEFT, 0, 0);
+        c.paste("e\u007fl\r\nhosts");
+        assertEquals("help", c.inputLine());
+        assertEquals(3, c.caretIndex());
+        assertTrue(sent.isEmpty());
+        c.keyPressed(ENTER, 0, 0);
+        assertEquals(List.of("help"), sent);
+    }
+
+    @Test
+    @DisplayName("粘贴与编辑保留完整字符并遵守长度上限 / paste and edits keep code points intact at the cap")
+    void pasteRespectsInputLimit() {
+        GraphConsole.Core c = newCore();
+        c.focus();
+        String prefix = "a".repeat(GraphConsole.Core.MAX_INPUT - 2);
+        c.paste(prefix + "🌍tail");
+        assertEquals(prefix + "🌍", c.inputLine());
+        c.keyPressed(LEFT, 0, 0);
+        assertEquals(prefix.length(), c.caretIndex());
+        c.keyPressed(RIGHT, 0, 0);
+        c.keyPressed(BACKSPACE, 0, 0);
+        assertEquals(prefix, c.inputLine());
+        c.paste("🌍");
+        c.keyPressed(LEFT, 0, 0);
+        c.keyPressed(DELETE, 0, 0);
+        c.paste("中🌍");
+        assertEquals(prefix + "中", c.inputLine());
+        c.paste("bcd");
+        assertEquals(prefix + "中b", c.inputLine());
+    }
+
     // ── 4. 历史导航 / history navigation ────────────────────────────────────────────
 
     @Test
@@ -276,6 +315,47 @@ class GraphConsoleCoreTest {
         assertEquals(GraphConsole.Core.MAX_OUTPUT_LINES, out.size(), "容量钳制 / capacity clamp");
         assertEquals("line-10", out.get(0), "最旧 10 行被丢弃 / the oldest 10 lines are dropped");
         assertEquals("line-" + (GraphConsole.Core.MAX_OUTPUT_LINES + 9), out.get(out.size() - 1));
+    }
+
+    @Test
+    @DisplayName("终端输出按时间正序，滚动到边界后不越界 / chronological output with bounded scrollback")
+    void outputWindowFollowsAndScrolls() {
+        GraphConsole.Core c = newCore();
+        c.receiveServerLines(List.of("A", "B", "C", "D", "E", "F"));
+        assertEquals(List.of("D", "E", "F"), c.visibleOutput(3));
+        c.scrollOutput(1);
+        assertEquals(List.of("A", "B", "C"), c.visibleOutput(3));
+        c.scrollOutput(0);
+        assertEquals(List.of("A", "B", "C"), c.visibleOutput(3));
+        c.scrollOutput(1);
+        assertEquals(List.of("A", "B", "C"), c.visibleOutput(3));
+        c.receiveServerLines(List.of("G"));
+        assertEquals(List.of("A", "B", "C"), c.visibleOutput(3));
+        c.scrollOutput(-1);
+        assertEquals(List.of("D", "E", "F"), c.visibleOutput(3));
+        c.scrollOutput(-1);
+        assertEquals(List.of("E", "F", "G"), c.visibleOutput(3));
+        assertTrue(c.visibleOutput(0).isEmpty());
+        assertEquals(c.outputSnapshot(), c.visibleOutput(10));
+    }
+
+    @Test
+    @DisplayName("回看时允许旧行淘汰，提交命令后回到底部 / scrollback handles eviction and follows a new command")
+    void outputWindowSurvivesEvictionAndResetsOnSubmit() {
+        GraphConsole.Core c = newCore();
+        c.focus();
+        for (int i = 0; i < GraphConsole.Core.MAX_OUTPUT_LINES; i++) {
+            c.receiveServerLines(List.of("line-" + i));
+        }
+        c.scrollOutput(1);
+        List<String> window = c.visibleOutput(3);
+        c.receiveServerLines(List.of("one", "two"));
+        assertEquals(window, c.visibleOutput(3));
+        c.receiveServerLines(java.util.Collections.nCopies(GraphConsole.Core.MAX_OUTPUT_LINES, "new"));
+        assertEquals(List.of("new", "new", "new"), c.visibleOutput(3));
+        c.paste("help");
+        c.keyPressed(ENTER, 0, 0);
+        assertEquals(List.of("new", "new", "> help"), c.visibleOutput(3));
     }
 
     private static void type(GraphConsole.Core c, String s) {

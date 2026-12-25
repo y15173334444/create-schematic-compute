@@ -28,7 +28,6 @@ public final class GeometryConstants {
 
     // ── Monitor display ──
     public static final int MONITOR_MARGIN = 30;
-    public static final int MONITOR_TOOLBAR_H = 20;
     // ── Layer list (a section of the sidebar's Display Layout tool page) ──
     public static final int LAYER_ROW_H = 30;           // was 14 — taller for thumbnails
     public static final int LAYER_THUMB_SIZE = 24;      // thumbnail square dimension
