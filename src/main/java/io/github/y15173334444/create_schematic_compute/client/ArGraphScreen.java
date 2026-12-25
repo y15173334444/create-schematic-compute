@@ -1,13 +1,23 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
-import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphScreen;
+import io.github.y15173334444.create_schematic_compute.SchematicCompute;
+import io.github.y15173334444.create_schematic_compute.client.editor.AbstractGraphScreen;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditStateView;
+import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
+import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePacket;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelBasis;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.Vector3f;
+
+import java.util.Map;
 
 /**
  * AR 图面板的交互屏（自由光标）：透明全屏 Screen，内容画在世界面板的离屏面上；
@@ -24,7 +34,7 @@ import org.joml.Vector3f;
  * offscreen canvas via the {@code canvasWidth/Height} seam) and input mapping differ.
  * Look-around = hold Alt and drag (RMB/wheel already belong to the editor).</p>
  */
-public class ArGraphScreen extends HostGraphScreen {
+public class ArGraphScreen extends AbstractGraphScreen {
 
     /** 面板实体 id（跨帧取实体用，随世界实体表解析）/ the panel entity id (resolved via the world). */
     private final int panelId;
@@ -42,8 +52,84 @@ public class ArGraphScreen extends HostGraphScreen {
     private static final double LOOK_SENS = 0.15;
 
     public ArGraphScreen(ArPanelEntity panel) {
-        super(panel.getGraphPos());
+        super(Component.translatable("container." + SchematicCompute.MOD_ID + ".host_graph"),
+            panel.getGraphPos());
         this.panelId = panel.getId();
+    }
+
+    // ── 图解析：自有宿主走 GraphBlockEntities.resolve（全设备类），三方宿主回落
+    //    HostGraphView 适配器。HostGraphScreen 的 EditSessionTargets 路径对自有宿主
+    //    解析不中（2026-12-25 实证：BE 失效自动关屏 → 打开一瞬即关）。
+    //    Graph resolution: own hosts via GraphBlockEntities.resolve (all device
+    //    classes); third-party hosts fall back to the HostGraphView adapter. The
+    //    HostGraphScreen path misses own hosts (2026-12-25: the BE-invalid auto-close
+    //    flashed the screen shut). ──
+
+    /** 双路解析：自有宿主（GraphBlockEntity，全设备类）优先，三方宿主回落 HostGraphView。
+     *  Dual resolution: own hosts (GraphBlockEntity, every device class) first,
+     *  third-party hosts fall back to HostGraphView. */
+    private io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity ownHost() {
+        if (minecraft == null || minecraft.level == null) return null;
+        return io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities
+            .resolve(minecraft.level.getBlockEntity(blockPos));
+    }
+
+    private HostGraphView thirdHost() {
+        if (minecraft == null || minecraft.level == null) return null;
+        return io.github.y15173334444.create_schematic_compute.graph.EditSessionTargets
+            .resolve(minecraft.level.getBlockEntity(blockPos)) instanceof HostGraphView v ? v : null;
+    }
+
+    @Override protected boolean isBlockEntityValid() {
+        return ownHost() != null || thirdHost() != null;
+    }
+
+    @Override protected EditStateView getBE() {
+        var own = ownHost();
+        return own != null ? own : thirdHost();
+    }
+
+    @Override public NodeGraph getGraph() {
+        var own = ownHost();
+        if (own != null) return own.getNodeGraph();
+        var third = thirdHost();
+        return third != null ? third.getNodeGraph() : new NodeGraph();
+    }
+
+    @Override public boolean isRunning() {
+        var own = ownHost();
+        if (own != null) return own.isRunning();
+        var third = thirdHost();
+        return third != null && third.isRunning();
+    }
+
+    @Override public Map<Integer, Boolean> getFlipflopStates() {
+        var own = ownHost();
+        if (own != null) return own.getFlipflopStates();
+        var third = thirdHost();
+        return third != null ? third.getFlipflopStates() : null;
+    }
+
+    @Override public EvalSnapshot getCachedEvalSnapshot() {
+        var own = ownHost();
+        if (own != null) return own.getCachedEvalSnapshot();
+        var third = thirdHost();
+        return third != null ? third.getCachedEvalSnapshot() : null;
+    }
+
+    @Override
+    public void toggleRunning(boolean start) {
+        var own = ownHost();
+        if (own != null) {
+            own.setRunning(start);
+            PacketDistributor.sendToServer(new BlueprintTogglePacket(own.getBlockPos(), start));
+            return;
+        }
+        var third = thirdHost();
+        if (third != null) {
+            third.setRunning(start);
+            PacketDistributor.sendToServer(new BlueprintTogglePacket(third.getBlockPos(), start));
+        }
     }
 
     /** 面板实体（可能已不在世界）/ the panel entity (may be gone from the world). */

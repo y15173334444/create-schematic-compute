@@ -124,7 +124,20 @@ public final class SchematicComputeCommands {
                 panel.setPos(eye.x + look.x * 3.0, eye.y + look.y * 3.0, eye.z + look.z * 3.0);
                 panel.setYRot(sp.getYRot() + 180f);
                 panel.setXRot(-sp.getXRot());
-                panel.setGraphPos(net.minecraft.core.BlockPos.ZERO);
+                // 绑定准星下的图宿主（6 格内）——让 spike 面板可直接右键开编辑器测；
+                // 没看图宿主则维持 ZERO（右键会提示未绑定）。
+                // Bind the graph host under the crosshair (within 6 blocks) so the spike
+                // panel can be right-clicked straight into the editor; otherwise stays
+                // ZERO (right-click hints "unbound").
+                var hit = sp.pick(6.0, 1.0f, false);
+                net.minecraft.core.BlockPos bind = net.minecraft.core.BlockPos.ZERO;
+                if (hit instanceof net.minecraft.world.phys.BlockHitResult bhr2
+                    && hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK
+                    && io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities
+                        .resolve(sp.level().getBlockEntity(bhr2.getBlockPos())) != null) {
+                    bind = bhr2.getBlockPos();
+                }
+                panel.setGraphPos(bind);
                 sp.level().addFreshEntity(panel);
                 ctx.getSource().sendSuccess(() -> Component.translatable(
                     "commands.create_schematic_compute.cscarspike.spawned",

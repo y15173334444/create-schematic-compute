@@ -95,13 +95,33 @@ public class ArPanelEntity extends Entity {
     @Override
     public net.minecraft.world.InteractionResult interact(
             net.minecraft.world.entity.player.Player player, net.minecraft.world.InteractionHand hand) {
-        // 客户端右键 = 打开 AR 交互屏；服务端只回 CONSUME（编辑走既有 op 通道，不经实体）
+        // 客户端右键 = 打开 AR 交互屏；服务端只回 CONSUME（编辑走既有 op 通道，不经实体）。
+        // 未绑定图设备（graphPos 解析不出图宿主）不闪开屏——直接提示，避免「打开一瞬即被
+        // BE 失效自动关屏」的误会（2026-12-25 实证）。
         // Client right-click opens the AR interaction screen; the server only answers
-        // CONSUME (edits ride the existing op channel, never the entity).
+        // CONSUME (edits ride the existing op channel, never the entity). A panel with
+        // no bound graph host shows a hint instead of flash-opening (the BE-invalid
+        // auto-close would slam it shut — proven 2026-12-25).
         if (player.level().isClientSide && screenOpener != null) {
-            screenOpener.open(this);
+            if (hasBoundGraph()) {
+                screenOpener.open(this);
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+            if (player instanceof net.minecraft.client.player.LocalPlayer lp) {
+                lp.displayClientMessage(net.minecraft.network.chat.Component.translatable(
+                    "gui.create_schematic_compute.ar_panel.unbound"), true);
+            }
             return net.minecraft.world.InteractionResult.SUCCESS;
         }
         return net.minecraft.world.InteractionResult.CONSUME;
+    }
+
+    /** 图宿主是否可解析（客户端判定）/ whether the graph host resolves (client-side). */
+    public boolean hasBoundGraph() {
+        if (level() == null) return false;
+        return io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities
+            .resolve(level().getBlockEntity(getGraphPos())) != null
+            || io.github.y15173334444.create_schematic_compute.graph.EditSessionTargets
+            .resolve(level().getBlockEntity(getGraphPos())) != null;
     }
 }
