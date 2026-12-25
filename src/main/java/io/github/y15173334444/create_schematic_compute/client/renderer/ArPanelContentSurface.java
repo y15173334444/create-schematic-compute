@@ -95,6 +95,14 @@ public final class ArPanelContentSurface {
         mv.pushMatrix();
         try {
             target.bindWrite(true);
+            // scissor 必须关：GUI/世界侧遗留的裁剪框（本环境实测=窗口尺寸）会把清屏与
+            // 画笔一起裁掉——2026-12-25 FBO 网格实证：内容只进了左 854×下 480，其余
+            // 连 clear 都没落（全 000000）。任何消费方都不得依赖进入本 pass 时的 scissor 态。
+            // The scissor must be off: a leftover clip rect from the GUI/world side (in
+            // this environment: the window size) clips both the clear and the painter —
+            // proven by the 2026-12-25 FBO grid: content landed only in the bottom-left
+            // 854x480 and everything else never even saw the clear (all 000000).
+            RenderSystem.disableScissor();
             target.setClearColor(0.06f, 0.08f, 0.14f, 0.92f);
             target.clear(Minecraft.ON_OSX);
             RenderSystem.setProjectionMatrix(
