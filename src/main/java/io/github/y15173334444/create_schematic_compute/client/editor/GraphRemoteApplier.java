@@ -119,15 +119,8 @@ final class GraphRemoteApplier {
         // 否则子图节点会落到主图撞号节点上（封装子图同步异常）。
         // Resolve the target graph first (sub-graph / top-level); EXPAND/COLLAPSE must
         // use it too, or sub-graph ops land on a colliding main-graph id.
-        io.github.y15173334444.create_schematic_compute.graph.NodeGraph graph;
-        if (op.ownerNodeId() >= 0) {
-            var encap = ed.host.getGraph().findNode(op.ownerNodeId());
-            if (encap == null || encap.type != io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION) return; // 封装节点不存在 / encap node doesn't exist
-            if (encap.subGraph == null) encap.subGraph = new io.github.y15173334444.create_schematic_compute.graph.NodeGraph();
-            graph = encap.subGraph;
-        } else {
-            graph = ed.host.getGraph();
-        }
+        var graph = ed.graphForOwner(op.ownerNodeId(), true);
+        if (graph == null) return;
         // Handle UI-state ops before graph-level apply
         if (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.EXPAND_NODE) {
             var n = graph.findNode(op.targetNodeId());

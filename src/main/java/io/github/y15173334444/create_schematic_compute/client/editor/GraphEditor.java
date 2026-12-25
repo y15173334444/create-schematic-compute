@@ -385,10 +385,18 @@ public class GraphEditor {
     /** 按请求发出时的宿主取用户图，切换画布不改变回执的归属。
      *  Resolve the original user graph even if the editor has since changed canvases. */
     NodeGraph graphForOwner(int scope) {
+        return graphForOwner(scope, false);
+    }
+
+    /** 重做父封装后，首次恢复子节点时才建空子图。收到回执时仅查找现有图。
+     *  After redoing an encapsulation, create its graph on the first child edit. Receipts only look it up. */
+    NodeGraph graphForOwner(int scope, boolean createSubGraph) {
         var root = host.getGraph();
         if (scope == -1 || root == null) return root;
         var parent = root.findNode(scope);
-        return parent != null && parent.type == NodeType.ENCAPSULATION ? parent.subGraph : null;
+        if (parent == null || parent.type != NodeType.ENCAPSULATION) return null;
+        if (createSubGraph && parent.subGraph == null) parent.subGraph = new NodeGraph();
+        return parent.subGraph;
     }
 
     /** 节点对象原地改号，选中/拖动引用仍有效。只迁移本画布按 ID 存储的界面状态。

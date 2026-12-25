@@ -240,7 +240,7 @@ final class GraphOpHistory {
     /** 撤销和重做按记录的宿主定位，切换画布不改变目标图。
      *  Undo and redo target the recorded owner even after a canvas switch. */
     private void applyAndSend(GraphOp op) {
-        var graph = ed.graphForOwner(op.ownerNodeId());
+        var graph = ed.graphForOwner(op.ownerNodeId(), op.type() == OpType.ADD_NODE);
         if (graph == null || (op.type() == OpType.ADD_NODE && graph.findNode(op.targetNodeId()) != null)) return;
         OpExecutor.apply(graph, op);
         if (op.ownerNodeId() >= 0) ed.host.getGraph().invalidateTopo();

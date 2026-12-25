@@ -154,6 +154,31 @@ class SubGraphNodeAckTest implements GraphEditor.Host {
     }
 
     @Test
+    void redoingTheOwnerThenItsPortRestoresTheAssignedIdAndLeavesTheNextIdFree() {
+        var parent = drop(NodeType.ENCAPSULATION);
+        acknowledge(sent.getLast(), 8);
+        editor.enterSubGraph(parent);
+        drop(NodeType.ENCAP_INPUT);
+        acknowledge(sent.getLast(), 2);
+        editor.exitSubGraph();
+        editor.history.opUndo();
+        editor.history.opUndo();
+        assertNull(root.findNode(8));
+
+        editor.history.opRedo();
+        editor.history.opRedo();
+        var restored = root.findNode(8);
+        assertEquals(1, restored.inputs());
+        assertEquals(NodeType.ENCAP_INPUT, restored.subGraph.findNode(2).type);
+        assertEquals(OpType.ADD_NODE, sent.getLast().type());
+        assertEquals(8, sent.getLast().ownerNodeId());
+        assertEquals(2, sent.getLast().targetNodeId());
+        editor.enterSubGraph(restored);
+        assertNotEquals(2, drop(NodeType.ENCAP_OUTPUT).id);
+        assertEquals(1, restored.inputs());
+    }
+
+    @Test
     void redoAfterEarlyUndoUsesTheAssignedId() {
         var parent = root.addNode(NodeType.ENCAPSULATION, 0, 0);
         editor.enterSubGraph(parent);
