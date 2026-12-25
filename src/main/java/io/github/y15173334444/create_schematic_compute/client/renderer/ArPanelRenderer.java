@@ -1,13 +1,19 @@
 package io.github.y15173334444.create_schematic_compute.client.renderer;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexSorting;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 /**
@@ -42,46 +48,75 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
     @Override
     public void render(ArPanelEntity entity, float entityYaw, float partialTick,
                        PoseStack poseStack, MultiBufferSource buffer, int packedLight) {
-        ArPanelBasis.Basis basis = ArPanelBasis.fromYawPitchDeg(entityYaw, entity.getXRot());
-        ArPanelBasis.assertRightHanded(basis);
+        // 内容与边框都改在 HUD 阶段画（drawAllAtHudStage）——世界 pass 画会吃到场景
+        // 后期调色（Veil 的 filmic 曲线把暗色系整体推向暖红，2026-12-26 红屏实证）；
+        // HUD 阶段在后期之后、与 GUI 同层，颜色按构造保真。此处不再出几何。
+        // Content and border both draw at the HUD stage (drawAllAtHudStage): the world
+        // pass feeds them through the scene's post grade (Veil's filmic curve warps the
+        // dark editor theme into warm red — the 2026-12-26 red-screen). The HUD stage
+        // runs after the grade, alongside the GUI; colours are faithful by construction.
+        // Nothing is emitted here.
+    }
 
-        // 面板宽固定、高随画布宽高比（画布=窗口尺寸，见 ArPanelContentSurface.canvasW）
-        // Fixed panel width; height follows the canvas aspect (canvas = window size).
-        float hw = ArPanelEntity.PANEL_WIDTH / 2f;
-        float hh = hw * ArPanelContentSurface.canvasH() / (float) ArPanelContentSurface.canvasW();
-        Matrix4f m = poseStack.last().pose();
-
-        if (System.nanoTime() - lastTexDiagNs > 2_000_000_000L) {
-            lastTexDiagNs = System.nanoTime();
-            var mc = net.minecraft.client.Minecraft.getInstance();
-            var tex = mc.getTextureManager().getTexture(ArPanelContentSurface.TEXTURE_LOCATION);
-            int fboTex = ArPanelContentSurface.target() != null
-                ? ArPanelContentSurface.target().getColorTextureId() : -1;
-            io.github.y15173334444.create_schematic_compute.SchematicCompute.LOGGER.info(
-                "[ardiag] quad texId={} fboTexId={} texClass={} (match={})",
-                tex.getId(), fboTex, tex.getClass().getSimpleName(), tex.getId() == fboTex);
+    /**
+     * HUD 阶段统一出全部可见面板的四边形（世界矩阵手搭：视图 = 相机旋转共轭 × 平移 −eye，
+     * 投影 = getProjectionMatrix(fov)——与 GameRenderer 世界 pass 同构）。
+     * Draw every visible panel's quad at the HUD stage (hand-built world matrices:
+     * view = camera-rotation conjugate × translate −eye, projection =
+     * getProjectionMatrix(fov) — the same construction as the world pass).
+     *
+     * <p>已知取舍：HUD 阶段的场景深度缓冲已被 GUI 清除，面板**不被世界几何遮挡**
+     * （全息显示器虚像同款穿透先例）；批 5 如需遮挡再上深度预通道。</p>
+     * <p>Known trade-off: the scene depth is cleared before the HUD stage, so the panel
+     * is <b>not occluded by world geometry</b> (the monitor's virtual-image precedent);
+     * batch 5 can add a depth pre-pass if occlusion matters.</p>
+     */
+    public static void drawAllAtHudStage(Minecraft mc) {
+        if (mc.level == null) return;
+        var panels = new java.util.ArrayList<ArPanelEntity>();
+        for (var e : mc.level.entitiesForRendering()) {
+            if (e instanceof ArPanelEntity p) panels.add(p);
         }
+        if (panels.isEmpty()) return;
 
-        // 内容 quad（TL→TR→BR→BL，UV v=0 在上）——NeoForge unlit 通道：
-        // 自发光面板不能乘光照贴图（uv1/uv2 归属填错 = 采到暗光 = 暗红/黑，2026-12-20
-        // 实证）；getUnlitTranslucent 明示「fullbright quads look correct」。
-        // Content quad (TL→TR→BR→BL, UV v=0 at the top) on the NeoForge unlit path:
-        // a self-lit panel must not multiply the lightmap (wrong uv1/uv2 slot = dark
-        // sample = maroon/black, proven 2026-12-20); getUnlitTranslucent is documented
-        // for exactly "fullbright quads look correct".
-        Vector3f[] c = ArPanelBasis.corners(basis, hw, hh);
-        VertexConsumer content = buffer.getBuffer(
-            net.neoforged.neoforge.client.NeoForgeRenderTypes.getUnlitTranslucent(
-                ArPanelContentSurface.TEXTURE_LOCATION));
-        emitQuad(content, m, c, basis.normal());
+        Camera cam = mc.gameRenderer.getMainCamera();
+        Vec3 eye = cam.getPosition();
+        Matrix4f view = new Matrix4f()
+            .rotation(cam.rotation().conjugate(new Quaternionf()))
+            .translate((float) -eye.x, (float) -eye.y, (float) -eye.z);
+        Matrix4f proj = mc.gameRenderer.getProjectionMatrix(mc.options.fov().get());
 
-        // 细边框：四条加厚线（SCREEN_PIXEL 同款 POSITION_COLOR，自发光）
-        // Thin border: four thick lines (SCREEN_PIXEL-style POSITION_COLOR, self-lit).
-        VertexConsumer border = buffer.getBuffer(MonitorRenderTypes.SCREEN_PIXEL);
-        Vector3f[] o = ArPanelBasis.corners(basis, hw + BORDER, hh + BORDER);
-        for (int i = 0; i < 4; i++) {
-            Vector3f a = o[i], b = o[(i + 1) % 4];
-            emitThickLine(border, m, a, b, basis.normal(), BORDER);
+        Matrix4f prevProj = RenderSystem.getProjectionMatrix();
+        var mv = RenderSystem.getModelViewStack();
+        mv.pushMatrix();
+        try {
+            RenderSystem.setProjectionMatrix(proj, VertexSorting.DISTANCE_TO_ORIGIN);
+            mv.set(view);
+            RenderSystem.applyModelViewMatrix();
+            var buffer = mc.renderBuffers().bufferSource();
+            for (ArPanelEntity p : panels) {
+                ArPanelBasis.Basis basis = ArPanelBasis.fromYawPitchDeg(p.getYRot(), p.getXRot());
+                ArPanelBasis.assertRightHanded(basis);
+                float hw = ArPanelEntity.PANEL_WIDTH / 2f;
+                float hh = hw * ArPanelContentSurface.canvasH() / (float) ArPanelContentSurface.canvasW();
+                Matrix4f m = new Matrix4f().translation(
+                    (float) p.getX(), (float) p.getY(), (float) p.getZ());
+                Vector3f[] c = ArPanelBasis.corners(basis, hw, hh);
+                VertexConsumer content = buffer.getBuffer(
+                    net.neoforged.neoforge.client.NeoForgeRenderTypes.getUnlitTranslucent(
+                        ArPanelContentSurface.TEXTURE_LOCATION));
+                emitQuad(content, m, c, basis.normal());
+                VertexConsumer border = buffer.getBuffer(MonitorRenderTypes.SCREEN_PIXEL);
+                Vector3f[] o = ArPanelBasis.corners(basis, hw + BORDER, hh + BORDER);
+                for (int i = 0; i < 4; i++) {
+                    emitThickLine(border, m, o[i], o[(i + 1) % 4], basis.normal(), BORDER);
+                }
+            }
+            buffer.endBatch();
+        } finally {
+            mv.popMatrix();
+            RenderSystem.applyModelViewMatrix();
+            RenderSystem.setProjectionMatrix(prevProj, VertexSorting.ORTHOGRAPHIC_Z);
         }
     }
 

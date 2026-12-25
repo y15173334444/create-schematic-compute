@@ -164,6 +164,11 @@ public class ClientSetup {
         }
         io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface
             .renderOffscreen(mc);
+        // 面板几何也在 HUD 阶段出（后期之后）——世界 pass 会吃场景调色（红屏根因）
+        // Panel geometry also draws at the HUD stage (after the post grade) — the world
+        // pass feeds it through the scene grade (the red-screen root cause).
+        io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelRenderer
+            .drawAllAtHudStage(mc);
     }
 
     private static boolean renderGuiHookSeen;
