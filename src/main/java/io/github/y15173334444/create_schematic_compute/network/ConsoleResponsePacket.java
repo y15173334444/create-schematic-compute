@@ -23,8 +23,8 @@ import java.util.function.Consumer;
  *
  * <p>客户端路由走静态汇点（照 {@code ScanSableResponsePacket} 的 clientHandler 手法），
  * 在 {@code ClientSetup} 接到 {@code GraphConsole::deliverToOpenEditor}——网络层不 import
- * 编辑器（E2 汇点纪律）。限流拒绝时请求根本不会到达 handler，因此「无响应」只在极端
- * 场景出现；客户端的等待标记是外观性的（超时提示为暂缓项）。</p>
+ * 编辑器（E2 汇点纪律）。限流丢弃的请求不会到达 handler。客户端在等待超时后提示，
+ * 仍接收迟到的回复。</p>
  *
  * <h2>Server→Client: the response to an in-editor console query (Phase-C step 5, spec
  * §4.4).</h2>
@@ -40,9 +40,8 @@ import java.util.function.Consumer;
  * <p>Client routing uses the static-sink pattern (the {@code ScanSableResponsePacket}
  * clientHandler playbook), wired in {@code ClientSetup} to
  * {@code GraphConsole::deliverToOpenEditor} — the network layer never imports the editor
- * (the E2 sink discipline). A rate-limited request never reaches its handler, so "no
- * response" only occurs in extreme scenarios; the client's awaiting marker is cosmetic
- * (a timeout hint is deferred).</p>
+ * (the E2 sink discipline). A rate-limited request never reaches its handler. The client
+ * shows a timeout hint and still accepts late responses.</p>
  */
 public record ConsoleResponsePacket(List<String> lines) implements CustomPacketPayload {
 

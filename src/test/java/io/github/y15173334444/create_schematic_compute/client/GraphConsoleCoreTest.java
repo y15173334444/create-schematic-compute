@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -180,6 +181,54 @@ class GraphConsoleCoreTest {
         assertEquals("  help   本表 / this table", out.get(out.size() - 1), "原样展示 / verbatim display");
         c.receiveServerLines(null);
         assertFalse(c.isAwaitingResponse(), "null 容忍（防御） / null tolerated (defensive)");
+    }
+
+    @Test
+    @DisplayName("终端等待五秒后停止显示等待标记，迟到的回复仍可读取 / time out after five seconds and accept late replies")
+    void timeoutKeepsDraftAndAcceptsLateReply() {
+        AtomicLong clock = new AtomicLong();
+        var c = new GraphConsole.Core(new GraphConsole.Wiring(() -> {}, sent::add), clock::get);
+        c.focus();
+        type(c, "help");
+        c.keyPressed(ENTER, 0, 0);
+        type(c, "next");
+        clock.set(4_999_999_999L);
+        assertTrue(c.isAwaitingResponse());
+        assertFalse(c.isResponseTimedOut());
+        clock.incrementAndGet();
+        assertFalse(c.isAwaitingResponse());
+        assertTrue(c.isResponseTimedOut());
+        assertEquals(List.of("help"), sent);
+        assertEquals("next", c.inputLine());
+        assertEquals("> help", outputTail(c));
+        c.receiveServerLines(List.of("late reply"));
+        assertEquals("late reply", outputTail(c));
+        assertFalse(c.isAwaitingResponse());
+        assertFalse(c.isResponseTimedOut());
+    }
+
+    @Test
+    @DisplayName("空行不重置超时，新命令重新计时 / blank submissions keep the timeout, new queries restart it")
+    void newQueryRestartsTimeout() {
+        AtomicLong clock = new AtomicLong();
+        var c = new GraphConsole.Core(new GraphConsole.Wiring(() -> {}, sent::add), clock::get);
+        c.focus();
+        assertFalse(c.isResponseTimedOut());
+        type(c, "hosts");
+        c.keyPressed(ENTER, 0, 0);
+        clock.set(6_000_000_000L);
+        c.keyPressed(ENTER, 0, 0);
+        c.blur();
+        c.focus();
+        assertTrue(c.isResponseTimedOut());
+        type(c, "help");
+        c.keyPressed(ENTER, 0, 0);
+        assertTrue(c.isAwaitingResponse());
+        assertFalse(c.isResponseTimedOut());
+        c.receiveServerLines(List.of("reply"));
+        clock.set(12_000_000_000L);
+        assertFalse(c.isResponseTimedOut());
+        assertEquals(List.of("hosts", "help"), sent);
     }
 
     // ── 3. 命令行编辑 / line editing ────────────────────────────────────────────────

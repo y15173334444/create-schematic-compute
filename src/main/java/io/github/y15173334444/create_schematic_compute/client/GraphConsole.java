@@ -4,7 +4,9 @@ import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 /**
  * 图内 CSC 控制台的逻辑核心 + S→C 汇点（侧栏「终端」面板的数据面）。
@@ -121,7 +123,9 @@ public class GraphConsole {
         /** 输出环形缓冲容量（行）。 / Output ring capacity (lines). */
         public static final int MAX_OUTPUT_LINES = 400;
 
+        private static final long RESPONSE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(5);
         private final Wiring wiring;
+        private final LongSupplier nanoTime;
         private boolean focused = false;
         private final StringBuilder input = new StringBuilder();
         private int caret = 0;
@@ -136,16 +140,20 @@ public class GraphConsole {
         private final ArrayList<String> output = new ArrayList<>();
         /** 距最新行的偏移，零表示跟随输出。 / Lines above the tail, zero follows new output. */
         private int outputScroll;
-        /** 提交后等待服务端响应（外观标记；限流拒绝 = 永无响应，下一次提交自然覆盖——
-         *  超时提示为暂缓项）。 / Set after submit while awaiting the server response
-         *  (cosmetic; a rate-limit rejection means no response ever arrives and the next
-         *  submit naturally supersedes it — a timeout hint is deferred). */
-        private boolean awaitingResponse = false;
+        // 协议没有请求编号，提示只反映最近一次提交后是否收到过回复。
+        // There are no request IDs. Show whether any reply has arrived since the latest submit.
+        private boolean unanswered;
+        private long submittedAtNanos;
         private boolean hintShown = false;
 
         /** @param wiring 两根编辑器侧接线 / the two editor-side wires */
         public Core(Wiring wiring) {
+            this(wiring, System::nanoTime);
+        }
+
+        Core(Wiring wiring, LongSupplier nanoTime) {
             this.wiring = wiring;
+            this.nanoTime = nanoTime;
         }
 
         // ── 聚焦态 / focus state ─────────────────────────────────────────────────
@@ -253,7 +261,8 @@ public class GraphConsole {
             caret = 0;
             outputScroll = 0;
             addOutput("> " + raw);
-            awaitingResponse = true;
+            submittedAtNanos = nanoTime.getAsLong();
+            unanswered = true;
             wiring.querySender().accept(raw);
         }
 
@@ -263,7 +272,7 @@ public class GraphConsole {
          *  text lines and clears the awaiting marker. Lines are displayed <b>verbatim</b> —
          *  grammar and semantics both live server-side. */
         public void receiveServerLines(List<String> lines) {
-            awaitingResponse = false;
+            unanswered = false;
             if (lines == null) return;
             for (String line : lines) addOutput(line);
         }
@@ -349,10 +358,15 @@ public class GraphConsole {
             return caret;
         }
 
-        /** 是否在等待服务端响应（外观标记）。 / Whether a server response is awaited
-         *  (cosmetic marker). */
+        /** 是否显示等待标记。 / Whether to show the waiting indicator. */
         public boolean isAwaitingResponse() {
-            return awaitingResponse;
+            return unanswered && !isResponseTimedOut();
+        }
+
+        /** 仅提示超时，不自动重发，迟到的回复仍正常显示。
+         *  A timeout is a hint only. Never resend automatically or discard a late reply. */
+        public boolean isResponseTimedOut() {
+            return unanswered && nanoTime.getAsLong() - submittedAtNanos >= RESPONSE_TIMEOUT_NANOS;
         }
     }
 }
