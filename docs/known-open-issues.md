@@ -1,8 +1,8 @@
 # 遗留问题登记 / Known Open Issues
-> 更新日期 / Updated：2026-12-12
+> 更新日期 / Updated：2026-12-25
 > 版本 / Version：1.3.0（WIP）
 > 范围 / Scope：本文件登记**已定性、暂缓修复**的缺陷——每条含症状、机制、触发条件、修复方向与状态。新条目追加在汇总表与正文之后。
-> 状态 / Status：🔶 共 53 行——43 + 公式检查线 2 项（44/45）+ 后续各线 8 项（46–53；其中 53 为 2026-12-12 显示器侧栏线登记）；28 号以后的分类计数未逐项回填，以汇总表状态列为准（✅ 已实施 21 项〔5/6/8/9/10/11/12/13/14/16/17/24/26/34 + 2026-11-21 批：19/2/7/3/36 + 实测回归批：40/41〕；已拍板销账 1 项〔4 功放越界，2026-11-21 拍板接受现状、不动模型〕；已拍板待实施 2 项〔15 公开 API，波 1 批 A–E 已全部落地、剩波 2 宿主套件；20 观测面 = 独立指令面板形态、后续再合并（2026-11-21 拍板）〕；待办 4 项〔条目 1 待立项；条目 18 半收口（② 回执形态发版后另批）；条目 38 半收口（② 音频计时断言评估后暂缓）；条目 21–23 pinId 类型段开放设计点（21 随附属开发定、22/23 另批）；条目 53 零散死代码清理（小项）；暂缓面 27/29/30/31/33/35/37/42 与条目 28 半收口（28.2 已随条目 7 收口批实施、28.1 需独立拍板）详见汇总表〕，详见汇总表）；修复落地后把对应条目改为 ✅ 已解决并注明落地版本。
+> 状态 / Status：共 53 条，含已解决、部分解决、暂缓与接受现状的历史记录。各项以汇总表的状态列为准。
 > ⚠️ 引用约定 / Reference convention：引用本册条目一律用**标题**（如「known-open-issues 条目『频道释放依赖快照路径』」），
 > **不要用 `#N`** —— GitHub 会把 `#N` 自动链接到仓库的真实 issue（`issue #10/#11/#12/#15/#17` 等才是真链接），
 > 本册的 `## 1./## 2.` 只是本地序号。/ Always cite register entries by **title**, never as `#N` —
@@ -43,7 +43,7 @@
 | 26 | 协作在场层渲染层级（远端光标/拖线预览盖住 chrome） | 远端光标标签与拖线预览画在渲染尾段，多人协作时压住工具条/顶栏/弹窗与加节点菜单 | `renderPresenceOverlay(g)` 从渲染尾段移到画布层（`renderNodes` 之后、chrome 之前） | ✅ 已实施（2026-11-20，调用移到 `renderNodes` 之后、`renderButtons`/顶栏之前，`sendPresenceIfNeeded` 心跳留尾段；PresenceOverlayLayerTest 源码锚，1332 绿） |
 | 27 | C→S 限流批暂缓面（接入守护测试 / 突发丢弃致歧 / 预算未接 Config / 事件未进观测口径） | 限流本体已落地（16 条 C→S 全接、1176 绿），四项随批暂缓，详见条目 | 27.1 源码解析守护测试；27.2 客户端补偿（挂步骤 5 控制台批）；27.3 配置面（对齐「可禁兜底」纪律）；27.4 限流事件计入口径（挂步骤 4 / issue #26） | 🔶 暂缓（2026-11-14 限流批登记） |
 | 28 | 维度前缀批暂缓面（AudioBands 同构串值未修 + 停机不清频段向量值） | SignalBus 键空间已按维度隔离（1176 绿），但音频频段五表仍进程级共享、停机也不清频段向量值，详见条目 | 28.1 AudioBands 隔离需独立拍板（其 javadoc 声明跨维度共享是设计性质）；28.2 并入条目 7『频道清理残余豁口』家族或步骤 4 批顺手收口 | 🔶 半收口（28.2 已随条目 7 收口批实施 2026-11-21：停机 owner 门控撤 BUS 频段向量值；28.1 需独立拍板） |
-| 29 | 控制台壳批暂缓面（等待响应无超时提示 / 输出区无滚轮与粘贴 / help 未走 I18n） | 控制台壳已落地（1237 绿），三处体验项随批暂缓，详见条目 | 29.1 超时/拒绝提示形态；29.2 滚轮滚动 + Ctrl+V；29.3 help 文案 I18n 化（服务端文法与 lang 体系关系随接线批统一） | 🔶 暂缓（2026-11-14 控制台壳批登记，接线批/后续批承接） |
+| 29 | 控制台壳批暂缓面（等待响应无超时提示 / 输出区无滚轮与粘贴 / help 未走 I18n） | 等待响应没有超时提示，help 仍为静态双语文本 | 超时提示与 help 本地化仍待定 | 🔶 部分解决（1.3.0 WIP，2026-12-25）：终端支持粘贴与滚轮回看，修正输出顺序 |
 | 30 | 口径 A 采集批暂缓面（闭包面每 Post 现算 / VEC3 未记账 / 全通道布尔门） | 采集本体已落地（1257 绿），三处观测期成本/覆盖项随批暂缓，详见条目 | 30.1 有种子的 Post 每趟现算普查，观测期成本实测后再议缓存；30.2 VEC3 记账按步骤 6 实机需求一行面扩大；30.3 per-channel 过滤按实机日志/内存量加一处面 | 🔶 暂缓（2026-11-14 采集批登记，步骤 6 实机后定夺） |
 | 31 | 接线批暂缓面（hosts 求值序号列未实现 / bus 双载体与停机视角 / 音频向量载体不入值列） | 接线批已落地（1281 绿），四处诚实边界随批暂缓，详见条目 | 31.1 求值序需新采集面（tickBody 登记序）；31.2 双载体显示 richer 状态方，同名义 PRIVATE 不可见；31.3 停机宿主持有的频道占用不在 bus 列表；31.4 音频/向量观测要扩 epoch 模型（=条目 30.2 同源） | 🔶 暂缓（2026-11-14 接线批登记，步骤 6 实机后定夺） |
 | 32 | 跨 BE 环切边批（§5.3 预案，ring 首跑已报 3 个真实自环） | 步骤 6 实机 `ring` 在遗留世界实测命中 3 个单节点自环（208,81,202 读 CH1344444 / 208,81,207 读 123 / 214,81,207 读 2）——§3.5「无论 ② 如何必须切边」条款命中 | 按 §5.3 切边预案独立排期：SCC 环上剪边/改读快照/环形停更消解；ring 输出即输入数据（`docs/cross-be-step6-verdict.md` §二） | ✅ 已实施（2026-11-15，全局拓扑重排+切边批 `3f4c99ec`+`f137222f`+`7b95b1b8`，1305 绿；§5.2 (A) 求值移 Post 宿主级拓扑序=翻转窗口全局关闭 + **切边纯自动**（自环边优先/全序最小兜底——声明面随拍板拆除，§5.3 注记）；实机验收全过，暂缓面见条目 33） |
@@ -52,7 +52,7 @@
 | 35 | native 公式后端无强制禁用开关（AVAILABLE 进程级静态） | `FormulaNative.AVAILABLE` 加载成功即恒真，无配置面/调试命令能强制回 Java 解释器路径——兜底验证与对拍排查只能动 classpath 或重编 | 配置面落地时加 dev 侧禁用开关（系统属性或调试命令强制 AVAILABLE=false），对齐「多层 API 兜底层须可禁」纪律（条目 27.3 同款口径） | 🔶 暂缓（2026-11-14 Rust 后端合并前自查批登记，择机另批） |
 | 36 | PERF-8 提交收敛：试验-实证-回滚 → **批语义取证改判（PERF-8′ 死 flush 清除）** | 1.21.1 运行时反编译实证（§方案 3.8）：Screen 渲染逐图元自动 flush、绘制序=提交序，「fill 全落再 text 全落」两段式不存在——三处 per-node flush 是空 flush（−2.87ms÷2048≈1.4µs/次），q04 z 序破绽来自试验的「文本层后置」发射序改动，flush 时序无罪；文本后置纯负收益永久弃案 | PERF-8′＝删除三处死 flush + 注释归真（零 z 序风险，收益同试验实测）；不做任何批门控重设计 | ✅ 取证改判 + PERF-8′ 已实施（2026-11-21，`f4279271`，1399 绿；实机视觉回归 2026-11-21 已通过） |
 | 37 | 编辑器多次 resize 后的会话级渲染劣化 | 同会话多次窗口 resize 后 1024@0.25 场景 canvas 从约 19.8ms 劣化到约 54.8ms（3× 稳态），干净重启即恢复——会话态累积，非代码回归 | 按 resize → Screen.init → GraphJoinPacket 重发的会话状态累积独立取证；与渲染性能线解耦 | 🔶 暂缓（2026-11-14 渲染性能线登记，原 34.2，独立取证） |
-| 38 | CustomNodeEvalTest 梯子测试的墙钟耦合波动（满载翻车一次） | ① 渐进台面 prev=100/budget=5ms 开着破约快车道，「不熔断」靠 spin 200µs<5ms 墙钟假设，满载撑过即提前熔断（expected 21 got 11）；② AudioMixerShapingPerfTest 计时预算断言同族翻车 | ① 台面改 prev=1/budget=0.05ms 关闭快车道 + 墙钟膨胀负例锚（保守方案，不动生产）；② 评估后不动（已自校准，放宽削弱牙口） | 🔶 ① 已实施（2026-11-20，1333 绿）；② 暂缓（2026-11-14 登记，负载敏感波动族非产品缺陷） |
+| 38 | CustomNodeEvalTest 梯子测试的墙钟耦合波动（满载翻车一次） | ① 渐进台面 prev=100/budget=5ms 开着破约快车道，「不熔断」靠 spin 200µs<5ms 墙钟假设，满载撑过即提前熔断（expected 21 got 11）；② AudioMixerShapingPerfTest 计时预算断言同族翻车；③ FormulaDedupRideTest 持续注入模拟负载，400 tick 内未收敛 | ① 台面改 prev=1/budget=0.05ms 关闭快车道 + 墙钟膨胀负例锚（保守方案，不动生产）；② 评估后不动（已自校准，放宽削弱牙口）；③ 只在首轮模拟重负载，随后按实际挂起数分配份额 | 🔶 ① 已实施（2026-11-20，1333 绿）；② 暂缓（2026-11-14 登记，负载敏感波动族非产品缺陷）；③ ✅ 已解决（1.3.0 WIP，2026-12-25） |
 | 39 | Tok 字节码 16B 布局未收窄（常量池化实测未达门，判定关闭） | Tok 枚举实测 16B，常量池化形态实测未达 +3% 判定门、整体回退，代码零落地 | 同窗抖动分布为唯一可靠判定口径（§五.3）；16B 为当前与可预见形态 | 判定关闭（2026-11-21，csc-rust-perf 线实测；39 号此前漏挂汇总行，本次补记） |
 | 40 | 空公式 NBT 往返丢键（全量同步/存档重载把空公式重置回默认 A+B） | save 把空串/0 值当「默认值」跳键（formula、din）——任何 NBT 往返后空公式弹回 "A+B"、face 弹回 2 | FORMULA 节点恒写 formula 键与 din（含空串与 0） | ✅ 已实施（2026-11-21，`dd2b9deb`；FormulaEmptyRoundTripTest 3 锚，1392 绿） |
 | 41 | 全量同步图实例替换后 stale EditState 绑定（改名回车提交回弹 + 双端输入框不一致） | 同 id 签名恒等 → 旧 EditState 被保留，输入框/响应器/busNode 挂在旧图老节点对象上——编辑落死对象、提交撞 issue #10 守卫回弹；**批 7 补层：#10 dirty 门不追踪权威名挪动，过期草稿跨端提交乒乓**；**批 8 补层：选中表/拖动起点表（身份键）同被替换孤儿化——副本拖不动/点选即丢** | busNode 提交判定按 id 重取活节点（`liveBusNode` 五路 + commitBusBox）；整图替换保持静默；**busBox 草稿基线门（`draftBaseMoved`）**；**替换后选中/拖动态按 id 续命 + 节点拖拽并入替换守卫（`ca869329`）** | ✅ 已实施（2026-11-21 三层 + 2026-12-05 `ca869329` 选中/拖动面；GraphReplacementQuietTest 3 锚；多层实机验证） |
@@ -64,10 +64,10 @@
 | 47 | 私有读方取到上游标签却连不上（展示面与连接门两源分叉） | 展示面 `effective(本地声明, 频道定义)` 已亮上游标签，连接门只看本地声明表——PRIVATE_IN 无定义收敛，新读方灰槽恒被拒 | 落线时「上游点亮」进本地槽：频道定义（`SignalBusPort` 声明读口，与徽标同源）∨ 同图发布方声明；两源皆空保持灰；发布方声明即刻发布定义；同图读方随上游镜像；跨图改型落线全跟随 + 类型包落地镜像 | ✅ 已修（2026-12-05 五笔 `f6d9eb4d`/`aceb6940`/`716794b2`/`3933fa08`/`e433ba3d`，19 锚；实机复验同图与跨图改型面全过） |
 | 48 | 信号探针无变化时显示「---」（展示困惑，不影响求值） | 探针读数断粮三窗叠加：快照广播「内容变化才发」（`sameContent` 差分门，最小数据面纪律）+ 缓存 EMPTY 采样早退（ChunkWatch 兜底只补运行中宿主）+ `probeHistory` 是 transient 随 2.0s 全量同步清零 | 探针区分「无数据/值 0」或采样改「最后已知值 + 陈旧度标注」，或编辑器打开时补发一次快照（不动差分门） | 🔶 待办（2026-12-05 治本批重做线实机登记；展示面治理批次择机收） |
 | 49 | 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族） | 种子主题只收编了设置面板、侧栏、像素、NBS 与图编辑器等值替换；方块界面（便携终端 / 音响 / 功放；雷达已随 2026-12-05 block-visual-settings 线改走主题角色）与显示器编辑器的写死框架色（其居中设置弹窗与自绘顶栏已随 2026-12-12 显示器侧栏线退役，新页走主题角色；余下的是显示画布网格与图层行）、`NodeRenderer.CT/CD` 常量、`§e`/`§7` 等格式码文字（侧栏文件名、像素编辑器、书签面板、GraphEditor）、性能监视器数据可视化色、`EditBox`/`ColorPickerWidget`/`MultiLineEditBox` 自带色仍不随种子 | 按「框架色收，内容色不收」逐面收编；格式码文字要语义化不是换色；数据可视化色显式定调为内容色 | 🔶 暂缓（2026-12-05 抛光线登记） |
-| 50 | 侧栏与设置套件两份动效助手 | 170ms ease-out 时钟曲线两处实现：`GraphSidebar.slideProgress`（私有方法）与设置套件的 `EditorSettingsMotion`；曲线参数手抄两份，改动要同步 | 合并为一份公共助手（当初不合是因为侧栏线有并行未提交改动，现已无阻） | 🔶 暂缓（2026-12-05 抛光线登记） |
-| 51 | lang 里 `gui.create_schematic_compute.back` 键重复定义 | 两份 lang（en_us 与 zh_cn）各把 `back` 键定义两次，后值覆盖前值；JSON 合法但键重复是隐患，排查文案时会误判「没生效」 | 每份 lang 去重留一份 | 🔶 待办（小项，原有问题非本线引入） |
-| 52 | `javadoc` 任务在 main 基线上原有 5 处错误 | `FormulaAst` / `FormulaParser` 的 record 组件缺 `@param`、`AbstractGraphScreen` 的 HTML 标签问题——main 就红，不是本线引入；本线自查口径 = 只看自己改的类诊断数是否为 0 | 择机修 5 处（每 `<p>` 只闭合一次、record 组件补 `@param`） | 🔶 暂缓（2026-12-05 抛光线登记，与本线无关） |
-| 53 | 显示器显示布局周边的零散死代码（原有） | 2026-12-12 显示器侧栏线盘点时发现、非该线引入：① 两份 lang 里 `gui.create_schematic_compute.monitor.block_screen` 与 `monitor.hud` 两个键全仓零引用（旧标签页时代遗留）；② `GeometryConstants.MONITOR_TOOLBAR_H` 只有定义（工具条并入顶栏时留下的）；③ `MonitorDisplayEditor` 的 `lastClickTime` / `lastClickNodeId` 只声明不读写（双击检测实际在 `MonitorScreen`），该类与 `MonitorScreen` 还有若干未使用的 import | 单独一笔清理提交：删两个键、一个常量、两个死字段与未使用 import；零行为变更，跑全量即可 | 🔶 待办（小项，原有问题非本线引入） |
+| 50 | 侧栏与设置套件两份动效助手 | 170ms 三次缓出曲线各实现一次 | 共用 `EditorSettingsMotion` | ✅ 已解决（1.3.0 WIP，2026-12-25） |
+| 51 | lang 里 `gui.create_schematic_compute.back` 键重复定义 | 两种语言的 `back` 和 `perfbench.lod_off` 均有重复 | 保留生效译文，逐键检查唯一性 | ✅ 已解决（1.3.0 WIP，2026-12-25） |
+| 52 | `javadoc` 任务在 main 基线上原有 5 处错误 | 旧记录涉及内部类的 HTML 与 record 组件注释，当前任务仅检查公开 API | 单独检查并修正三类注释 | ✅ 已解决（1.3.0 WIP，2026-12-25） |
+| 53 | 显示器显示布局周边的零散死代码（原有） | 旧标签页与工具栏退役后残留语言键、常量、字段和导入 | 删除无引用项，保留现行双击处理 | ✅ 已解决（1.3.0 WIP，2026-12-25） |
 
 ---
 
@@ -1021,9 +1021,9 @@ SignalBus 键空间已按维度隔离（`<维度id>\u0001<逻辑名>`，1176 绿
 
 ### 29.2 输出区无滚轮滚动与粘贴
 
-- 机制：输出区仅显示尾部 9 行，无鼠标滚轮回看；Ctrl+V 粘贴未做。
-- 修复方向：滚轮回看 + 剪贴板接入（控制台交互增强，低优先）。
-/ The output area shows only the last 9 lines with no wheel scroll; no Ctrl+V paste. Wheelback + clipboard are low-priority interaction polish.
+✅ 已解决（1.3.0 WIP，2026-12-25）。控制台迁入侧栏时已支持滚轮回看。此次修正了多行回复倒序和横向滚动误翻页，回看时新回复不会挤走仍在缓冲区的内容。提交命令后回到最新输出。
+输入行聚焦时用 Ctrl+V（macOS 为 ⌘V）在光标处插入剪贴板首行，沿用 256 个 UTF-16 码元的长度上限，按回车才发送。回归测试见 `GraphConsoleCoreTest`。
+/ The sidebar already supported scrolling. Replies now read in chronological order. Horizontal scrolling keeps the current view, and new replies preserve the scroll position while the lines remain available. Paste inserts the first line at the caret. Enter submits and returns to the latest output.
 
 ### 29.3 help 表未走 I18n lang 键
 
@@ -1033,7 +1033,7 @@ SignalBus 键空间已按维度隔离（`<维度id>\u0001<逻辑名>`，1176 绿
 
 ### 状态 / Status
 
-🔶 暂缓（2026-11-14 控制台壳批登记；29.1/29.3 挂接线批，29.2 择机）。
+🔶 部分解决（1.3.0 WIP，2026-12-25）。29.2 已解决，29.1 与 29.3 暂缓。
 
 ## 30. 口径 A 采集批暂缓面（闭包面每 Post 现算 / VEC3 未记账 / 全通道布尔门）
 
@@ -1217,7 +1217,8 @@ FORMULA 节点静默失效（无 ERROR 锚点）；每 tick 一次受控异常�
 - **第二实例（2026-11-15）**：`AudioMixerShapingPerfTest` 整形内环成本断言（渲染耗时 ≤35% 实时时长）满载翻车一次（30.9ms/80ms 超限），单跑与全量复跑均绿——同族（计时预算断言 × 客户端同机负载），修复方向同上。
 - 状态：🔶 **① 已实施（2026-11-20，保守方案）；② 暂缓（评估后不动）**。① `gradualLadderStage` 台面从 `budget=5ms/prev=100` 改为 `budget=0.05ms/prev=1`：slice 仍 50µs、渐进阈值 75µs 不变，但 prev≤1 域**无破约快车道**——elapsed 再大也只记渐进超份额、不跳熔断，彻底移除「spin 墙钟 <5ms」假设。破约快车道与首调豁免各有独立锚（本测试不再隐含测它们）。新增 `gradualStageIgnoresWallClockInflation`：第二次调用忙等 6ms 模拟满载抢占，断言不熔断、只记一次渐进超份额；旧台面下该锚红、新台面绿（负例对照）。全量 1333 绿（headless 离线链路）。② `AudioMixerShapingPerfTest` 已是 `Math.max(80×0.35, plain×2.0)` 自校准 + 比值帽 + 三轮交错中位，再放宽会削弱 3× 回归信号牙口（测试自身注释「钉子变空气」警告），评估后不动。
 / Status: (1) implemented 2026-11-20 (conservative): gradualLadderStage stage moved from budget=5ms/prev=100 to budget=0.05ms/prev=1 — slice stays 50µs / 75µs gradual threshold, but the prev<=1 domain has no breach fast lane, so any elapsed only feeds the gradual streak. The "spin wall clock <5ms" assumption is gone. Fast lane and first-call exemption each keep their own anchors. New gradualStageIgnoresWallClockInflation anchor busy-spins 6ms on the 2nd call to simulate a loaded runner: red on the old stage, green on the new. (2) deferred after review: AudioMixerShapingPerfTest already self-calibrates via max(80*0.35, plain*2.0) + ratio pin + interleaved median; loosening further would blunt the 3x regression teeth.
-- **第三实例（2026-12-05）**：`FormulaDedupRideTest` 的两例同键收敛（400 tick 上限）在同机满载下稳定翻车（`[0, 0]` 未收敛）——预算硬 deadline 是墙钟（`FormulaCompute.budgetDeadlineNs`），负载下每 tick 步进不足。**pristine main（`c35e35a4`）同负载同红**（临时 worktree 复证），非并线引入；同族（墙钟预算 × 机器负载），修复方向同上（去墙钟或按步数计量）。
+- **第三实例（2026-12-05，1.3.0 WIP 于 2026-12-25 修复）**：`FormulaDedupRideTest` 两例在 400 tick 内未收敛，原始 main（`c35e35a4`）上也复现过。复查发现每个 tick 都额外上报 200 次挂起，导致每轮只有约 15µs 的份额。短表达式达不到每次调用 256 个 token 的硬超时检查点。测试现仅在首轮模拟重负载，后续按真实挂起数分配份额。仍检查 10 万次迭代、400 tick 上限、同 tick 完成和输出一致，另断言首轮确有挂起、只有一个节点上报挂起、其余节点全部命中去重缓存。生产预算逻辑不变。
+/ The formula deduplication test now simulates load for the first tick only. It checks that just one node yields, every sibling reuses its result, and all finish together within the original 400 ticks. Production scheduling is unchanged.
 
 ## 39. Tok 字节码 16B 布局未收窄（常量池化实测未达门,判定关闭）
 
@@ -1597,49 +1598,20 @@ SET_PIN_TYPE 也收编进快照一体，推荐。
 
 ## 50. 侧栏与设置套件两份动效助手
 
-- 机制：170ms ease-out cubic 的单一时钟曲线现在有两份实现——侧栏浮窗的 `GraphSidebar.slideProgress`
-  （私有方法）与设置套件的 `EditorSettingsMotion`。抛光线开工时侧栏线有并行未提交改动，按「不碰
-  侧栏实现」的纪律各自落了一份；曲线参数靠文档对齐，改一处要记得改另一处。
-- 修复方向：抽成一份公共助手，两处都调它；侧栏那份是私有方法，抽公共时注意别撞并行线的未提交改动
-  （现已合入，风险解除）。
-- 状态：🔶 暂缓（2026-12-05 抛光线登记）。
-/ Two copies of the 170ms ease-out clock helper exist (GraphSidebar.slideProgress and
-  EditorSettingsMotion); they were forked while the sidebar line had uncommitted work. Fold into one.
+✅ 已解决（1.3.0 WIP，2026-12-25）。`GraphSidebar` 与设置面板共用 `EditorSettingsMotion` 的 170ms 三次缓出曲线。系统时钟回拨时，侧栏浮窗仍直接就位。回归测试见 `EditorSettingsMotionTest`。
+/ Sidebar flyouts and settings now share one 170 ms cubic ease-out curve. Flyouts still settle immediately if the clock rolls back.
 
 ## 51. lang 里 `gui.create_schematic_compute.back` 键重复定义
 
-- 机制：两份 lang 文件各把 `gui.create_schematic_compute.back` 定义两次（JSON 合法、后者覆盖前者）。
-  原有问题，不是抛光线引入；排查文案时容易误判「改了没生效」。
-- 修复方向：每份 lang 删掉重复键、留一份；顺手扫同一文件里的其它重复键。
-- 状态：🔶 待办（小项）。
-/ The `back` key is defined twice per lang file (later wins). Pre-existing; dedupe and sweep for
-  other duplicate keys in the same files.
+✅ 已解决（1.3.0 WIP，2026-12-25）。`en_us.json` 与 `zh_cn.json` 中的 `back` 和 `perfbench.lod_off` 各保留一份，生效译文不变。`LangKeyUniquenessTest` 在解析时逐键检查，防止重复定义被覆盖而漏检。
+/ Both languages keep one entry each for `back` and `perfbench.lod_off`, preserving the original translations. A streaming test detects duplicate keys before they can overwrite each other.
 
 ## 52. `javadoc` 任务在 main 基线上原有 5 处错误
 
-- 机制：`./gradlew javadoc` 在 main 上本来就红——`FormulaAst` / `FormulaParser` 的 record 组件缺
-  `@param`、`AbstractGraphScreen` 的 HTML 标签问题，共 5 处。抛光线的自查口径是「只看自己改的类的
-  诊断数是否为 0」，没有顺手修这 5 处（不是本线引入，不混批）。
-- 修复方向：单独一批修 5 处（record 组件补 `@param`；每个 `<p>` 只闭合一次）；修完 `javadoc` 任务应全绿。
-- 状态：🔶 暂缓（2026-12-05 登记）。
-/ `./gradlew javadoc` was already red on main (5 pre-existing errors: missing record @param tags,
-  HTML issues). The polish line's self-check scoped to its own classes; the five stay for a
-  dedicated fix.
+✅ 已解决（1.3.0 WIP，2026-12-25）。原登记来自全树检查。自 `36b66000` 起，Gradle 的 `javadoc` 任务只覆盖 `api/**`。用 JDK 21 单独复查这三类的注释，发现 `AbstractGraphScreen.sendOp` 中两处 `<1 RTT` 被误读为 HTML，已用 `{@code ...}` 包裹。同时为 `FormulaAst` 与 `FormulaParser` 的公共 record 补齐 21 个 `@param` 说明。未调整构建范围。
+/ The Gradle task already targets only the public API. A separate JDK 21 check identified two malformed HTML fragments in `AbstractGraphScreen` and 21 missing record parameter descriptions in the formula classes. Both were corrected.
 
 ## 53. 显示器显示布局周边的零散死代码（原有）
 
-- 机制：2026-12-12 显示器侧栏线盘点时发现，均非该线引入，也没顺手清（按「零碎清理另开提交」
-  的口径留在这里）。① 两份 lang 里 `gui.create_schematic_compute.monitor.block_screen` 与
-  `gui.create_schematic_compute.monitor.hud` 两个键全仓零引用（旧标签页时代的遗留）；②
-  `GeometryConstants.MONITOR_TOOLBAR_H` 只有定义、没有读者（工具条并入顶栏时留下的）；③
-  `MonitorDisplayEditor` 的 `lastClickTime` / `lastClickNodeId` 只声明不读写（双击打开像素编辑器
-  的检测实际在 `MonitorScreen`），该类与 `MonitorScreen` 还各有若干未使用的 import（`Checkbox` /
-  `Component` / `PacketDistributor` / `ArrayList` / `Axis` 等）。
-- 修复方向：单独一笔清理提交——删两个键、一个常量、两个死字段与未使用 import；零行为变更，
-  跑全量测试即可。
-- 状态：🔶 待办（小项，原有问题非本线引入）。
-/ Scattered dead code around the monitor's display layout, all pre-existing and left alone on
-  the "trivial cleanups get their own commit" rule: two unreferenced lang keys
-  (`monitor.block_screen`, `monitor.hud`), the never-read `GeometryConstants.MONITOR_TOOLBAR_H`,
-  two write-only fields on `MonitorDisplayEditor`, and a handful of unused imports there and on
-  `MonitorScreen`. One dedicated cleanup commit; zero behaviour change.
+✅ 已解决（1.3.0 WIP，2026-12-25）。移除两种语言的旧标签页键 `monitor.block_screen`、`monitor.hud`，删除 `GeometryConstants.MONITOR_TOOLBAR_H`、`MonitorDisplayEditor` 的两个闲置双击字段和两类中的无用导入。`MonitorScreen` 仍负责双击打开像素编辑器。`MonitorSidebarWiringTest` 检查旧键不会再次出现。
+/ Removed two obsolete monitor translations per language, the old toolbar height, two unused fields and unused imports. Double-click handling remains in `MonitorScreen`.
