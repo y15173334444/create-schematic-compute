@@ -55,6 +55,7 @@ public final class ArPanelContentSurface {
     private static ContentPainter painter = ArPanelContentSurface::paintSpike;
     private static int copyTextureId;
     private static boolean readback2Logged;
+    private static boolean projProbeLogged;
 
     private ArPanelContentSurface() {}
 
@@ -124,7 +125,22 @@ public final class ArPanelContentSurface {
             RenderSystem.applyModelViewMatrix();
             GuiGraphics g = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
             painter.paint(g, mc, CANVAS_W, CANVAS_H);
+            if (!projProbeLogged) {
+                var p1 = RenderSystem.getProjectionMatrix();
+                SchematicCompute.LOGGER.info(
+                    "[ardiag] proj after set: m00={} m11={} m32={} scissor={}",
+                    p1.m00(), p1.m11(), p1.m32(),
+                    com.mojang.blaze3d.platform.GlStateManager._getInteger(0x0C11));
+            }
             g.flush();
+            if (!projProbeLogged) {
+                projProbeLogged = true;
+                var p2 = RenderSystem.getProjectionMatrix();
+                SchematicCompute.LOGGER.info(
+                    "[ardiag] proj after flush: m00={} m11={} m32={} scissor={} (m00=2/1280->0.0015625 mine; 2/854->0.002342 window)",
+                    p2.m00(), p2.m11(), p2.m32(),
+                    com.mojang.blaze3d.platform.GlStateManager._getInteger(0x0C11));
+            }
             // 降级链 ②（monitor-hud-mode-design §8.1 同款裁定）：本环境采样「当过渲染目标
             // 的纹理」不出正确内容（2026-12-20 实证：FBO 读回品红、同 id 采样恒酒红；而
             // 原版泥土纹理同路径正常）——画完把 FBO 复制进普通纹理，世界 quad 采样副本。
