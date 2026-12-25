@@ -516,8 +516,6 @@
   "category.create_schematic_compute.display": "显示",
   "gui.create_schematic_compute.monitor.back_block": "返回方块设置",
   "gui.create_schematic_compute.monitor.settings_title": "显示设置",
-  "gui.create_schematic_compute.monitor.block_screen": "方块屏幕",
-  "gui.create_schematic_compute.monitor.hud": "HUD",
   "gui.create_schematic_compute.monitor.scr_w": "宽度",
   "gui.create_schematic_compute.monitor.scr_l": "长度",
   "gui.create_schematic_compute.monitor.scr_x": "左右",

@@ -516,8 +516,6 @@
   "category.create_schematic_compute.display": "Display",
   "gui.create_schematic_compute.monitor.back_block": "Back to Block",
   "gui.create_schematic_compute.monitor.settings_title": "Display Settings",
-  "gui.create_schematic_compute.monitor.block_screen": "Block Screen",
-  "gui.create_schematic_compute.monitor.hud": "HUD",
   "gui.create_schematic_compute.monitor.scr_w": "Width",
   "gui.create_schematic_compute.monitor.scr_l": "Length",
   "gui.create_schematic_compute.monitor.scr_x": "Left-Right",

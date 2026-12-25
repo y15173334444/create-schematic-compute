@@ -7,19 +7,12 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Checkbox;
-import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
-import net.neoforged.neoforge.network.PacketDistributor;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static io.github.y15173334444.create_schematic_compute.client.GeometryConstants.*;
-import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.graph.MonitorBeView;
 
 /**
@@ -336,12 +329,6 @@ public final class MonitorDisplayEditor {
     // ════ 以下为自 MonitorScreen 原样搬迁的实现 / verbatim-moved implementation ══════
     // （图层面板一族已按拓扑 P7 三分迁出至 MonitorLayerPanel / the layer-panel family
     //   now lives in MonitorLayerPanel per the P7 three-way split）
-
-
-
-    // ── Double-click tracking ──
-    private long lastClickTime = 0;
-    private int lastClickNodeId = -1;
 
     // ── Dragging state (display mode) ──
     /** 拖拽中的元素（包级：MonitorDisplayCanvas 读写；路由/接缝也在编辑器侧读写）。 */
