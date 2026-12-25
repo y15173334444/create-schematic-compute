@@ -301,19 +301,16 @@ public class SchematicCompute {
                 io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.clearTempView();
             });
 
-        // 新追踪玩家补首帧求值快照：广播已改「内容变化才发」，追踪开始那帧没有每刻兜底可搭——
-        // 在 ChunkWatch 上给该玩家补发当前快照，仪表/显示器加载即有值。只补**运行中**的宿主：
-        // 停机宿主的缓存是停机前的旧值，不该当作现值下发。
-        // Eval-snapshot backfill on chunk tracking: the broadcast is send-on-change now, so the
-        // tracking-start frame has no per-tick fallback to ride — ship the current snapshot to
-        // that player so gauges/monitors show values the moment they load. Only **running**
-        // hosts qualify: a stopped host's cache is its pre-stop residue, not current values.
+        // Watch 仅将区块排队，快照先到会因客户端尚无方块实体而丢失，恒定值也不会触发后续广播。
+        // 在 Sent 时紧随区块包向该玩家补发运行中宿主的最新快照。尚未求值的宿主由首次广播覆盖。
+        // Watch only queues the chunk. An early snapshot can arrive before its block entity,
+        // and constant signals never trigger a resend. On Sent, follow the chunk packet with
+        // each running host's latest snapshot. Hosts without one will broadcast on first evaluation.
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
-            net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch.class, event -> {
+            net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent.class, event -> {
                 for (var be : event.getChunk().getBlockEntities().values()) {
-                    if (!(be instanceof io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity gbe))
-                        continue;
-                    if (!gbe.isRunning()) continue;
+                    var gbe = GraphBlockEntities.resolve(be);
+                    if (gbe == null || !gbe.isRunning()) continue;
                     var snap = gbe.getCachedEvalSnapshot();
                     if (snap == null || snap == io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY)
                         continue;

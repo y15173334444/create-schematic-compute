@@ -7,6 +7,7 @@ import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.resources.language.I18n;
 
 import java.util.List;
 
@@ -197,8 +198,9 @@ final class NodeCharts {
         return ctrlPoints;
     }
 
-    /** DEBUG_PROBE：当前数值 + 迷你趋势折线图。 */
-    static void renderDebugProbeChart(GuiGraphics g, GraphNode n, int nodeW) {
+    /** DEBUG_PROBE：当前数值和趋势图。 / Current probe value and trend chart. */
+    static void renderDebugProbeChart(GuiGraphics g, GraphNode n, int nodeW,
+                                      GraphChartEditor.ProbeReading reading) {
         float bodyH = NodeRenderer.HH + NodeRenderer.PH * (n.functionalInputs() + n.outputs());
         int valY = (int) bodyH;
         int chartX = 2;
@@ -206,25 +208,32 @@ final class NodeCharts {
         int chartW = nodeW - 4;
         int chartH = 44;
 
-        // 读取最新采样值
-        int lastIdx = (n.probeHead - 1 + n.probeHistory.length) % n.probeHistory.length;
-        float curVal = n.probeCount > 0 ? n.probeHistory[lastIdx] : 0f;
-        boolean hasData = n.probeCount > 0;
-
-        // 数值显示
-        String valStr = hasData ? String.format("%.3f", curVal) : "---";
-        int valCol = !hasData ? 0xFF888888
-            : (Float.isNaN(curVal) || Float.isInfinite(curVal) ? 0xFF888888
-            : (Math.abs(curVal) > 10f ? 0xFFFF4444 : 0xFF4ADE80));
+        boolean hasData = reading != null;
+        boolean lastOnly = hasData && !reading.live() && !n.probeFrozen;
+        float curVal = hasData ? reading.value() : Float.NaN;
+        String valStr = hasData ? String.format("%.3f", curVal)
+            : I18n.get("gui.create_schematic_compute.debug.no_samples");
+        int valCol = !hasData || lastOnly || !Float.isFinite(curVal) ? 0xFF888888
+            : (Math.abs(curVal) > 10f ? 0xFFFF4444 : 0xFF4ADE80);
         drawStr(g, valStr, chartX + 4, valY + 2, valCol);
+        if (n.probeFrozen || lastOnly) {
+            String label = n.probeFrozen ? I18n.get("gui.create_schematic_compute.debug.frozen")
+                : I18n.get("gui.create_schematic_compute.debug.last_sample");
+            drawStr(g, label, chartX + chartW - Minecraft.getInstance().font.width(label) - 4,
+                valY + 2, n.probeFrozen ? 0xFFFFAA00 : 0xFF888888);
+        }
 
         // 趋势图背景
         g.fill(chartX, chartY, chartX + chartW, chartY + chartH, 0xFF1A1A2E);
         int midY = chartY + chartH / 2;
         g.fill(chartX, midY, chartX + chartW, midY + 1, 0xFF2A2A4E);
 
-        if (!hasData || n.probeCount < 2) {
-            drawStr(g, "...", chartX + chartW / 2 - 8, chartY + chartH / 2 - 3, 0xFF666666);
+        if (n.probeCount < 2) {
+            if (hasData && reading.live()) {
+                String msg = I18n.get("gui.create_schematic_compute.debug.sampling");
+                drawStr(g, msg, chartX + (chartW - Minecraft.getInstance().font.width(msg)) / 2,
+                    midY - 3, 0xFF888888);
+            }
             return;
         }
 
@@ -277,11 +286,6 @@ final class NodeCharts {
             py = Math.max(chartY, Math.min(chartY + chartH - 1, py));
             if (prevPX >= 0) drawLine(g, prevPX, prevPY, px, py, lineCol);
             prevPX = px; prevPY = py;
-        }
-
-        // 冻结指示
-        if (n.probeFrozen) {
-            drawStr(g, "FROZEN", chartX + chartW - 36, valY + 2, 0xFFFFAA00);
         }
     }
 

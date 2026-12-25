@@ -4,12 +4,16 @@ import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorP
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerWidget;
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorUtils;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
 import io.github.y15173334444.create_schematic_compute.graph.NodeConnection;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.OpType;
 import io.github.y15173334444.create_schematic_compute.graph.PinId;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.SpatialIndex;
+import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
@@ -119,19 +123,6 @@ public class GraphEditor {
             var ed = getEditor();
             if (ed == null) return;
             ed.remapNodeId(ack);
-            // 检查是否有待发送的 Ctrl+D 复制数据（等待全部节点获得服务端 ID 后批量发送）
-            // Check pending copy groups — flush data ops once all nodes have real IDs
-            int tid = ack.tempId(), rid = ack.assignedId();
-            for (var it = ed.sel.pendingCopyGroups.entrySet().iterator(); it.hasNext(); ) {
-                var g = it.next().getValue();
-                if (g.tempToReal.containsKey(tid)) {
-                    g.tempToReal.put(tid, rid);
-                    if (g.allRemapped()) {
-                        ed.sel.flushCopyGroup(g);
-                        it.remove();
-                    }
-                }
-            }
         }
         /** Get the local player UUID for soft-lock attribution. */
         default java.util.UUID getPlayerUUID() { return java.util.UUID.randomUUID(); }
@@ -270,110 +261,116 @@ public class GraphEditor {
     void beginUndoBatch() { history.beginUndoBatch(); }
     /** End a batch undo group. / 结束批量撤销组。 */
     void endUndoBatch() { history.endUndoBatch(); }
-    /** Remap a client-assigned temp node ID to the server-assigned real ID（Host handleAck 调用，
-     *  实现见 GraphOpHistory / called by the Host's handleAck; see GraphOpHistory). */
-    public void remapNodeId(io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket ack) {
-        history.remapNodeId(ack);
-        flushDeferredOpsFor(ack.tempId(), ack.assignedId());
+    /** 连续建点时，先让占用目标 ID 的临时节点腾位，再改号，避免覆盖节点和连线。
+     *  For consecutive drops, free the destination ID before rekeying a node and its wires. */
+    public void remapNodeId(GraphEditAckPacket ack) {
+        while (ack != null) {
+            var pending = pendingTempIds.get(ack.tempId());
+            if (pending == null) return;
+            int scope = pending.owner(), tid = pending.localId(), rid = ack.assignedId();
+            var destination = new PendingAdd(scope, rid);
+            if (tid != rid && pendingTempIds.containsValue(destination)) {
+                waitingForId.put(destination, ack);
+                return;
+            }
+            pendingTempIds.remove(ack.tempId());
+            if (tid != rid) {
+                history.remapNodeId(scope, tid, rid);
+                deferredOps.replaceAll(op -> remapOpIds(op, tid, rid, scope));
+            }
+            flushDeferredOps();
+            sel.onNodeAssigned(scope, tid, rid);
+            ack = waitingForId.remove(pending);
+        }
     }
 
-    // ── temp-id 窗口守卫（问题：新节点 ACK 未回时的编辑被服务端静默丢弃）
-    //     Temp-id window guard (issue: edits made before the node-ID ACK were silently dropped)
-    //
-    // ADD_NODE_REQUEST 用客户端本地计数器当 tempId，服务端按自己的计数器分配真实 id。
-    // 两者漂移时，ACK 回来之前发出的 SET_PARAM/ADD_CONN 都带着 tempId —— 服务端
-    // findNode(tempId) 为 null，静默丢弃（applyOp 还照发 ACK）。用户症状：新建节点后
-    // 立刻输入参数，编辑 → 重开图编辑器 → 回到默认参数。修法：凡引用了待 ACK 临时 id
-    // 的 op 一律先挂起，remapNodeId 收到 ACK 后改写 id 补发（Ctrl+D 复制流的
-    // pendingCopyGroups 是同一思想的既有实现）。
-    // ADD_NODE_REQUEST uses the client's local counter as tempId while the server allocates
-    // from its own. When they drift, every op sent before the ACK carries the tempId — the
-    // server's findNode(tempId) is null and the op is dropped silently (applyOp still ACKs).
-    // Symptom: type params into a just-added node, edit → reopen → back to defaults. Fix:
-    // ops referencing a pending temp id are held here and re-sent with rewritten ids once
-    // remapNodeId receives the ACK (the Ctrl+D pendingCopyGroups flow is the same idea).
-    private final java.util.Map<Integer, Integer> pendingTempIds = new java.util.HashMap<>(); // tempId → 该节点所在图的 ownerNodeId
-    private final java.util.List<io.github.y15173334444.create_schematic_compute.graph.GraphOp> deferredOps = new java.util.ArrayList<>();
-
-    /** 统一 op 出口：引用了待 ACK 临时 id 的 op 先挂起，其余直发。ADD_NODE_REQUEST 在此
-     *  登记它的 tempId。所有编辑 op 发送都应走这里（而不是 host.sendOp）。
-     *  Unified op outlet: ops referencing a not-yet-ACKed temp id are held; everything else
-     *  goes straight out. ADD_NODE_REQUEST registers its tempId here. All edit ops must leave
-     *  through here rather than host.sendOp — public so out-of-package UI (the pixel editor)
-     *  can honour the same guard. */
-    public void sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {
-        if (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE_REQUEST
-            && op.tempId() > 0) {
-            pendingTempIds.put(op.tempId(), op.ownerNodeId());
-            host.sendOp(op);
-            return;
+    /** 只在对应图内匹配节点。只有主图节点才能是另一条操作的封装宿主。
+     *  Node IDs are local to one graph. Only a main-graph node can own a subgraph op. */
+    private record PendingAdd(int owner, int localId) {
+        boolean referencedBy(GraphOp op) {
+            return (owner == -1 && op.ownerNodeId() == localId)
+                || (owner == op.ownerNodeId() && (op.targetNodeId() == localId
+                    || op.fromId() == localId || op.toId() == localId));
         }
+    }
+
+    // ACK 只回显 tempId。不同图同时建点可重号，用独立请求号保留两份本地映射。
+    // ACKs echo only tempId. Give simultaneous same-ID adds in different graphs distinct request IDs.
+    private final Map<Integer, PendingAdd> pendingTempIds = new java.util.HashMap<>();
+    private final Map<PendingAdd, GraphEditAckPacket> waitingForId = new java.util.HashMap<>();
+    private final List<GraphOp> deferredOps = new ArrayList<>();
+
+    /** 所有编辑先等引用的节点获得服务端 ID，包括刚建封装内的建点请求。
+     *  Wait for server IDs before sending edits, including adds inside a pending encapsulation. */
+    public void sendOp(GraphOp op) {
         if (referencesPendingTempId(op)) {
             deferredOps.add(op);
             return;
         }
+        sendReadyOp(op);
+    }
+
+    private void sendReadyOp(GraphOp op) {
+        if (op.type() == OpType.ADD_NODE_REQUEST && op.tempId() > 0) {
+            int requestId = op.tempId();
+            while (pendingTempIds.containsKey(requestId))
+                requestId = requestId == Integer.MAX_VALUE ? 1 : requestId + 1;
+            pendingTempIds.put(requestId, new PendingAdd(op.ownerNodeId(), op.tempId()));
+            if (requestId != op.tempId()) {
+                op = GraphOp.addNodeRequest(op.graphPos(), op.ownerNodeId(), requestId, op.nodeType(),
+                    op.customNodeId(), op.x(), op.y(), op.actor());
+            }
+        }
         host.sendOp(op);
     }
 
-    /** op 是否引用了任一**同图**的待 ACK 临时节点 id（目标/连线两端），或是待 ACK 节点的
-     *  子图宿主。主图与子图的节点计数器各自独立、id 必然撞号，因此 target/from/to 只在
-     *  op 与临时节点同图（ownerNodeId 相同）时才算引用。
-     *  Whether the op references any pending temp id of its own graph (target / wire ends),
-     *  or lives inside a pending node's sub-graph. Main- and sub-graph node counters are
-     *  independent and their ids do collide, so target/from/to only count as a reference when
-     *  the op shares the temp node's graph (same ownerNodeId). */
-    private boolean referencesPendingTempId(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {
-        for (var e : pendingTempIds.entrySet()) {
-            int t = e.getKey(), scope = e.getValue();
-            if (op.ownerNodeId() == t) return true;       // op 在 t 的子图内 / op lives inside t's sub-graph
-            if (scope != op.ownerNodeId()) continue;      // 异图 id 撞号不算引用 / ids from another graph don't count
-            if (op.targetNodeId() == t || op.fromId() == t || op.toId() == t) return true;
-        }
+    private boolean referencesPendingTempId(GraphOp op) {
+        for (var pending : pendingTempIds.values())
+            if (pending.referencedBy(op)) return true;
         return false;
     }
 
-    /** ADD_NODE_REQUEST 被拒（REJECT 回执，评审 Spec-2b）：清掉该临时 id 的挂起登记，并丢弃
-     *  引用它的挂起 op —— 否则它们会一直挂到关屏，等同挂起队列要防的那种丢失。
-     *  On an ADD_NODE_REQUEST rejection (REJECT receipt): drop the pending registration and
-     *  any deferred ops referencing that temp id — otherwise they hang until the editor closes,
-     *  which is the very loss this queue exists to prevent. */
-    void onAddNodeRejected(int tempId) {
-        Integer scope = pendingTempIds.remove(tempId);
-        deferredOps.removeIf(op -> op.ownerNodeId() == tempId
-            || (scope != null && op.ownerNodeId() == scope
-                && (op.targetNodeId() == tempId || op.fromId() == tempId || op.toId() == tempId)));
+    /** 被拒的建点请求仅丢弃本图中依赖它的编辑。
+     *  A rejected add discards only operations that depend on that particular node. */
+    void onAddNodeRejected(int requestId) {
+        var pending = pendingTempIds.remove(requestId);
+        if (pending == null) return;
+        deferredOps.removeIf(pending::referencedBy);
+        history.discardRejectedAdd(pending::referencedBy);
+        var graph = graphForOwner(pending.owner());
+        if (graph != null) {
+            graph.removeNode(pending.localId());
+            remoteApplier.afterNodeRemoval(pending.owner() == ownerNodeId(), pending.localId());
+            if (pending.owner() >= 0) host.getGraph().invalidateTopo();
+        }
+        sel.onNodeRejected(pending.owner(), pending.localId());
+        var waiting = waitingForId.remove(pending);
+        if (waiting != null) remapNodeId(waiting);
     }
 
-    /** ACK 到达：tempId → realId 改写挂起 op 并补发已解析完毕的（引用的 id 全部落地）。
-     *  On ACK: rewrite deferred ops tempId → realId and flush those whose ids all resolved. */
-    private void flushDeferredOpsFor(int tempId, int realId) {
-        Integer scope = pendingTempIds.remove(tempId);
-        if (scope != null && tempId != realId) {
-            for (int i = 0; i < deferredOps.size(); i++)
-                deferredOps.set(i, remapOpIds(deferredOps.get(i), tempId, realId, scope));
-        }
+    private void flushDeferredOps() {
+        // 按原顺序登记子节点请求，后续参数和连线仍要等待子节点的 ACK。
+        // Register child adds in order so subsequent edits still wait for the child's ACK.
         var it = deferredOps.iterator();
         while (it.hasNext()) {
             var op = it.next();
             if (!referencesPendingTempId(op)) {
                 it.remove();
-                host.sendOp(op);
+                sendReadyOp(op);
             }
         }
     }
 
-    /** 返回把 tempId 引用改写为 realId 的 op 副本。target/from/to 仅在 op 与 tempId 同图
-     *  （ownerNodeId == scope）时改写；ownerNodeId == tempId 时改写宿主（op 在该节点子图内）。
-     *  Copy of the op with tempId references rewritten to realId. target/from/to are rewritten
-     *  only for ops in the temp node's graph (ownerNodeId == scope); the owner is rewritten when
-     *  the op lives inside that node's sub-graph. */
-    private static io.github.y15173334444.create_schematic_compute.graph.GraphOp remapOpIds(
-        io.github.y15173334444.create_schematic_compute.graph.GraphOp op, int tempId, int realId, int scope) {
-        int owner = op.ownerNodeId() == tempId ? realId : op.ownerNodeId();
+    /** 挂起队列和历史记录共用同一套作用域判定，保留稳定引脚和完整载荷。
+     *  Apply the same scope rules to pending edits and history, retaining pin IDs and payloads. */
+    static GraphOp remapOpIds(GraphOp op, int tempId, int realId, int scope) {
+        int owner = scope == -1 && op.ownerNodeId() == tempId ? realId : op.ownerNodeId();
         boolean sameGraph = op.ownerNodeId() == scope;
         int target = sameGraph && op.targetNodeId() == tempId ? realId : op.targetNodeId();
         int from = sameGraph && op.fromId() == tempId ? realId : op.fromId();
         int to = sameGraph && op.toId() == tempId ? realId : op.toId();
+        if (owner == op.ownerNodeId() && target == op.targetNodeId()
+            && from == op.fromId() && to == op.toId()) return op;
         return new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
             op.type(), op.graphPos(), owner, target,
             op.tempId(), op.nodeType(), op.x(), op.y(),
@@ -383,6 +380,42 @@ public class GraphEditor {
             op.sortB(), op.bands(), op.keyIndex(), op.imageFrameIndex(),
             op.hotbarSlot(), op.itemStack(), op.editVersion(), op.actor(),
             op.blobRefId(), op.imageData(), op.customNodeId());
+    }
+
+    /** 按请求发出时的宿主取用户图，切换画布不改变回执的归属。
+     *  Resolve the original user graph even if the editor has since changed canvases. */
+    NodeGraph graphForOwner(int scope) {
+        return graphForOwner(scope, false);
+    }
+
+    /** 重做父封装后，首次恢复子节点时才建空子图。收到回执时仅查找现有图。
+     *  After redoing an encapsulation, create its graph on the first child edit. Receipts only look it up. */
+    NodeGraph graphForOwner(int scope, boolean createSubGraph) {
+        var root = host.getGraph();
+        if (scope == -1 || root == null) return root;
+        var parent = root.findNode(scope);
+        if (parent == null || parent.type != NodeType.ENCAPSULATION) return null;
+        if (createSubGraph && parent.subGraph == null) parent.subGraph = new NodeGraph();
+        return parent.subGraph;
+    }
+
+    /** 节点对象原地改号，选中/拖动引用仍有效。只迁移本画布按 ID 存储的界面状态。
+     *  The node is renumbered in place. Selection and drag references stay valid. Move only ID-keyed UI state. */
+    void remapUiNodeId(int tid, int rid) {
+        if (expandedNodeIds.remove(tid)) expandedNodeIds.add(rid);
+        var state = nodeEditStatesById.remove(tid);
+        if (state != null) nodeEditStatesById.put(rid, state);
+        var signature = editStateSignatures.remove(tid);
+        if (signature != null) editStateSignatures.put(rid, signature);
+        for (var origins : List.of(preDragPositions, pushOrigins, containedOrigins)) {
+            var origin = origins.remove(tid);
+            if (origin != null) origins.put(rid, origin);
+        }
+        if (wireFromNode == tid) wireFromNode = rid;
+        if (editBoxDragNodeId == tid) editBoxDragNodeId = rid;
+        if (customScrollDragNodeId == tid) customScrollDragNodeId = rid;
+        if (customWidgetDragNodeId == tid) customWidgetDragNodeId = rid;
+        nodeLibDrag.remapSpawn(tid, rid);
     }
 
     /** Commit any pending EditBox edit (enterAction) before undo/redo so the
@@ -1076,9 +1109,10 @@ public class GraphEditor {
     private record GraphEditState(GraphNode parentNode, Predicate<NodeType> parentFilter,
                                    float camX, float camY, float zoom) {}
     /** 子图编辑栈，支持嵌套封装节点 / sub-graph edit stack, supports nested encapsulation nodes */
-    private final java.util.Deque<GraphEditState> graphStack = new java.util.ArrayDeque<>();
-    /** 当前正在编辑的封装节点（null = 编辑主图）；包级：历史重映射与远端清理触达 (Currently edited encapsulation node, null = main graph; package level: reached by history remap and remote cleanup) */
-    GraphNode encapsulationParent;
+    private final java.util.List<GraphEditState> graphStack = new java.util.ArrayList<>();
+    /** 仅由编辑栈维护当前封装节点，主图为 null。
+     *  Only the edit stack updates the active encapsulation node. Null means the main graph. */
+    private GraphNode encapsulationParent;
     private Predicate<NodeType> mainNodeFilter; // 进入子图前保存的主图过滤器 (Main graph filter saved before entering sub-graph)
 
     /** 是否正在编辑封装节点的子图（而非主图）。
@@ -1106,20 +1140,17 @@ public class GraphEditor {
     /** 进入封装节点的子图编辑 (Enter sub-graph editing for an encapsulation node) */
     public void enterSubGraph(GraphNode encapNode) {
         if (encapNode.type != NodeType.ENCAPSULATION) return;
-        if (encapNode.subGraph == null) encapNode.subGraph = new NodeGraph();
         var parentFilter = mainNodeFilter != null ? mainNodeFilter : nodeFilter;
-        graphStack.push(new GraphEditState(encapNode, parentFilter, camX, camY, zoom));
-        encapsulationParent = encapNode;
+        graphStack.add(new GraphEditState(encapNode, nodeFilter, camX, camY, zoom));
+        bindEncapsulation(encapNode);
         // 子图顶栏没有名称框：进入时交出焦点，避免隐藏的输入框继续吃键盘。
         // The sub-graph top bar has no name box: release focus on entry so the hidden
         // EditBox keeps eating keystrokes.
         if (topBarNameEdit != null) topBarNameEdit.setFocused(false);
         camX = 0; camY = 0; zoom = 1f;
-        expandedNodeIds.clear(); nodeEditStatesById.clear();
-        lastInitGeneration = -1; // force re-init for sub-graph expanded nodes
-        selectedNode = null; selectedNodes.clear();
+        clearScopeUi();
         // 子图过滤器：允许 ENCAP_INPUT, ENCAP_OUTPUT 及所有非 I/O 节点 (Sub-graph filter: allow ENCAP_INPUT, ENCAP_OUTPUT and all non-I/O nodes)
-        nodeFilter = nt -> nt == NodeType.ENCAP_INPUT || nt == NodeType.ENCAP_OUTPUT
+        nodeFilter = nt -> NodeAdmission.isEncapsulationPort(nt)
             || (nt != NodeType.REDSTONE_IN && nt != NodeType.REDSTONE_OUT
                 && nt != NodeType.PRIVATE_IN && nt != NodeType.PRIVATE_OUT
                 && nt != NodeType.BUS_IN && nt != NodeType.BUS_OUT
@@ -1133,15 +1164,56 @@ public class GraphEditor {
     /** 退出子图，返回父图 (Exit sub-graph, return to parent graph) */
     public void exitSubGraph() {
         if (graphStack.isEmpty()) return;
-        var state = graphStack.pop();
-        encapsulationParent = graphStack.isEmpty() ? null : graphStack.peek().parentNode();
+        var state = graphStack.removeLast();
+        encapsulationParent = graphStack.isEmpty() ? null : graphStack.getLast().parentNode();
         camX = state.camX(); camY = state.camY(); zoom = state.zoom();
-        expandedNodeIds.clear(); nodeEditStatesById.clear();
-        lastInitGeneration = -1; // force re-init for parent graph expanded nodes
-        selectedNode = null; selectedNodes.clear();
+        clearScopeUi();
         nodeFilter = state.parentFilter();
-        mainNodeFilter = state.parentFilter();
-        // 子图修改已写入 encapsulationParent.subGraph，随 Recompile 统一保存 (Sub-graph changes written to encapsulationParent.subGraph, saved on recompile)
+        if (graphStack.isEmpty()) mainNodeFilter = nodeFilter;
+    }
+
+    /** 空封装可省略子图，进入或重绑时在当前父节点上创建。
+     *  Empty encapsulations can omit their graph. Create it on the live parent on entry or rebind. */
+    private void bindEncapsulation(GraphNode parent) {
+        if (parent.subGraph == null) parent.subGraph = new NodeGraph();
+        encapsulationParent = parent;
+    }
+
+    /** 整图替换或远端删除后，从主图逐层查找封装。ID 只在所属图内有效。
+     *  After a full sync or remote removal, resolve the path from the root. IDs are local to each graph. */
+    void rebindSubGraphPath() {
+        if (graphStack.isEmpty()) return;
+        var graph = host.getGraph();
+        for (int i = 0; i < graphStack.size(); i++) {
+            var state = graphStack.get(i);
+            var live = graph.findNode(state.parentNode().id);
+            if (live == null || live.type != NodeType.ENCAPSULATION) {
+                while (graphStack.size() > i) exitSubGraph();
+                return;
+            }
+            if (live != state.parentNode()) {
+                graphStack.set(i, new GraphEditState(live, state.parentFilter(), state.camX(), state.camY(), state.zoom()));
+            }
+            bindEncapsulation(live);
+            graph = live.subGraph;
+        }
+    }
+
+    /** 切图时丢弃未完成的交互，防止松手时改到另一张图的同号节点。
+     *  Discard gestures on scope changes so releasing cannot edit a namesake in another graph. */
+    private void clearScopeUi() {
+        expandedNodeIds.clear(); nodeEditStatesById.clear(); enterActions.clear();
+        editStateSignatures.clear();
+        lastInitGeneration = -1;
+        selectedNode = null; selectedNodes.clear();
+        nodeLibDrag.clear();
+        draggingNode = multiClickedNode = resizingComment = null;
+        multiDragging = boxSelecting = draggingWire = false;
+        wireFromNode = wireFromPin = editBoxDragNodeId = customScrollDragNodeId = -1;
+        customWidgetDragNodeId = customWidgetDragIndex = -1;
+        multiDragOrigins.clear(); preDragPositions.clear(); preDragSortBs.clear();
+        containedDragNodes.clear(); containedOrigins.clear();
+        pushedDragNodes.clear(); pushOrigins.clear();
     }
 
     /** 获取当前活动的图（在子图模式下返回子图，否则返回主图）。性能测试临时图非 null 时
@@ -1197,6 +1269,7 @@ public class GraphEditor {
      *  BUS_IN-containing selection could not be dragged). Vanished ids drop out of the
      *  selection and their drag ends. */
     void rebindUiAfterGraphReplace() {
+        rebindSubGraphPath();
         var g = userGraph();
         var fresh = new java.util.LinkedHashSet<GraphNode>();
         for (var n : selectedNodes) {
@@ -1618,19 +1691,7 @@ public class GraphEditor {
             }
         }
         if (keepAliveEntries != null) dragStream.submit(keepAliveEntries);
-        var snap = host.getCachedEvalSnapshot();
-        if (snap == null || snap == io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY) return;
-        var graph = getGraph();
-        boolean inSub = isInSubGraph();
-        int encapId = inSub ? encapsulationParent.id : -1;
-        for (GraphNode n : graph.nodes) {
-            if (n.type != NodeType.DEBUG_PROBE) continue;
-            if (n.probeFrozen) continue;
-            float v = inSub ? snap.getSub(encapId, n.id, 0) : snap.get(n.id, 0);
-            n.probeHistory[n.probeHead] = v;
-            n.probeHead = (n.probeHead + 1) % n.probeHistory.length;
-            if (n.probeCount < n.probeHistory.length) n.probeCount++;
-        }
+        GraphChartEditor.sampleProbes(getGraph(), host.getCachedEvalSnapshot(), ownerNodeId(), host.isRunning());
     }
 
     /** 读方上游跟随（跨图连续入口）：频道定义**版本戳变化**即把定义镜像进本图读方槽
@@ -1724,8 +1785,7 @@ public class GraphEditor {
             sendOp(new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                 io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE,
                 gpos, ownerNodeId, sn.id, sn.id, sn.type, sn.x, sn.y, 0, 0, 0, 0, 0, 0f,
-                null, 0, 0, 0, 0, null, 0, 0, 0,
-                net.minecraft.world.item.ItemStack.EMPTY, 0L, uid));
+                null, 0, 0, 0, 0, null, 0, 0, 0, null, 0L, uid, 0, null, sn.customId));
             // 节点数据 / node data
             if (sn.params != null) {
                 for (int pi = 0; pi < sn.params.length; pi++) {
@@ -1765,6 +1825,7 @@ public class GraphEditor {
         // 丢弃未冲刷的 temp-id 挂起队列：下次打开编辑器会从服务端全量同步
         // Drop unfushed temp-id deferred ops: reopening the editor full-syncs from the server.
         pendingTempIds.clear();
+        waitingForId.clear();
         deferredOps.clear();
     }
 
@@ -1930,7 +1991,8 @@ public class GraphEditor {
             // ── A=3: Regular node bodies (sorted by B ascending, comments excluded — rendered at A=1) ──
             renderer.evalSnapshot = host.getCachedEvalSnapshot();
             if (renderer.evalSnapshot == null) renderer.evalSnapshot = io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY;
-            renderer.currentEncapId = isInSubGraph() ? encapsulationParent.id : -1;
+            renderer.currentEncapId = ownerNodeId();
+            renderer.graphRunning = host.isRunning();
             // 构建封装占用者表（主图中哪些封装节点内有玩家在编辑）
             // Build encapsulation occupant map (which encap nodes have players editing inside)
             updateEncapOccupants();
@@ -1953,7 +2015,7 @@ public class GraphEditor {
             // only the top HUD stays in the recording (input is already locked by the screen, so
             // the buttons are inert — hidden purely to keep the recorded frame clean).
             if (!isInSubGraph() && !perfBench.isRunning()) {
-                renderer.renderButtons(g, true, host.isRunning(), cycleWarning, saveFeedbackUntil, host.asScreen().width, host.asScreen().height);
+                renderer.renderButtons(g, true, renderer.graphRunning, cycleWarning, saveFeedbackUntil, host.asScreen().width, host.asScreen().height);
                 // 网格吸附/书签/工具栏位置三键已迁往图标条；封装导入/导出按钮已迁往侧边栏「文件」面板。
                 // Grid snap / bookmarks / toolbar position moved into the rail; the encap
                 // import/export buttons moved into the sidebar Files panel.
@@ -2509,7 +2571,7 @@ public class GraphEditor {
                 host.getBlockPos(), ownerNodeId(), added.id,
                 type, s2cX(screenX), s2cY(screenY), host.getPlayerUUID());
         sendOp(addOp);
-        recordOp(addOp, 0, 0, added.id, null); // oldVal=localId for pre-ACK undo
+        recordOp(addOp, 0, 0, 0, null);
         showMenu=false;
         return true;
     }

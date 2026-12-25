@@ -312,6 +312,8 @@ public class NodeRenderer {
     /** 当前渲染的封装子图节点 ID（-1 = 主图）。用于从 EvalSnapshot 读取子图 debugTime。
      *  Current encap node ID being rendered (-1 = main graph). Used to read sub-graph debugTime from EvalSnapshot. */
     public int currentEncapId = -1;
+    /** 停机后缓存仍可能非空。 / A stopped graph can retain a cached snapshot. */
+    boolean graphRunning;
     /** 封装占用者表（encapId → "Player1, Player2"）。主图中哪些封装节点内有玩家在编辑。
      *  Encapsulation occupant map (encapId → "Player1, Player2"). Which encap nodes have players editing inside. */
     public java.util.Map<Integer, String> encapOccupants = java.util.Collections.emptyMap();
@@ -743,7 +745,8 @@ public class NodeRenderer {
                 ? NodeCharts.renderDebugSignalGenChart(g, n, nodeW, evalSnapshot, currentEncapId)
                 : NodeCharts.renderCurveChart(g, n, nodeW);
         } else if (n.type == NodeType.DEBUG_PROBE) {
-            NodeCharts.renderDebugProbeChart(g, n, nodeW);
+            NodeCharts.renderDebugProbeChart(g, n, nodeW,
+                GraphChartEditor.probeReading(n, evalSnapshot, currentEncapId, graphRunning));
         }
         // C=3.7: 自定义节点体部带（公开 API 自绘缝，见 docs/addon-node-kit-plan.md §3）
         // C=3.7: custom-node body band (the public-API drawing seam, plan §3)

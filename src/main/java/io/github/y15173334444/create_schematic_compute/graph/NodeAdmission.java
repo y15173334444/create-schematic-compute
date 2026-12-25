@@ -14,7 +14,7 @@ import java.util.Set;
  * before a node is created.
  *
  * <p><b>旧档兼容口径（拍板约束：装载时遗留集）</b>：各版本整理的各宿主节点筛选有差异，直接
- * 静态校验会让旧版本的图坏掉。放行集合 = <b>现行名单 ∪ 装载普查</b>——宿主图装载（NBT 加载 /
+ * 静态校验会让旧版本的图坏掉。封装接口只按所属图判定，其他类型按<b>现行名单 ∪ 装载普查</b>放行。宿主图装载（NBT 加载 /
  * /data merge / Sable 复制，全部经 {@code GraphHost.loadHostNBT} 的图替换点）时对图树做一次
  * 类型普查，装载时已在场的类型本会话内永远可再进来。由此撤销恢复（undo of REMOVE_NODE 的
  * ADD_NODE + NBT 快照）必然放行：其类型要么在现行名单、要么在装载普查、要么是本会话已通过
@@ -22,7 +22,8 @@ import java.util.Set;
  * 门管政策；公开 API 节点波（D5 名单制）在本门上扩展字符串 id 名单。
  * <b>Legacy-save tolerance (ruled: load-time census)</b>: per-host node selections differ
  * across versions, and strictly checking against the current table would brick older saves.
- * The admitted set is <b>current allowlist ∪ load-time census</b> — when the host graph loads
+ * Encapsulation ports depend on graph scope. Other types follow the
+ * <b>current allowlist ∪ load-time census</b>. When the host graph loads
  * (NBT load / /data merge / Sable copies, all through the graph-replacement site in
  * {@code GraphHost.loadHostNBT}) the graph tree is censused once, and types present at load
  * stay admissible for the session. Undo-restore (the ADD_NODE + NBT snapshot of a
@@ -41,6 +42,20 @@ public final class NodeAdmission {
      *  separately) — the authoritative K10 value; the client editor's MAX_NODES delegates
      *  here so both sides can never drift.</p> */
     public static final int MAX_NODES = 1024;
+
+    /** 封装的接口节点仅存在于子图。/ Encapsulation ports belong only inside a subgraph. */
+    public static boolean isEncapsulationPort(NodeType type) {
+        return type == NodeType.ENCAP_INPUT || type == NodeType.ENCAP_OUTPUT;
+    }
+
+    /** 建点和导入共用。服务端先验证封装父节点。递归普查不能把子图接口放行到主图。
+     *  Shared by adds and imports after server-side owner validation. A recursive census
+     *  must never admit a subgraph port into the main graph. */
+    static String typeViolation(NodeType type, boolean inSubGraph, boolean admittedByHost) {
+        if (isEncapsulationPort(type))
+            return inSubGraph ? null : "nodeType=" + type.id + " outside sub-graph scope";
+        return admittedByHost ? null : "nodeType=" + type.id + " not admitted";
+    }
 
     /**
      * 装载时类型普查：主图与全部封装子图（递归）中实际出现的节点类型集合。
@@ -103,14 +118,15 @@ public final class NodeAdmission {
      * <ol>
      *   <li><b>类型可解码</b>：线上 NodeType 按字符串 id 编码，未知 id 解码为 null——
      *       带着不可解码类型请求建点即拒（P2-9 未知 op 序号的同族口径）。</li>
-     *   <li><b>类型获准入</b>：现行名单放行，或装载普查在场（旧档兼容口径，见类注）。
+     *   <li><b>类型获准入</b>：封装输入和输出仅允许在封装子图中创建。其他类型由现行名单或装载普查放行。
      *       名单缺席（{@code allowance == null}）按拒绝处理（fail-closed）——普查在场仍放行。</li>
      *   <li><b>容量</b>：目标图（主图或 ownerNodeId 定位的封装子图）节点数已达
      *       {@link #MAX_NODES} 即拒（K10 服务端化；客户端编辑器同值同口径）。</li>
      * </ol>
      * <p>Three checks, in order: (1) the type must decode (wire NodeTypes are string ids;
      * an unknown id decodes to null — refusing an undecodable add request is the same
-     * family as P2-9's unknown op ordinals); (2) the type must be admitted by the current
+     * family as P2-9's unknown op ordinals); (2) encapsulation ports require a verified subgraph.
+     * Other types must be admitted by the current
      * allowlist or be present in the load census (legacy tolerance, see class doc) — a
      * missing allowlist ({@code allowance == null}) fails closed, the census still admits;
      * CUSTOM adds additionally pass the id-level D5 roster (roster ∪ census cids, see the
@@ -174,7 +190,8 @@ public final class NodeAdmission {
         }
         boolean admitted = (allowance != null && allowance.allows(t))
             || (loadTimeTypes != null && loadTimeTypes.contains(t));
-        if (!admitted) return "nodeType=" + t.id + " not admitted";
+        String violation = typeViolation(t, op.ownerNodeId() >= 0, admitted);
+        if (violation != null) return violation;
         if (targetGraph != null && targetGraph.nodes.size() >= MAX_NODES)
             return "nodeCount=" + targetGraph.nodes.size() + " at cap " + MAX_NODES;
         return null;

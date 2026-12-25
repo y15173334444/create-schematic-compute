@@ -2446,6 +2446,10 @@ final class GraphSidebar {
         if (core.isAwaitingResponse()) {
             String wait = "…";
             g.drawString(mc.font, wait, ir[0] + ir[2] - 4 - mc.font.width(wait), ir[1] + 4, EditorTheme.get().textMuted(), false);
+        } else if (core.isResponseTimedOut()) {
+            String hint = I18n.get("gui.create_schematic_compute.sidebar.terminal_timeout");
+            g.drawString(mc.font, hint, p[0] + p[2] - 8 - mc.font.width(hint), p[1] + 8,
+                EditorTheme.get().warning(), false);
         }
     }
 

@@ -401,6 +401,22 @@ class HostTickOrchestrationTest {
         }
     }
 
+    @Test
+    @DisplayName("重进世界时快照跟在区块包之后 / backfill follows the chunk packet on rejoin")
+    void snapshotFollowsChunkDelivery() throws IOException {
+        var lines = Files.readAllLines(ROOT_DIR.resolve("SchematicCompute.java"));
+        int sent = indexOfLine(lines, "ChunkWatchEvent.Sent.class");
+        assertTrue(sent >= 0, "Watch only queues the chunk. The client has no block entity yet.");
+        int end = indexOfLine(lines.subList(sent, lines.size()), "});");
+        assertTrue(end > 0);
+        String listener = bodyFrom(lines, sent, sent + end);
+        assertTrue(listener.contains("GraphBlockEntities.resolve("), "include bound host adapters");
+        assertTrue(listener.contains("!gbe.isRunning()") && listener.contains("getCachedEvalSnapshot()")
+            && listener.contains("EvalSnapshot.EMPTY"), "skip stopped hosts and missing snapshots");
+        assertTrue(listener.contains("sendToPlayer(event.getPlayer()") && listener.contains("ClientboundGraphEvalPacket("),
+            "only the joining player needs the current snapshot");
+    }
+
     // ══════════ SpeedProxy 反射退役（P3 依赖面）══════════
 
     @Test
