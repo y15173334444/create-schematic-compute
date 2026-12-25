@@ -10,6 +10,10 @@
 > batches follow the three review documents; the plan and deferral rationale live in
 > `docs/1.3.0-debt-cleanup-plan.md`.
 
+### 持续集成 / Continuous integration
+
+- PR 测试与六平台原生构建改用支持 Node.js 24 的 GitHub Actions。项目继续使用 Java 21，并保留 PR 上的 Java 编译诊断。 / PR tests and native builds for all six platforms now use GitHub Actions that run on Node.js 24. The project continues to use Java 21 and report Java compiler diagnostics on pull requests.
+
 ### 图编辑器侧栏终端 / Graph editor terminal
 
 - 终端输入行支持 Ctrl+V（macOS 为 ⌘V）。粘贴只插入第一行，按回车才发送。 / Paste with Ctrl+V (⌘V on macOS). Only the first line is inserted. Press Enter to send it.
