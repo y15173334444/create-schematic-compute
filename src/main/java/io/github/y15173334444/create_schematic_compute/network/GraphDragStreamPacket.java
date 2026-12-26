@@ -182,11 +182,8 @@ public record GraphDragStreamPacket(
     public static void handleServer(GraphDragStreamPacket pkt, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer sp)) return;
-            // 距离门槛与编辑 op 同源（128²）；失格 = 非编辑或走远的客户端，DEBUG 后丢弃。
-            // Reach gate shared with the edit ops (128²); a failed gate means a non-editor or
-            // a walked-away client — log DEBUG and drop.
-            if (!io.github.y15173334444.create_schematic_compute.network.SablePacketHelper.isWithinReachableRange(
-                    sp, pkt.pos(), GraphEditOpPacket.MAX_EDIT_DIST_SQ)) {
+            // 与编辑 op 共用宿主近距或绑定面板距离门。 / Share the normal or bound-panel reach gate with edits.
+            if (!ArPanelSessions.canReach(sp, pkt.pos())) {
                 LOGGER.debug("[GraphDragStream] dropped (out of range) from {}", sp.getName().getString());
                 return;
             }

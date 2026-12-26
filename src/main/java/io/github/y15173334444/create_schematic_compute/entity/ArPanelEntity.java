@@ -517,21 +517,11 @@ public class ArPanelEntity extends Entity {
     public net.minecraft.world.InteractionResult interact(
             net.minecraft.world.entity.player.Player player, net.minecraft.world.InteractionHand hand) {
         // 客户端右键 = 打开 AR 交互屏；服务端只回 CONSUME（编辑走既有 op 通道，不经实体）。
-        // 未绑定图设备（graphPos 解析不出图宿主）不闪开屏——直接提示，避免「打开一瞬即被
-        // BE 失效自动关屏」的误会（2026-12-25 实证）。
+        // 是否已有远程图由客户端钩子判断。实体本身不以本地 BE 为开屏条件。
         // Client right-click opens the AR interaction screen; the server only answers
-        // CONSUME (edits ride the existing op channel, never the entity). A panel with
-        // no bound graph host shows a hint instead of flash-opening (the BE-invalid
-        // auto-close would slam it shut — proven 2026-12-25).
+        // CONSUME. A missing remote chunk says nothing about the host. Let the server decide on join.
         if (player.level().isClientSide && screenOpener != null) {
-            if (hasBoundGraph()) {
-                screenOpener.open(this);
-                return net.minecraft.world.InteractionResult.SUCCESS;
-            }
-            if (player instanceof net.minecraft.client.player.LocalPlayer lp) {
-                lp.displayClientMessage(net.minecraft.network.chat.Component.translatable(
-                    "gui.create_schematic_compute.ar_panel.unbound"), true);
-            }
+            screenOpener.open(this);
             return net.minecraft.world.InteractionResult.SUCCESS;
         }
         return net.minecraft.world.InteractionResult.CONSUME;

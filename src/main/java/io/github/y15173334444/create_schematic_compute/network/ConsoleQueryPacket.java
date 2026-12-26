@@ -22,8 +22,8 @@ import java.util.List;
  * {@link AllPackets#rateLimited} 包装（预算 {@link C2SPacketRateGuard#CONSOLE_QUERY}：
  * {@code help} 是低频按需查询，O(1) 构表、响应只发请求者、无广播放大，给小预算）。</p>
  *
- * <p><b>服务端守卫</b>：距离校验沿用惯例（§4.4 分层缓解第 4 层——128 格可达，与
- * {@code GraphSaveRequestPacket} 同款 {@link SablePacketHelper#isWithinReachableRange}），
+ * <p><b>服务端守卫</b>：距离校验沿用 {@code GraphSaveRequestPacket} 的
+ * {@link ArPanelSessions#canReach}（宿主近距或正在编辑的绑定面板），
  * 挡住远程探测任意方块。命令长度上限在 {@link ConsoleProtocol#respond} 复核（不信任
  * 客户端；codec 层字符串本身受 vanilla 32KB 上界钳制，无「先分配后校验」口子）。</p>
  *
@@ -42,7 +42,7 @@ import java.util.List;
  * registration face is wrapped by {@code AllPackets.rateLimited} (budget
  * {@code CONSOLE_QUERY}: {@code help} is a low-frequency on-demand query, O(1) table build,
  * requester-only response, no broadcast amplification — a small budget). Server guards: the
- * conventional 128-block reach check (§4.4 layer 4, same as GraphSaveRequestPacket) blocks
+ * host or bound-panel reach check (shared with GraphSaveRequestPacket) blocks
  * remote probing of arbitrary blocks; the command length is re-checked in
  * {@code ConsoleProtocol.respond} (the client is never trusted; the codec string is already
  * vanilla-clamped at 32KB — no allocate-before-validate seam).</p>
@@ -83,7 +83,7 @@ public record ConsoleQueryPacket(BlockPos pos, String command) implements Custom
             // Guard chain per GraphSaveRequestPacket: server player / server level / within reach
             if (!(ctx.player() instanceof ServerPlayer sp)) return;
             if (!(sp.level() instanceof ServerLevel sl)) return;
-            if (!SablePacketHelper.isWithinReachableRange(sp, pos, 16384.0)) return;
+            if (!ArPanelSessions.canReach(sp, pos)) return;
             // 目标宿主解析（§4.4：查询落的是宿主 BE 的维度——bus 等命令的维度作用域读取与
             // 「本 host」视角都从这里出发）；未解析到 = 数据命令回可诊断回执。
             // Target-host resolution (§4.4: the query lands on the host BE's dimension — the

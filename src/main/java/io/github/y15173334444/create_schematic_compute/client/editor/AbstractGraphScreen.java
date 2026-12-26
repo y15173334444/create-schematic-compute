@@ -91,8 +91,18 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // tier in the rate table (burst 6 / refill 0.5/s) trips the server's sustained
         // rejection disconnect (C2SPacketRateGuard) within about a second, and every re-join
         // also re-sends the whole-graph snapshot server-side via flagFullSync.
-        PacketDistributor.sendToServer(new GraphJoinPacket(blockPos));
+        joinSession();
         idle.reset(System.nanoTime());
+    }
+
+    /** AR 加入需要指定面板，普通屏仍按方块加入。 / AR joins identify a panel. Other screens join by position. */
+    protected void joinSession() {
+        PacketDistributor.sendToServer(new GraphJoinPacket(blockPos));
+    }
+
+    /** 与加入同源的退出。 / Leave through the same channel used to join. */
+    protected void leaveSession() {
+        PacketDistributor.sendToServer(new GraphLeavePacket(blockPos));
     }
 
     @Override
@@ -133,8 +143,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // (skipped during pixel-editor transfer: the screen is replaced by the standalone
         //  PixelEditorScreen but the session must stay alive — the pixel-editor screen never
         //  joins/leaves; the rebuilt screen re-joins idempotently afterwards)
-        if (!skipLeaveOnClose())
-            PacketDistributor.sendToServer(new GraphLeavePacket(blockPos));
+        if (!skipLeaveOnClose()) leaveSession();
         super.onClose();
     }
 
@@ -444,6 +453,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     // ── GraphEditor.Host 多人协作 / multiplayer collaboration ──
 
     @Override public BlockPos getBlockPos() { return blockPos; }
+    @Override public EditStateView editState() { return getBE(); }
 
     /** 宿主方块注册名（侧栏第三方设置页按它匹配；客户端未上屏时 null）。
      *  The host block's registry name (sidebar third-party settings pages match on it; null

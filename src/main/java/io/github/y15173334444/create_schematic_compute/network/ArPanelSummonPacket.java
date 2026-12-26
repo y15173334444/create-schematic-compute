@@ -12,7 +12,6 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import org.joml.Quaternionf;
@@ -48,23 +47,11 @@ public record ArPanelSummonPacket(BlockPos graphPos) implements CustomPacketPayl
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer sp)) return;
             if (!(sp.level() instanceof ServerLevel sw)) return;
-            // 可达性门与编辑 op 同源（Sable 感知的 128 格）
-            // The same reach gate as edit ops (Sable-aware 128 blocks).
-            if (!SablePacketHelper.isWithinReachableRange(
-                    sp, graphPos, GraphEditOpPacket.MAX_EDIT_DIST_SQ)) {
-                return;
-            }
-            // BE 查找走 Sable 感知的 findBlockEntity（子级 BE 的 worldPosition 是网格本地坐标，
-            // 裸 getBlockEntity 查不到——与终端扫描/测距同源）。
-            // BE lookup via the Sable-aware findBlockEntity (a sub-level BE's worldPosition is
-            // plot-grid local, so a bare getBlockEntity misses it — same source as the
-            // terminal's scan/reach).
-            BlockEntity be = io.github.y15173334444.create_schematic_compute.compat.SablePoseHelper
-                .findBlockEntity(sw, graphPos);
-            if (be == null || io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities
-                    .resolve(be) == null) {
-                return;
-            }
+            // 召唤沿用近距门，不允许通过已有面板扩展扫描范围，也不强载未加载的设备。
+            // Summons retain near reach. Existing panels cannot extend scans or load device chunks.
+            if (!sw.hasChunkAt(graphPos) || !SablePacketHelper.isWithinReachableRange(
+                    sp, graphPos, GraphEditOpPacket.MAX_EDIT_DIST_SQ)
+                    || ArPanelSessions.loadedHost(sw, graphPos) == null) return;
             ArPanelEntity panel = findPanel(sw, graphPos);
             boolean fresh = panel == null;
             if (fresh) {

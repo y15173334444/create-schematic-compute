@@ -123,7 +123,7 @@ public record BlobDataPacket(
         return chunkBytes(pos, blobId, BlobType.SONG_BYTES, nodeId, raw);
     }
 
-    private static java.util.List<BlobDataPacket> chunkBytes(BlockPos pos, int blobId,
+    static java.util.List<BlobDataPacket> chunkBytes(BlockPos pos, int blobId,
                                                               BlobType blobType, int nodeId, byte[] raw) {
         int total = (raw.length + MAX_CHUNK_SIZE - 1) / MAX_CHUNK_SIZE;
         var list = new java.util.ArrayList<BlobDataPacket>(total);

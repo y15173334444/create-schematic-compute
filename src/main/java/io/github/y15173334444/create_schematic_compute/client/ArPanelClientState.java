@@ -1,60 +1,216 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
+import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities;
+import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity;
+import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
+import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelGraphPacket;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelGraphSnapshot;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules;
+import io.github.y15173334444.create_schematic_compute.network.BlobRegistry;
+import io.github.y15173334444.create_schematic_compute.network.BusChannelHelper;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
- * AR 图面板的客户端会话态（批 2）：开屏包先于实体追踪包到达时的挂起重试。
- * Client session state for AR panels (batch 2): the deferred retry when the open-screen
- * packet beats the entity's tracking packet.
- *
- * <p>召唤回包（{@code ArPanelOpenPacket}）在服务端当 tick 就发出，而面板实体的追踪包要到
- * 后续的实体广播才到——客户端收到开屏包时实体可能还不在世界里。这里把开屏挂起，每 tick 重试，
- * 超时放弃。</p>
- * <p>The summon reply ({@code ArPanelOpenPacket}) goes out in the same server tick, while the
- * panel entity's tracking packet only arrives with a later entity broadcast — the client may
- * not have the entity yet when the open packet lands. The open is deferred here, retried each
- * tick, and dropped after a timeout.</p>
+ * 客户端主线程持有的面板视图。开屏包和首次图快照都可能比实体先到。
+ * Panel views owned by the client thread. Both an open request and the initial snapshot
+ * may arrive before their entity.
  */
 public final class ArPanelClientState {
-
-    /** 开屏重试窗口（≈60 tick）/ the open retry window (≈60 ticks). */
     static final long OPEN_RETRY_MS = 3000;
-
+    private static final Map<BlockPos, ArPanelGraph> graphs = new HashMap<>();
+    private static ClientLevel world;
     private static int pendingOpenId = -1;
     private static long pendingOpenDeadline;
+    private static int lastSessionId;
 
     private ArPanelClientState() {}
 
-    /** 请求打开面板交互屏：实体已到即开，否则挂起重试。 / Request the panel's interaction screen:
-     *  open at once when the entity is there, else defer and retry. */
+    /** 0 只用于旁观，切维度、重连不复用旧开屏号。 / Zero means spectator. Never reset on travel or reconnect. */
+    static int nextSessionId() {
+        lastSessionId = lastSessionId == Integer.MAX_VALUE ? 1 : lastSessionId + 1;
+        return lastSessionId;
+    }
+
+    private static void useWorld(ClientLevel level) {
+        if (world == level) return;
+        reset();
+        world = level;
+    }
+
+    /** 仅在世界和实体身份都匹配时显示。 / Match world and entity identity before displaying. */
+    static ArPanelGraph view(ArPanelEntity panel) {
+        if (panel.level() != world) return null;
+        var graph = graphs.get(panel.getGraphPos());
+        return graph != null && graph.tracks(panel.getId(), panel.getUUID()) ? graph : null;
+    }
+
+    private static ArPanelGraph current(BlockPos pos) {
+        return world != null && world == Minecraft.getInstance().level ? graphs.get(pos) : null;
+    }
+
+    static NodeGraph graphAt(BlockPos pos) {
+        var view = current(pos);
+        return view == null ? null : view.getNodeGraph();
+    }
+
+    /** 只和已追踪、身份一致的设备共享引用，套件设备也经同一个适配器解析。
+     *  Only share a matching tracked device. Suite hosts use the same adapter. */
+    static GraphBlockEntity localHost(ArPanelGraph view) {
+        if (world == null || !world.hasChunkAt(view.getBlockPos())) return null;
+        var be = world.getBlockEntity(view.getBlockPos());
+        if (be == null || be.isRemoved() || !view.blockId().equals(
+                BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock()).toString())) return null;
+        return GraphBlockEntities.resolve(be);
+    }
+
+    private static void followFullscreen(ArPanelGraph view) {
+        var be = localHost(view);
+        if (be != null && be.isGraphReady() && be.getNodeGraph() != null)
+            view.followEditor(be.getNodeGraph());
+    }
+
+    static void receive(ArPanelGraphPacket packet, ArPanelGraphSnapshot snapshot) {
+        Minecraft mc = Minecraft.getInstance();
+        useWorld(mc.level);
+        if (world == null) return;
+        var entity = world.getEntity(packet.panelId());
+        if (entity != null && (!(entity instanceof ArPanelEntity panel)
+                || !panel.getUUID().equals(packet.panelUuid()) || !panel.getGraphPos().equals(packet.pos()))) return;
+
+        var screen = mc.screen instanceof ArGraphScreen ar && packet.pos().equals(ar.getBlockPos()) ? ar : null;
+        // 旧 JOIN 迟到时既不能重开旧图，也不能关掉刚刚重开的屏幕。
+        // A stale join reply must neither restore an old graph nor close a newly reopened screen.
+        if (packet.sessionId() != 0 && (screen == null || !screen.matches(packet))) return;
+        if (snapshot == null) {
+            if (packet.sessionId() == 0 && screen != null && screen.readyForEditing()) return;
+            graphs.remove(packet.pos());
+            if (packet.sessionId() > 0) screen.unavailable();
+            return;
+        }
+        var graph = graphs.computeIfAbsent(packet.pos(), ArPanelGraph::new);
+        graph.track(packet.panelId(), packet.panelUuid(), entity != null, System.currentTimeMillis() + OPEN_RETRY_MS);
+        // 旁观首帧不授予编辑资格，也不能替换已经打开的同图编辑器。
+        // A spectator backfill grants no edit access and cannot replace an active editor's graph.
+        if (packet.sessionId() == 0 && screen != null && screen.readyForEditing()) return;
+        if (!graph.install(snapshot, screen != null && screen.readyForEditing() && screen.isNodeDragInProgress())) {
+            if (screen != null) screen.requestRefresh();
+            return;
+        }
+
+        // 仅初始或显式全量同步时共享引用。普通全屏编辑器可能仍有本地草稿，不动它。
+        // Share references on initial or explicit snapshots only. Leave fullscreen drafts alone.
+        var active = GraphEditor.getActiveHost();
+        if (active != null && active != screen && packet.pos().equals(active.getBlockPos())) {
+            followFullscreen(graph);
+        } else {
+            var host = localHost(graph);
+            if (host != null) host.adoptPanelGraph(graph.getNodeGraph());
+        }
+        if (packet.sessionId() > 0) screen.confirm(graph);
+    }
+
+    public static void syncRunning(BlockPos pos, boolean running) {
+        var view = current(pos);
+        if (view != null) view.setRunning(running);
+    }
+
+    public static void syncEval(BlockPos pos, EvalSnapshot snapshot) {
+        var view = current(pos);
+        if (view != null) view.syncEval(snapshot);
+    }
+
+    public static void syncFlipflops(BlockPos pos, Map<Integer, Boolean> states,
+                                      Map<Integer, Map<Integer, Boolean>> subStates) {
+        var view = current(pos);
+        if (view != null) view.syncFlipflops(states, subStates);
+    }
+
+    public static void syncBusBands(BlockPos pos, String busName, List<String> bands) {
+        var graph = graphAt(pos);
+        if (graph == null) return;
+        // 设备同步包已应用到追踪中的 BE，同一张图不再执行第二次。
+        // The device packet already updated a tracked BE. Never apply twice to the same graph.
+        var be = GraphBlockEntities.resolve(world.getBlockEntity(pos));
+        if (be == null || be.getNodeGraph() != graph)
+            BusChannelHelper.syncBandsFromServer(busName, bands, graph);
+    }
+
+    /** 右键可以命中没有本地 BE 的设备。已加载且没有任何图来源才提示未绑定。
+     *  A right-click may target a remote device. Only a loaded chunk with no source proves it unbound. */
+    static void interact(ArPanelEntity panel) {
+        var mc = Minecraft.getInstance();
+        useWorld(mc.level);
+        if (mc.player == null || panel.level() != world) return;
+        pendingOpenId = -1;
+        if (view(panel) == null && world.hasChunkAt(panel.getGraphPos()) && !panel.hasBoundGraph()) {
+            mc.player.displayClientMessage(Component.translatable("gui.create_schematic_compute.ar_panel.unbound"), true);
+        } else if (!tryOpen(mc, panel.getId())) {
+            mc.player.displayClientMessage(Component.translatable("gui.create_schematic_compute.ar_panel.unavailable"), true);
+        }
+    }
+
+    /** 召唤回包可能先于生成或重定位。重试只查本地位置，不反复请求 JOIN。
+     *  The summon reply can beat spawn or repositioning. Retry only local lookups, never the JOIN. */
     public static void requestOpen(int entityId) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || tryOpen(mc, entityId)) return;
+        useWorld(mc.level);
+        pendingOpenId = -1;
+        if (world == null || tryOpen(mc, entityId)) return;
         pendingOpenId = entityId;
         pendingOpenDeadline = System.currentTimeMillis() + OPEN_RETRY_MS;
     }
 
-    /** 每 tick（ClientTickEvent.Post）：重试挂起的开屏。 / Per tick (ClientTickEvent.Post):
-     *  retry a deferred open. */
+    /** 停止追踪即释放，维度切换也清空同坐标的副本。 / Release on untrack, including same-position dimension changes. */
     public static void clientTick() {
-        if (pendingOpenId < 0) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || System.currentTimeMillis() > pendingOpenDeadline) {
-            pendingOpenId = -1;
-            return;
+        useWorld(mc.level);
+        if (world == null) return;
+        long now = System.currentTimeMillis();
+        if (!graphs.isEmpty()) {
+            graphs.entrySet().removeIf(entry -> entry.getValue().prune(now, id ->
+                world.getEntity(id) instanceof ArPanelEntity p && p.getGraphPos().equals(entry.getKey())
+                    ? p.getUUID() : null));
+            var active = GraphEditor.getActiveHost();
+            if (active != null && !(active instanceof ArGraphScreen)) {
+                var graph = graphs.get(active.getBlockPos());
+                if (graph != null) followFullscreen(graph);
+            }
         }
-        if (tryOpen(mc, pendingOpenId)) pendingOpenId = -1;
+        if (pendingOpenId < 0) return;
+        if (now > pendingOpenDeadline) {
+            pendingOpenId = -1;
+            if (mc.player != null) mc.player.displayClientMessage(
+                Component.translatable("gui.create_schematic_compute.ar_panel.unavailable"), true);
+        } else if (tryOpen(mc, pendingOpenId)) pendingOpenId = -1;
     }
 
-    /** 是否有挂起的开屏（测试观测面）。 / Whether an open is pending (test observation). */
     static boolean hasPendingOpen() { return pendingOpenId >= 0; }
 
-    /** 离开世界：丢弃挂起的开屏。 / Leaving the world: drop any pending open. */
-    public static void reset() { pendingOpenId = -1; }
+    /** 离开世界，连同未到达实体的图一并清空。 / Drop all views on exit, including pending spawns. */
+    public static void reset() {
+        BlobRegistry.clearPanelTransfers();
+        world = null;
+        graphs.clear();
+        pendingOpenId = -1;
+    }
 
     private static boolean tryOpen(Minecraft mc, int entityId) {
-        if (mc.level.getEntity(entityId) instanceof ArPanelEntity panel) {
+        if (mc.player != null && mc.level.getEntity(entityId) instanceof ArPanelEntity panel) {
+            if (mc.screen instanceof ArGraphScreen screen && screen.targets(panel)) return true;
+            var eye = mc.player.getEyePosition();
+            if (!ArPanelMoveRules.MoveRules.withinPlayerReach(eye.x, eye.y, eye.z,
+                    panel.getX(), panel.getY(), panel.getZ())) return false;
             mc.setScreen(new ArGraphScreen(panel));
             return true;
         }

@@ -221,6 +221,9 @@ public record GraphPresencePacket(
     public static void handleServer(GraphPresencePacket pkt, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer sp)) return;
+            // 旁观与已失效的会话均不能广播软锁。 / Spectators and expired sessions cannot advertise locks.
+            var editors = EditSessionRegistry.getEditors(sp.serverLevel(), pkt.pos);
+            if (!editors.contains(sp.getUUID()) || !ArPanelSessions.canReach(sp, pkt.pos)) return;
             // P1-2：中继包的身份字段由服务端从经过认证的玩家对象派生，**不转发**客户端自带的
             // UUID/名字（客户端可任意伪造 —— 包内 player/playerName 仅是编辑内容，不是身份）。
             // 载荷中的 player 字段因此只对 C2S 方向有意义，S2C 一律服务端回填。
@@ -237,9 +240,6 @@ public record GraphPresencePacket(
             // Wrap the server-derived presence into a relay packet for each recipient
             // 将服务端派生的临场数据包装为中继数据包，发往每位接收者
             var sync = new GraphPresenceSyncPacket(authoritative);
-            // Editors of the schematic block on this dimension
-            // 当前维度下该原理图方块的所有编辑者
-            var editors = EditSessionRegistry.getEditors(sp.serverLevel(), pkt.pos);
             // Skip-self 用真实 UUID（与中继包回填的一致）
             // Skip-self uses the real UUID (consistent with the relay's server-derived one)
             var senderUUID = sp.getUUID();

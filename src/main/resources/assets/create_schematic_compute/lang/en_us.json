@@ -215,6 +215,8 @@
   "commands.create_schematic_compute.cscarspike.spawned": "AR panel spawned at %s",
   "gui.create_schematic_compute.ar_panel.unbound": "This panel is not bound to a graph device (use the portable terminal AR pop-up)",
   "gui.create_schematic_compute.ar_panel.graph_unloaded": "Graph device not loaded",
+  "gui.create_schematic_compute.ar_panel.joining": "Syncing graph…",
+  "gui.create_schematic_compute.ar_panel.unavailable": "Editing stopped. The device is unavailable or the panel is out of reach.",
   "gui.create_schematic_compute.editorkeys.pan": "Pan canvas",
   "gui.create_schematic_compute.editorkeys.context_menu": "Context menu",
   "gui.create_schematic_compute.editorkeys.delete": "Delete hovered node",

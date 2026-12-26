@@ -318,7 +318,14 @@ final class GraphOpHistory {
         // The **user graph**, not getGraph(): during a perf test getGraph() is the temporary
         // graph, and remapping there would corrupt the wrong graph (the user graph's remap is
         // skipped, scratch nodes get renumbered).
-        var graph = ed.userGraph();
+        int owner = ed.pendingOwner(tid);
+        boolean sameScope = owner == ed.ownerNodeId();
+        var graph = sameScope ? ed.userGraph() : ed.host.getGraph();
+        if (!sameScope && owner >= 0) {
+            var parent = graph.findNode(owner);
+            if (parent == null || parent.subGraph == null) return;
+            graph = parent.subGraph;
+        }
         var node = graph.findNode(tid);
         if (node == null) return; // already gone or already remapped
         // 图面手术收进变更口（治本批拆分项 3）：节点改号 + 连接**换新对象**
@@ -338,22 +345,24 @@ final class GraphOpHistory {
         for (var entry : undoStack2) {
             if (entry.isBatch()) {
                 for (var be : entry.batch) {
-                    remapEntryOp(be, tid, rid);
+                    remapEntryOp(be, owner, tid, rid);
                 }
             } else {
-                remapEntryOp(entry, tid, rid);
+                remapEntryOp(entry, owner, tid, rid);
             }
         }
         for (var entry : redoStack2) {
             if (entry.isBatch()) {
                 for (var be : entry.batch) {
-                    remapEntryOp(be, tid, rid);
+                    remapEntryOp(be, owner, tid, rid);
                 }
             } else {
-                remapEntryOp(entry, tid, rid);
+                remapEntryOp(entry, owner, tid, rid);
             }
         }
-        // UI selections
+        // 子图与主图的节点 id 可能相同，只有同一作用域才能改选择、连线预览等 UI 对象。
+        // Main and child ids can overlap. Only remap UI references in the original scope.
+        if (!sameScope) return;
         if (ed.selectedNode != null && ed.selectedNode.id == tid) ed.selectedNode = node;
         ed.selectedNodes.removeIf(n -> n.id == tid);
         ed.selectedNodes.add(node); // add with remapped node identity
@@ -363,7 +372,6 @@ final class GraphOpHistory {
         if (state != null) ed.nodeEditStatesById.put(rid, state);
         if (ed.draggingNode != null && ed.draggingNode.id == tid) ed.draggingNode = node;
         if (ed.wireFromNode == tid) ed.wireFromNode = rid;
-        if (ed.encapsulationParent != null && ed.encapsulationParent.id == tid) ed.encapsulationParent = node;
         if (ed.resizingComment != null && ed.resizingComment.id == tid) ed.resizingComment = node;
         // 版本信号由 remapNodeId 变更口收口（拆分项 3）。/ The version signal is carried by
         // the remapNodeId change method (split item 3).
@@ -406,8 +414,9 @@ final class GraphOpHistory {
 
     /** Remap one UndoEntry's op when the server assigns real ID for temp ID.
      *  当服务器为临时 ID 分配真实 ID 时，重映射单个 UndoEntry 的操作。 */
-    private static void remapEntryOp(UndoEntry be, int tid, int rid) {
+    private static void remapEntryOp(UndoEntry be, int owner, int tid, int rid) {
         var op = be.op;
+        if (op.ownerNodeId() != owner) return;
         // ADD_NODE_REQUEST: temp ID is in tempId(), targetNodeId is 0 placeholder
         if (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE_REQUEST
             && op.tempId() == tid) {

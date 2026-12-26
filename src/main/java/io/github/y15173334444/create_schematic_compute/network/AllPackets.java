@@ -224,6 +224,14 @@ public class AllPackets {
         // (validation and ownership in ArPanelMovePacket).
         registrar.playToServer(ArPanelMovePacket.TYPE, ArPanelMovePacket.CODEC,
                 rateLimited(ArPanelMovePacket.TYPE, C2SPacketRateGuard.AR_PANEL_MOVE, ArPanelMovePacket::handle));
+        // 面板会话沿用图编辑限流。完整图只在开始追踪、加入和显式刷新时单发。
+        // Reuse the graph session limits. Send snapshots only on tracking, join or explicit refresh.
+        registrar.playToServer(ArPanelJoinPacket.TYPE, ArPanelJoinPacket.CODEC,
+                rateLimited(ArPanelJoinPacket.TYPE, C2SPacketRateGuard.JOIN, ArPanelJoinPacket::handle));
+        registrar.playToServer(ArPanelLeavePacket.TYPE, ArPanelLeavePacket.CODEC,
+                rateLimited(ArPanelLeavePacket.TYPE, C2SPacketRateGuard.LEAVE, ArPanelLeavePacket::handle));
+        registrar.playToClient(ArPanelGraphPacket.TYPE, ArPanelGraphPacket.CODEC, ArPanelGraphPacket::handle);
+        registrar.playToClient(ArPanelStatePacket.TYPE, ArPanelStatePacket.CODEC, ArPanelStatePacket::handle);
         // v1.2.4+: Multiplayer collaboration
         // 批 2：编辑 op opt-in 丢弃回执——限流拒绝以 REJECT 契约回执发回（堵 pendingLocalOps
         // 静默泄漏），其余类型无客户端挂起状态、保持静默。

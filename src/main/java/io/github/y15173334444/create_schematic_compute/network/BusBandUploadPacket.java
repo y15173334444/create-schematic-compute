@@ -72,7 +72,7 @@ public record BusBandUploadPacket(BlockPos pos, String busName, List<String> ban
             // 安全校验：距离检查 + 编辑会话成员检查
             if (!(ctx.player() instanceof net.minecraft.server.level.ServerPlayer sp)) return;
             if (!(sp.level() instanceof net.minecraft.server.level.ServerLevel serverLevel)) return;
-            if (!io.github.y15173334444.create_schematic_compute.network.SablePacketHelper.isWithinReachableRange(sp, pos, 16384.0)) return;
+            if (!ArPanelSessions.canReach(sp, pos)) return;
             if (!io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.getEditors(serverLevel, pos).contains(sp.getUUID()))
                 return;
             var be = ctx.player().level().getBlockEntity(pos);

@@ -27,7 +27,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
-import io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelSessions;
 
 @Mod(SchematicCompute.MOD_ID)
 public class SchematicCompute {
@@ -262,6 +262,7 @@ public class SchematicCompute {
                 io.github.y15173334444.create_schematic_compute.network.SignalBus.clear();
                 io.github.y15173334444.create_schematic_compute.network.AudioBands.clear();
                 io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.clearAll();
+                ArPanelSessions.clear();
                 io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket.clearServerState();
                 io.github.y15173334444.create_schematic_compute.compat.ArPanelSableBridge.clearServerState();
                 io.github.y15173334444.create_schematic_compute.graph.FormulaCompute.clearAll();
@@ -289,10 +290,18 @@ public class SchematicCompute {
             net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class, event -> {
                 var uuid = event.getEntity().getUUID();
                 ControlSeatBlockEntity.clearPlayerInput(uuid);
-                io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.leaveAll(uuid);
                 if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    ArPanelSessions.disconnect(sp, null);
                     io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket
                         .onPlayerLoggedOut(uuid, sp.server.getAllLevels());
+                }
+                io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.leaveAll(uuid);
+            });
+        // 清掉旧维度的面板授权和追踪索引。 / Drop panel grants and tracker entries in the previous dimension.
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+            net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent.class, event -> {
+                if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    ArPanelSessions.disconnect(sp, event.getFrom());
                 }
             });
         // AR 图面板批 3：新玩家开始追踪面板实体（后来者 / 重进世界）时立即同步权威完整位姿（含滚转）
@@ -307,6 +316,15 @@ public class SchematicCompute {
                         io.github.y15173334444.create_schematic_compute.network.ArPanelPoseSyncPacket.of(
                             panel.getId(), true, panel.arAnchorSubLevelUuid() != null,
                             panel.getX(), panel.getY(), panel.getZ(), q));
+                    ArPanelSessions.startTracking(sp, panel);
+                }
+            });
+        // 不再追踪时撤销本面板的订阅和编辑授权。 / Untracking ends this panel's view and edit grant.
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+            net.neoforged.neoforge.event.entity.player.PlayerEvent.StopTracking.class, event -> {
+                if (event.getTarget() instanceof ArPanelEntity panel
+                    && event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    ArPanelSessions.stopTracking(sp, panel);
                 }
             });
         // K6 交互面:模组指令注册(RegisterCommandsEvent 是游戏总线裸 Event)。
@@ -369,6 +387,8 @@ public class SchematicCompute {
                 for (var sw : event.getServer().getAllLevels()) {
                     ArPanelEntity.tickServerSableFollow(sw);
                 }
+                // 以跟随后的面板世界坐标校验。 / Validate against the panel's updated world position.
+                ArPanelSessions.tick(event.getServer());
                 long nowMs = System.currentTimeMillis();
                 io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket.purgeOrphanedDrags(
                     id -> panelExistsInAnyLevel(event.getServer(), id), nowMs);

@@ -107,6 +107,14 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
         OWNERS.cancel(entityId);
     }
 
+    /** 撤销某次开屏时只释放该玩家本人的拖动锁。 / Revoke only this editor's own drag. */
+    static void releaseDrag(ServerLevel level, int panelId, UUID player) {
+        if (OWNERS.releaseReturningMoved(panelId, player)
+            && level.getEntity(panelId) instanceof ArPanelEntity panel && panel.isAlive()) {
+            panel.arSettleDrag(level, true);
+        }
+    }
+
     /** 按维度清扫超时拖动锁：只摘除属于 {@code sw} 的面板并执行收口重判或恢复原锚，绝不误删其他维度锁。
      *  Sweep expired drag locks belonging to {@code sw} only and settle those panels. */
     public static void tickExpiredDrags(ServerLevel sw, long nowMs) {
@@ -177,10 +185,10 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
 
             boolean wasHolderBefore = kind == Phase.END && OWNERS.isOwner(entityId, who, nowMs);
             boolean movedBefore = wasHolderBefore && OWNERS.hasMoved(entityId, who, nowMs);
-            // 宿主的世界坐标中心（Sable 子级宿主经子级位姿换算；null = 换算不出来，位置门退化为可达性校验）
-            // The host's world-space centre (a Sable sub-level host via its pose; null = unavailable,
-            // the positional gate degrades to the reachability check).
-            Vector3d hc = SablePacketHelper.hostWorldCenter(sw, host, new Vector3d());
+            // 只有本人打开的这一面板能拖离宿主。普通近距编辑者仍受原来的宿主距离限制。
+            // Only the bound panel may travel away from its host. Ordinary editors keep the host gate.
+            boolean bound = ArPanelSessions.sessionId(sp, panel) > 0;
+            Vector3d hc = bound ? null : SablePacketHelper.hostWorldCenter(sw, host, new Vector3d());
             double[] hostCenter = hc == null ? null : new double[] {hc.x, hc.y, hc.z};
             Verdict target = kind == Phase.BEGIN ? Verdict.OK
                 : MoveRules.check(panel.getX(), panel.getY(), panel.getZ(), x, y, z,
@@ -191,7 +199,7 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
             Decision d = OWNERS.runWithSweepScope(id -> sw.getEntity(id) instanceof ArPanelEntity, () ->
                 MoveRules.decide(kind,
                     EditSessionRegistry.getEditors(sw, host).contains(who),
-                    SablePacketHelper.isWithinReachableRange(sp, host, GraphEditOpPacket.MAX_EDIT_DIST_SQ),
+                    (bound || !ArPanelSessions.isPanelEditor(sp, host)) && ArPanelSessions.canReach(sp, host),
                     MoveRules.distSq(panel.getX(), panel.getY(), panel.getZ(), eye.x, eye.y, eye.z),
                     target, OWNERS, entityId, who, nowMs));
             if (d == Decision.GRABBED) return;                            // 起手不落位 / a grab moves nothing

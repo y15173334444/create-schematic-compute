@@ -50,7 +50,7 @@ public record GraphSaveRequestPacket(BlockPos pos) implements CustomPacketPayloa
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof net.minecraft.server.level.ServerPlayer sp)) return;
             if (!(sp.level() instanceof net.minecraft.server.level.ServerLevel sl)) return;
-            if (!SablePacketHelper.isWithinReachableRange(sp, pos, 16384.0)) return;
+            if (!ArPanelSessions.canReach(sp, pos)) return;
             if (!EditSessionRegistry.getEditors(sl, pos).contains(sp.getUUID())) return;
             var gbe = GraphBlockEntities.resolve(sp.level().getBlockEntity(pos));
             if (gbe == null) return;

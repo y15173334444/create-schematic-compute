@@ -221,7 +221,9 @@ public final class ArPanelContentSurface {
         for (var p : panels) {
             Surface s = surfaces.computeIfAbsent(p.getId(), Surface::new);
             ensureReady(mc, s);
-            paint(mc, s, painterFor(p.getId(), id -> new ArPanelSpectatorView(p.getGraphPos())),
+            if (spectators.get(p.getId()) instanceof ArPanelSpectatorView old && !old.shows(p))
+                spectators.remove(p.getId());
+            paint(mc, s, painterFor(p.getId(), id -> new ArPanelSpectatorView(p)),
                 vw, vh, iw, ih);
         }
     }

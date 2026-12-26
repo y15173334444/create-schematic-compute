@@ -6,6 +6,8 @@ import io.github.y15173334444.create_schematic_compute.blocks.ProgrammableTransm
 import io.github.y15173334444.create_schematic_compute.blocks.RadarBlockEntity;
 import io.github.y15173334444.create_schematic_compute.entity.ControlSeatEntity;
 import io.github.y15173334444.create_schematic_compute.items.PortableTerminalItem;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelGraphPacket;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelLiveSync;
 import io.github.y15173334444.create_schematic_compute.network.ScanSableResponsePacket;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -73,9 +75,16 @@ public class ClientSetup {
             // AR graph panel: entity right-click and the summon reply both open the AR
             // interaction screen (the common class holds the hook only, never imports client).
             io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity.screenOpener =
-                panel -> Minecraft.getInstance().setScreen(new ArGraphScreen(panel));
+                ArPanelClientState::interact;
             io.github.y15173334444.create_schematic_compute.network.ArPanelOpenPacket.clientHandler =
                 ArPanelClientState::requestOpen;
+            // 面板图的初始快照与增量互相独立。 / Initial panel snapshots and live deltas travel separately.
+            ArPanelGraphPacket.clientHandler = ArPanelClientState::receive;
+            ArPanelLiveSync.graphAt = ArPanelClientState::graphAt;
+            ArPanelLiveSync.running = ArPanelClientState::syncRunning;
+            ArPanelLiveSync.eval = ArPanelClientState::syncEval;
+            ArPanelLiveSync.flipflops = ArPanelClientState::syncFlipflops;
+            ArPanelLiveSync.busBands = ArPanelClientState::syncBusBands;
             // AR 图面板批 3：服务端权威完整位姿同步汇点（含滚转；支持后来者 / 拖放回落 / 解锚）
             // AR panel batch 3: authoritative full-pose sync sink (roll included).
             io.github.y15173334444.create_schematic_compute.network.ArPanelPoseSyncPacket.clientHandler =

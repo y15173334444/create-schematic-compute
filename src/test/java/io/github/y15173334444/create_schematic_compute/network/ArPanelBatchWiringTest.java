@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ol>
  *   <li>每个 C→S 注册都经 {@code rateLimited(} 包装（{@code AllPackets} 注册纪律），移动包在内；</li>
  *   <li>召唤先定位再生成实体；</li>
- *   <li>已应用的广播 op 多走一条面板旁观中继（ADD_NODE 与通用广播两处），收件人去重；</li>
+ *   <li>已应用的广播 op 多走一条面板旁观中继（ADD_NODE、通用广播和权威 SET_BANDS），收件人去重；</li>
  *   <li>旁观画笔零出站：不 JOIN、不发 presence、不 sendToServer；编辑器标只读视图，不建编辑区
  *       状态、不跑可能上传的 BUS 频段刷新；非编辑者的 op 应用分支走 GraphBlockEntities.resolve；</li>
  *   <li>移动包：核本图编辑会话、宿主三维距离；不私发传送包；</li>
@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>every C→S registration is wrapped by {@code rateLimited(} (the {@code AllPackets}
  *       discipline), the move packet included;</li>
  *   <li>summoning positions the entity before spawning it;</li>
- *   <li>applied broadcast ops take one extra spectator relay (the ADD_NODE and general sites)
+ *   <li>applied broadcast ops take one extra spectator relay (ADD_NODE, general and authoritative SET_BANDS)
  *       with de-duplicated recipients;</li>
  *   <li>the spectator painter has zero outbound traffic: no JOIN, no presence, no sendToServer;
  *       its editor is flagged read-only, builds no edit state and skips the possibly-uploading
@@ -103,12 +103,15 @@ class ArPanelBatchWiringTest {
     @Test
     void appliedOpsAlsoReachPanelSpectatorsExactlyOnce() throws IOException {
         String reg = read("network/EditSessionRegistry.java");
-        // ADD_NODE_REQUEST 的真实 ADD_NODE 广播 + 通用广播（MOVE_NODE 等）
-        // The ADD_NODE_REQUEST broadcast and the general broadcast (MOVE_NODE included).
-        assertEquals(2, count(reg, "ArPanelOpRelay.relay("), "both broadcast sites relay to panel spectators");
+        // 真实 ADD_NODE、通用广播与 BUS_IN 改名后权威频段都要中继。
+        // Relay real ADD_NODEs, general edits and authoritative bands following a BUS_IN rename.
+        assertEquals(3, count(reg, "ArPanelOpRelay.relay("));
+        assertTrue(reg.contains("ArPanelOpRelay.relay(level, pos, editors, syncPkt)"));
+        assertTrue(reg.contains("ArPanelOpRelay.relay(level, pos, editorsOuter, syncPkt, songBytes)"));
+        assertTrue(reg.contains("ArPanelOpRelay.relay(level, pos, editorsOuter, bandPkt)"));
         String relaySrc = read("network/ArPanelOpRelay.java");
-        assertTrue(relaySrc.contains("if (!relayable(pkt.op().type())) return;"), "the op kind is gated first");
-        assertTrue(relaySrc.contains("selectViewers(editors, trackersPerPanel)"), "recipients are de-duplicated");
+        assertTrue(relaySrc.contains("if (!relayable(pkt.op().type(), songBytes)) return;"), "the op kind is gated first");
+        assertTrue(relaySrc.contains("selectViewers(editors, trackers)"), "recipients are de-duplicated");
         assertFalse(relaySrc.contains("EditSessionRegistry.join"), "the relay never joins a session");
     }
 
@@ -159,7 +162,14 @@ class ArPanelBatchWiringTest {
         assertTrue(move.contains("MoveRules.decide(kind,"), "every packet is ruled by the pure decision");
         assertTrue(move.contains("EditSessionRegistry.getEditors(sw, host).contains(who)"),
             "only a member of this graph's edit session can hold the drag lock");
-        assertTrue(move.contains("isWithinReachableRange("), "the Sable-aware graph reach gate (summon / edit-op source)");
+        assertTrue(move.contains("ArPanelSessions.canReach(sp, host)"), "the edit-op reach gate");
+        assertTrue(move.contains("bound || !ArPanelSessions.isPanelEditor(sp, host)"),
+            "one panel's opening cannot move another panel of the same graph");
+        assertTrue(move.contains("boolean bound = ArPanelSessions.sessionId(sp, panel) > 0;"));
+        assertTrue(move.contains("bound ? null : SablePacketHelper.hostWorldCenter("),
+            "only the opened panel bypasses the host-distance limit");
+        assertTrue(read("network/ArPanelSessions.java").contains("SablePacketHelper.isWithinReachableRange("),
+            "ordinary editors retain Sable reach");
         assertTrue(move.contains("MoveRules.distSq(panel.getX(), panel.getY(), panel.getZ(), eye.x, eye.y, eye.z)"),
             "the 3-D player-eye-to-panel distance feeds the every-phase gate");
         assertTrue(move.contains("SablePacketHelper.hostWorldCenter(sw, host, new Vector3d())"),

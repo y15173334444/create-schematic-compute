@@ -213,6 +213,8 @@
   "commands.create_schematic_compute.cscarspike.spawned": "AR 图面板已生成于 %s",
   "gui.create_schematic_compute.ar_panel.unbound": "该面板未绑定图设备（请经便携终端 AR 弹出）",
   "gui.create_schematic_compute.ar_panel.graph_unloaded": "图设备未加载",
+  "gui.create_schematic_compute.ar_panel.joining": "正在同步图设备…",
+  "gui.create_schematic_compute.ar_panel.unavailable": "图设备未加载或面板不可达，已停止编辑",
   "gui.create_schematic_compute.editorkeys.pan": "平移画布",
   "gui.create_schematic_compute.editorkeys.context_menu": "上下文菜单",
   "gui.create_schematic_compute.editorkeys.delete": "删除悬停节点",

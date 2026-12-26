@@ -316,10 +316,9 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
     @Override public @NotNull Type<? extends CustomPacketPayload> type() { return TYPE; }
 
     /**
-     * Maximum squared distance (128 blocks) a player may be from the
-     * schematic-compute block to be allowed to send edit operations.
+     * Maximum squared distance for ordinary graph edits (128 blocks).
      * <p>
-     * 玩家与 schematic-compute 方块之间允许发送编辑操作的最大平方距离（128 格）。
+     * 普通图编辑允许的最大距离（128 格，按距离平方比较）。
      * <p>
      * Squared comparison avoids a {@code Math.sqrt()} call on the hot path.
      * <p>
@@ -341,7 +340,7 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
      *   <li>The sender must be a valid {@link ServerPlayer} on a {@link ServerLevel}.</li>
      *   <li>Unknown op ordinals (P2-9) are answered with a REJECT receipt instead of crashing.</li>
      *   <li>Out-of-bounds slot / frame / control-point indices (K15) are rejected.</li>
-     *   <li>The sender must be within {@link #MAX_EDIT_DIST_SQ} of the target block.</li>
+     *   <li>The sender must be near the target block or its bound panel.</li>
      *   <li>The sender must be a registered editor of the target edit session.</li>
      * </ol>
      * <p>
@@ -350,7 +349,7 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
      *   <li>发送者必须是 {@link ServerLevel} 上的有效 {@link ServerPlayer}。</li>
      *   <li>未知 op 序号（P2-9）以 REJECT 回执应答而非崩溃断连。</li>
      *   <li>越界的槽位 / 帧 / 控制点索引（K15）一律拒绝。</li>
-     *   <li>发送者必须在目标方块的 {@link #MAX_EDIT_DIST_SQ} 距离内。</li>
+     *   <li>发送者必须靠近目标方块或本人正在编辑的绑定面板。</li>
      *   <li>发送者必须是目标编辑会话的已注册编辑者。</li>
      * </ol>
      * <p>
@@ -435,7 +434,7 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
             // P2-11：丢弃路径日志降 DEBUG —— 配合 K21 无限流，INFO 每包一条会刷盘。
             // P2-11: drop-path logs downgraded to DEBUG — with K21's unthrottled streams an
             // INFO-per-packet floods the log/disk.
-            if (!io.github.y15173334444.create_schematic_compute.network.SablePacketHelper.isWithinReachableRange(sp, pos, MAX_EDIT_DIST_SQ)) {
+            if (!ArPanelSessions.canReach(sp, pos)) {
                 LOGGER.debug(
                     "[GraphEditOp] dropped (out of range) op={} from {}", pkt.op.type(), sp.getName().getString());
                 net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(sp,

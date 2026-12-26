@@ -35,14 +35,23 @@ class ArPanelOpRelayTest {
         return out;
     }
 
+    private static Set<UUID> trackers(List<List<UUID>> panels) {
+        var watch = new ArPanelSessions.Watch();
+        for (int i = 0; i < panels.size(); i++) {
+            for (UUID player : panels.get(i)) watch.track(player, i);
+        }
+        return watch.viewers();
+    }
+
     @Test
     void addsAndMovesAreRelayable() {
-        assertTrue(ArPanelOpRelay.relayable(OpType.ADD_NODE), "a node added by another editor");
-        assertTrue(ArPanelOpRelay.relayable(OpType.MOVE_NODE), "a node moved by another editor");
-        assertTrue(ArPanelOpRelay.relayable(OpType.ADD_CONN));
-        assertTrue(ArPanelOpRelay.relayable(OpType.REMOVE_NODE));
-        assertFalse(ArPanelOpRelay.relayable(OpType.SET_SONG), "needs Blob chunks off the editor channel");
-        assertFalse(ArPanelOpRelay.relayable(OpType.REJECT), "a reject receipt is private to its addressee");
+        assertTrue(ArPanelOpRelay.relayable(OpType.ADD_NODE, null), "a node added by another editor");
+        assertTrue(ArPanelOpRelay.relayable(OpType.MOVE_NODE, null), "a node moved by another editor");
+        assertTrue(ArPanelOpRelay.relayable(OpType.ADD_CONN, null));
+        assertTrue(ArPanelOpRelay.relayable(OpType.REMOVE_NODE, null));
+        assertFalse(ArPanelOpRelay.relayable(OpType.SET_SONG, null), "needs Blob chunks off the editor channel");
+        assertTrue(ArPanelOpRelay.relayable(OpType.SET_SONG, new byte[] { 1 }), "data accompanies the relay");
+        assertFalse(ArPanelOpRelay.relayable(OpType.REJECT, null), "a reject receipt is private to its addressee");
     }
 
     @Test
@@ -51,8 +60,8 @@ class ArPanelOpRelayTest {
         // Editors {A, B} (A is the actor); the panel's trackers {A, B, C, D}: the relay serves
         // C and D only.
         Set<UUID> editors = Set.of(id(1), id(2));
-        List<UUID> viewers = ArPanelOpRelay.selectViewers(editors, List.of(list(1, 2, 3, 4)));
-        assertEquals(List.of(id(3), id(4)), viewers, "non-editors, first-seen order");
+        List<UUID> viewers = ArPanelOpRelay.selectViewers(editors, trackers(List.of(list(1, 2, 3, 4))));
+        assertEquals(Set.of(id(3), id(4)), Set.copyOf(viewers), "non-editors only");
     }
 
     @Test
@@ -60,8 +69,8 @@ class ArPanelOpRelayTest {
         // 同图两块面板（/cscarspike 可造出重复）：同时追踪两块的人不得收两份 ADD_NODE
         // Two panels for one graph (/cscarspike can create the duplicate): someone tracking
         // both must not receive the ADD_NODE twice.
-        List<UUID> viewers = ArPanelOpRelay.selectViewers(Set.of(id(1)), List.of(list(2, 3), list(3, 4)));
-        assertEquals(List.of(id(2), id(3), id(4)), viewers, "de-duplicated across panels");
+        List<UUID> viewers = ArPanelOpRelay.selectViewers(Set.of(id(1)), trackers(List.of(list(2, 3), list(3, 4))));
+        assertEquals(Set.of(id(2), id(3), id(4)), Set.copyOf(viewers), "de-duplicated across panels");
     }
 
     @Test
@@ -73,7 +82,7 @@ class ArPanelOpRelayTest {
         // (5) keeps receiving only the editor broadcast.
         Set<UUID> editors = Set.of(id(1), id(2), id(5));
         List<List<UUID>> panels = List.of(list(1, 2, 3, 6), list(2, 4, 6), list(7));
-        List<UUID> relayed = ArPanelOpRelay.selectViewers(editors, panels);
+        List<UUID> relayed = ArPanelOpRelay.selectViewers(editors, trackers(panels));
 
         Set<UUID> everyone = new java.util.HashSet<>(editors);
         for (List<UUID> p : panels) everyone.addAll(p);
@@ -85,12 +94,11 @@ class ArPanelOpRelayTest {
         assertEquals(0, duplicates, "a relayed viewer is never an editor");
         assertEquals(everyone, union, "every tracker and every editor is served by exactly one channel");
         assertEquals(relayed.size(), new java.util.HashSet<>(relayed).size(), "the relay itself never repeats a player");
-        assertEquals(List.of(id(3), id(6), id(4), id(7)), relayed, "trackers minus editors, first-seen order");
+        assertEquals(Set.of(id(3), id(6), id(4), id(7)), Set.copyOf(relayed), "trackers minus editors");
     }
 
     @Test
     void noPanelMeansNoRecipients() {
-        assertTrue(ArPanelOpRelay.selectViewers(Set.of(id(1)), List.of()).isEmpty());
-        assertTrue(ArPanelOpRelay.selectViewers(Set.of(), List.of(List.of())).isEmpty());
+        assertTrue(ArPanelOpRelay.selectViewers(Set.of(id(1)), Set.of()).isEmpty());
     }
 }

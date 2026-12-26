@@ -45,6 +45,14 @@ final class GraphRemoteApplier {
 
     /** Apply a remote edit op received from the server (multiplayer collaboration). */
     void applyRemote(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {
+        // 即使封装已被同伴删除，被拒操作也要归还计数并释放临时 id。
+        // Return the receipt and release the temp id even if another editor deleted the parent.
+        if (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.REJECT) {
+            var state = ed.host.editState();
+            if (state != null) state.setPendingLocalOps(Math.max(0, state.getPendingLocalOps() - 1));
+            if (op.paramIndex() == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE_REQUEST.ordinal()
+                && op.tempId() > 0) ed.onAddNodeRejected(op.tempId());
+        }
         // 先按 ownerNodeId 定位目标图（子图 / 主图），EXPAND/COLLAPSE 也要走同一张图——
         // 否则子图节点会落到主图撞号节点上（封装子图同步异常）。
         // Resolve the target graph first (sub-graph / top-level); EXPAND/COLLAPSE must
@@ -52,7 +60,8 @@ final class GraphRemoteApplier {
         io.github.y15173334444.create_schematic_compute.graph.NodeGraph graph;
         if (op.ownerNodeId() >= 0) {
             var encap = ed.host.getGraph().findNode(op.ownerNodeId());
-            if (encap == null) return; // 封装节点不存在 / encap node doesn't exist
+            if (encap == null || encap.type != io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION)
+                return; // 此 id 的封装节点已不存在 / no live enclosure with this id
             if (encap.subGraph == null) encap.subGraph = new io.github.y15173334444.create_schematic_compute.graph.NodeGraph();
             graph = encap.subGraph;
         } else {
@@ -108,9 +117,6 @@ final class GraphRemoteApplier {
                 // The op carries the rejected ADD_CONN details — remove the local connection.
                 // For non-originator editors this is a no-op (they never applied it).
                 graph.removeConnection(op.fromId(), op.fromPin(), op.toId(), op.toPin());
-            } else if (refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE_REQUEST
-                && op.tempId() > 0) {
-                ed.onAddNodeRejected(op.tempId());
             } else if (refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE
                 && op.targetNodeId() > 0) {
                 // 被拒的直发 ADD_NODE（P2-7 准入门 / K10 满额的新拒绝源；直发形态 =
@@ -132,16 +138,15 @@ final class GraphRemoteApplier {
                     ed.nodeEditStatesById.remove(rid);
                 }
             }
-            // A rejected op never receives an ACK — decrement the pending-op counter so the
-            // bounce-back guard doesn't stay latched. / 被拒 op 不会收到 ACK —— 递减待 ACK 计数。
-            if (ed.host.getBlockPos() != null
-                && net.minecraft.client.Minecraft.getInstance().level != null
-                && net.minecraft.client.Minecraft.getInstance().level.getBlockEntity(ed.host.getBlockPos()) instanceof EditStateView gbe) {
-                gbe.setPendingLocalOps(Math.max(0, gbe.getPendingLocalOps() - 1));
-            }
             return;
         }
         io.github.y15173334444.create_schematic_compute.graph.OpExecutor.apply(graph, op, /*animateMoves=*/true);
+        // 同伴删除当前封装时立即退回主图，子图和主图节点 id 可能相同。
+        // Leave a deleted enclosure immediately. Child and parent nodes may share an id.
+        if (op.ownerNodeId() < 0 && ed.isInSubGraph() && ed.ownerNodeId() == op.targetNodeId()
+                && op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE) {
+            ed.exitSubGraph();
+        }
         // 批 1.1：权威坐标落地后，把仍新鲜的拖动临场覆盖层目标接管为权威终值——影子平滑滑向
         // 终值并随之过期，而不是冻结在流末位、过期时跳变。REJECT 分支上方已提前返回，被拒
         // op 到不了这里。
@@ -170,7 +175,6 @@ final class GraphRemoteApplier {
             ed.expandedNodeIds.remove(rid);
             ed.nodeEditStatesById.remove(rid);
             if (ed.draggingNode != null && ed.draggingNode.id == rid) ed.draggingNode = null;
-            if (ed.encapsulationParent != null && ed.encapsulationParent.id == rid) ed.encapsulationParent = null;
             if (ed.resizingComment != null && ed.resizingComment.id == rid) ed.resizingComment = null;
             if (ed.wireFromNode == rid) { ed.wireFromNode = -1; ed.wireFromPin = 0; }
         }

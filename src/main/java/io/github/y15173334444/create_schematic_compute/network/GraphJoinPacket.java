@@ -43,11 +43,11 @@ public record GraphJoinPacket(BlockPos pos) implements CustomPacketPayload {
     public @NotNull Type<? extends CustomPacketPayload> type() { return TYPE; }
 
     /**
-     * Max join distance (squared) — ~80 blocks range.
+     * Normal joins share the host reach of ordinary edits.
      * <p>
-     * 最大加入距离（平方值）——约80格范围。使用平方值避免开根号运算，提升性能。
+     * 全屏 JOIN 沿用普通编辑的宿主距离。
      */
-    private static final double MAX_JOIN_DIST_SQ = 128.0 * 128.0;
+    private static final double MAX_JOIN_DIST_SQ = GraphEditOpPacket.MAX_EDIT_DIST_SQ;
 
     /**
      * Handle the graph join request on the server side.
@@ -78,6 +78,7 @@ public record GraphJoinPacket(BlockPos pos) implements CustomPacketPayload {
             //  inheritance-line and suite hosts uniformly; the cast target must be the
             //  resolver's return value - a suite host's BE is not itself a GraphBlockEntity,
             //  its adapter is; casting the raw BE throws CCE (live-verified: electric push join))
+            ArPanelSessions.beforeNormalJoin(sp);
             EditSessionRegistry.join(sp.serverLevel(), pkt.pos, sp.getUUID());
             gbe.flagFullSync();
             // Send the initial update packet to the joining player so their UI reflects current state

@@ -2,10 +2,13 @@ package io.github.y15173334444.create_schematic_compute.client;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.client.editor.AbstractGraphScreen;
-import io.github.y15173334444.create_schematic_compute.client.editor.EditStateView;
-import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
+import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.OpType;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelGraphPacket;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelJoinPacket;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelLeavePacket;
 import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelBasis;
@@ -20,6 +23,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.Vector3f;
 
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * AR 图面板的交互屏（自由光标）：透明全屏 Screen，内容画在世界面板的离屏面上；
@@ -28,13 +32,11 @@ import java.util.Map;
  * content lives on the world panel's offscreen surface; mouse events convert through
  * "pointer ray ∩ panel quad → UV × logical canvas" into editor canvas coordinates.
  *
- * <p>生命周期与全屏编辑器同源（{@code HostGraphScreen}：JOIN/LEAVE、op 链路、BE 失效
- * 自动关闭、名单）；差别只在渲染落点（离屏画布 = {@code canvasWidth/Height} 小缝）与
- * 输入映射。转视角 = 按住 Alt 拖动（RMB/滚轮在编辑器里另有用途）。</p>
- * <p>The lifecycle shares the full-screen editor's ({@code HostGraphScreen}: JOIN/LEAVE,
- * the op pipeline, auto-close on BE loss, the allowance); only the render target (the
- * offscreen canvas via the {@code canvasWidth/Height} seam) and input mapping differ.
- * Look-around = hold Alt and drag (RMB/wheel already belong to the editor).</p>
+ * <p>加入回执匹配面板与本次开屏号后，才允许编辑。会话图独立于宿主区块追踪，向既有
+ * 编辑器提供相同的操作、回执和名单接口。Alt 拖动转视角。</p>
+ * <p>Editing starts only after a matching panel and session acknowledgment. The session
+ * graph survives host chunk untracking and exposes the standard editor op, receipt and
+ * allowance interfaces. Hold Alt and drag to turn the camera.</p>
  *
  * <p><b>输入分流（批 2）</b>：内容 quad 上的事件交给编辑器（画布控件 / 节点 / 连线 / 缩放）；
  * 内容 quad 正上方的头栏带左键拖动 = 移动面板（相机平面内，抓取偏移不变），拖动中滚轮调深度；
@@ -49,6 +51,14 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     /** 面板实体 id（跨帧取实体用，随世界实体表解析）/ the panel entity id (resolved via the world). */
     private final int panelId;
+    private final UUID panelUuid;
+    private final net.minecraft.world.level.Level panelWorld;
+    private int sessionId;
+    private ArPanelGraph view;
+    private boolean refresh;
+    private long requestedAt;
+    private static final long JOIN_TIMEOUT_MS = 10_000;
+    private static final long REFRESH_INTERVAL_MS = 2_000;
 
     /** 编辑器悬停点（画布坐标；-1000 = 指针不在面板上）。
      *  Editor hover point (canvas coords; -1000 = the pointer is off the panel). */
@@ -82,87 +92,108 @@ public class ArGraphScreen extends AbstractGraphScreen {
         super(Component.translatable("container." + SchematicCompute.MOD_ID + ".host_graph"),
             panel.getGraphPos());
         this.panelId = panel.getId();
+        this.panelUuid = panel.getUUID();
+        this.panelWorld = panel.level();
     }
 
-    // ── 图解析：自有宿主走 GraphBlockEntities.resolve（全设备类），三方宿主回落
-    //    HostGraphView 适配器。HostGraphScreen 的 EditSessionTargets 路径对自有宿主
-    //    解析不中（2026-12-25 实证：BE 失效自动关屏 → 打开一瞬即关）。
-    //    Graph resolution: own hosts via GraphBlockEntities.resolve (all device
-    //    classes); third-party hosts fall back to the HostGraphView adapter. The
-    //    HostGraphScreen path misses own hosts (2026-12-25: the BE-invalid auto-close
-    //    flashed the screen shut). ──
-
-    /** 双路解析：自有宿主（GraphBlockEntity，全设备类）优先，三方宿主回落 HostGraphView。
-     *  Dual resolution: own hosts (GraphBlockEntity, every device class) first,
-     *  third-party hosts fall back to HostGraphView. */
-    private io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity ownHost() {
-        if (minecraft == null || minecraft.level == null) return null;
-        return io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities
-            .resolve(minecraft.level.getBlockEntity(blockPos));
+    @Override protected void joinSession() {
+        sessionId = ArPanelClientState.nextSessionId();
+        requestedAt = System.currentTimeMillis();
+        view = null;
+        PacketDistributor.sendToServer(new ArPanelJoinPacket(blockPos, panelId, panelUuid, sessionId));
     }
 
-    private HostGraphView thirdHost() {
-        if (minecraft == null || minecraft.level == null) return null;
-        return io.github.y15173334444.create_schematic_compute.graph.EditSessionTargets
-            .resolve(minecraft.level.getBlockEntity(blockPos)) instanceof HostGraphView v ? v : null;
+    boolean matches(ArPanelGraphPacket packet) {
+        return panelWorld == Minecraft.getInstance().level
+            && ArPanelGraph.matchesOpening(packet, sessionId, panelId, panelUuid, blockPos);
     }
 
-    @Override protected boolean isBlockEntityValid() {
-        return ownHost() != null || thirdHost() != null;
+    boolean targets(ArPanelEntity panel) {
+        return panel.level() == panelWorld && panel.getId() == panelId
+            && panelUuid.equals(panel.getUUID()) && blockPos.equals(panel.getGraphPos());
     }
 
-    @Override protected EditStateView getBE() {
-        var own = ownHost();
-        return own != null ? own : thirdHost();
+    void confirm(ArPanelGraph graph) {
+        view = graph;
+        refresh = false;
+        if (!editor.isInSubGraph()) setNodeAllowance(graph.nodeAllowance());
+        super.onGraphReplaced();
     }
 
-    @Override public NodeGraph getGraph() {
-        var own = ownHost();
-        if (own != null) return own.getNodeGraph();
-        var third = thirdHost();
-        return third != null ? third.getNodeGraph() : new NodeGraph();
-    }
-
-    @Override public boolean isRunning() {
-        var own = ownHost();
-        if (own != null) return own.isRunning();
-        var third = thirdHost();
-        return third != null && third.isRunning();
-    }
-
-    @Override public Map<Integer, Boolean> getFlipflopStates() {
-        var own = ownHost();
-        if (own != null) return own.getFlipflopStates();
-        var third = thirdHost();
-        return third != null ? third.getFlipflopStates() : null;
-    }
-
-    @Override public EvalSnapshot getCachedEvalSnapshot() {
-        var own = ownHost();
-        if (own != null) return own.getCachedEvalSnapshot();
-        var third = thirdHost();
-        return third != null ? third.getCachedEvalSnapshot() : null;
-    }
-
-    @Override
-    public void toggleRunning(boolean start) {
-        var own = ownHost();
-        if (own != null) {
-            own.setRunning(start);
-            PacketDistributor.sendToServer(new BlueprintTogglePacket(own.getBlockPos(), start));
+    @Override public void onGraphReplaced() {
+        // 设备重新进入追踪时，显式的设备全量包可以重新建立共享引用。期间若已发起操作，
+        // 保留会话图，待回执到齐再请求最新版本。
+        // A full BE update on retracking can reestablish sharing. Keep local work if in flight
+        // and request a fresh version after all receipts arrive.
+        if (!readyForEditing()) return;
+        var host = ArPanelClientState.localHost(view);
+        if (host == null || !host.isGraphReady() || host.getNodeGraph() == null) return;
+        if (view.getPendingLocalOps() > 0 || isNodeDragInProgress()) {
+            requestRefresh();
             return;
         }
-        var third = thirdHost();
-        if (third != null) {
-            third.setRunning(start);
-            PacketDistributor.sendToServer(new BlueprintTogglePacket(third.getBlockPos(), start));
-        }
+        view.followEditor(host.getNodeGraph());
+        super.onGraphReplaced();
     }
 
-    /** 面板实体（可能已不在世界）/ the panel entity (may be gone from the world). */
+    // 拒绝或导入快照碰上尚未确认的操作：空闲时索取此刻的真图，不回放旧快照。
+    // After a rejection or blocked import, request a fresh graph when idle. Never replay an old snapshot.
+    void requestRefresh() { refresh = true; }
+
+    void unavailable() {
+        var mc = Minecraft.getInstance();
+        if (mc.player != null) mc.player.displayClientMessage(
+            Component.translatable("gui." + SchematicCompute.MOD_ID + ".ar_panel.unavailable"), true);
+        if (mc.screen == this) onClose();
+    }
+
+    @Override protected void leaveSession() {
+        if (sessionId == 0) return;
+        var mc = Minecraft.getInstance();
+        if (mc.getConnection() != null && mc.level == panelWorld) {
+            PacketDistributor.sendToServer(new ArPanelLeavePacket(blockPos, panelId, panelUuid, sessionId, refresh));
+        }
+        sessionId = 0;
+        refresh = false;
+        view = null;
+    }
+
+    @Override public boolean readyForEditing() { return view != null; }
+    @Override protected boolean isBlockEntityValid() { return readyForEditing(); }
+    @Override protected ArPanelGraph getBE() { return view; }
+    @Override public NodeGraph getGraph() { return view == null ? null : view.getNodeGraph(); }
+    @Override public boolean isRunning() { return view != null && view.isRunning(); }
+    @Override public Map<Integer, Boolean> getFlipflopStates() {
+        return view == null ? Map.of() : view.getFlipflopStates();
+    }
+    @Override public EvalSnapshot getCachedEvalSnapshot() {
+        return view == null ? EvalSnapshot.EMPTY : view.getCachedEvalSnapshot();
+    }
+
+    // 设备专属设置页需要实际 BE，远距面板只提供图编辑。
+    // Device settings require a real BE. Panels expose graph editing only.
+    @Override public String blockId() { return null; }
+
+    @Override public void sendOp(GraphOp op) {
+        if (readyForEditing()) super.sendOp(op);
+    }
+
+    @Override public void onRemoteOp(GraphOp op) {
+        if (!readyForEditing()) return;
+        super.onRemoteOp(op);
+        if (op.type() == OpType.REJECT) requestRefresh();
+    }
+
+    @Override public void toggleRunning(boolean start) {
+        if (!readyForEditing()) return;
+        view.setRunning(start);
+        PacketDistributor.sendToServer(new BlueprintTogglePacket(blockPos, start));
+    }
+
+    /** 追踪 id 可能复用，再核对世界、UUID 和绑定坐标。 / Check world, UUID and binding against entity-id reuse. */
     private ArPanelEntity panel() {
-        if (minecraft == null || minecraft.level == null) return null;
-        return minecraft.level.getEntity(panelId) instanceof ArPanelEntity p ? p : null;
+        if (minecraft == null || minecraft.level != panelWorld) return null;
+        return panelWorld.getEntity(panelId) instanceof ArPanelEntity p && targets(p) ? p : null;
     }
 
     // ── 画布缝：逻辑画布尺寸（窗口像素 ÷ GUI scale，见 ArPanelViewMath 类注）。
@@ -191,6 +222,16 @@ public class ArGraphScreen extends AbstractGraphScreen {
             onClose();
             return;
         }
+        long now = System.currentTimeMillis();
+        if (!readyForEditing()) {
+            if (now - requestedAt >= JOIN_TIMEOUT_MS) unavailable();
+            return;
+        }
+        if (refresh && view.getPendingLocalOps() == 0 && !panelDrag.active() && !isNodeDragInProgress()
+                && now - requestedAt >= REFRESH_INTERVAL_MS) {
+            joinSession();
+            return;
+        }
         // 续租：按住不动也每 500ms 报一次当前目标（服务端拖动所有权 1.5s 失效）
         // Lease renewal: report the current target every 500 ms even when held still (the
         // server-side drag claim expires after 1.5 s).
@@ -205,6 +246,9 @@ public class ArGraphScreen extends AbstractGraphScreen {
     public void onClose() {
         finishPanelDrag();
         ArPanelContentSurface.clearEditorPainter(panelId, editorPainter);
+        // 基类关屏会复位计数，先记录是否需要服务端纠正旁观图。
+        // Record a needed spectator correction before the base screen clears the ledger.
+        if (view != null && (view.getPendingLocalOps() > 0 || isNodeDragInProgress())) refresh = true;
         super.onClose(); // LEAVE + 保存临时视角书签 / leave + temp-view bookmark
     }
 
@@ -215,6 +259,17 @@ public class ArGraphScreen extends AbstractGraphScreen {
     public void removed() {
         finishPanelDrag();
         ArPanelContentSurface.clearEditorPainter(panelId, editorPainter);
+        if (view != null && (view.getPendingLocalOps() > 0 || isNodeDragInProgress())) {
+            refresh = true;
+            view.setPendingLocalOps(0);
+        }
+        if (sessionId > 0) {
+            // 设置页会重新使用本屏，旧会话挂起的临时 id 不得带入新一轮。
+            // Settings can return to this screen. Do not carry old pending ids into the new opening.
+            editor.onClose();
+            editor.clearRemotePresences();
+        }
+        leaveSession();
         super.removed();
     }
 
@@ -224,6 +279,11 @@ public class ArGraphScreen extends AbstractGraphScreen {
      * widget layer), all in canvas space.
      */
     private void paintEditorToSurface(GuiGraphics g, Minecraft mc, int w, int h) {
+        if (!readyForEditing()) {
+            g.drawCenteredString(mc.font, Component.translatable(
+                "gui." + SchematicCompute.MOD_ID + ".ar_panel.joining"), w / 2, h / 2 - 4, 0xFF9AA7B8);
+            return;
+        }
         int hx = (int) hoverX, hy = (int) hoverY;
         renderGraphCanvas(g, hx, hy, 0f);
         for (var r : renderables) r.render(g, hx, hy, 0f);
@@ -241,7 +301,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public void handleMouseMoved(double mx, double my) {
-        if (isPerfTestRunning()) return;
+        if (!readyForEditing() || isPerfTestRunning()) return;
         if (panelDrag.active()) {
             // 面板拖动期间画布输入隔离：只清 hover / canvas input stays isolated during a panel
             // drag: only the hover is cleared.
@@ -274,7 +334,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleMouseClicked(double mx, double my, int btn) {
-        if (isPerfTestRunning()) return true;
+        if (!readyForEditing() || isPerfTestRunning()) return true;
         if (panelDrag.active()) return true; // 面板拖动期间的点击一律吞掉 / clicks stay swallowed during a panel drag
         if (looking) return true; // 转视角期间吞点击 / swallow clicks while looking
         PanelHit hit = panelHit(mx, my);
@@ -294,7 +354,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleMouseReleased(double mx, double my, int btn) {
-        if (isPerfTestRunning()) return true;
+        if (!readyForEditing() || isPerfTestRunning()) return true;
         if (panelDrag.active()) {
             // 出界释放同样收口 / a release outside the panel wraps the drag up all the same
             if (btn == 0) finishPanelDrag();
@@ -318,7 +378,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) {
-        if (isPerfTestRunning()) return true;
+        if (!readyForEditing() || isPerfTestRunning()) return true;
         if (panelDrag.active()) {
             if (btn == 0) dragPanel(mx, my);
             return true; // 面板拖动期间吞掉其余按键的拖动 / other buttons stay swallowed
@@ -343,7 +403,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleMouseScrolled(double mx, double my, double sx, double sy) {
-        if (isPerfTestRunning()) return true;
+        if (!readyForEditing() || isPerfTestRunning()) return true;
         if (panelDrag.active()) {
             // 拖动中滚轮 = 调深度（上滚拉近），沿本次滚轮的指针射线重算落点
             // Wheel during the drag = depth (scroll up pulls closer), re-seated along the ray
@@ -364,6 +424,10 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleKeyPressed(int key, int sc, int mod) {
+        if (!readyForEditing()) {
+            if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE) onClose();
+            return true;
+        }
         if (isPerfTestRunning()) return true;
         // Alt 按下 = 转视角开始；其余键盘（含字符进 EditBox）走默认路由。面板拖动中 Alt 不起作用。
         // Alt down = start look-around; other keys (chars into EditBoxes included) route
@@ -380,12 +444,16 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleKeyReleased(int key, int sc, int mod) {
-        if (isPerfTestRunning()) return true;
+        if (!readyForEditing() || isPerfTestRunning()) return true;
         if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_ALT || key == org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_ALT) {
             looking = false;
             return true;
         }
         return super.handleKeyReleased(key, sc, mod);
+    }
+
+    @Override protected boolean handleCharTyped(char ch, int mod) {
+        return !readyForEditing() || super.handleCharTyped(ch, mod);
     }
 
     /** Alt 拖动转视角（照原版 turn 语义：dx 右为正、dy 下为正）。

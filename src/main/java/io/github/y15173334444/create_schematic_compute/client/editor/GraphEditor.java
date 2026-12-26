@@ -52,7 +52,7 @@ public class GraphEditor {
      */
     public static Host getActiveHost() {
         var mc = Minecraft.getInstance();
-        if (mc.screen instanceof Host host) return host;
+        if (mc.screen instanceof Host host) return host.readyForEditing() ? host : null;
         // Portable terminal wrapper — delegate to inner screen
         if (mc.screen instanceof io.github.y15173334444.create_schematic_compute.client.PortableTerminalScreen.HostWrapper w) {
             var inner = w.getInnerScreen();
@@ -98,6 +98,10 @@ public class GraphEditor {
     /** 宿主屏需要实现的接口 (Interface the host screen must implement) */
     public interface Host {
         NodeGraph getGraph();
+        /** 仅已获准的编辑器接收操作和回执。 / Only confirmed editors receive ops and receipts. */
+        default boolean readyForEditing() { return true; }
+        /** 本地操作计数归属，既可以是 BE 也可以是面板会话。 / Pending-op owner, either a BE or a panel session. */
+        default EditStateView editState() { return null; }
         void saveGraph();
         void toggleRunning(boolean start);
         boolean isRunning();
@@ -299,6 +303,8 @@ public class GraphEditor {
     // ops referencing a pending temp id are held here and re-sent with rewritten ids once
     // remapNodeId receives the ACK (the Ctrl+D pendingCopyGroups flow is the same idea).
     private final java.util.Map<Integer, Integer> pendingTempIds = new java.util.HashMap<>(); // tempId → 该节点所在图的 ownerNodeId
+    /** ACK 可能晚于子图进出，按发送时的作用域重映射。 / Route a late ACK to the scope that sent the add. */
+    int pendingOwner(int tempId) { return pendingTempIds.getOrDefault(tempId, ownerNodeId()); }
     private final java.util.List<io.github.y15173334444.create_schematic_compute.graph.GraphOp> deferredOps = new java.util.ArrayList<>();
 
     /** 统一 op 出口：引用了待 ACK 临时 id 的 op 先挂起，其余直发。ADD_NODE_REQUEST 在此
@@ -1203,6 +1209,17 @@ public class GraphEditor {
      *  BUS_IN-containing selection could not be dragged). Vanished ids drop out of the
      *  selection and their drag ends. */
     void rebindUiAfterGraphReplace() {
+        // 封装作用域也持有对象引用，先切到新图的父节点，避免把选择重绑回旧子图。
+        // Rebind the enclosing node before resolving selections, or they stay on the old subgraph.
+        if (encapsulationParent != null) {
+            var live = host.getGraph().findNode(encapsulationParent.id);
+            if (live == null || live.type != NodeType.ENCAPSULATION) {
+                exitSubGraph();
+                return;
+            }
+            if (live.subGraph == null) live.subGraph = new NodeGraph();
+            encapsulationParent = live;
+        }
         var g = userGraph();
         var fresh = new java.util.LinkedHashSet<GraphNode>();
         for (var n : selectedNodes) {
