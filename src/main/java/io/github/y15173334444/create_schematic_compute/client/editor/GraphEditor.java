@@ -14,6 +14,7 @@ import io.github.y15173334444.create_schematic_compute.graph.PinId;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.SpatialIndex;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelCamera;
+import io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -177,11 +178,11 @@ public class GraphEditor {
         /** 存在包编辑模式：0=节点图编辑器，1=显示器布局编辑器。
          *  Presence editing mode: 0 = node graph editor, 1 = monitor display layout editor. */
         default int getPresenceMode() { return 0; }
-        /** 显示布局模式下光标的屏幕 X 坐标；返回 -1 时走节点图光标坐标。
-         *  Display-layout cursor screen X; -1 falls back to the node-graph cursor. */
+        /** 显示布局模式下光标的屏幕 X 坐标，负值隐藏。
+         *  Display-layout cursor screen X, hidden if negative. */
         default float getPresenceCursorX() { return -1f; }
-        /** 显示布局模式下光标的屏幕 Y 坐标；返回 -1 时走节点图光标坐标。
-         *  Display-layout cursor screen Y; -1 falls back to the node-graph cursor. */
+        /** 显示布局模式下光标的屏幕 Y 坐标，负值隐藏。
+         *  Display-layout cursor screen Y, hidden if negative. */
         default float getPresenceCursorY() { return -1f; }
         /** 显示布局编辑器中正在拖拽的节点 id（-1 = 无）。
          *  Node currently dragged in the display layout editor, or -1. */
@@ -1044,9 +1045,7 @@ public class GraphEditor {
     // Node-library drag-to-create (preview tile → canvas): the drag ghost + the drop
     // scale/puff animation state machine.
     final NodeLibraryDrag nodeLibDrag = new NodeLibraryDrag(this);
-    // 拖拽 op 限频（非 presence——供拖拽路径的 submit 入流节流） (Drag send throttle, not presence — gates the drag paths' stream submissions)
-    long lastDragSendTime = 0;
-    static final long DRAG_SEND_INTERVAL_MS = 50;
+    private long lastDragFrameNs;
 
     /** True if any remote player is currently editing the given node (pixel editor etc).
      *  节点软锁（实现见 GraphPresenceTracker）。/ Node soft lock (see GraphPresenceTracker). */
@@ -1081,7 +1080,7 @@ public class GraphEditor {
 
     /** 存一包远端拖动临场条目。包处理器入口（实现见 GraphDragStreamTracker）。
      *  Store one relayed drag-stream packet. Packet-handler entry (see GraphDragStreamTracker). */
-    public void storeRemoteDragOverlay(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket pkt) { dragStream.storeRemoteDrag(pkt); }
+    public void storeRemoteDragOverlay(GraphDragStreamPacket pkt) { dragStream.storeRemoteDrag(pkt); }
 
     /** Clear all remote presences (called when editor closes). 编辑器关闭时清空。 */
     public void clearRemotePresences() { presence.clearRemotePresences(); dragStream.clear(); }
@@ -1099,8 +1098,8 @@ public class GraphEditor {
     /** Remove stale remote presences (>30s). 过期清理（显示器显示模式叠加层也调用）。 */
     public void cleanupStalePresences() { presence.cleanupStalePresences(); }
 
-    /** Send local presence to server (throttled). mouseMoved 与 renderBg 心跳、显示器显示模式
-     *  持续调用（实现见 GraphPresenceTracker）。 */
+    /** 每帧采样，待机保活，焦点变化时立即上报。
+     *  Sample per frame, maintain idle heartbeats and report focus changes immediately. */
     public void sendPresenceIfNeeded() { if (!spectatorView) presence.sendPresenceIfNeeded(); }
 
     /** Render remote cursors and online player list (graph-mode overlay; see GraphPresenceTracker).
@@ -1713,37 +1712,9 @@ public class GraphEditor {
         // The reader upstream follow is likewise outside the snap early-return (types
         // follow whether or not the graph runs).
         followUpstreamTypeChanges();
-        // 拖动保活（批 1.2）：流只由 mouseMoved 驱动——按住不动时发包静默，旁观端覆盖层
-        // 500ms 过期、节点回落图真值（用户实测：拖动中停住未松手即「回原位」）。拖拽进行中
-        // 按同节拍补发当前几何；tracker 的 100ms 节流统一管速（≤10/s，DRAG_STREAM 桶恒满），
-        // 无拖拽时零成本。真卡死/掉线时保活自然停 → 过期回落的安全性质保留。
-        // Drag keep-alive (batch 1.2): the stream is mouseMoved-driven — holding the mouse
-        // still silences it, and after 500 ms the watcher's overlay expires and the node
-        // falls back to graph truth (user-reported snap-back while still holding). While a
-        // drag is live, re-submit the current geometry on the same cadence; the tracker's
-        // 100 ms throttle governs the pace (≤10/s, DRAG_STREAM bucket stays full), and with
-        // no drag active this costs nothing. A true stall/death stops the keep-alive,
-        // preserving the expiry fallback.
-        var keepAliveEntries = buildCurrentDragEntries();
-        if (keepAliveEntries == null) {
-            // 显示布局拖拽的保活（批 3）：显示拖拽不设 draggingNode/multiDragging（节点图状态
-            // 源覆盖不到），经 presence 的模式感知字段取拖拽元素 id，再从图上取当前布局坐标。
-            // Display-layout drag keep-alive (batch 3): a display drag sets none of the
-            // node-graph state source (draggingNode/multiDragging), so the dragged element id
-            // comes from the presence mode-aware fields and the live layout coords from the
-            // graph.
-            if (host.getPresenceMode() == 1) {
-                int dragId = host.getPresenceDraggedNodeId();
-                if (dragId >= 0) {
-                    var dn = getGraph().findNode(dragId);
-                    if (dn != null)
-                        keepAliveEntries = java.util.List.of(
-                            io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.displayLayout(
-                                dragId, dn.layoutX, dn.layoutY));
-                }
-            }
-        }
-        if (keepAliveEntries != null) dragStream.submit(keepAliveEntries);
+        // 渲染暂停时仍为按住不动的预览保活。正常渲染时由帧驱动，避免 tick 抢先采样。
+        // Keep held drags alive if frames stop. During rendering let the frame sample both channels.
+        if (!spectatorView && System.nanoTime() - lastDragFrameNs >= 100_000_000L) sampleDragPreview();
         GraphChartEditor.sampleProbes(getGraph(), host.getCachedEvalSnapshot(), ownerNodeId(), host.isRunning());
     }
 
@@ -1783,10 +1754,34 @@ public class GraphEditor {
      *  definition stamps (the reader follow's delta gate). */
     private final java.util.Map<String, Integer> seenPrivateTypeStamps = new java.util.HashMap<>();
 
-    /** 当前活动拖拽的临场条目（无拖拽为 null）——实例包装，与四条 mouseMoved 路径读同一份
-     *  拖拽状态源。 / Entries of the currently active drag (null when idle) — instance
-     *  wrapper reading the same drag-state source as the four mouseMoved paths. */
-    java.util.List<io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry> buildCurrentDragEntries() {
+    /** 在输入处理后、远端几何还原时采样。 / Sample after input with remote geometry restored. */
+    void sampleDragFrame() {
+        if (spectatorView) return;
+        lastDragFrameNs = System.nanoTime();
+        sampleDragPreview();
+    }
+
+    private void sampleDragPreview() {
+        if (host.getPresenceMode() == 1) {
+            int id = host.getPresenceDraggedNodeId();
+            var node = id < 0 ? null : getGraph().findNode(id);
+            dragStream.sample(node == null ? 0 : 1, () -> List.of(
+                GraphDragStreamPacket.Entry.displayLayout(id, node.layoutX, node.layoutY)));
+            return;
+        }
+        // 先按活动拖动的规模选节拍，只有到期才构造几何列表。
+        // Choose the cadence from the active drag size before materializing the geometry.
+        int count;
+        if (resizingComment != null) count = 1;
+        else if (draggingNode != null && draggingNode.type == NodeType.COMMENT)
+            count = 1 + containedDragNodes.size() + pushedDragNodes.size();
+        else if (multiDragging) count = selectedNodes.size();
+        else count = draggingNode == null ? 0 : 1;
+        dragStream.sample(count, this::buildCurrentDragEntries);
+    }
+
+    /** 普通图与 AR 共用当前拖动状态。 / Both editors sample the same live drag state. */
+    List<GraphDragStreamPacket.Entry> buildCurrentDragEntries() {
         return buildDragEntries(resizingComment, draggingNode, containedDragNodes, pushedDragNodes,
             multiDragging, selectedNodes);
     }
@@ -1798,31 +1793,31 @@ public class GraphEditor {
      *  mouseMoved dispatch (resize &gt; comment move &gt; multi drag &gt; node drag); a
      *  comment move carries contained + pushed-aside nodes; positions always read the live
      *  fields — the keep-alive resend shares one source with incremental sends. */
-    static java.util.List<io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry> buildDragEntries(
+    static List<GraphDragStreamPacket.Entry> buildDragEntries(
             GraphNode resizingComment, GraphNode draggingNode,
             java.util.Collection<GraphNode> containedDragNodes, java.util.Collection<GraphNode> pushedDragNodes,
             boolean multiDragging, java.util.Collection<GraphNode> selectedNodes) {
         if (resizingComment != null)
-            return java.util.List.of(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.commentSize(
+            return List.of(GraphDragStreamPacket.Entry.commentSize(
                 resizingComment.id, resizingComment.commentWidth, resizingComment.commentHeight));
         if (draggingNode != null && draggingNode.type == NodeType.COMMENT) {
-            var es = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry>(
+            var es = new ArrayList<GraphDragStreamPacket.Entry>(
                 1 + containedDragNodes.size() + pushedDragNodes.size());
-            es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(draggingNode.id, draggingNode.x, draggingNode.y));
+            es.add(GraphDragStreamPacket.Entry.pos(draggingNode.id, draggingNode.x, draggingNode.y));
             for (var cn : containedDragNodes)
-                es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(cn.id, cn.x, cn.y));
+                es.add(GraphDragStreamPacket.Entry.pos(cn.id, cn.x, cn.y));
             for (var pn : pushedDragNodes)
-                es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(pn.id, pn.x, pn.y));
+                es.add(GraphDragStreamPacket.Entry.pos(pn.id, pn.x, pn.y));
             return es;
         }
         if (multiDragging) {
-            var es = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry>(selectedNodes.size());
+            var es = new ArrayList<GraphDragStreamPacket.Entry>(selectedNodes.size());
             for (var sn : selectedNodes)
-                es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(sn.id, sn.x, sn.y));
+                es.add(GraphDragStreamPacket.Entry.pos(sn.id, sn.x, sn.y));
             return es;
         }
         if (draggingNode != null)
-            return java.util.List.of(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(
+            return List.of(GraphDragStreamPacket.Entry.pos(
                 draggingNode.id, draggingNode.x, draggingNode.y));
         return null;
     }
@@ -1999,7 +1994,7 @@ public class GraphEditor {
         renderer.renderGrid(g, camX, camY, zoom, lastRenderedScreenW, lastRenderedScreenH);
 
         // Advance remote move lerp (smooth multiplayer drag)
-        if (!spectatorView) advanceRemoteMoveLerp(graph);
+        if (!spectatorView) advanceRemoteMoveLerp(graph, System.nanoTime());
 
         // Rebuild spatial index once per frame (used by all spatial queries below).
         // 展开编辑区高度必须传**实测**口径（与裁剪/遮挡/hitNode 同源的 expandedEditHeight）——
@@ -2018,16 +2013,8 @@ public class GraphEditor {
         var lockedNodes = buildLockedNodesMap();
 
 
-        // ── 拖动临场覆盖层帧影（批 1，docs/packet-flood-rate-limit-plan.md §3.4）：渲染几何段
-        //    之前把同作用域的新鲜临场覆盖写进节点字段（smoothstep 平滑），finally 中还原图
-        //    权威值——渲染器几何代码零改动（JIT-1 涂盖/遮挡口径不受扰动）；命中测试发生在
-        //    帧间，看到的永远是图真值；临场流静默 500ms 后覆盖自然失效，无残留可清扫。
-        //    Drag-overlay frame shadow (batch 1, plan doc §3.4): before the render-geometry
-        //    segment, same-scope fresh overlays are written into node fields (smoothstep) and
-        //    restored to graph truth in a finally — the renderer's geometry code stays
-        //    untouched (JIT-1 calipers undisturbed); hit-testing happens between frames and
-        //    always sees graph truth; after 500 ms of stream silence the overlay expires
-        //    naturally, with no residue to sweep.
+        // 渲染期间临时使用逐帧插值的位置，finally 中还原，帧间命中测试始终使用图真值。
+        // Borrow interpolated positions for drawing only. Restore them in finally before hit testing.
         dragStream.beginFrame(graph, ownerNodeId());
         try {
             // ── A=1: Complete COMMENT nodes (bg, border, text) — container mats behind connections ──
@@ -2150,8 +2137,7 @@ public class GraphEditor {
             keys.pollGamepadBindings();
             // ── P2 Presence ──
             sendPresenceIfNeeded(); // periodic keep-alive even without mouse movement
-            // 渲染已在 A=3 节点之后完成（见上）；此处只做数据面心跳。
-            // Rendering happens right after A=3 nodes above; only the data-plane heartbeat remains here.
+            sampleDragFrame();
         }
     }
 
@@ -2168,15 +2154,14 @@ public class GraphEditor {
     }
     boolean spectatorView() { return spectatorView; }
 
-    /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  6f second-half extraction: a verbatim inline block of the former renderBg. */
-    private void advanceRemoteMoveLerp(NodeGraph graph) {
+    /** 无拖动预览的独立移动也按实际时间推进。 / Time isolated move ops independently of frame rate. */
+    static void advanceRemoteMoveLerp(NodeGraph graph, long now) {
         for (var n : graph.nodes) {
             if (n.remoteLerpT < 1f) {
-                n.remoteLerpT = Math.min(1f, n.remoteLerpT + 0.12f);
-                float t = n.remoteLerpT * n.remoteLerpT * (3f - 2f * n.remoteLerpT); // smoothstep
-                n.x = n.remoteStartX + (n.remoteTargetX - n.remoteStartX) * t;
-                n.y = n.remoteStartY + (n.remoteTargetY - n.remoteStartY) * t;
+                n.remoteLerpT = GraphPresenceTracker.progress(n.remoteMoveStartNs, now);
+                float t = n.remoteLerpT * n.remoteLerpT * (3f - 2f * n.remoteLerpT);
+                n.x = t >= 1f ? n.remoteTargetX : n.remoteStartX + (n.remoteTargetX - n.remoteStartX) * t;
+                n.y = t >= 1f ? n.remoteTargetY : n.remoteStartY + (n.remoteTargetY - n.remoteStartY) * t;
             }
         }
     }
@@ -2305,6 +2290,7 @@ public class GraphEditor {
     }
 
     public boolean mouseClicked(double mx, double my, int btn) {
+        lastMouseX = mx; lastMouseY = my;
         history.resetBatch(); // discard any incomplete batch to prevent undo stack freeze
         var graph = getGraph();
         // 添加节点菜单面板内点击优先于顶栏/工具栏——菜单最后渲染、盖在顶栏上，
@@ -2811,6 +2797,7 @@ public class GraphEditor {
      *  @param my 鼠标 Y（屏幕坐标）/ mouse Y (screen coords)
      *  @param btn 鼠标按键 / mouse button */
     public void mouseReleased(double mx, double my, int btn) {
+        lastMouseX = mx; lastMouseY = my;
         if (colorPicker.isVisible()) { colorPicker.mouseReleased(mx, my, btn); return; }
         // 节点库拖动/点击收尾（按下在预览磁贴上；松手才建点或取消）。
         // Node-library drag/click finish (armed on a preview tile; release creates or cancels).
@@ -3110,7 +3097,6 @@ public class GraphEditor {
      *  @param my 鼠标 Y（屏幕坐标）/ mouse Y (screen coords) */
     public void mouseMoved(double mx, double my) {
         lastMouseX = mx; lastMouseY = my;
-        sendPresenceIfNeeded();
         // Comment resize
         if (commentOps.handleCommentResize(mx, my)) return;
         // 书签拖拽排序 / bookmark drag reorder（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
@@ -3191,20 +3177,6 @@ public class GraphEditor {
                 sn.x = orig[0] + d[0]; sn.y = orig[1] + d[1];
             }
         }
-        // 实时协作改走拖动临场流（批 1）：多选集合整批一包（塌缩点——此前每节点 1 个 op），
-        // 拖动中不再逐节点发 MOVE op；松手时 finishMultiDrag 仍发持久 op（松手即提交）。
-        // Live collaboration now rides the drag presence stream (batch 1): the whole
-        // multi-select set goes as one packet (the collapse — previously one op per node);
-        // no per-node MOVE ops while dragging — finishMultiDrag still sends the durable ops
-        // on release (commit on release).
-        long nowMulti = System.currentTimeMillis();
-        if (nowMulti - lastDragSendTime >= DRAG_SEND_INTERVAL_MS) {
-            lastDragSendTime = nowMulti;
-            var es = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry>(selectedNodes.size());
-            for (var sn : selectedNodes)
-                es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(sn.id, sn.x, sn.y));
-            dragStream.submit(es);
-        }
         return true;
     }
 
@@ -3239,19 +3211,8 @@ public class GraphEditor {
         if(draggingNode!=null){
             float nx=s2cX(mx)+dragOffX, ny=s2cY(my)+dragOffY;
             if(gridSnapEnabled){nx=Math.round(nx/NodeRenderer.GS)*NodeRenderer.GS;ny=Math.round(ny/NodeRenderer.GS)*NodeRenderer.GS;}
-            float dx=nx-draggingNode.x, dy=ny-draggingNode.y;
-            draggingNode.x=nx;draggingNode.y=ny;
-            // 实时拖动协作改走拖动临场流（批 1）：拖动中不再发 MOVE op；松手时 finishNodeDrop
-            // 仍发持久 op（松手即提交）。
-            // Live drag collaboration now rides the drag presence stream (batch 1): no MOVE op
-            // while dragging — finishNodeDrop still sends the durable op on release (commit on
-            // release).
-            long now2 = System.currentTimeMillis();
-            if (now2 - lastDragSendTime >= DRAG_SEND_INTERVAL_MS) {
-                lastDragSendTime = now2;
-                dragStream.submit(java.util.List.of(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(
-                    draggingNode.id, nx, ny)));
-            }
+            draggingNode.x = nx;
+            draggingNode.y = ny;
         }
     }
 
@@ -3264,6 +3225,7 @@ public class GraphEditor {
      *  @param dy Y 方向拖拽增量（屏幕空间）/ drag delta Y (screen space)
      *  @return true 如果事件被消费 / true if consumed */
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+        lastMouseX = mx; lastMouseY = my;
         if (colorPicker.isVisible()) return colorPicker.mouseDragged(mx, my, btn, dx, dy);
         // 节点库拖动建点：按下在磁贴上时本手势独占（阈值前也吞掉，防误触画布拖动）。
         // Node-library drag-to-create owns the gesture once a tile is pressed (swallowed
@@ -3441,9 +3403,9 @@ public class GraphEditor {
         if (nameLocked && topBarNameEdit.isFocused()) topBarNameEdit.setFocused(false);
         topBarNameEdit.setEditable(!nameLocked && !spectatorView);
         // 方块名编辑期间 presence 持续流动（键盘输入不触发 mouseMoved；焦点翻转在
-        // sendPresenceIfNeeded 内绕过 120ms 节流立即发送）。
+        // sendPresenceIfNeeded 内绕过移动节流立即发送）。
         // Keep presence flowing while renaming (keyboard input never fires mouseMoved; a focus
-        // flip bypasses the 120 ms throttle inside sendPresenceIfNeeded).
+        // flip bypasses the motion throttle inside sendPresenceIfNeeded).
         sendPresenceIfNeeded();
         // 图被整体替换（重载/多人同步）后 customName 可能变化 —— 未聚焦时跟随权威值，
         // 聚焦时绝不覆盖（用户正在输入）。

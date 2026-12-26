@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.ArPanelCursor;
 import io.github.y15173334444.create_schematic_compute.client.GeometryConstants;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
@@ -227,24 +228,24 @@ public final class MonitorDisplayEditor {
     public void render(GuiGraphics g, int mx, int my) {
         // 显示模式也持续发送存在包（节点图模式的 renderBg 不会在此运行）
         // Keep presence flowing in display mode (the graph-mode renderBg does not run here)
-        host.editor().sendPresenceIfNeeded();
-        // 拖动临场帧影窗口上移到整帧（批 3 后续）：缓存重建与协作叠加层（软锁框按 layoutX
-        // 现值定位）都要在窗口内读影子位置——窗口只罩画布时，软锁框会钉在图真值上、直到松手
-        // op 才同步位置（实机报告）。帧末还原，帧间输入路径恒见图真值。
-        // The drag-shadow window moves up to cover the whole frame (batch 3 follow-up): both
-        // the cache rebuild AND the collaboration overlay (the soft-lock frame positions
-        // itself from the live layoutX) must read shadowed positions inside the window —
-        // with the window around the canvas only, the frame pinned at graph truth until the
-        // release op synced it (live report). Restored at frame end; input paths between
-        // frames always see graph truth.
-        int owner = host.editor().ownerNodeId();
-        boolean shadowActive = host.editor().dragStream.hasFreshOverlay(owner);
-        if (shadowActive) host.editor().dragStream.beginFrame(host.editor().getGraph(), owner);
-        canvas.renderDisplayArea(g, mx, my);
-        // 显示模式绘制显示区协作叠加层（队友光标 + 拖拽描边），不再绘制节点图光标
-        // Display mode draws the display-area collaboration overlay instead of the graph overlay
-        renderDisplayPresence(g);
-        if (shadowActive) host.editor().dragStream.endFrame(host.editor().getGraph());
+        lastDisplayMouseX = mx;
+        lastDisplayMouseY = my;
+        var editor = host.editor();
+        editor.sendPresenceIfNeeded();
+        editor.sampleDragFrame();
+        // 先推进独立布局操作，再让组件与软锁框读取同一帧的拖动预览。帧末还原图真值。
+        // Advance isolated layout ops first. Components and lock frames share one drag preview.
+        var graph = editor.getGraph();
+        boolean moving = advanceLayoutLerp(graph, System.nanoTime());
+        int owner = editor.ownerNodeId();
+        boolean shadowActive = editor.dragStream.hasFreshOverlay(owner);
+        if (shadowActive) editor.dragStream.beginFrame(graph, owner);
+        try {
+            canvas.renderDisplayArea(g, mx, my, null, moving || shadowActive);
+            renderDisplayPresence(g);
+        } finally {
+            if (shadowActive) editor.dragStream.endFrame(graph);
+        }
         // 显示模式带完整侧栏，画在显示画布之上（图模式里这一步在 editor.renderBg 内）。
         // Display mode carries the full sidebar, drawn above the display canvas (in graph mode
         // this step lives inside editor.renderBg).
@@ -280,7 +281,7 @@ public final class MonitorDisplayEditor {
         pagePreviewW = previewSize(tag.getFloat("w"));
         pagePreviewL = previewSize(tag.getFloat("h"));
         layers.restorePresentation(tag);
-        canvas.renderDisplayArea(g, mx, my, tag);
+        canvas.renderDisplayArea(g, mx, my, tag, false);
         host.editor().sidebar.render(g, mx, my);
     }
 
@@ -404,84 +405,39 @@ public final class MonitorDisplayEditor {
     public static String ff1(float v) { return Float.toString((float)Math.round(v * 10) / 10); }
     public static String ff3(float v) { return Float.toString((float)Math.round(v * 1000) / 1000); }
 
-    /** 每帧推进显示布局的远端插值（与节点模式 renderBg 的 remote* 同款 smoothstep，步进 0.12）。
-     *  @return 是否仍有元素在插值中（调用方据此在本帧强制重建元素缓存——插值不 bump 代际，
-     *  缓存若不强制重建会把插值吞掉）。
-     *  Advances the display-layout remote interpolation per frame (the same smoothstep as
-     *  the node mode's remote* pass, 0.12 per frame).
-     *  @return true while any element is still interpolating (the caller force-rebuilds the
-     *  element cache this frame — a lerp doesn't bump the generation, so without the forced
-     *  rebuild the cache would swallow the interpolation). */
-    static boolean advanceLayoutLerp(NodeGraph graph) {
+    /** 无拖动预览的布局操作按实际时间平滑，最后一帧也需重建显示缓存。
+     *  Time isolated layout ops independently of frame rate, refreshing the cache through the final frame. */
+    static boolean advanceLayoutLerp(NodeGraph graph, long now) {
         boolean active = false;
         for (var n : graph.nodes) {
             if (n.layoutLerpT < 1f) {
-                n.layoutLerpT = Math.min(1f, n.layoutLerpT + 0.12f);
+                n.layoutLerpT = GraphPresenceTracker.progress(n.layoutMoveStartNs, now);
                 float t = n.layoutLerpT * n.layoutLerpT * (3f - 2f * n.layoutLerpT);
-                n.layoutX = n.layoutStartX + (n.layoutTargetX - n.layoutStartX) * t;
-                n.layoutY = n.layoutStartY + (n.layoutTargetY - n.layoutStartY) * t;
+                n.layoutX = t >= 1f ? n.layoutTargetX : n.layoutStartX + (n.layoutTargetX - n.layoutStartX) * t;
+                n.layoutY = t >= 1f ? n.layoutTargetY : n.layoutStartY + (n.layoutTargetY - n.layoutStartY) * t;
                 active = true;
             }
         }
         return active;
     }
 
-    /** 远端光标平滑状态（显示模式，按玩家 UUID）：{curX, fromX, tgtX, curY, fromY, tgtY, t}。
-     *  节点模式的 cursorLerp 存的是图空间换算值（对显示画布坐标是错的），故显示模式独立一份。
-     *  Display-mode remote cursor smoothing (per player UUID). The node mode's cursorLerp
-     *  stores graph-transformed coords (wrong space for the display canvas), so display keeps
-     *  its own. */
-    private final java.util.Map<java.util.UUID, float[]> displayCursorLerp = new java.util.HashMap<>();
-
-    /** 显示光标 smoothstep 每帧推进量（与 advanceLayoutLerp 同节奏）。 / The display cursor
-     *  smoothstep advance per frame (the advanceLayoutLerp cadence). */
-    static final float CURSOR_LERP_STEP = 0.12f;
-
-    /** 远端光标平滑一步（纯函数，headless 可测）：目标变了就从当前显示位起新段，否则继续
-     *  逼近。{@code cl = {curX, fromX, tgtX, curY, fromY, tgtY, t}}。
-     *  One cursor-smoothing step (pure, headless-testable): a changed target restarts the
-     *  segment from the current display position, otherwise keeps approaching. */
-    static void advanceCursorLerp(float[] cl, float sx, float sy) {
-        if (cl[2] != sx || cl[5] != sy) {
-            cl[1] = cl[0]; cl[2] = sx;
-            cl[4] = cl[3]; cl[5] = sy;
-            cl[6] = 0f;
-        }
-        if (cl[6] < 1f) {
-            cl[6] = Math.min(1f, cl[6] + CURSOR_LERP_STEP);
-            float t2 = cl[6] * cl[6] * (3f - 2f * cl[6]);
-            cl[0] = cl[1] + (cl[2] - cl[1]) * t2;
-            cl[3] = cl[4] + (cl[5] - cl[4]) * t2;
-        }
-    }
-
     private void renderDisplayPresence(GuiGraphics g) {
         host.editor().cleanupStalePresences();
         var presences = host.editor().getRemotePresences();
-        if (presences.isEmpty()) { displayCursorLerp.clear(); return; }
-        displayCursorLerp.keySet().retainAll(presences.keySet());
+        if (presences.isEmpty()) return;
+        long now = System.nanoTime();
         var mc = Minecraft.getInstance();
         var graph = host.be() != null ? host.be().getNodeGraph() : null;
         if (graph == null) return;
         var elements = collectDisplayElements(graph, getEvalOutputs());
         for (var p : presences.values()) {
             if (p.mode() != 1) continue; // 仅显示布局模式的临场数据 / display-layout presences only
-            if (p.cursorX() < 0 || p.cursorY() < 0) continue; // 离开哨兵 / left sentinel
-            int h = p.player().hashCode();
-            int color = 0xFF000000 | (((h >> 16) & 0xFF) << 16) | (((h >> 8) & 0xFF) << 8) | (h & 0xFF);
-            float sx = p.cursorX(), sy = p.cursorY();
-            // 远端光标平滑（批 3 后续）：presence 8.3Hz 直画是阶跃，经画布空间的 smoothstep
-            // 连续化——此前显示模式直接画原始坐标（节点模式的 lerp 未移植且空间不同）。
-            // Remote cursor smoothing (batch 3 follow-up): presence at ~8.3 Hz drawn raw is
-            // stepped; smooth it in canvas space — display mode used to draw raw coords (the
-            // node mode's lerp was never ported and lives in a different space anyway).
-            var cl = displayCursorLerp.computeIfAbsent(p.player(),
-                k -> new float[]{sx, sx, sx, sy, sy, sy, 0f});
-            advanceCursorLerp(cl, sx, sy);
-            float lx = cl[0], ly = cl[3];
-            g.fill((int)lx - 6, (int)ly - 1, (int)lx + 7, (int)ly, color);
-            g.fill((int)lx - 1, (int)ly - 6, (int)lx, (int)ly + 7, color);
-            g.drawString(mc.font, p.playerName(), (int)lx + 8, (int)ly - 4, color);
+            int color = GraphPresenceTracker.playerColor(p.player());
+            // 隐藏的光标不影响选中组件的软锁。 / Hiding a pointer leaves its selection lock visible.
+            if (p.cursorX() >= 0 && p.cursorY() >= 0) {
+                var cursor = host.editor().presence.position(p.player(), now);
+                ArPanelCursor.drawPeer(g, cursor.x(), cursor.y(), p.playerName(), color);
+            }
             // 队友正在拖拽**或选中**的元素：彩色描边（软锁视觉）+ 名字标注。
             // 可视化与 isDisplayNodeLocked 的判定保持一致（锁跟随选择）——只画拖拽会让
             // 「选中占锁」在队友屏幕上不可见，看起来像无锁可抢。

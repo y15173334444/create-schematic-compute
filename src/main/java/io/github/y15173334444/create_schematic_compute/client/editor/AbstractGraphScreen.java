@@ -182,6 +182,8 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // per frame keeps the idle clock restarting from the last bench frame afterwards.
         double idleSeconds = idle.frame(perfNow, allowsIdleMode() && !bench);
         if (idleSeconds >= 0) {
+            // 待机跳过画布绘制，仍需维持临场状态。 / Keep presence alive when idle skips the canvas.
+            editor.sendPresenceIfNeeded();
             if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
             idleShowcase.render(g, font, width, height, idleSeconds, perfStatsOn);
             return;
@@ -193,6 +195,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // the frame belongs to the test HUD).
         var wake = bench ? null : idle.wakeFade(perfNow);
         if (wake != null && wake.overShowcase()) {
+            editor.sendPresenceIfNeeded();
             if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
             idleShowcase.render(g, font, width, height, wake.showcaseSeconds(), perfStatsOn);
             drawWakeOverlay(g, wake);

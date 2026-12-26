@@ -74,8 +74,11 @@ public class AllPackets {
             @org.jetbrains.annotations.Nullable java.util.function.Function<T, io.github.y15173334444.create_schematic_compute.graph.GraphOp> refusedOpExtractor) {
         return (payload, ctx) -> {
             String playerKey = ctx.player().getUUID().toString();
+            // 拖动包按解码后的条目数计费，其余包仍每包一枚令牌。
+            // Weight drag packets by their decoded entry count. All other packets cost one token.
+            double cost = payload instanceof GraphDragStreamPacket drag ? drag.rateLimitCost() : 1.0;
             C2SPacketRateGuard.Verdict verdict =
-                C2SPacketRateGuard.SERVER.check(playerKey, type.id().getPath(), policy);
+                C2SPacketRateGuard.SERVER.check(playerKey, type.id().getPath(), policy, cost);
             switch (verdict) {
                 case ALLOWED -> inner.handle(payload, ctx);
                 case REJECTED -> {

@@ -24,8 +24,8 @@ import java.util.UUID;
  * <p>拖拽进行中的位置/尺寸临场更新（docs/packet-flood-rate-limit-plan.md §三）。此前拖拽被
  * 翻译成逐节点、逐 50ms 窗口的独立编辑 op 包（多选拖动 = 20N 包/s），把 EDIT_OP 令牌桶
  * （burst 1100 / refill 8/s，按「松手一次性突发」标定）持续拖空，桶空后的拒绝流约 1.1–1.3s
- * 即触发限流断开。本包把拖动流量塌缩到一条流：客户端节流 100ms、每包携带**全部**被拖条目
- * （一包多节点——塌缩点本身），服务端**只中继不落图**，编辑者侧以帧影覆盖渲染。</p>
+ * 即触发限流断开。本包合并多个拖动条目，客户端按条目数调节更新速率，超出单包上限时
+ * 轮换发送。服务端只中继不落图，编辑者侧以帧影覆盖渲染。</p>
  *
  * <p><b>只中继不落图</b>：本包不应用、不 markDirty、不分配版本、不进 opLog、不触发全量同步
  * ——拖动未松手 = 未提交，服务端图在松手前保持原值；持久化由松手时既有 finish* 路径的编辑
@@ -39,9 +39,9 @@ import java.util.UUID;
  * translated into per-node, per-50ms-window individual edit ops (multi-select = 20N packets/s),
  * continuously draining the EDIT_OP token bucket (burst 1100 / refill 8/s, calibrated for a
  * one-shot release burst); the sustained rejection stream disconnected the sender ~1.1–1.3 s
- * later. This packet collapses drag traffic into one stream: client-throttled at 100 ms, every
- * packet carrying <b>all</b> dragged entries (many nodes per packet — the collapse itself), a
- * relay-only server, and a frame-shadow overlay on remote editors.</p>
+ * later. The client batches drag entries, paces updates by batch size and rotates through
+ * oversized selections. The server relays these updates to remote editors for rendering
+ * as a frame overlay.</p>
  *
  * <p><b>Relay-only</b>: nothing here applies to the authoritative graph — no apply, no
  * markDirty, no version allocation, no opLog, no full sync. An unfinished drag is not a
@@ -88,6 +88,28 @@ public record GraphDragStreamPacket(
      * truncation is loss-free by construction.</p>
      */
     public static final int MAX_ENTRIES_PER_PACKET = 512;
+
+    /** 保留原有的满包带宽。 / Preserve the original full-packet bandwidth. */
+    static final int FULL_PACKETS_PER_SECOND = 10;
+
+    /**
+     * 小选区跟随光标采样，大选区按单包实际条目数降频，持续发送上限为每秒 5120 条。
+     * 空选区按最小包计算。超出单包上限的选区由客户端分批轮换。
+     * <p>Small selections follow the cursor cadence. Larger ones slow down to stay within
+     * 5120 entries/s. Treat an empty selection as a minimum-size batch and a rotating
+     * selection as one full packet per update.</p>
+     */
+    public static int updatesPerSecond(int entryCount) {
+        int batchSize = Math.max(1, Math.min(entryCount, MAX_ENTRIES_PER_PACKET));
+        return Math.min(GraphPresencePacket.UPDATES_PER_SECOND,
+            MAX_ENTRIES_PER_PACKET * FULL_PACKETS_PER_SECOND / batchSize);
+    }
+
+    /** 服务端按实际解码条目数计费，满包一枚令牌，空包也按小包收费。
+     *  Charge by decoded count, one token per full packet and at least a small packet's cost even if empty. */
+    double rateLimitCost() {
+        return (double) FULL_PACKETS_PER_SECOND / updatesPerSecond(entries.size());
+    }
 
     /**
      * 一条拖动临场条目：被拖节点 id + 种类 + 几何。固定六字段形态（不按种类变长编码）——
@@ -203,7 +225,7 @@ public record GraphDragStreamPacket(
             for (var editorId : editors) {
                 if (editorId.equals(senderUUID)) continue;
                 var ep = sp.getServer().getPlayerList().getPlayer(editorId);
-                if (ep != null) PacketDistributor.sendToPlayer(ep, sync);
+                if (ep != null && ep.serverLevel() == sp.serverLevel()) PacketDistributor.sendToPlayer(ep, sync);
             }
         });
     }

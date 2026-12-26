@@ -131,13 +131,9 @@ public class C2SPacketRateGuard {
      *  network hiccup. */
     public static final Policy SEAT_INPUT = new Policy(40, 25.0);
 
-    /** 临场数据（光标 / 选区 / 软锁）：客户端节流 120ms ≈ 8.3/s，图名软锁翻转可强制
-     *  立即发送。回填 10/s（&gt; 8.3/s，恒满）；突发 20 容纳强制发送叠加。每包中继给
-     *  全部编辑者（放大）。 / Presence (cursor / selection / soft-lock): the client throttles
-     *  at 120 ms ≈ 8.3/s, with forced immediate sends on graph-name focus flips. Refill
-     *  10/s (&gt; 8.3/s, bucket stays full); burst 20 absorbs the forced sends. Relayed to
-     *  every editor per packet (amplification). */
-    public static final Policy PRESENCE = new Policy(20, 10.0);
+    /** 光标按每秒 24 次采样，给拖线起止和软锁变化保留余量，仍限制每位发送者的突发。
+     *  Allow 24 cursor samples per second plus wire and lock transitions, with a bounded burst per sender. */
+    public static final Policy PRESENCE = new Policy(20, GraphPresencePacket.UPDATES_PER_SECOND + 8.0);
 
     /** 编辑会话加入：服务端要下发全图快照（O(图大小) 读 + 编码），放大给请求者本人。
      *  合法节奏 = 开编辑器界面，一分钟几次；突发 6 容纳快速在几个 host 间切换，回填
@@ -257,16 +253,10 @@ public class C2SPacketRateGuard {
      *  for them; the layer-4 reach check is already in the handler. */
     public static final Policy CONSOLE_QUERY = new Policy(8, 1.0);
 
-    /** 拖动临场流（docs/packet-flood-rate-limit-plan.md §三）：拖拽中的位置/尺寸更新离开
-     *  EDIT_OP 通道后走本类型——客户端节流 100ms（10/s 持续），回填 10/s ≥ 发送速率 → 桶恒满，
-     *  合法玩家零拒绝；突发 20 吸收鼠标事件抖动。服务端只中继不落图（每包转发给每位其他
-     *  编辑者，放大系数与 presence 同级）。/ Drag presence stream (plan doc §3): transient
-     *  drag position/size updates ride this type once they leave the EDIT_OP channel — the
-     *  client throttles at 100 ms (10/s sustained) and refill 10/s ≥ the send rate keeps the
-     *  bucket full (zero rejections for a legitimate dragger); burst 20 absorbs mouse-event
-     *  jitter. The server relays without applying (forwarded per other editor — the same
-     *  amplification tier as presence). */
-    public static final Policy DRAG_STREAM = new Policy(20, 10.0);
+    /** 每位玩家的拖动包共用一个桶。满包消耗 1 枚令牌，小包按采样速率折算，保留两秒突发余量。
+     *  All drag sizes share one bucket per player. Full packets cost one token, smaller ones
+     *  cost a fraction based on their cadence. The bucket absorbs two seconds of jitter. */
+    public static final Policy DRAG_STREAM = new Policy(20, GraphDragStreamPacket.FULL_PACKETS_PER_SECOND);
 
     /** AR 图面板移动（批 2）：拖动中客户端 100ms 一包（10/s 持续）+ 起手 / 收口各一包；回填 12/s
      *  ≥ 发送速率 → 桶恒满，合法玩家零拒绝；突发 20 吸收鼠标事件抖动与收口包。服务端每包至多
@@ -291,11 +281,10 @@ public class C2SPacketRateGuard {
      *  "limit decision" and "disconnect execution": it only rules, and the caller (the MC-side
      *  wrapper) executes. */
     public enum Verdict {
-        /** 放行：消耗 1 令牌，包照常进 handler。 / Allowed: 1 token consumed, the packet
-         *  proceeds to its handler. */
+        /** 放行：扣除对应令牌，包照常进 handler。 / Allowed: charge the packet and run its handler. */
         ALLOWED,
-        /** 拒绝：桶耗尽，丢弃该包（不进 handler、不排队不重试）。 / Rejected: the bucket
-         *  is empty; the packet is dropped (no handler, no queue, no retry). */
+        /** 拒绝：令牌不足，丢弃该包（不进 handler、不排队不重试）。 / Rejected: insufficient
+         *  tokens. The packet is dropped (no handler, no queue, no retry). */
         REJECTED,
         /** 断开：持续超限（strike 达 {@link #KICK_STRIKES}）——调用方应立即断开该连接。
          *  / Disconnect: sustained over-limit (strikes reached {@link #KICK_STRIKES}) —
@@ -344,12 +333,19 @@ public class C2SPacketRateGuard {
      * @return 放行 / 拒绝 / 断开（语义见 {@link Verdict}） / the verdict (semantics in {@link Verdict})
      */
     public Verdict check(String playerKey, String typeKey, Policy policy) {
+        return check(playerKey, typeKey, policy, 1.0);
+    }
+
+    /** 按包权重取令牌，同一玩家同类型的所有权重共享突发额度和超限计数。
+     *  Charge by packet weight, sharing burst and strike accounting across all weights for this player and type. */
+    Verdict check(String playerKey, String typeKey, Policy policy, double cost) {
+        if (cost <= 0.0 || !Double.isFinite(cost)) throw new IllegalArgumentException("Invalid token cost");
         long now = clockNanos.getAsLong();
         sweepIfDue(now);
         ConcurrentHashMap<String, Bucket> types =
             players.computeIfAbsent(playerKey, k -> new ConcurrentHashMap<>());
         Bucket bucket = types.computeIfAbsent(typeKey, k -> new Bucket(now, policy));
-        return bucket.tryAcquire(now, policy);
+        return bucket.tryAcquire(now, policy, cost);
     }
 
     /** 测试与运维观测面：当前活桶总数（玩家 × 类型展平）。 / Test/ops view: the total
@@ -433,7 +429,7 @@ public class C2SPacketRateGuard {
 
         /** 回填 + 取令牌 + strike 记账（桶监视器内执行）。 / Refill + token take + strike
          *  accounting (under the bucket monitor). */
-        synchronized Verdict tryAcquire(long now, Policy policy) {
+        synchronized Verdict tryAcquire(long now, Policy policy, double cost) {
             lastTouchNanos = now;
             // 回填：按流逝时间线性补令牌，钳到突发容量。 / Refill: top up linearly by
             // elapsed time, clamped to the burst capacity.
@@ -442,8 +438,11 @@ public class C2SPacketRateGuard {
                 tokens = Math.min(policy.burstTokens(), tokens + (elapsed / 1_000_000_000.0) * policy.refillPerSecond());
                 lastRefillNanos = now;
             }
-            if (tokens >= 1.0) {
-                tokens -= 1.0;
+            // 扣 48 次 10/24 会差约 2e-15。容差小于最慢策略每纳秒的回填量，扣费仍保留尾差。
+            // Charging 10/24 forty-eight times falls short by ~2e-15. Tolerate less than one
+            // nanosecond of the slowest refill, keeping the rounding error in the balance.
+            if (tokens + 1e-12 >= cost) {
+                tokens -= cost;
                 // 放行不动 strikes——见类注：按回填速率匀速灌包的 pacer 每令牌只送出 1 包、
                 // 其余全拒，拒绝流不停则 strike 照常累加。
                 // An allowed packet leaves strikes alone — see the class doc: a pacer at the

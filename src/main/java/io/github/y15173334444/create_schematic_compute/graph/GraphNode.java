@@ -139,6 +139,9 @@ public class GraphNode {
     public int commentTextColor = 0xFF333333;   // 文字色，默认深灰 / text color, default dark gray
     public transient int commentScrollOff = 0;  // 垂直滚动偏移（UI 状态，不持久化）/ vertical scroll offset (UI state, not persisted)
     // Remote move interpolation (for smooth multiplayer drag)  /  远程移动插值（多人拖动平滑过渡）
+    // 仅用于没有临场预览的离散移动，按客户端单调时钟计时。
+    // Client monotonic timestamps for discrete moves without a live preview.
+    public transient long remoteMoveStartNs, layoutMoveStartNs;
     public transient float remoteLerpT = 1f;
     public transient float remoteStartX, remoteStartY, remoteTargetX, remoteTargetY;
     // 显示布局的远端拖拽平滑（SET_DISPLAY_LAYOUT）——与上方节点 x/y 的 remote* 同一套 smoothstep。

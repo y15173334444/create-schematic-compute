@@ -68,6 +68,9 @@ public record GraphPresencePacket(
     boolean editingGraphName // graph-name soft lock flag / 图名软锁标志
 ) implements CustomPacketPayload {
 
+    /** 连续移动每秒采样次数。 / Motion samples per second. */
+    public static final int UPDATES_PER_SECOND = 24;
+
     /**
      * Custom-payload type identifier registered on the NeoForge channel.
      * <p>NeoForge 通道上注册的自定义载荷类型标识符。</p>
@@ -176,7 +179,7 @@ public record GraphPresencePacket(
      *
      * <p>子编辑器屏幕（NBS 钢琴卷帘 / 像素编辑器）转移自图编辑器后，GraphEditor 的每帧
      * 保活不再运行，占用软锁随之冻结——其他玩家重开图后锁表为空、看不到占用框（封装路径
-     * 同屏切换所以正常）。子编辑器 tick 以同间隔（120ms）发送本包维持锁：{@code editingNodeId
+     * 同屏切换所以正常）。子编辑器 tick 每隔至少 120ms 发送本包维持锁：{@code editingNodeId
      * = selectedNodeId = 正在编辑的节点}（锁语义 = 选中且编辑中）、{@code mode=0}、连线字段
      * 全部置空、光标停在节点的图空间中心（B 端占用者光标自然停在该节点上）。关闭子编辑器回
      * 来源屏后，新屏首条常规 presence（editingNodeId=-1）自然清锁。</p>
@@ -185,7 +188,7 @@ public record GraphPresencePacket(
      * editor, so GraphEditor's per-frame keep-alive stops running and the occupancy soft lock
      * freezes — other players reopening the graph start with an empty lock table and never see
      * the lock frame (the encapsulation path stays on one screen, which is why it works). The
-     * sub-editors send this packet from their tick at the same interval (120 ms) to keep the
+     * sub-editors send this packet from their tick at least 120 ms apart to keep the
      * lock alive: {@code editingNodeId = selectedNodeId = the node being edited} (lock
      * semantics = selected AND being edited), {@code mode=0}, wire fields zeroed, cursor parked
      * at the node's graph-space centre. When the sub-editor closes and the source screen
@@ -246,7 +249,7 @@ public record GraphPresencePacket(
             for (var editorId : editors) {
                 if (editorId.equals(senderUUID)) continue;
                 var ep = sp.getServer().getPlayerList().getPlayer(editorId);
-                if (ep != null) PacketDistributor.sendToPlayer(ep, sync);
+                if (ep != null && ep.serverLevel() == sp.serverLevel()) PacketDistributor.sendToPlayer(ep, sync);
             }
         });
     }
