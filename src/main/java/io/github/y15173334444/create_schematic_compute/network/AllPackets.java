@@ -115,10 +115,8 @@ public class AllPackets {
                     if (refusedOpExtractor != null
                         && ctx.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
                         var refused = refusedOpExtractor.apply(payload);
-                        if (refused != null) net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(
-                            sp, new GraphEditOpSyncPacket(
-                                io.github.y15173334444.create_schematic_compute.graph.GraphOp.reject(
-                                    refused, sp.getUUID())));
+                        if (refused != null)
+                            ctx.enqueueWork(() -> EditSessionRegistry.rejectUnapplied(sp, refused));
                     }
                     // 丢弃开关屏包也要释放对应操作权，避免面板长期占用。
                     // Rejected lifecycle packets must not strand an operator on the panel.

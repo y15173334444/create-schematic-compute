@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -224,8 +225,25 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // / zoom (restore happens on finish and on cancel alike).
         if (bench) editor.perfBench.afterRender(perfNow, frameDelta, perfCanvasNs);
         drawWakeOverlay(g, bench ? null : wake);
+        if (editor.corrections.showNotice(System.nanoTime())) drawEditNotice(g, "edit_rejected", false);
         // tooltip 由 GraphEditor/NodeRenderer 自行绘制（AbstractContainerScreen.renderTooltip 仅画槽位提示，无槽位界面下为空操作）
         // tooltips are drawn by GraphEditor/NodeRenderer themselves; AbstractContainerScreen.renderTooltip only draws slot tips (no-op without slots)
+    }
+
+    /** 超时提示保留到回执到齐或用户再次关闭。 / Keep the warning until the replies arrive or the player closes again. */
+    private void drawEditNotice(GuiGraphics g, String key, boolean waiting) {
+        int w = canvasWidth(), h = canvasHeight();
+        var message = Component.translatable("gui." + SchematicCompute.MOD_ID + ".editor." + key);
+        var lines = font.split(message, Math.max(1, w - 24));
+        int y = h - 12 - lines.size() * font.lineHeight;
+        g.pose().pushPose();
+        g.pose().translate(0, 0, 500);
+        g.fill(0, y - 4, w, h - 8, 0xE0101010);
+        for (var line : lines) {
+            g.drawCenteredString(font, line, w / 2, y, waiting ? 0xFFFFFFFF : 0xFFFFCB62);
+            y += font.lineHeight;
+        }
+        g.pose().popPose();
     }
 
     /** 唤醒淡出的黑罩：纯黑、无深度测试，phase A 罩演示、phase B 罩编辑器。
@@ -508,7 +526,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         }
         var be = getBE();
         if (be != null) be.setPendingLocalOps(be.getPendingLocalOps() + 1);     // 本地编辑 op 计数（回弹保护）/ count local edit op
-        PacketDistributor.sendToServer(new GraphEditOpPacket(op));
+        PacketDistributor.sendToServer(new GraphEditOpPacket(editor.corrections.track(op)));
     }
     @Override public void onRemoteOp(GraphOp op) { editor.onRemoteOp(op); }
 

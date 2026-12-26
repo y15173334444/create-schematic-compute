@@ -1,5 +1,9 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.OpType;
+
 /**
  * 远端编辑 op 应用器（自 {@link GraphEditor} 拆分，docs/gui-decomposition-plan.md 步骤 6c）：
  * 处理从服务器收到的协作编辑 op——展开/折叠 op 拆数据半边（n.expanded 恒应用，跨作用域也要落
@@ -62,6 +66,32 @@ final class GraphRemoteApplier {
         }
     }
 
+    // 只改收到回执的字段，不重建整张图或触发输入框重新发包。
+    // Restore one field without replacing the graph or sending another edit from the widget.
+    private void correct(NodeGraph graph, GraphOp value, boolean sameScope) {
+        if (graph == null || value == null) return;
+        if (sameScope) {
+            var node = graph.findNode(value.targetNodeId());
+            // 上次松手的回执不能打断新一轮尚未发包的拖动。
+            // An earlier release cannot interrupt a new, still unsent drag.
+            if (value.type() == OpType.MOVE_NODE && ed.draggingNode != null
+                    && (node == ed.draggingNode || ed.selectedNodes.contains(node))) return;
+            if (value.type() == OpType.SET_COMMENT_SIZE && ed.resizingComment != null && ed.resizingComment == node) return;
+        }
+        if (!GraphEditReceipts.restore(graph, value)) return;
+        if (value.ownerNodeId() >= 0) ed.host.getGraph().invalidateTopo();
+        if (!sameScope) return;
+        var st = ed.nodeEditStatesById.get(value.targetNodeId());
+        if (st == null) return;
+        boolean previous = ed.suppressEditBoxResponder;
+        ed.suppressEditBoxResponder = true;
+        try {
+            st.refreshCorrectedField(value);
+        } finally {
+            ed.suppressEditBoxResponder = previous;
+        }
+    }
+
     /** Apply a remote edit op received from the server (multiplayer collaboration). */
     void applyRemote(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {
         // UI 刷新只作用于当前正在编辑的同一作用域，避免子图/主图同 id 互相污染。
@@ -70,15 +100,12 @@ final class GraphRemoteApplier {
 
         // 子图可能已经关闭或父节点已删除，仍需释放请求号并归还待确认计数。
         // Release the request ID and pending count even if the parent has already gone away.
-        if (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.REJECT) {
+        if (op.type() == OpType.REJECT) {
+            if (ed.corrections.fromEarlierSession(op)) return;
             var graph = ed.graphForOwner(op.ownerNodeId());
-            // 被拒 op 的类型经 paramIndex 回显、临时 id 经 tempId 回显（GraphOp.reject 打包）。
-            // 按类型回滚本地乐观态：连线回滚连线；被拒的加点清挂起队列（否则其挂起编辑会挂到
-            // 关屏，等同修复前的丢失）；其余被拒 op 只归还待 ACK 计数。
-            // The refused op's type arrives packed in paramIndex and its temp id in tempId
-            // (GraphOp.reject). Roll back per type: wires roll back as wires; a rejected add
-            // clears the pending queue (its deferred edits would otherwise hang until close —
-            // the very loss being fixed); other refused ops only return the pending count.
+            // 只有最新的同字段请求可以回写。结构类操作仍按原类型单独撤销。
+            // Only the latest request for a field may restore it. Structural edits retain their own rollback.
+            correct(graph, ed.corrections.take(op, System.nanoTime()), sameScope);
             var refusedType = op.paramIndex() >= 0
                     && op.paramIndex() < io.github.y15173334444.create_schematic_compute.graph.OpType.values().length
                 ? io.github.y15173334444.create_schematic_compute.graph.OpType.values()[op.paramIndex()]
@@ -109,7 +136,10 @@ final class GraphRemoteApplier {
             // A rejected op never receives an ACK — decrement the pending-op counter so the
             // bounce-back guard doesn't stay latched. / 被拒 op 不会收到 ACK —— 递减待 ACK 计数。
             var state = ed.host.editState();
-            if (state != null) state.setPendingLocalOps(Math.max(0, state.getPendingLocalOps() - 1));
+            if (state != null) {
+                state.setPendingLocalOps(Math.max(0, state.getPendingLocalOps() - 1));
+                if (state.getPendingLocalOps() == 0) ed.corrections.drained();
+            }
             return;
         }
         // 先按 ownerNodeId 定位目标图（子图 / 主图），EXPAND/COLLAPSE 也要走同一张图——

@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.GraphEditCorrection;
 import io.github.y15173334444.create_schematic_compute.graph.EditSessionTarget;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -306,6 +307,26 @@ public final class EditSessionRegistry {
         return parent.subGraph;
     }
 
+    // 限流和预检发生在常规校验之前。只向仍有权限的编辑者返回字段，不加载区块或创建子图。
+    // Early drops precede normal validation. Only authorized editors may read a field, without loading or creating graphs.
+    static void rejectUnapplied(ServerPlayer actor, GraphOp refused) {
+        var level = actor.serverLevel();
+        var pos = refused.graphPos();
+        NodeGraph graph = null;
+        if (refused.editVersion() > 0 && GraphEditCorrection.fieldOf(refused) != null
+                && getEditors(level, pos).contains(actor.getUUID()) && level.hasChunkAt(pos)
+                && ArPanelSessions.canReach(actor, pos)) {
+            var target = io.github.y15173334444.create_schematic_compute.graph.EditSessionTargets.resolve(level.getBlockEntity(pos));
+            if (target != null) graph = target.getNodeGraph();
+            if (graph != null && refused.ownerNodeId() >= 0) {
+                var parent = graph.findNode(refused.ownerNodeId());
+                graph = parent != null && parent.type == NodeType.ENCAPSULATION ? parent.subGraph : null;
+            }
+        }
+        PacketDistributor.sendToPlayer(actor,
+            new GraphEditOpSyncPacket(GraphEditCorrection.reject(graph, refused, actor.getUUID())));
+    }
+
     /**
      * Validate, apply, broadcast, and ack an edit op received from a client.
      * 验证、应用、广播并确认从客户端收到的编辑操作。
@@ -449,7 +470,14 @@ public final class EditSessionRegistry {
         byte[] songBytes = op.type() == OpType.SET_SONG
             ? io.github.y15173334444.create_schematic_compute.network.BlobRegistry.peek(op.blobRefId())
             : null;
-        OpExecutor.apply(targetGraph, op);
+        var affected = OpExecutor.apply(targetGraph, op);
+        // 只有 TEXT 用 null 表示拒绝。拒绝的编辑不分配版本、不广播、不记入操作日志。
+        // Only TEXT uses null here to signal refusal. Skip versioning, broadcast and logging.
+        if (op.type() == OpType.SET_CUSTOM_TEXT && affected == null) {
+            PacketDistributor.sendToPlayer(actor,
+                new GraphEditOpSyncPacket(GraphEditCorrection.reject(targetGraph, op, actor.getUUID())));
+            return;
+        }
         // TOGGLE_CUR_STATE：params[1] 镜像刚被 OpExecutor 翻转，这里把它落地到运行时
         // 触发器映射（编辑区显示与求值种子的权威面）并即时差分广播 —— 图停止运行时 BE tick
         // 早退不做 broadcastFlipflopDiff，不补发则各端 UI 要等下次运行才看到切换。

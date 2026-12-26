@@ -384,6 +384,12 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override public void onRemoteOp(GraphOp op) {
         if (!readyForEditing()) return;
+        // 字段校正不应关闭同一节点上的媒体编辑器，也不需要整图刷新。
+        // A field correction must not close the same node's media editor or request a full snapshot.
+        if (op.type() == OpType.REJECT && op.editVersion() > 0) {
+            super.onRemoteOp(op);
+            return;
+        }
         // 曲目或帧被替换时放弃旧画布，避免把旧帧号上的修改写到新内容。
         // Drop the stale canvas before applying a remote song or frame replacement.
         if (mediaEditor != null && ArPanelMedia.invalidates(op, editor.ownerNodeId(), mediaNode))

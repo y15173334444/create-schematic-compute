@@ -245,6 +245,14 @@ public record GraphOp(
             draftText, 0, 0, 0, 0, null, 0, 0, 0, null, 0L, actor, 0, null, null);
     }
 
+    /** 设置自定义节点的文本控件。 / Assign a custom node's text control. */
+    public static GraphOp setCustomText(BlockPos pos, int ownerNodeId, int nodeId,
+                                        int paramIdx, String text, UUID actor) {
+        return new GraphOp(OpType.SET_CUSTOM_TEXT, pos, ownerNodeId, nodeId,
+            0, null, 0f, 0f, 0, 0, 0, 0, paramIdx, 0f, text,
+            0, 0, 0, 0, null, 0, 0, 0, null, 0L, actor);
+    }
+
     public static GraphOp setFormula(BlockPos pos, int ownerNodeId, int nodeId,
                                       String formula, UUID actor) {
         return new GraphOp(OpType.SET_FORMULA, pos, ownerNodeId, nodeId,

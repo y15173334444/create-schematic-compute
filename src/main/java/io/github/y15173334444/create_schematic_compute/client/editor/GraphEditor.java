@@ -129,13 +129,19 @@ public class GraphEditor {
         /** Emit an edit op to the server. Default no-op for single-player. */
         default void sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {}
         /** Apply a remote edit op received from the server. */
-        default void onRemoteOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {}
+        default void onRemoteOp(GraphOp op) {
+            // 媒体编辑器仍共享原图的回执账本。 / Media editors share the parent graph's receipt ledger.
+            var ed = getEditor();
+            if (op.type() == OpType.REJECT && ed != null) ed.onRemoteOp(op);
+        }
         /** Handle a server acknowledgment (assigned node ID, edit version). */
         /** Handle server-assigned node ID from ADD_NODE_REQUEST. */
         default void handleAck(io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket ack) {
-            if (ack.tempId() <= 0 || ack.assignedId() <= 0) return;
             var ed = getEditor();
             if (ed == null) return;
+            var state = editState();
+            if (state != null && state.getPendingLocalOps() == 0) ed.corrections.drained();
+            if (ack.tempId() <= 0 || ack.assignedId() <= 0) return;
             ed.remapNodeId(ack);
         }
         /** Get the local player UUID for soft-lock attribution. */
@@ -264,6 +270,7 @@ public class GraphEditor {
     //    through the one-line delegates below）──
     final GraphOpHistory history = new GraphOpHistory(this);
     // ── 远端编辑 op 应用器（onRemoteOp，步骤 6c 拆出 / remote op applier split in step 6c）──
+    final GraphEditReceipts corrections = new GraphEditReceipts();
     final GraphRemoteApplier remoteApplier = new GraphRemoteApplier(this);
 
     /** Record an emitted op for per-player undo. Call AFTER sendOp.
@@ -913,6 +920,15 @@ public class GraphEditor {
         public final java.util.List<net.minecraft.client.gui.components.EditBox> fields = new java.util.ArrayList<>();
         /** 每个 field 对应的参数索引（用于参数引脚映射和渲染） (Param index each field maps to, for param pin mapping and rendering) */
         public final java.util.List<Integer> fieldParamIndices = new java.util.ArrayList<>();
+        // 按参数槽位刷新输入框及其提交基线。CUSTOM 等节点的字段顺序与槽位不一一对应。
+        // Refresh a box and its commit baseline by parameter slot. CUSTOM rows can skip slots.
+        final Map<Integer, Consumer<GraphOp>> fieldCorrections = new java.util.HashMap<>();
+
+        void refreshCorrectedField(GraphOp correction) {
+            var refresh = fieldCorrections.get(correction.paramIndex());
+            if (refresh != null) refresh.accept(correction);
+        }
+
         public String[] paramKeys;
         /** 每个 field 的显示标签（与 {@code fields} 平行；内置 = paramKeys 同序，
          *  CUSTOM = schema 控件 key 的**字段序**子列——字段只含 NUMBER/TEXT，BOOL/ITEM
@@ -1884,6 +1900,7 @@ public class GraphEditor {
         pendingTempIds.clear();
         waitingForId.clear();
         deferredOps.clear();
+        corrections.clear();
     }
 
     /** 首次渲染/代际变化时从图数据恢复展开集合与编辑状态；此后只做增量重建（指纹未变则完全
