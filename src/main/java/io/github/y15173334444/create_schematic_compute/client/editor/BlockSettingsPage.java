@@ -22,7 +22,7 @@ import java.util.function.DoubleConsumer;
  * 内容区 + 底部返回键。
  *
  * <p>几何口径与雷达设置页一致：视口上下缘、2px 滚动条贴右缘、底部 22px 页脚；滚动只
- * 改变控件纵坐标并重建控件树（{@link BlockSettingsPanel#build} 会被重调）。</p>
+ * 改变控件纵坐标。数据版本变化后等拖动和输入结束再重建控件树。</p>
  *
  * <p>The engine page behind the sidebar's Block settings pages (the public declaration is
  * {@code api.client.BlockSettingsPanel}): addon-declared control rows laid out in one
@@ -30,8 +30,8 @@ import java.util.function.DoubleConsumer;
  * persists or syncs). Controls wear the {@link BlockSettingsControls} editor skin; the
  * sidebar draws the frame and title, this page draws only the content area plus the bottom
  * Back button. Geometry matches the radar pages (viewport edges, a 2px scrollbar at the
- * right edge, a 22px footer); scrolling only shifts widget Y and rebuilds the control tree
- * ({@link BlockSettingsPanel#build} runs again).</p>
+ * right edge, a 22px footer). Scrolling only shifts widget Y. Changes to panel data
+ * rebuild the controls once dragging and text input have ended.</p>
  */
 final class BlockSettingsPage {
 
@@ -50,18 +50,16 @@ final class BlockSettingsPage {
     private final BlockSettingsControls.Action back;
     private Font font;
 
-    private int x, y, w, h;
+    private int x, y, w;
     private int viewportTop, viewportBottom, viewportH;
-    private int contentH, scrollMax, scroll, contentW;
+    private int contentH, scrollMax, scroll;
     private int laidOutW = -1, laidOutH = -1;
+    private long laidOutRevision;
     private boolean sbDrag;
     private double sbStartY;
     private int sbStartOffset;
-    /** 本次按下命中的控件（滑动条/输入框）；拖动只送给它——不是「任何拖动都广播给所有
-     *  控件」（否则画布拖动会顺手改滑动条，雷达页同款门控）。
-     *  The widget hit by this press (slider/field); drags go to it alone — never broadcast
-     *  every drag to all widgets (otherwise a canvas drag also moves a slider; the radar
-     *  pages' gate). */
+    /** 仅接收按下事件的控件能继续接收拖动与释放。
+     *  Only the widget that accepted the press receives the drag and release. */
     private AbstractWidget dragged;
 
     BlockSettingsPage(BlockSettingsPanel panel, BlockSettingsContext context, Runnable close) {
@@ -74,12 +72,17 @@ final class BlockSettingsPage {
 
     // ── 布局 / layout ──
 
-    private void layout(Font font, int x, int y, int width, int height) {
+    void ensureLayout(Font font, int x, int y, int width, int height) {
+        long revision = panel.revision(context);
+        if (width == laidOutW && height == laidOutH && this.x == x && this.y == y) {
+            if (revision == laidOutRevision || sbDrag || dragged != null) return;
+            for (EditBox field : fields) if (field.isFocused()) return;
+        }
+        laidOutRevision = revision;
         this.font = font;
         this.x = x;
         this.y = y;
         this.w = width;
-        this.h = height;
         laidOutW = width;
         laidOutH = height;
         viewportTop = y + 4;
@@ -94,10 +97,25 @@ final class BlockSettingsPage {
         int measured = buildAt(viewportTop - scroll, width);
         scrollMax = Math.max(0, measured - viewportH);
         scroll = Math.clamp(scroll, 0, scrollMax);
-        contentW = width - (scrollMax > 0 ? 8 : 0);
+        int contentW = width - (scrollMax > 0 ? 8 : 0);
         contentH = buildAt(viewportTop - scroll, contentW);
         scrollMax = Math.max(0, contentH - viewportH);
         scroll = Math.clamp(scroll, 0, scrollMax);
+    }
+
+    // 仅平移原有行，拖动滚动条期间不替换控件或提交新的版本。
+    // Move existing rows without replacing controls or consuming a revision mid-drag.
+    private void scrollTo(int offset) {
+        int next = Math.clamp(offset, 0, scrollMax);
+        int delta = scroll - next;
+        if (delta == 0) return;
+        scroll = next;
+        for (AbstractWidget widget : widgets) widget.setY(widget.getY() + delta);
+        labels.replaceAll(label -> new Label(label.text(), label.x(), label.y() + delta));
+    }
+
+    int scrollOffset() {
+        return scroll;
     }
 
     /** 以给定行起点与内容宽重建控件树，返回内容总高。/ Rebuilds the tree at the given row
@@ -184,6 +202,15 @@ final class BlockSettingsPage {
             @Override public void separator() {
                 cy += 8;
             }
+
+            @Override public void widget(int height, WidgetFactory factory) {
+                if (height <= 0) return;
+                AbstractWidget widget = factory.create(x, cy, cw, height);
+                widget.setRectangle(cw, height, x, cy);
+                if (widget instanceof EditBox field) fields.add(field);
+                widgets.add(widget);
+                cy += height + 2;
+            }
         };
         panel.build(context, ui);
         return measureHeight(startY);
@@ -209,8 +236,7 @@ final class BlockSettingsPage {
 
     void render(GuiGraphics g, Font font, int x, int y, int width, int height,
                 double mx, double my, float pt) {
-        if (width != laidOutW || height != laidOutH || this.x != x || this.y != y)
-            layout(font, x, y, width, height);
+        ensureLayout(font, x, y, width, height);
         g.enableScissor(x, viewportTop, x + w, viewportBottom);
         try {
             for (Label label : labels)
@@ -302,6 +328,8 @@ final class BlockSettingsPage {
     boolean mouseClicked(double mx, double my, int btn) {
         dragged = null;
         if (back.mouseClicked(mx, my, btn)) return true;
+        for (EditBox field : fields) if (!field.isMouseOver(mx, my)) field.setFocused(false);
+        if (my < viewportTop || my >= viewportBottom) return false;
         if (scrollMax > 0) {
             int rh = Math.max(8, viewportH * viewportH / Math.max(1, contentH));
             int rtop = viewportTop + (viewportH - rh) * scroll / Math.max(1, scrollMax);
@@ -311,14 +339,16 @@ final class BlockSettingsPage {
                     sbStartY = my;
                     sbStartOffset = scroll;
                 } else {
-                    scroll = Math.clamp(scroll + (my < rtop ? -viewportH : viewportH), 0, scrollMax);
-                    layout(font, x, y, w, h);
+                    scrollTo(scroll + (my < rtop ? -viewportH : viewportH));
                 }
                 return true;
             }
         }
         for (AbstractWidget widget : widgets)
-            if (widget.mouseClicked(mx, my, btn)) {
+            if (widget.isMouseOver(mx, my) && widget.mouseClicked(mx, my, btn)) {
+                // 侧栏直接分发点击，原版容器不会替它设置焦点。
+                // The sidebar dispatches clicks directly, so it owns field focus.
+                if (widget instanceof EditBox field) field.setFocused(true);
                 dragged = widget;
                 return true;
             }
@@ -329,9 +359,7 @@ final class BlockSettingsPage {
         if (sbDrag) {
             int rh = Math.max(8, viewportH * viewportH / Math.max(1, contentH));
             int track = Math.max(1, viewportH - rh);
-            scroll = Math.clamp(sbStartOffset + (int) Math.round((my - sbStartY) * scrollMax / track),
-                0, scrollMax);
-            layout(font, x, y, w, h);
+            scrollTo(sbStartOffset + (int) Math.round((my - sbStartY) * scrollMax / track));
             return true;
         }
         // 只喂本次按下命中的控件：画布上的拖动（背景平移）不得顺带挪滑动条。
@@ -356,25 +384,28 @@ final class BlockSettingsPage {
 
     boolean scrollWheel(double mx, double my, double sy) {
         if (mx < x || mx > x + w || my < viewportTop || my > viewportBottom) return false;
-        if (scrollMax <= 0) return true;
-        scroll = Math.clamp(scroll - (int) Math.signum(sy) * 18, 0, scrollMax);
-        layout(font, x, y, w, h);
+        if (scrollMax <= 0 || sbDrag || dragged != null) return true;
+        scrollTo(scroll - (int) Math.signum(sy) * 18);
         return true;
     }
 
     boolean keyPressed(int key, int sc, int mod) {
-        if (key == 257) { // Enter = 结束输入 / Enter ends editing
-            submit();
+        for (EditBox field : fields) {
+            if (!field.isFocused()) continue;
+            if (key == 257 || key == 335) submit();
+            else field.keyPressed(key, sc, mod);
+            // 输入框未处理的快捷键也不能落到画布。 / Do not leak shortcuts while typing.
             return true;
         }
-        for (EditBox field : fields)
-            if (field.isFocused()) return field.keyPressed(key, sc, mod);
         return false;
     }
 
     boolean charTyped(char ch, int mod) {
-        for (EditBox field : fields)
-            if (field.isFocused()) return field.charTyped(ch, mod);
+        for (EditBox field : fields) {
+            if (!field.isFocused()) continue;
+            field.charTyped(ch, mod);
+            return true;
+        }
         return false;
     }
 

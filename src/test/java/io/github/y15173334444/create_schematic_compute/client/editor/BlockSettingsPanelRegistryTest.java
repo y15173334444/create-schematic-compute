@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsContext;
 import io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsPanel;
 import io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsUi;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,44 @@ class BlockSettingsPanelRegistryTest {
     @BeforeEach
     void reset() {
         BlockSettingsPanelRegistry.resetForTests();
+    }
+
+    @Test
+    void pageRefreshesAfterDraggingAndClampsScrollOnlyWhenNeeded() {
+        assertEquals(0L, PANEL.revision(null));
+        class LivePanel implements BlockSettingsPanel {
+            int builds, rows = 8;
+            long revision;
+            @Override public String title() { return "Live"; }
+            @Override public long revision(BlockSettingsContext ctx) { return revision; }
+            @Override public void build(BlockSettingsContext ctx, BlockSettingsUi ui) {
+                builds++;
+                for (int i = 0; i < rows; i++) ui.button("Row " + i, () -> {});
+            }
+        }
+        var live = new LivePanel();
+        var page = new BlockSettingsPage(live, null, () -> {});
+        page.ensureLayout(null, 0, 0, 100, 100);
+        int initial = live.builds;
+        assertTrue(initial > 0);
+        assertTrue(page.mouseClicked(99, 5, 0));
+        live.revision++;
+        assertTrue(page.mouseDragged(99, 20, 0, 0, 15));
+        int scroll = page.scrollOffset();
+        assertTrue(scroll > 0);
+        page.ensureLayout(null, 0, 0, 100, 100);
+        assertEquals(initial, live.builds);
+        assertTrue(page.mouseReleased(99, 20, 0));
+        page.ensureLayout(null, 0, 0, 100, 100);
+        assertEquals(scroll, page.scrollOffset());
+        int refreshed = live.builds;
+        assertTrue(refreshed > initial);
+        page.ensureLayout(null, 0, 0, 100, 100);
+        assertEquals(refreshed, live.builds);
+        live.rows = 1;
+        live.revision++;
+        page.ensureLayout(null, 0, 0, 100, 100);
+        assertEquals(0, page.scrollOffset());
     }
 
     @Test
