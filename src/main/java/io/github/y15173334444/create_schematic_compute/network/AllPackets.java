@@ -10,6 +10,9 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
+import java.util.Map;
+
 @EventBusSubscriber(modid = SchematicCompute.MOD_ID)
 public class AllPackets {
     /** 独立 logger：不引用 (root) 包的 @Mod 类——其静态初始化依赖 MC 注册表，headless/JUnit
@@ -18,15 +21,29 @@ public class AllPackets {
      *  so class init stays safe in plain JUnit too. The log name is this class's FQCN. */
     private static final Logger LOGGER = LoggerFactory.getLogger(AllPackets.class);
 
-    /** 限流拒绝的 DEBUG 节流戳（照 GraphEditOpPacket 的 TEXT 帽告警纪律）：逐包 DEBUG 会
-     *  在洪水下刷盘——洪水每 tick 几百包，这里每 60s 最多一条 DEBUG 提示「有人在持续被拒」，
-     *  断开另有 WARN。仅日志语义，无行为状态。 / Wall-clock throttle stamp for the
-     *  rate-limit DEBUG line (the GraphEditOpPacket TEXT-cap discipline): a per-packet DEBUG
-     *  floods the log under a flood (hundreds of packets per tick), so at most one DEBUG per
-     *  60s signals "someone is being rejected continuously"; the disconnect emits its own
-     *  WARN. Logging-only, no behavioural state. */
-    private static volatile long lastRateDebugMs = Long.MIN_VALUE;
+    /** 每种包每 60s 最多一条拒绝 DEBUG，断开另有 WARN。
+     *  At most one rejection DEBUG per type per 60s. Each disconnect gets its own WARN. */
+    private static final Map<String, Long> lastRateDebugMs = new HashMap<>();
     private static final long RATE_DEBUG_INTERVAL_MS = 60_000;
+
+    // 首次没有时间戳。用最小长整型参与减法会溢出，导致首条日志一直被抑制。
+    // The first timestamp is absent. Subtracting the minimum long would overflow and suppress every log.
+    static boolean logDue(Long lastMs, long nowMs, long intervalMs) {
+        return lastMs == null || nowMs - lastMs >= intervalMs;
+    }
+
+    static synchronized boolean shouldLogRejection(String typeKey, long nowMs) {
+        if (!logDue(lastRateDebugMs.get(typeKey), nowMs, RATE_DEBUG_INTERVAL_MS)) return false;
+        lastRateDebugMs.put(typeKey, nowMs);
+        return true;
+    }
+
+    /** 停服时清空限流和日志节流状态。 / Reset rate limiting and log throttles at server shutdown. */
+    public static synchronized void clearServerState() {
+        C2SPacketRateGuard.SERVER.clearServerState();
+        lastRateDebugMs.clear();
+        GraphEditOpPacket.clearTextCapWarning();
+    }
 
     /**
      * C→S 注册面的统一限流包装器：每个 {@code playToServer} 注册线都经这里包一层
@@ -72,22 +89,21 @@ public class AllPackets {
     private static <T extends CustomPacketPayload> IPayloadHandler<T> rateLimited(
             CustomPacketPayload.Type<T> type, C2SPacketRateGuard.Policy policy, IPayloadHandler<T> inner,
             @org.jetbrains.annotations.Nullable java.util.function.Function<T, io.github.y15173334444.create_schematic_compute.graph.GraphOp> refusedOpExtractor) {
+        String typeKey = type.id().getPath();
         return (payload, ctx) -> {
             String playerKey = ctx.player().getUUID().toString();
             // 拖动包按解码后的条目数计费，其余包仍每包一枚令牌。
             // Weight drag packets by their decoded entry count. All other packets cost one token.
             double cost = payload instanceof GraphDragStreamPacket drag ? drag.rateLimitCost() : 1.0;
             C2SPacketRateGuard.Verdict verdict =
-                C2SPacketRateGuard.SERVER.check(playerKey, type.id().getPath(), policy, cost);
+                C2SPacketRateGuard.SERVER.check(playerKey, typeKey, policy, cost);
             switch (verdict) {
                 case ALLOWED -> inner.handle(payload, ctx);
                 case REJECTED -> {
-                    long nowMs = System.currentTimeMillis();
-                    if (nowMs - lastRateDebugMs >= RATE_DEBUG_INTERVAL_MS) {
-                        lastRateDebugMs = nowMs;
-                        LOGGER.debug("Rate limit rejecting packets from {} on {} (sustained flood?); "
-                                + "this line is throttled to one per {} ms",
-                            playerKey, type.id(), RATE_DEBUG_INTERVAL_MS);
+                    if (LOGGER.isDebugEnabled() && shouldLogRejection(typeKey, System.currentTimeMillis())) {
+                        var stats = C2SPacketRateGuard.SERVER.statsFor(typeKey);
+                        LOGGER.debug("C→S rate limit rejected {} (server totals: rejected={}, disconnects={})",
+                            type.id(), stats.rejected(), stats.disconnects());
                     }
                     // 丢弃回执（opt-in）：限流拒绝 = op 未应用 = 与 handler 级拒绝同一条 REJECT
                     // 契约。静默丢弃会让客户端 pendingLocalOps 只增不减、闩死回弹保护（批 2 的
@@ -135,8 +151,10 @@ public class AllPackets {
                     // Protection was already active throughout the rejection window (packets
                     // dropped before any handler) — the disconnect is cleanup of a sustained
                     // flooder, not the protection itself.
-                    LOGGER.warn("Disconnecting {} — sustained rate-limit violations on C→S packets ({})",
-                        playerKey, type.id());
+                    var stats = C2SPacketRateGuard.SERVER.statsFor(typeKey);
+                    LOGGER.warn("Disconnecting for sustained C→S rate-limit violations on {} "
+                            + "(server totals: rejected={}, disconnects={})",
+                        type.id(), stats.rejected(), stats.disconnects());
                     ctx.disconnect(Component.literal(
                         "Kicked for sending custom packets too fast (rate limit).\n"
                         + "发送自定义包过于频繁（超过服务端限流），已被断开。"));

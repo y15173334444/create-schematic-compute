@@ -2,10 +2,13 @@ package io.github.y15173334444.create_schematic_compute.network;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
 import java.util.function.LongSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -61,6 +64,70 @@ class C2SPacketRateGuardTest {
 
     private static C2SPacketRateGuard.Verdict check(C2SPacketRateGuard g, String player, String type) {
         return g.check(player, type, P);
+    }
+
+    @Test
+    void statsCountPacketsByTypeAcrossPlayersAndSurviveBucketSweeps() {
+        var clock = new FakeClock();
+        var guard = new C2SPacketRateGuard(clock);
+        for (String player : new String[] {"alice", "bob"}) {
+            assertEquals(C2SPacketRateGuard.Verdict.ALLOWED, guard.check(player, "drag", P, 3));
+            assertEquals(C2SPacketRateGuard.Verdict.REJECTED, guard.check(player, "drag", P, 3));
+        }
+        assertEquals(C2SPacketRateGuard.Verdict.ALLOWED, check(guard, "bob", "seat"));
+        var prior = guard.statsSnapshot();
+        assertEquals(Map.of("drag", new C2SPacketRateGuard.Stats(2, 0)), prior);
+        assertThrows(UnsupportedOperationException.class, prior::clear);
+
+        guard.check("alice", "drag", P, 3);
+        guard.check("alice", "edit", P, 3);
+        check(guard, "alice", "edit");
+        clock.now += C2SPacketRateGuard.IDLE_RETENTION_NANOS;
+        guard.sweepIdle(clock.now);
+        assertEquals(0, guard.playerCount());
+        assertEquals(Map.of("drag", new C2SPacketRateGuard.Stats(3, 0),
+                            "edit", new C2SPacketRateGuard.Stats(1, 0)), guard.statsSnapshot());
+        assertEquals(Map.of("drag", new C2SPacketRateGuard.Stats(2, 0)), prior);
+    }
+
+    @Test
+    void disconnectIsCountedSeparatelyAndShutdownResetsTotalsAndBuckets() {
+        var clock = new FakeClock();
+        var guard = new C2SPacketRateGuard(clock);
+        guard.check("alice", "drag", P, 3);
+        for (int i = 1; i <= C2SPacketRateGuard.KICK_STRIKES; i++) {
+            clock.now += QUANTUM;
+            var expected = i == C2SPacketRateGuard.KICK_STRIKES
+                ? C2SPacketRateGuard.Verdict.DISCONNECT : C2SPacketRateGuard.Verdict.REJECTED;
+            assertEquals(expected, guard.check("alice", "drag", P, 3));
+        }
+        var totals = new C2SPacketRateGuard.Stats(C2SPacketRateGuard.KICK_STRIKES - 1, 1);
+        assertEquals(totals, guard.statsFor("drag"));
+        assertEquals(Map.of("drag", totals), guard.statsSnapshot());
+        guard.clearServerState();
+        assertTrue(guard.statsSnapshot().isEmpty());
+        assertEquals(0, guard.playerCount());
+        assertEquals(C2SPacketRateGuard.Verdict.ALLOWED, guard.check("alice", "drag", P, 3));
+    }
+
+    @Test
+    void firstLogIsImmediateThenThrottledIndependentlyUntilShutdown() {
+        long now = 1_700_000_000_000L;
+        AllPackets.clearServerState();
+        try {
+            assertTrue(AllPackets.shouldLogRejection("drag", now));
+            assertTrue(AllPackets.shouldLogRejection("edit", now));
+            assertTrue(GraphEditOpPacket.shouldWarnTextCap(now));
+            assertFalse(AllPackets.shouldLogRejection("drag", now + 59_999));
+            assertFalse(GraphEditOpPacket.shouldWarnTextCap(now + 59_999));
+            assertTrue(AllPackets.shouldLogRejection("drag", now + 60_000));
+            assertTrue(GraphEditOpPacket.shouldWarnTextCap(now + 60_000));
+            AllPackets.clearServerState();
+            assertTrue(AllPackets.shouldLogRejection("drag", now + 60_001));
+            assertTrue(GraphEditOpPacket.shouldWarnTextCap(now + 60_001));
+        } finally {
+            AllPackets.clearServerState();
+        }
     }
 
     /** §4.4 锚①突发放行：突发预算内的包全部放行。 / Anchor (burst passage): every packet

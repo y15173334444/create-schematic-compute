@@ -264,6 +264,7 @@ public class SchematicCompute {
                 io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.clearAll();
                 ArPanelSessions.clear();
                 io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket.clearServerState();
+                io.github.y15173334444.create_schematic_compute.network.AllPackets.clearServerState();
                 io.github.y15173334444.create_schematic_compute.compat.ArPanelSableBridge.clearServerState();
                 io.github.y15173334444.create_schematic_compute.graph.FormulaCompute.clearAll();
                 // R3 native 会话（§4.7-4）：世界级生命周期在停服撤柄——native 会话与程序

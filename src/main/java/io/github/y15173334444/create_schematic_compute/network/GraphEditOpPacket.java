@@ -49,16 +49,18 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
      *  plain JUnit too. The log name is this class's FQCN. */
     private static final Logger LOGGER = LoggerFactory.getLogger(GraphEditOpPacket.class);
 
-    /** TEXT 帽违规告警的墙钟节流戳（条目 17②）：60s 一条 WARN 提示「有人在超帽」——
-     *  P2-11/K21 纪律下逐包日志会刷盘，逐包细节走既有 DEBUG 通路；仅日志语义，
-     *  无行为状态（测试无复位义务）。
-     *  Wall-clock throttle stamp for the TEXT-cap violation warning (entry 17②): one
-     *  WARN per 60s signals "someone is over the cap" — under the P2-11/K21 discipline
-     *  a warn per packet floods the log, while per-attempt detail rides the existing
-     *  DEBUG path. Logging-only, no behavioural state (tests owe no reset). */
-    private static volatile long lastTextCapWarnMs = Long.MIN_VALUE;
-    /** @see #lastTextCapWarnMs / 见 {@link #lastTextCapWarnMs}。 */
+    /** TEXT 超帽首次立即告警，之后每 60s 最多一条 WARN。
+     *  Warn immediately on the first TEXT-cap violation, then at most once per 60s. */
+    private static Long lastTextCapWarnMs;
     private static final long TEXT_CAP_WARN_INTERVAL_MS = 60_000;
+
+    static synchronized boolean shouldWarnTextCap(long nowMs) {
+        if (!AllPackets.logDue(lastTextCapWarnMs, nowMs, TEXT_CAP_WARN_INTERVAL_MS)) return false;
+        lastTextCapWarnMs = nowMs;
+        return true;
+    }
+
+    static synchronized void clearTextCapWarning() { lastTextCapWarnMs = null; }
 
     /**
      * 常规构造（op 类型已知）：未知序号哨兵 = -1。
@@ -410,13 +412,9 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
                 // Entry 17②: a TEXT-cap violation adds a 60s-throttled WARN above the
                 // DEBUG trail — a normal player cannot type 32KB of text, so reaching this
                 // is an abnormal-traffic signal (throttled so it cannot flood the log).
-                if (boundsViolation.startsWith("textParamLength=")) {
-                    long now = System.currentTimeMillis();
-                    if (now - lastTextCapWarnMs >= TEXT_CAP_WARN_INTERVAL_MS) {
-                        lastTextCapWarnMs = now;
-                        LOGGER.warn("[GraphEditOp] TEXT cap violated ({}) op={} from {}",
-                            boundsViolation, pos, sp.getName().getString());
-                    }
+                if (boundsViolation.startsWith("textParamLength=")
+                        && shouldWarnTextCap(System.currentTimeMillis())) {
+                    LOGGER.warn("[GraphEditOp] TEXT cap violated ({}) op={}", boundsViolation, pos);
                 }
                 LOGGER.debug(
                     "[GraphEditOp] rejected ({}: {}) op={} from {}", boundsViolation, pos,
