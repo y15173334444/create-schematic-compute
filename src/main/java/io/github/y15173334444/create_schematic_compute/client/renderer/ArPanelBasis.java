@@ -126,6 +126,62 @@ public final class ArPanelBasis {
      * @param halfH  半高 / half height
      * @return [u, v]，命中在半宽半高内；否则 null / [u, v] within the half-extents, else null
      */
+    /**
+     * 面板局部矩形的四角（顺序与 UV 同 {@link #corners}：TL→TR→BR→BL）。头栏带 = x ∈ [−hw, hw]、
+     * y ∈ [hh, hh + 头栏高]。
+     * The four corners of a panel-local rectangle (same order and UVs as {@link #corners}:
+     * TL→TR→BR→BL). The header band is x ∈ [−hw, hw], y ∈ [hh, hh + header height].
+     *
+     * @param b  面板基 / the panel basis
+     * @param x0,x1 局部左右边界 / local left and right
+     * @param y0,y1 局部下上边界 / local bottom and top
+     * @return 4 个角点 / the four corners
+     */
+    public static Vector3f[] rectCorners(Basis b, float x0, float y0, float x1, float y1) {
+        Vector3f r = b.right();
+        Vector3f u = b.up();
+        return new Vector3f[] {
+            new Vector3f(r).mul(x0).add(new Vector3f(u).mul(y1)),  // TL (0,0)
+            new Vector3f(r).mul(x1).add(new Vector3f(u).mul(y1)),  // TR (1,0)
+            new Vector3f(r).mul(x1).add(new Vector3f(u).mul(y0)),  // BR (1,1)
+            new Vector3f(r).mul(x0).add(new Vector3f(u).mul(y0)),  // BL (0,1)
+        };
+    }
+
+    /**
+     * 指针射线与面板平面求交，返回面板局部坐标 {@code [x, y, t]}（x 沿 right、y 沿 up，方块，
+     * 中心为原点；t = 射线参数）。**不做范围判定**——头栏抓取带在内容 quad 之外。平行或朝后返回 null。
+     * Intersect the pointer ray with the panel plane and return the panel-local
+     * {@code [x, y, t]} (x along right, y along up, blocks, centred at the origin; t = the ray
+     * parameter). <b>No bounds test</b> — the header handle sits outside the content quad.
+     * Null when parallel or facing away.
+     *
+     * @param origin 射线原点（实体局部坐标）/ ray origin in entity-local space
+     * @param dir    单位射线方向 / unit ray direction
+     * @param b      面板基 / the panel basis
+     * @return [x, y, t] / the local hit
+     */
+    public static float[] rayPlaneLocal(Vector3f origin, Vector3f dir, Basis b) {
+        float denom = dir.dot(b.normal());
+        if (Math.abs(denom) < 1e-6f) return null;
+        float t = -origin.dot(b.normal()) / denom;
+        if (t <= 0) return null;
+        Vector3f hit = new Vector3f(dir).mul(t).add(origin);
+        return new float[] {hit.dot(b.right()), hit.dot(b.up()), t};
+    }
+
+    /**
+     * 指针射线与面板平面求交并换算 UV（v=0 在上）；射线不与面板相交（或落在背面）返回 null。
+     * Intersect a pointer ray with the panel plane and map to UV (v=0 at the top);
+     * returns null when the ray misses the plane or hits it from behind.
+     *
+     * @param origin 射线原点（实体局部坐标）/ ray origin in entity-local space
+     * @param dir    单位射线方向 / unit ray direction
+     * @param b      面板基 / the panel basis
+     * @param halfW  半宽 / half width
+     * @param halfH  半高 / half height
+     * @return [u, v]，命中在半宽半高内；否则 null / [u, v] within the half-extents, else null
+     */
     public static float[] rayUv(Vector3f origin, Vector3f dir, Basis b, float halfW, float halfH) {
         float denom = dir.dot(b.normal());
         if (Math.abs(denom) < 1e-6f) return null;

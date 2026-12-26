@@ -52,6 +52,73 @@ public class ArPanelEntity extends Entity {
         return this.entityData.get(GRAPH_POS);
     }
 
+    // ── 服务端：在线面板索引（批 2 的 op 只读中继按图坐标找面板）──
+    //    Server-side: live panel index (the batch-2 read-only op relay looks panels up by graph).
+    private static final java.util.Set<ArPanelEntity> LIVE =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+    @Override
+    public void onAddedToLevel() {
+        super.onAddedToLevel();
+        if (level() != null && !level().isClientSide) LIVE.add(this);
+    }
+
+    @Override
+    public void onRemovedFromLevel() {
+        super.onRemovedFromLevel();
+        LIVE.remove(this);
+    }
+
+    /** 服务端当前在场的面板（仅服务端线程读）。 / The panels currently live (server thread only). */
+    public static java.util.Set<ArPanelEntity> livePanels() {
+        return LIVE;
+    }
+
+    // ── 客户端显示位姿（批 2）/ client-side display pose (batch 2) ──
+    //    原版实体位置只由服务端同步改写（相对位移包以客户端当前实体位置为基准叠加，本地改写会
+    //    永久错位）；显示位是另一份状态：权威位到达时平滑追上，本地拖动预测期间直写、预测结束
+    //    后滑回最新权威位。渲染与点击命中共读 arDisplayX/Y/Z。
+    //    The vanilla entity position is changed only by server sync (relative move packets stack
+    //    onto the client's current entity position, so local writes permanently desync it); the
+    //    displayed pose is separate state: it glides to each authoritative position, is written
+    //    directly during a local drag prediction and glides back to the latest authority when the
+    //    prediction ends. Rendering and click hit-testing read arDisplayX/Y/Z.
+    private final io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelPoseTracker pose =
+        new io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelPoseTracker();
+
+    @Override
+    public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps) {
+        boolean client = level() != null && level().isClientSide;
+        double ox = client ? arDisplayX() : 0, oy = client ? arDisplayY() : 0, oz = client ? arDisplayZ() : 0;
+        super.lerpTo(x, y, z, yRot, xRot, steps); // 原版同步位照常落地 / the vanilla-synced position lands as usual
+        if (client) pose.onAuthority(ox, oy, oz, x, y, z);
+    }
+
+    /** 每帧推进一次显示位的平滑（渲染前调用；命中测试在帧间读到的就是上一帧画出的位姿）。
+     *  Advance the display glide once per frame (call before rendering; hit tests between frames
+     *  then read exactly the pose the last frame drew). */
+    public void arAdvanceSmoothing() {
+        pose.advance();
+    }
+
+    /** 显示位（渲染与点击命中同源）/ the displayed position (rendering and click hit-testing share it). */
+    public double arDisplayX() { return pose.x(getX()); }
+    public double arDisplayY() { return pose.y(getY()); }
+    public double arDisplayZ() { return pose.z(getZ()); }
+
+    /** 本地拖动预测：只写显示位，不碰实体位置。
+     *  Local drag prediction: writes the display only, never the entity position. */
+    public void arPredict(double x, double y, double z) {
+        pose.predict(x, y, z);
+    }
+
+    /** 结束本地预测：显示位从预测位滑回最新权威位，继续跟随原版同步。
+     *  End the local prediction: the display glides from the prediction to the latest authority
+     *  and keeps following the vanilla sync. */
+    public void arEndPrediction() {
+        pose.endPrediction(getX(), getY(), getZ());
+    }
+
     /** 服务端设置宿主图方块坐标 / server-side setter for the host graph block position. */
     public void setGraphPos(BlockPos pos) {
         this.entityData.set(GRAPH_POS, pos);
