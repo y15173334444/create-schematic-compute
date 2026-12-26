@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.FriendlyByteBuf;
 
 import java.util.List;
 import java.util.UUID;
@@ -85,6 +86,46 @@ final class PixelEditorFrameStrip {
     void setFrameIndex(int v) { frameIndex = v; }
     /** 拖拽重排进行中（mouseMoved 短路悬停用）。/ a drag-reorder is in progress (short-circuits hover). */
     boolean isDragging() { return frameDrag == FrameDrag.DRAGGING; }
+
+    // 只同步帧条的显示状态，旁观端绝不调用 switchFrame 或 applyFrameReorder。
+    // Copy strip presentation only. Never dispatch a frame switch or reorder on the spectator.
+    void writePanelView(FriendlyByteBuf b) {
+        b.writeByte(frameIndex);
+        b.writeByte(frameScroll);
+        b.writeBoolean(frameMenuOpen);
+        b.writeBoolean(isDragging());
+        if (isDragging()) {
+            b.writeByte(frameDragIndex);
+            b.writeByte(frameDropIndex);
+        }
+    }
+
+    void readPanelView(FriendlyByteBuf b, int count) {
+        frameIndex = ArPanelMediaView.checked(b.readUnsignedByte(), 0, count - 1);
+        frameScroll = ArPanelMediaView.checked(b.readUnsignedByte(), 0, count - 1);
+        frameMenuOpen = b.readBoolean();
+        if (b.readBoolean()) {
+            frameDrag = FrameDrag.DRAGGING;
+            frameDragIndex = ArPanelMediaView.checked(b.readUnsignedByte(), 0, count - 1);
+            frameDropIndex = ArPanelMediaView.checked(b.readUnsignedByte(), 0, count);
+        }
+    }
+
+    // 只复制帧条实际绘制的缩略图，不保留共享图内数组的引用。
+    // Clone only the thumbnails drawn by the strip. Don't retain shared graph arrays.
+    void copyThumbnails(GraphNode source) {
+        GraphNode node = host.node();
+        if (source == null || source.type != node.type || source.imageSequenceFrames == null
+            || source.imageWidth != node.imageWidth || source.imageHeight != node.imageHeight) return;
+        int count = Math.min(node.imageSequenceFrames.size(), source.imageSequenceFrames.size());
+        int start = Math.max(0, frameScroll - 1);
+        int end = Math.min(count, frameScroll + maxVisibleThumbs() + 1);
+        for (int i = start; i < end; i++) {
+            if (i == frameIndex) continue;
+            node.imageSequenceFrames.set(i, GraphNode.fitPixelArray(source.imageSequenceFrames.get(i),
+                node.imageWidth * node.imageHeight));
+        }
+    }
 
     // ── 几何（依赖节点宽高比）/ geometry (node aspect-driven) ──
     private int thumbW() {

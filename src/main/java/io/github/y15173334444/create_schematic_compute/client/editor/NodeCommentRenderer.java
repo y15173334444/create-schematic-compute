@@ -26,6 +26,7 @@ import java.util.Set;
  * renderer fields used only inside the render path — they moved with the implementation.</p>
  */
 final class NodeCommentRenderer {
+    boolean spectator;
 
     private final NodeRenderer.CoordMapper c2sX, c2sY;
     private final net.minecraft.client.gui.screens.Screen screen;
@@ -217,7 +218,10 @@ final class NodeCommentRenderer {
         int scrollMax = Math.max(0, totalWraps - maxVis);
         int scrollOff = n.commentScrollOff;
         if (scrollOff < 0) scrollOff = 0;
-        if (scrollOff > scrollMax) { scrollOff = scrollMax; n.commentScrollOff = scrollOff; }
+        if (scrollOff > scrollMax) {
+            scrollOff = scrollMax;
+            if (!spectator) n.commentScrollOff = scrollOff;
+        }
 
         // Scrollbar — only visible when text overflows
         if (scrollMax > 0) {

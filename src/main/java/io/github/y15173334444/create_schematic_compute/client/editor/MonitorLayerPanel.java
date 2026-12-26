@@ -6,6 +6,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.nbt.CompoundTag;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -241,6 +242,20 @@ final class MonitorLayerPanel {
             return true;
         }
         return false;
+    }
+
+    // 只预览重排的位置，不调用输入或提交路径。 / Preview a reorder without input or commit callbacks.
+    void capturePresentation(CompoundTag tag) {
+        tag.putInt("scroll", layerScroll);
+        tag.putInt("reorder", isDragActive() ? layerDragNode.id : -1);
+        tag.putInt("drop", layerDropIndex);
+    }
+
+    void restorePresentation(CompoundTag tag) {
+        layerScroll = Math.max(0, tag.getInt("scroll"));
+        layerDragNode = host.be().getNodeGraph().findNode(tag.getInt("reorder"));
+        layerDragState = layerDragNode == null ? LayerDragState.IDLE : LayerDragState.DRAGGING;
+        layerDropIndex = Math.clamp(tag.getInt("drop"), -1, 65536);
     }
 
     /** Esc 取消进行中的排序拖拽。返回 true = 有拖拽被取消。

@@ -37,6 +37,9 @@ final class GraphPopups {
     public long importFeedbackUntil=0;
     /** 当前显示热栏弹窗的节点（点击频率槽时弹出）/ node currently showing hotbar popup (shown when clicking frequency slot) */
     public GraphNode hotbarNode = null;
+    // 只读弹窗只持有九个物品类型，绝不访问观众的物品栏。
+    // A shared popup holds nine item types and never consults the viewer's inventory.
+    ItemStack[] panelHotbar;
     /** 正在编辑颜色弹窗的注释节点（包级：GraphViewBookmarks 书签面板点击门禁读取 /
      * package level: read by GraphViewBookmarks' bookmark-panel click gate) */
     GraphNode editingCommentColorNode = null;
@@ -48,7 +51,7 @@ final class GraphPopups {
         if (System.currentTimeMillis() >= importFeedbackUntil || ed.saveFeedbackText.isEmpty()) return;
         var mc = Minecraft.getInstance();
         int tw = mc.font.width(ed.saveFeedbackText) + 20;
-        int fy = NodeRenderer.isToolbarBottom() ? ed.host.canvasHeight() - 60 : 26;
+        int fy = ed.renderer.toolbarAtBottom() ? ed.host.canvasHeight() - 60 : 26;
         g.fill(ed.host.canvasWidth() / 2 - tw / 2, fy, ed.host.canvasWidth() / 2 + tw / 2, fy + 18, 0xCC2A3A2A);
         g.renderOutline(ed.host.canvasWidth() / 2 - tw / 2, fy, tw, 18, 0xFF6A8A4A);
         g.drawString(mc.font, ed.saveFeedbackText, ed.host.canvasWidth() / 2 - tw / 2 + 10, fy + 4, EditorTheme.get().textBright(), false);
@@ -108,7 +111,7 @@ final class GraphPopups {
                 int hx = 4 + i * 20;
                 g.fill(hx, 16, hx + 18, 34, NodeRenderer.PINS());
                 g.renderOutline(hx, 16, 18, 18, EditorTheme.get().border());
-                var item = mc.player.getInventory().items.get(i);
+                var item = panelHotbar == null ? mc.player.getInventory().items.get(i) : panelHotbar[i];
                 if (!item.isEmpty()) { com.mojang.blaze3d.systems.RenderSystem.depthMask(false); g.renderItem(item, hx + 1, 17); com.mojang.blaze3d.systems.RenderSystem.depthMask(true); }
             }
             pose.popPose();

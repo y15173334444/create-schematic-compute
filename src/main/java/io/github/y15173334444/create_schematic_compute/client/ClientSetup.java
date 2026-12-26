@@ -7,6 +7,8 @@ import io.github.y15173334444.create_schematic_compute.blocks.RadarBlockEntity;
 import io.github.y15173334444.create_schematic_compute.entity.ControlSeatEntity;
 import io.github.y15173334444.create_schematic_compute.items.PortableTerminalItem;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelDeviceSyncPacket;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelFeedPacket;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelViewPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelGraphPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelLiveSync;
 import io.github.y15173334444.create_schematic_compute.network.ScanSableResponsePacket;
@@ -89,6 +91,8 @@ public class ClientSetup {
                 ArPanelClientState::requestOpen;
             // 面板图的初始快照与增量互相独立。 / Initial panel snapshots and live deltas travel separately.
             ArPanelGraphPacket.clientHandler = ArPanelClientState::receive;
+            ArPanelFeedPacket.clientHandler = ArPanelStreams::receive;
+            ArPanelViewPacket.clientHandler = ArPanelStreams::receive;
             ArPanelDeviceSyncPacket.clientHandler = packet -> {
                 if (Minecraft.getInstance().screen instanceof ArGraphScreen screen) screen.receiveDevice(packet);
             };

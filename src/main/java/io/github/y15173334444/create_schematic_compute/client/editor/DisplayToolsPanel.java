@@ -5,6 +5,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
@@ -53,6 +54,22 @@ final class DisplayToolsPanel {
     private int shownId = Integer.MIN_VALUE;
     /** 有未提交的改动。 / Whether a row holds an uncommitted change. */
     private boolean scaleDirty, rotationDirty;
+    private boolean spectator;
+
+    void capturePanel(CompoundTag tag) {
+        tag.putInt("layer", shownId);
+        tag.put("scaleText", ArGraphPresentation.field(scale.field, 24));
+        tag.put("rotationText", ArGraphPresentation.field(rotation.field, 24));
+    }
+
+    void applyPanel(CompoundTag tag) {
+        spectator = true;
+        shownId = tag.contains("layer") ? tag.getInt("layer") : -1;
+        scale.reflectPanel(tag.getCompound("scaleText"));
+        rotation.reflectPanel(tag.getCompound("rotationText"));
+        boolean enabled = shownId >= 0 && !source.layerLocked(shownId);
+        for (int i = 2; i < widgets.size(); i++) widgets.get(i).active = enabled;
+    }
 
     DisplayToolsPanel(DisplayToolsSource source, Runnable backToBlock, Runnable openSettings) {
         this.source = source;
@@ -79,7 +96,9 @@ final class DisplayToolsPanel {
     void render(GuiGraphics g, Font font, int x, int y, int width, int height,
                 double mx, double my, float pt) {
         if (width != laidOutW || height != laidOutH || x != laidOutX || y != laidOutY) layout(x, y, width, height);
-        syncSelection();
+        // 切换选中会提交上一图层，旁观只画收到的输入框。
+        // Selection changes can commit a previous layer. Spectators only paint supplied fields.
+        if (!spectator) syncSelection();
         back.render(g, (int) mx, (int) my, pt);
         settings.render(g, (int) mx, (int) my, pt);
 

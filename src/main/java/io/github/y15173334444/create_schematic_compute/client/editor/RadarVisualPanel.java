@@ -4,6 +4,7 @@ import io.github.y15173334444.create_schematic_compute.client.renderer.RadarBloc
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.state.BlockState;
 import org.lwjgl.glfw.GLFW;
@@ -63,6 +64,10 @@ public final class RadarVisualPanel {
     public void render(GuiGraphics g, Font font, int x, int y, int width, int height,
                        double mx, double my, float pt) {
         if (width != laidOutW || height != laidOutH || this.x != x || this.y != y) layout(font, x, y, width, height);
+        if (panel != null) for (int i = 0; i < 3; i++) {
+            var field = (BlockSettingsControls.NumberField) widgets.get(i * 2 + 3);
+            ArGraphPresentation.reflect(field, panel.getCompound("row" + i), 24);
+        }
         // 预览钉在页顶，下方控件区滚动：调参时画面始终可见。
         // The preview is pinned at the page top; the control area below scrolls, so the
         // preview stays visible while tuning.
@@ -312,6 +317,39 @@ public final class RadarVisualPanel {
         if (focused != null) focused.setFocused(false);
         focused = widget;
         if (focused != null) focused.setFocused(true);
+    }
+
+    private CompoundTag panel;
+
+    void capturePanel(CompoundTag tag) {
+        tag.putInt("scroll", scroll);
+        tag.putInt("style", style);
+        tag.putInt("scale", scale);
+        tag.putFloat("yaw", yaw);
+        tag.putFloat("pitch", pitch);
+        for (int i = 0; i < 3; i++) {
+            tag.putFloat("offset" + i, offsets[i]);
+            if (widgets.size() > i * 2 + 3 && widgets.get(i * 2 + 3) instanceof BlockSettingsControls.NumberField field)
+                tag.put("row" + i, ArGraphPresentation.field(field, 24));
+        }
+    }
+
+    void applyPanel(CompoundTag tag) {
+        panel = tag;
+        yaw = ArGraphPresentation.coord(tag.getFloat("yaw"));
+        pitch = Math.clamp(ArGraphPresentation.coord(tag.getFloat("pitch")), 5f, 85f);
+        int nextScale = Math.clamp(tag.getInt("scale"), 1, 32);
+        int nextStyle = tag.getInt("style") == 1 ? 1 : 0;
+        if (scroll != tag.getInt("scroll") || nextStyle != style || nextScale != scale) laidOutH = -1;
+        scroll = Math.max(0, tag.getInt("scroll"));
+        scale = nextScale;
+        style = nextStyle;
+        for (int i = 0; i < 3; i++) {
+            String value = ArGraphPresentation.limit(tag.getCompound("row" + i).getString("text"), 24);
+            if (!drafts[i].equals(value)) laidOutH = -1;
+            drafts[i] = value;
+            offsets[i] = ArGraphPresentation.coord(tag.getFloat("offset" + i));
+        }
     }
 
     private void updateApply() {

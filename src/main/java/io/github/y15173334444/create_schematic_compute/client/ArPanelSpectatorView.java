@@ -1,12 +1,19 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
+import io.github.y15173334444.create_schematic_compute.client.editor.AmplifierMonitorSource;
+import io.github.y15173334444.create_schematic_compute.client.editor.ArGraphPresentation;
+import io.github.y15173334444.create_schematic_compute.client.editor.ArPanelBenchmarkView;
+import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
+import io.github.y15173334444.create_schematic_compute.client.editor.RadarSettingsSource;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelCamera;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelViewPacket.Kind;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -32,11 +39,31 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
     /** 只读宿主的尺寸载体（从不上屏）/ the read-only host's size carrier (never displayed). */
     private final SpectatorScreen screen = new SpectatorScreen();
     private final SpectatorHost host = new SpectatorHost();
-    private final GraphEditor editor;
+    private GraphEditor editor;
+    private ArGraphPresentation graph;
+    private ArPanelMediaView media;
+    private ArPanelBenchmarkView benchmark;
+    private ArPanelDevices devices;
+    private Kind kind;
+    private long epoch;
+    private int owner = -1;
 
     public ArPanelSpectatorView(ArPanelEntity panel) {
         this.panel = panel;
-        this.editor = new GraphEditor(host, screen);
+        reset(null, 0, -1);
+    }
+
+    // 换人、换作用域或退出编辑时整体丢弃临时控件，不运行交互式关闭回调。
+    // Drop transient widgets on handoff, scope change or exit without interactive close callbacks.
+    private void reset(Kind next, long epoch, int owner) {
+        this.kind = next;
+        this.epoch = epoch;
+        this.owner = owner;
+        graph = new ArGraphPresentation();
+        media = new ArPanelMediaView();
+        benchmark = new ArPanelBenchmarkView();
+        devices = new ArPanelDevices(host, ignored -> {});
+        this.editor = new GraphEditor(host, screen, true);
         this.editor.setSpectatorView(true);
         this.host.editor = this.editor;
     }
@@ -50,12 +77,113 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
         screen.height = height;
         host.view = ArPanelClientState.view(panel);
         if (host.view == null) {
+            if (kind != null) reset(null, 0, -1);
             g.drawCenteredString(mc.font, Component.translatable(
                     "gui." + SchematicCompute.MOD_ID + ".ar_panel.graph_unloaded"),
                 width / 2, height / 2 - 4, 0xFF9AA7B8);
             return;
         }
+        var camera = ArPanelStreams.camera(panel);
+        if (camera == null) camera = ArPanelCamera.DEFAULT;
+        var active = ArPanelStreams.presentation(panel);
+        if (active != null && active.view().width() >= 64 && active.view().height() >= 48) {
+            var view = active.view();
+            if (kind != view.kind() || epoch != active.epoch() || owner != camera.ownerNodeId())
+                reset(view.kind(), active.epoch(), camera.ownerNodeId());
+            screen.width = view.width();
+            screen.height = view.height();
+            restore(camera);
+            if (drawActive(g, mc, width, height, active)) return;
+        }
+        // 只保留视角，每帧仍从共享图取最新值。 / Keep just the camera and follow live graph updates.
+        if (kind != null) reset(null, 0, -1);
+        screen.width = width;
+        screen.height = height;
+        restore(camera);
         editor.renderBg(g, -1000, -1000);
+    }
+
+    private void restore(ArPanelCamera camera) {
+        if (!editor.isInSubGraph()) {
+            var allowance = host.view.nodeAllowance();
+            editor.setNodeFilter(allowance::allows);
+            editor.setCustomRosterHost(allowance.hostKey());
+        }
+        editor.restorePanelCamera(camera);
+    }
+
+    private boolean drawActive(GuiGraphics target, Minecraft mc, int width, int height, ArPanelViewState.Active active) {
+        var view = active.view();
+        var state = active.state();
+        int mx = view.u() < 0 ? -1000 : Math.min(screen.width - 1, (int) (view.u() * screen.width));
+        int my = view.v() < 0 ? -1000 : Math.min(screen.height - 1, (int) (view.v() * screen.height));
+        GuiGraphics g = screen.width == width && screen.height == height ? target
+            : new FittedGraphics(mc, target, width, height, screen.width, screen.height);
+        g.enableScissor(0, 0, screen.width, screen.height);
+        try {
+            if (kind == Kind.GRAPH || kind == Kind.DISPLAY) devices.restorePreview(state.getCompound("devices"));
+            boolean drawn = switch (kind) {
+                case GRAPH -> graph.render(state.getCompound("graph"), editor, g, mx, my);
+                case DISPLAY -> {
+                    var display = devices.display();
+                    var sidebar = state.getCompound("graph");
+                    if (display == null || !state.contains("display")
+                            || sidebar.getInt("owner") != editor.ownerNodeId()) yield false;
+                    display.enterDisplayMode();
+                    graph.applyDisplay(sidebar, editor);
+                    display.renderPresentation(state.getCompound("display"), g, mx, my);
+                    yield true;
+                }
+                case NBS, PIXEL -> media.render(state, host.getGraph(), owner, g, screen.width, screen.height, mx, my);
+                case BENCHMARK -> benchmark.render(state, editor, g, screen.width, screen.height);
+            };
+            if (drawn && mx >= 0 && my >= 0) drawPointer(g, mx, my);
+            return drawn;
+        } catch (RuntimeException invalid) {
+            SchematicCompute.LOGGER.debug("Invalid AR presentation for panel {}", panel.getId(), invalid);
+            return false;
+        } finally {
+            g.disableScissor();
+        }
+    }
+
+    private static void drawPointer(GuiGraphics g, int x, int y) {
+        for (int row = 0; row < 9; row++) {
+            int w = row < 7 ? row + 1 : 9 - row;
+            g.fill(x, y + row, x + w, y + row + 1, 900, 0xFF151515);
+            if (w > 2 && row < 6) g.fill(x + 1, y + row, x + w - 1, y + row + 1, 901, 0xFFFFFFFF);
+        }
+    }
+
+    // 1.21.1 的 GUI 裁剪不读取 PoseStack。内容、控件裁剪和指针必须共用同一个等比变换。
+    // GUI clipping in 1.21.1 ignores PoseStack. Fit content, widget clips and pointer together.
+    record Fit(float scale, float left, float top) {
+        static Fit of(int w, int h, int sourceWidth, int sourceHeight) {
+            float scale = Math.min((float) w / sourceWidth, (float) h / sourceHeight);
+            return new Fit(scale, (w - sourceWidth * scale) / 2, (h - sourceHeight * scale) / 2);
+        }
+        int x(int source) { return Math.round(left + scale * source); }
+        int y(int source) { return Math.round(top + scale * source); }
+    }
+
+    private static final class FittedGraphics extends GuiGraphics {
+        private final Fit fit;
+        private final int width, height;
+
+        FittedGraphics(Minecraft mc, GuiGraphics target, int w, int h, int width, int height) {
+            super(mc, target.bufferSource());
+            this.width = width;
+            this.height = height;
+            fit = Fit.of(w, h, width, height);
+            pose().translate(fit.left, fit.top, 0);
+            pose().scale(fit.scale, fit.scale, 1);
+        }
+
+        @Override public int guiWidth() { return width; }
+        @Override public int guiHeight() { return height; }
+        @Override public void enableScissor(int x1, int y1, int x2, int y2) {
+            super.enableScissor(fit.x(x1), fit.y(y1), fit.x(x2), fit.y(y2));
+        }
     }
 
     /** 尺寸载体：width/height 即逻辑画布，从不上屏、不收输入。
@@ -70,6 +198,13 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
 
         ArPanelGraph view;
 
+        @Override public String blockId() { return view == null ? null : view.blockId(); }
+        @Override public boolean supportsRadarSettings() { return radarSettingsSource() != null; }
+        @Override public RadarSettingsSource radarSettingsSource() { return devices.radar(); }
+        @Override public boolean supportsAmplifierMonitor() { return amplifierMonitorSource() != null; }
+        @Override public AmplifierMonitorSource amplifierMonitorSource() { return devices.amplifier(); }
+        @Override public boolean supportsDisplayTools() { return displayToolsSource() != null; }
+        @Override public DisplayToolsSource displayToolsSource() { return devices.tools(); }
         @Override public NodeGraph getGraph() { return view.getNodeGraph(); }
 
         @Override public void saveGraph() { /* 旁观不落盘 / spectators never save */ }
@@ -81,6 +216,7 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
         @Override public Map<Integer, Boolean> peekSubStateFlipflops(int id) { return view.peekSubStateFlipflops(id); }
         @Override public Screen asScreen() { return screen; }
         @Override public net.minecraft.core.BlockPos getBlockPos() { return panel.getGraphPos(); }
+        @Override public boolean usesTempView() { return false; }
         @Override public GraphEditor getEditor() { return editor; }
         @Override public UUID getPlayerUUID() { return new UUID(0L, 0L); }
         @Override public String getPlayerName() { return ""; }

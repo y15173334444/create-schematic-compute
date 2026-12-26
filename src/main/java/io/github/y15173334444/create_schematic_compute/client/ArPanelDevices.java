@@ -18,6 +18,7 @@ import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
@@ -55,6 +56,70 @@ final class ArPanelDevices {
                 monitor.geometry = geometry;
             }
             default -> throw new IllegalArgumentException("Unsupported AR device settings");
+        }
+    }
+
+    // 仅快照控件实际显示的值。坐标从已绑定的图获得，旁观端没有向设备写入的通道。
+    // Snapshot only the controls. Resolve the position from the binding, with no device write channel.
+    CompoundTag capture() {
+        var tag = new CompoundTag();
+        if (facing != null) tag.putInt("face", facing.get2DDataValue());
+        if (radar() != null) {
+            tag.putInt("range", radar.scanRange());
+            tag.putFloat("distance", radar.lockDistance());
+            tag.putInt("mode", radar.scanMode());
+            tag.putInt("lock", radar.lockMode());
+            tag.putBoolean("players", radar.showPlayers());
+            tag.putBoolean("mobs", radar.showMobs());
+            tag.putBoolean("sable", radar.showSable());
+            tag.putInt("style", radar.displayStyle());
+            tag.putInt("scale", radar.displayScale());
+            tag.putFloat("x", radar.displayX());
+            tag.putFloat("y", radar.displayY());
+            tag.putFloat("z", radar.displayZ());
+        } else if (monitor != null) {
+            tag.putFloat("width", monitor.getScreenWidth());
+            tag.putFloat("length", monitor.getScreenLength());
+            tag.putFloat("x", monitor.getScreenX());
+            tag.putFloat("y", monitor.getScreenY());
+            tag.putFloat("z", monitor.getScreenZ());
+            tag.putFloat("roll", monitor.getScreenRoll());
+            tag.putFloat("pitch", monitor.getScreenPitch());
+            tag.putFloat("yaw", monitor.getScreenYaw());
+            tag.putBoolean("hud", monitor.isHudMode());
+            tag.putFloat("virtual", monitor.getVirtualImageScale());
+        } else if (amplifier() != null) {
+            tag.putInt("audio", amplifier.monitoredNode());
+        }
+        return tag;
+    }
+
+    private static float number(CompoundTag tag, String key) {
+        float value = tag.getFloat(key);
+        return Math.abs(value) <= 65536 ? value : 0;
+    }
+
+    void restorePreview(CompoundTag tag) {
+        var pos = host.getBlockPos();
+        facing = Direction.from2DDataValue(tag.getInt("face") & 3);
+        radar.scan = null;
+        radar.visual = null;
+        amplifier.audio = null;
+        if (!tag.contains("width")) monitor = null;
+        if (tag.contains("width")) {
+            receive(new MonitorSettingsPacket(pos,
+                Math.clamp(number(tag, "width"), 0.1f, 256f), Math.clamp(number(tag, "length"), 0.1f, 256f),
+                number(tag, "x"), number(tag, "y"), number(tag, "z"), number(tag, "roll"),
+                number(tag, "pitch"), number(tag, "yaw"), tag.getBoolean("hud"),
+                Math.clamp(number(tag, "virtual"), 0.01f, 256f)), facing);
+        } else if (tag.contains("range")) {
+            radar.scan = new RadarSettingsPacket(pos, Math.clamp(tag.getInt("range"), 1, 128),
+                tag.getInt("mode") & 1, tag.getBoolean("players"), tag.getBoolean("mobs"),
+                tag.getBoolean("sable"), tag.getInt("lock") & 1, false, number(tag, "distance"));
+            radar.visual = new RadarVisualSettingsPacket(pos, Math.clamp(tag.getInt("style"), 0, 1),
+                Math.clamp(tag.getInt("scale"), 1, 32), number(tag, "x"), number(tag, "y"), number(tag, "z"));
+        } else if (tag.contains("audio")) {
+            amplifier.audio = new AmplifierSettingsPacket(pos, tag.getInt("audio"));
         }
     }
 

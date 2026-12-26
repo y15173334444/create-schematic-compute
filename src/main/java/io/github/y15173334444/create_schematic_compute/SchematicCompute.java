@@ -96,8 +96,8 @@ public class SchematicCompute {
             ENTITIES.register("control_seat", () -> EntityType.Builder.of(ControlSeatEntity::new, MobCategory.MISC)
                     .sized(0.001f, 0.001f).noSummon().noSave().build("control_seat"));
 
-    // AR 图面板（世界悬浮图编辑窗口，多人同见同操作；持久化，见 ArPanelEntity）
-    // The AR graph panel (floating graph-editor window, shared multiplayer; persistent,
+    // AR 图面板（世界悬浮图编辑窗口，单人操作、多人观看；持久化，见 ArPanelEntity）
+    // The AR graph panel (floating graph editor, one operator with multiple viewers; persistent,
     // see ArPanelEntity).
     public static final DeferredHolder<EntityType<?>, EntityType<ArPanelEntity>> AR_PANEL_ENTITY =
             ENTITIES.register("ar_panel", () -> EntityType.Builder.of(ArPanelEntity::new, MobCategory.MISC)

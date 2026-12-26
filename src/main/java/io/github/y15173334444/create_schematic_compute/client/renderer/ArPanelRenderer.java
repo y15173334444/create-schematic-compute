@@ -64,6 +64,7 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
 
     private static void draw(Minecraft mc, java.util.List<ArPanelEntity> panels, ArPanelFrame frame) {
         Matrix4f prevProj = RenderSystem.getProjectionMatrix();
+        var prevSort = RenderSystem.getVertexSorting();
         var mv = RenderSystem.getModelViewStack();
         mv.pushMatrix();
         try {
@@ -117,7 +118,7 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
         } finally {
             mv.popMatrix();
             RenderSystem.applyModelViewMatrix();
-            RenderSystem.setProjectionMatrix(prevProj, VertexSorting.ORTHOGRAPHIC_Z);
+            RenderSystem.setProjectionMatrix(prevProj, prevSort);
         }
     }
 

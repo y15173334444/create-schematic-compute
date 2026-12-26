@@ -172,6 +172,18 @@ class ArPanelContentSurfaceIsolationTest {
     }
 
     @Test
+    void handoffDropsTheDraftPainterWithoutAffectingAnotherPanel() {
+        var first = ArPanelContentSurface.painterFor(1, false, distinctFactory());
+        var other = ArPanelContentSurface.painterFor(2, false, distinctFactory());
+        ArPanelContentSurface.discardSpectator(1);
+        assertNotSame(first, ArPanelContentSurface.painterFor(1, false, distinctFactory()));
+        assertSame(other, ArPanelContentSurface.painterFor(2, false, distinctFactory()));
+        ArPanelContentSurface.setEditorPainter(1, NOP);
+        assertEquals(1, ArPanelContentSurface.spectatorCount());
+        assertSame(NOP, ArPanelContentSurface.painterFor(1, true, distinctFactory()));
+    }
+
+    @Test
     void unselectedPanelsReleaseSpectatorsAndLeaveScreenRegistrationsAlone() {
         ArPanelContentSurface.setEditorPainter(1, NOP);
         var s2 = ArPanelContentSurface.painterFor(2, false, distinctFactory());

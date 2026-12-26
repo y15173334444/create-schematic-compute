@@ -90,6 +90,12 @@ public final class NbsPianoRoll {
     public float viewTopKey() { return viewTopKey; }
     public void setViewTopKey(float k) { viewTopKey = clamp(k, 2f, 92f); }
 
+    // 旁观直接恢复视口，不回放滚轮输入。 / Restore the spectator viewport without replaying input.
+    void setPanelZoom(float ticks, float keys) {
+        pxPerTick = ArPanelMediaView.checked(ticks, MIN_PX_PER_TICK, MAX_PX_PER_TICK);
+        pxPerKey = ArPanelMediaView.checked(keys, MIN_PX_PER_KEY, MAX_PX_PER_KEY);
+    }
+
     /**
      * 键行顶/底 y（网格相对坐标）：卷帘绘制与左面板键位列表**共用**——卷帘模式下
      * 「面板行与谱面行 1:1 对齐」由构造保证（同取整、同滚动、同键高）。

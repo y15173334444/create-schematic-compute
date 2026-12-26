@@ -7,6 +7,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.state.BlockState;
 import org.lwjgl.glfw.GLFW;
@@ -311,6 +312,23 @@ final class MonitorSettingsPage {
         if (focused != null) focused.setFocused(false);
         focused = widget;
         if (focused != null) focused.setFocused(true);
+    }
+
+    void capturePanel(CompoundTag t) {
+        t.putInt("scroll", scroll);
+        t.putFloat("yaw", yaw);
+        t.putFloat("pitch", pitch);
+        for (int i = 0; i < rows.length; i++) t.put("row" + i, ArGraphPresentation.field(rows[i].field, 24));
+    }
+
+    void applyPanel(CompoundTag t) {
+        if (scroll != t.getInt("scroll")) laidOutH = -1;
+        scroll = Math.max(0, t.getInt("scroll"));
+        yaw = ArGraphPresentation.coord(t.getFloat("yaw"));
+        pitch = Math.clamp(ArGraphPresentation.coord(t.getFloat("pitch")), 5f, 85f);
+        for (int i = 0; i < rows.length; i++) rows[i].reflectPanel(t.getCompound("row" + i));
+        syncPreview();
+        updateApply();
     }
 
     private void updateApply() {

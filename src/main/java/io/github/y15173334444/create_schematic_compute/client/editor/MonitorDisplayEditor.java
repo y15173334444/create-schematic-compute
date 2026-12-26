@@ -7,6 +7,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
@@ -255,6 +256,58 @@ public final class MonitorDisplayEditor {
         // Display mode carries the full sidebar, drawn above the display canvas (in graph mode
         // this step lives inside editor.renderBg).
         host.editor().sidebar.render(g, mx, my);
+    }
+
+    /** 只采集图层交互，图像和求值仍从该板同步的图读取。
+     *  Capture layer interaction only. Images and evaluation still come from the replicated graph. */
+    public CompoundTag capturePresentation() {
+        var tag = new CompoundTag();
+        tag.putInt("selected", presenceSelectedNodeId());
+        tag.putInt("drag", presenceDraggedNodeId());
+        tag.putFloat("w", pagePreviewW);
+        tag.putFloat("h", pagePreviewL);
+        var n = liveSelected();
+        if (n != null) {
+            tag.putFloat("x", n.layoutX);
+            tag.putFloat("y", n.layoutY);
+            tag.putFloat("scale", n.displayScale);
+            tag.putFloat("rotation", n.displayRotation);
+        }
+        layers.capturePresentation(tag);
+        return tag;
+    }
+
+    /** 临时位置只应用于绘制数据，不改动旁观者的图节点。
+     *  Apply the preview to drawing data without mutating the spectator's graph nodes. */
+    public void renderPresentation(CompoundTag tag, GuiGraphics g, int mx, int my) {
+        if (!host.editor().spectatorView()) return;
+        active = true;
+        selectedDisplayNode = findNode(tag.getInt("selected"));
+        draggedDisplayNode = findNode(tag.getInt("drag"));
+        pagePreviewW = previewSize(tag.getFloat("w"));
+        pagePreviewL = previewSize(tag.getFloat("h"));
+        layers.restorePresentation(tag);
+        canvas.renderDisplayArea(g, mx, my, tag);
+        host.editor().sidebar.render(g, mx, my);
+    }
+
+    private static float previewSize(float v) { return v >= 0.1f && v <= 256 ? v : -1; }
+
+    void previewLayer(CompoundTag tag, java.util.List<DisplayElement> elements) {
+        var n = selectedDisplayNode;
+        if (n == null) return;
+        float x = tag.getFloat("x"), y = tag.getFloat("y");
+        float scale = tag.getFloat("scale"), rotation = tag.getFloat("rotation");
+        if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1 && scale > 0 && scale <= 256
+                && Math.abs(rotation) <= 36000)) return;
+        for (int i = 0; i < elements.size(); i++) {
+            var el = elements.get(i);
+            if (el.nodeId() != n.id) continue;
+            elements.set(i, new DisplayElement(n.id, el.type(), el.text(), el.value(), el.pixels(), el.label(),
+                x + el.x() - n.layoutX, y + el.y() - n.layoutY,
+                scale, rotation + el.rotation() - n.displayRotation, el.color(), el.imgW(), el.imgH()));
+            return;
+        }
     }
 
     // ── 输入路由 / input routing ──

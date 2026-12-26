@@ -6,6 +6,7 @@ import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.W
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -23,12 +24,12 @@ import org.joml.Quaternionf;
  *
  * <p>服务端权威：可达性门与编辑 op 同一常量（{@code GraphEditOpPacket.MAX_EDIT_DIST_SQ}，
  * Sable 感知）；宿主必须能解析成图 BE。同一 {@code (level, graphPos)} 只保留一面板
- * （方案 D8）：已有则先撤销并发拖动锁、再挪到召唤者面前并按新世界落点重判 Sable 锚定，
+ * （方案 D8）：他人操作中的面板不可召回。可召回时先撤销拖动锁、再挪到召唤者面前并按新世界落点重判 Sable 锚定，
  * 新生成同理；绝不按图宿主盲绑结构。完成后回 {@link ArPanelOpenPacket}。</p>
  * <p>Server authority: the reach gate shares the edit-op constant
  * ({@code GraphEditOpPacket.MAX_EDIT_DIST_SQ}, Sable-aware); the host must resolve to a
- * graph BE. One panel per {@code (level, graphPos)} (plan D8): an existing panel has any
- * in-flight drag cancelled first, then moves to the summoner's view and re-evaluates its Sable
+ * graph BE. One panel per {@code (level, graphPos)} (plan D8). Another player's active panel
+ * cannot be recalled. A permitted recall cancels any drag, moves the panel and re-evaluates its Sable
  * anchor from the new world drop point (never blindly bound to the graph host). The reply is
  * {@link ArPanelOpenPacket}.</p>
  */
@@ -49,15 +50,22 @@ public record ArPanelSummonPacket(BlockPos graphPos) implements CustomPacketPayl
             if (!(sp.level() instanceof ServerLevel sw)) return;
             // 召唤沿用近距门，不允许通过已有面板扩展扫描范围，也不强载未加载的设备。
             // Summons retain near reach. Existing panels cannot extend scans or load device chunks.
-            if (!sw.hasChunkAt(graphPos) || !SablePacketHelper.isWithinReachableRange(
-                    sp, graphPos, GraphEditOpPacket.MAX_EDIT_DIST_SQ)
-                    || ArPanelSessions.loadedHost(sw, graphPos) == null) return;
+            if (!sp.isAlive() || sp.isSpectator() || !sw.hasChunkAt(graphPos)
+                    || !SablePacketHelper.isWithinReachableRange(sp, graphPos, GraphEditOpPacket.MAX_EDIT_DIST_SQ)) return;
+            var host = ArPanelSessions.loadedHost(sw, graphPos);
+            if (host == null) return;
             ArPanelEntity panel = findPanel(sw, graphPos);
             boolean fresh = panel == null;
             if (fresh) {
                 panel = new ArPanelEntity(SchematicCompute.AR_PANEL_ENTITY.get(), sw);
                 panel.setGraphPos(graphPos);
             } else {
+                var operator = ArPanelSessions.busyOperator(sp, panel);
+                if (operator != null) {
+                    sp.displayClientMessage(Component.translatable(
+                        "gui.create_schematic_compute.ar_panel.busy", operator), true);
+                    return;
+                }
                 // 并发保护：重召唤前撤销其他/旧会话的拖动锁，避免后续流包把刚召回的面板拖走
                 // Concurrency guard: cancel any in-flight drag claim before re-summoning.
                 ArPanelMovePacket.cancelDrag(panel.getId());
@@ -66,6 +74,7 @@ public record ArPanelSummonPacket(BlockPos graphPos) implements CustomPacketPayl
             // Position and evaluate Sable anchor at the world drop point before spawning.
             placeInView(panel, sp);
             if (fresh && !sw.addFreshEntity(panel)) return;
+            ArPanelSessions.reserve(sp, panel, host);
             ArPanelPoseSyncPacket.broadcastTracking(panel, true, sp);
             // 开屏包可能早于实体的追踪包到达——客户端对未到的实体挂起重试（ArPanelClientState）。
             // The open packet can beat the entity's tracking packet — the client defers the open

@@ -10,21 +10,19 @@ import java.util.UUID;
  * (pure JDK; headless-testable).
  *
  * <p>面板位置<b>服务端权威</b>：客户端发来的落点只是请求。每一包（起手 / 流 / 收口）都先过同一道
- * 门——发送者是<b>本图编辑会话</b>成员、图可达、<b>玩家眼睛到面板当前位置的三维距离不超过
+ * 门——发送者是<b>这块面板的操作者</b>且在图编辑会话中、图可达、<b>玩家眼睛到面板当前位置的三维距离不超过
  * {@link MoveRules#MAX_REACH}</b>（远处的同图编辑者不能抢锁）。落点再过 {@link MoveRules#check}：
- * 有限坐标与世界边界、在拖动者近旁、单包位移不超限。普通编辑者的落点还须靠近宿主
- * （{@link SablePacketHelper#hostWorldCenter} 换算成功时），仅本次打开的特定面板免除此项。</p>
+ * 有限坐标与世界边界、在拖动者近旁、单包位移不超限。普通全屏编辑者没有面板拖动权。</p>
  * <p><b>所有权</b>（{@link DragOwners}）：只有成功的起手才能取得，流包只许<b>当前合法持有人</b>续租
  * （含按住不动时的 500ms 续租）——没有起手、被拒过、已失效或已被接管的流包一律丢弃，绝不自行抢占
  * 空闲锁。收口包总是释放自己的所有权；失效的所有权每包处理时清扫，不常驻。</p>
  * <p>The panel position is <b>server-authoritative</b>: a client's target is only a request. Every
- * packet (grab / stream / closing) first passes one gate — the sender is a member of <b>this
- * graph's edit session</b>, the graph is reachable, and the <b>3-D distance from the player's eye
+ * packet (grab / stream / closing) checks that the sender operates <b>this panel</b> and
+ * is in its graph session, the graph is reachable, and the <b>3-D distance from the player's eye
  * to the panel's current position is at most {@link MoveRules#MAX_REACH}</b> (a far-away editor of
  * the same graph cannot grab the lock). The target then passes {@link MoveRules#check}: finite
- * coordinates inside the world bounds, near the dragger and a limited step. For ordinary
- * editors the target must also stay near the host when {@link SablePacketHelper#hostWorldCenter}
- * resolves. Only the specific panel being edited is exempt from the host-distance test.</p>
+ * coordinates inside the world bounds, near the dragger and a limited step. Ordinary
+ * fullscreen editors cannot move panels.</p>
  * <p><b>Ownership</b> ({@link DragOwners}): only a successful grab acquires it, and stream packets
  * renew only for the <b>current legitimate holder</b> (the 500 ms still-renewal included) — a
  * stream without a grab, after a refusal, after expiry or after a takeover is dropped and never

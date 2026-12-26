@@ -2,6 +2,8 @@ package io.github.y15173334444.create_schematic_compute.network;
 
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules.MoveRules;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelSessions.Binding;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelSessions.Opening;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelSessions.Reservation;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelSessions.Watch;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Set;
 import java.util.UUID;
 
@@ -47,6 +50,39 @@ class ArPanelSessionsTest {
         assertFalse(current.matchesOpening(graph("world", POS.above()), 7, PANEL, 52));
         assertFalse(current.matchesOpening(graph, 7, UUID.randomUUID(), 52));
         assertTrue(current.matchesOpening(graph, 7, PANEL, 52));
+    }
+
+    @Test
+    void operatorBelongsToOnePanelAndCanRejoinWithoutLosingItToAStaleLeave() {
+        var active = new HashMap<UUID, Opening>();
+        var alice = UUID.randomUUID();
+        var bob = UUID.randomUUID();
+        var secondPanel = UUID.randomUUID();
+        var graph = graph("world", POS);
+        var original = new Binding(graph, 7, PANEL, 12);
+        active.put(alice, new Opening(original, null, null, null));
+        assertEquals(alice, ArPanelSessions.operator(active, graph, 7, PANEL));
+        assertNull(ArPanelSessions.operator(active, graph, 8, secondPanel), "another panel of the same graph");
+        assertNull(ArPanelSessions.operator(active, graph, 7, secondPanel), "recycled entity id");
+        assertNull(ArPanelSessions.operator(active, graph("other", POS), 7, PANEL));
+        active.put(bob, new Opening(new Binding(graph, 8, secondPanel, 12), null, null, null));
+        var renewed = new Binding(graph, 7, PANEL, 13);
+        active.put(alice, new Opening(renewed, null, null, null));
+        assertFalse(renewed.matchesOpening(graph, 7, PANEL, original.sessionId()));
+        assertEquals(alice, ArPanelSessions.operator(active, graph, 7, PANEL));
+        assertEquals(bob, ArPanelSessions.operator(active, graph, 8, secondPanel));
+        active.remove(alice);
+        assertNull(ArPanelSessions.operator(active, graph, 7, PANEL));
+        assertEquals(bob, ArPanelSessions.operator(active, graph, 8, secondPanel));
+    }
+
+    @Test
+    void summonExpiresEvenAcrossTickCounterWraparound() {
+        int start = Integer.MAX_VALUE - 1;
+        var pending = new Reservation(null, null, null, start);
+        assertFalse(pending.expired(start));
+        assertFalse(pending.expired(start + 59));
+        assertTrue(pending.expired(start + 60));
     }
 
     @Test
@@ -154,6 +190,49 @@ class ArPanelSessionsTest {
         int remote = radar.indexOf("recipients.removeIf(id -> ArPanelSessions.isPanelEditor(level, pos, id))");
         assertTrue(remote >= 0 && remote < radar.indexOf("recipients.addAll(sableTrackers)"));
         assertTrue(remote < radar.indexOf("recipients.add(watcher.getUUID())"));
+    }
+
+    @Test
+    void busyRepliesPrecedeAnyGrantSnapshotMoveOrDragCancellation() throws IOException {
+        String src = source("network/ArPanelSessions");
+        int join = src.indexOf("static void join(");
+        int guard = src.indexOf("busyOperator(sp, panel)", join);
+        int busy = src.indexOf("ArPanelFeedPacket.busy(sp, pkt, operator)", guard);
+        int send = src.indexOf("ArPanelGraphPacket.send(sp, panel, pkt.sessionId())", join);
+        assertTrue(guard > join && busy > guard && send > busy);
+        assertTrue(src.substring(busy, send).contains("return;"), "a refusal keeps the spectator view");
+        int put = src.indexOf("OPEN.put(", join);
+        assertTrue(put > send && src.indexOf("ArPanelBroadcast.open(sp, panel, binding)") > put);
+        assertTrue(src.contains("valid(owner, opening)"));
+        assertTrue(src.contains("pending.valid(server, owner)"));
+        assertTrue(src.contains("graphOf(current.host) == current.graph"), "same BE with replaced graph");
+        assertTrue(src.contains("!sp.isAlive()"));
+        String summon = source("network/ArPanelSummonPacket");
+        int check = summon.indexOf("ArPanelSessions.busyOperator(sp, panel)");
+        int refuse = summon.indexOf("ar_panel.busy", check);
+        int cancel = summon.indexOf("ArPanelMovePacket.cancelDrag(");
+        int move = summon.indexOf("placeInView(panel, sp)");
+        int reserve = summon.indexOf("ArPanelSessions.reserve(sp, panel, host)");
+        int open = summon.indexOf("new ArPanelOpenPacket(");
+        assertTrue(check > 0 && refuse > check && cancel > refuse && move > cancel);
+        assertTrue(summon.substring(refuse, cancel).contains("return;"));
+        assertTrue(reserve > move && open > reserve);
+    }
+
+    @Test
+    void throttledTransitionsReleaseOnlyTheRequestedOpeningWithoutSnapshotAmplification() throws IOException {
+        String src = source("network/ArPanelSessions");
+        String handlers = source("network/AllPackets");
+        assertTrue(handlers.contains("ArPanelSessions.rejectJoin("));
+        assertTrue(handlers.contains("ArPanelSessions.rejectLeave("));
+        String refusedJoin = src.substring(src.indexOf("static void rejectJoin("), src.indexOf("static void join("));
+        assertTrue(refusedJoin.contains("current.binding.matches("));
+        assertTrue(refusedJoin.contains("close(sp.server, sp.getUUID(), current, false)"));
+        assertFalse(refusedJoin.contains("ArPanelGraphPacket"));
+        String refusedLeave = src.substring(src.indexOf("static void rejectLeave("), src.indexOf("Opening deviceOpening("));
+        assertTrue(refusedLeave.contains("leave(sp, pkt, false)"));
+        assertTrue(refusedLeave.contains("current.binding.matchesOpening("));
+        assertTrue(refusedLeave.contains("if (refresh) restoreView("));
     }
 
     @Test

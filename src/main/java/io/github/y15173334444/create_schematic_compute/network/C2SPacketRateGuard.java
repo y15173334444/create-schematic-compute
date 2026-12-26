@@ -277,6 +277,10 @@ public class C2SPacketRateGuard {
      *  packet. Each accepted packet moves the entity at most once, carried to observers by vanilla
      *  entity tracking (a 100 ms sync window) — no per-packet broadcast amplification. */
     public static final Policy AR_PANEL_MOVE = new Policy(20, 12.0);
+    // 界面更新最多 10 次/秒，给独立视角、重同步和关屏留出余量。订阅按客户端批量续订。
+    // Allow separate camera updates, resyncs and closing alongside ten UI updates/s. Viewers renew in batches.
+    public static final Policy AR_PANEL_PUBLISH = new Policy(20, 16.0);
+    public static final Policy AR_PANEL_WATCH = new Policy(8, 6.0);
 
     /** 单 (player × type) 桶的预算：突发容量 + 令牌回填速率。 / Budget for one
      *  (player × type) bucket: burst capacity + token refill rate. */

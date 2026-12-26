@@ -91,21 +91,32 @@ final class GraphViewBookmarks {
     /** 清空所有临时视角（session 级）。 / Clear all temp views (session level). */
     public static void clearTempView() { tempViewByPos.clear(); }
 
+    /** 直接接管相机，避免上一次书签动画在下一帧覆盖它。
+     *  Take over immediately so a previous bookmark transition cannot overwrite the next frame. */
+    void restoreCamera(float x, float y, float zoom) {
+        transStartMs = 0;
+        ed.camX = x;
+        ed.camY = y;
+        ed.zoom = ScreenTransform.clampZoom(zoom);
+    }
+
     /** 编辑器构造时按方块位置恢复相机。zoom 过 {@link ScreenTransform#clampZoom}——
      *  会话级暂存可能来自旧范围（同 {@link #startTransition} 口径）。
      *  Restore camera by block position on editor construction. zoom passes
      *  {@link ScreenTransform#clampZoom} — the session-temp stash may come from the old
      *  range (same rule as {@link #startTransition}). */
     void restoreTempView() {
+        if (!ed.host.usesTempView()) return;
         var bp = ed.host.getBlockPos();
         if (bp != null) {
             float[] saved = tempViewByPos.get(bp);
-            if (saved != null) { ed.camX = saved[0]; ed.camY = saved[1]; ed.zoom = ScreenTransform.clampZoom(saved[2]); }
+            if (saved != null) restoreCamera(saved[0], saved[1], saved[2]);
         }
     }
 
     /** 编辑器关闭时保存当前相机。 / Save current camera when the editor closes. */
     void saveTempView() {
+        if (!ed.host.usesTempView()) return;
         var bp = ed.host.getBlockPos();
         if (bp != null) tempViewByPos.put(bp, new float[]{ed.camX, ed.camY, ed.zoom});
     }
@@ -140,6 +151,33 @@ final class GraphViewBookmarks {
     private int panelY() { return 4; }
 
     boolean panelVisible() { return showBookmarkPanel; }
+
+    // 只传列表的视口和命名草稿。书签本身仍来自图数据。
+    // Only the viewport and name draft travel here. The graph supplies the actual bookmarks.
+    void capturePanel(net.minecraft.nbt.CompoundTag tag) {
+        if (!showBookmarkPanel && !editingBookmarkName) return;
+        tag.putBoolean("bookmarks", showBookmarkPanel);
+        tag.putInt("bookmarkScroll", bookmarkScrollOff);
+        if (editingBookmarkName) {
+            tag.putString("bookmarkName", ArGraphPresentation.limit(bookmarkNameDraft, 64));
+            tag.putInt("bookmarkIndex", editingBookmarkIndex);
+        }
+        if (draggingBookmarkIdx >= 0) {
+            tag.putInt("dragBookmark", draggingBookmarkIdx);
+            tag.putFloat("dragY", bookmarkDragY);
+        }
+    }
+
+    void applyPanel(net.minecraft.nbt.CompoundTag tag) {
+        showBookmarkPanel = tag.getBoolean("bookmarks");
+        bookmarkScrollOff = tag.getInt("bookmarkScroll");
+        editingBookmarkName = tag.contains("bookmarkName");
+        bookmarkNameDraft = ArGraphPresentation.limit(tag.getString("bookmarkName"), 64);
+        editingBookmarkIndex = tag.getInt("bookmarkIndex");
+        int index = tag.contains("dragBookmark") ? tag.getInt("dragBookmark") : -1;
+        draggingBookmarkIdx = index >= 0 && index < ed.getGraph().bookmarks.size() ? index : -1;
+        bookmarkDragY = ArGraphPresentation.coord(tag.getFloat("dragY"));
+    }
 
     /** 渲染书签列表面板与命名对话框（renderBg A=4 层调用）。
      *  Render the bookmark list panel and the name dialog (renderBg layer A=4). */

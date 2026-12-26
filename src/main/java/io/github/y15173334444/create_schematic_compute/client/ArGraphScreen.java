@@ -3,33 +3,38 @@ package io.github.y15173334444.create_schematic_compute.client;
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.client.editor.AbstractGraphScreen;
 import io.github.y15173334444.create_schematic_compute.client.editor.AmplifierMonitorSource;
+import io.github.y15173334444.create_schematic_compute.client.editor.ArGraphPresentation;
+import io.github.y15173334444.create_schematic_compute.client.editor.ArPanelBenchmarkView;
 import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
 import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
 import io.github.y15173334444.create_schematic_compute.client.editor.MonitorDisplayEditor;
 import io.github.y15173334444.create_schematic_compute.client.editor.RadarSettingsSource;
+import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface;
+import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame.Ray;
+import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame;
+import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelViewMath;
+import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.OpType;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelCamera;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelDevicePacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelDeviceSyncPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelGraphPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelJoinPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelLeavePacket;
-import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules;
-import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface;
-import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame;
-import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame.Ray;
-import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelViewMath;
-import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelViewPacket.Kind;
+import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePacket;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -71,6 +76,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     private final net.minecraft.world.level.Level panelWorld;
     private int sessionId;
     private ArPanelGraph view;
+    private boolean cameraRestored;
     private ArPanelDevices devices;
     private final ArPanelMedia mediaClick = new ArPanelMedia();
     private @Nullable Screen mediaEditor;
@@ -133,6 +139,20 @@ public class ArGraphScreen extends AbstractGraphScreen {
             && ArPanelGraph.matchesOpening(packet, sessionId, panelId, panelUuid, blockPos);
     }
 
+    boolean matchesOpening(int id, UUID uuid, int opening) {
+        return opening > 0 && opening == sessionId && panelId == id && panelUuid.equals(uuid)
+            && panelWorld == Minecraft.getInstance().level;
+    }
+
+    public int openingId() { return sessionId; }
+
+    /** 与画布命中共用未取整的尺寸，负值表示画布外。
+     *  Normalize against the unrounded hit-test dimensions. Negative means off the canvas. */
+    public float pointerU() { return hoverX < 0 ? -1f : (float) (hoverX / ArPanelContentSurface.viewW()); }
+    public float pointerV() { return hoverY < 0 ? -1f : (float) (hoverY / ArPanelContentSurface.viewH()); }
+
+    @Override public boolean usesTempView() { return false; }
+
     /** 渲染和输入共用完整的面板身份。 / Rendering and input match the same complete panel identity. */
     public boolean targets(ArPanelEntity panel) {
         return panel.level() == panelWorld && panel.getId() == panelId
@@ -144,6 +164,38 @@ public class ArGraphScreen extends AbstractGraphScreen {
         refresh = false;
         if (!editor.isInSubGraph()) setNodeAllowance(graph.nodeAllowance());
         super.onGraphReplaced();
+        restoreCamera(panel());
+    }
+
+    // 图快照与面板状态的先后不定。仅接管一次，重同步和自己的回包都不能拉走相机。
+    // The graph and panel state may arrive in either order. Restore once, never on resync or echo.
+    private void restoreCamera(@Nullable ArPanelEntity panel) {
+        if (cameraRestored || panel == null || isPerfTestRunning()) return;
+        var camera = ArPanelStreams.camera(panel);
+        if (camera == null) return;
+        editor.restorePanelCamera(camera);
+        cameraRestored = true;
+    }
+
+    // 仅在有观众时构造快照。媒体和跑分各有独立画布，不携带其背后的侧栏或草稿。
+    // Sample only with an audience. Media and benchmark canvases omit hidden graph drafts.
+    ArPanelPresentation capturePresentation() {
+        if (mediaEditor != null) return new ArPanelPresentation(
+            mediaEditor instanceof NbsEditorScreen ? Kind.NBS : Kind.PIXEL, ArPanelMediaView.capture(mediaEditor));
+        if (isPerfTestRunning()) return new ArPanelPresentation(Kind.BENCHMARK, ArPanelBenchmarkView.capture(editor));
+        var state = new CompoundTag();
+        var display = layout();
+        state.put("graph", display == null ? ArGraphPresentation.capture(editor)
+            : ArGraphPresentation.captureDisplay(editor));
+        if (devices != null) state.put("devices", devices.capture());
+        if (display != null) state.put("display", display.capturePresentation());
+        return new ArPanelPresentation(display == null ? Kind.GRAPH : Kind.DISPLAY, state);
+    }
+
+    private void publishCamera(@Nullable ArPanelEntity panel, boolean closing) {
+        if (panel == null || !cameraRestored || !readyForEditing() || isPerfTestRunning()) return;
+        var camera = new ArPanelCamera(editor.ownerNodeId(), editor.camX, editor.camY, editor.zoom);
+        if (camera.valid()) ArPanelStreams.publishCamera(panel, sessionId, camera, closing);
     }
 
     @Override public void onGraphReplaced() {
@@ -177,6 +229,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         if (sessionId == 0) return;
         var mc = Minecraft.getInstance();
         if (mc.getConnection() != null && mc.level == panelWorld) {
+            publishCamera(panel(), true);
             PacketDistributor.sendToServer(new ArPanelLeavePacket(blockPos, panelId, panelUuid, sessionId, refresh));
         }
         sessionId = 0;
@@ -346,6 +399,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public void added() {
+        cameraRestored = false;
         canvasButtons.clear();
         hasLastCanvas = false;
         looking = false;
@@ -358,7 +412,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
     public void tick() {
         // 面板实体离场（被清 / 追踪丢失）：收口并关屏——没有面板就没有内容面。
         // The panel entity left (cleared / untracked): wrap up and close — no panel, no surface.
-        if (panel() == null) {
+        var panel = panel();
+        if (panel == null) {
             onClose();
             return;
         }
@@ -367,6 +422,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
             if (now - requestedAt >= JOIN_TIMEOUT_MS) unavailable();
             return;
         }
+        restoreCamera(panel);
+        publishCamera(panel, false);
         // 重入会暂时清空会话图。测试结束、补发操作收到回执后再刷新。
         // A rejoin temporarily clears the session graph. Wait for the run and any replayed ops to settle.
         if (refresh && !isPerfTestRunning() && view.getPendingLocalOps() == 0
@@ -398,7 +455,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         // Record a needed spectator correction before the base screen clears the ledger.
         if (view != null && (view.getPendingLocalOps() > 0 || holdsGraphReference())) refresh = true;
         if (mediaEditor != null) closeMedia(mediaEditor);
-        super.onClose(); // LEAVE + 保存临时视角书签 / leave + temp-view bookmark
+        super.onClose(); // 保存面板视角再离开 / publish the panel camera before leaving
     }
 
     /** 未经 onClose 的撤屏（外部 setScreen / 断开 / 切世界）：同样收口、撤销画笔登记。
@@ -406,7 +463,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
      *  drag and unregister the painter all the same. */
     @Override
     public void removed() {
-        // 外部换屏也要在保存书签和离开会话前恢复用户图与相机。
+        // 外部换屏也要在保存面板视角和离开会话前恢复用户图与相机。
         // External screen changes must also restore the graph and camera before saving the view and leaving.
         cancelPerfTestIfRunning();
         finishLayoutEdits();

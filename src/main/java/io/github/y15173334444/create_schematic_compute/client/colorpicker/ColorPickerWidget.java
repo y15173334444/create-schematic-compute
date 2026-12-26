@@ -5,6 +5,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
@@ -146,6 +147,76 @@ public class ColorPickerWidget {
     }
 
     public boolean isVisible() { return visible; }
+
+    // 旁观者只接收可见色块。滚动条使用总行数，未显示的收藏不会出站。
+    // Only visible swatches travel. The row count positions the scrollbar without sharing hidden favorites.
+    private List<Integer> panelFavorites, panelRecents;
+    private int panelFavoriteRows;
+
+    public CompoundTag capturePanel() {
+        var t = new CompoundTag();
+        if (!visible) return t;
+        t.putInt("x", screenX);
+        t.putInt("y", screenY);
+        t.putFloat("scale", scale);
+        t.putBoolean("embedded", embedded);
+        t.putFloat("h", hue);
+        t.putFloat("s", saturation);
+        t.putFloat("b", brightness);
+        t.putInt("a", alpha);
+        t.putString("hex", hexInput.getValue());
+        t.putInt("caret", hexInput.getCursorPosition());
+        t.putBoolean("focus", hexInput.isFocused());
+        List<Integer> favorites = RecentColors.getFavorites();
+        int rows = (favorites.size() + GRID_COLS - 1) / GRID_COLS;
+        int first = Math.clamp(favScrollRow, 0, Math.max(0, rows - favVisibleRows()));
+        t.putInt("rows", rows);
+        t.putInt("first", first);
+        t.putInt("selected", selectedFavIdx - first * GRID_COLS);
+        t.putIntArray("fav", favorites.stream().skip((long) first * GRID_COLS).limit((long) favVisibleRows() * GRID_COLS)
+            .mapToInt(Integer::intValue).toArray());
+        t.putIntArray("recent", RecentColors.getRecents().stream().limit((long) recVisibleRows() * GRID_COLS)
+            .mapToInt(Integer::intValue).toArray());
+        if (draggingSwatch) t.putInt("drag", dragColor);
+        return t;
+    }
+
+    /** 只在专属旁观部件上调用。不调用 open/close、不触发回调或本机收藏读写。
+     *  For a dedicated spectator widget. No open/close hooks, callbacks or local palette access. */
+    public void applyPanel(CompoundTag t) {
+        visible = t.contains("hex");
+        if (!visible) return;
+        screenX = Math.clamp(t.getInt("x"), -16384, 16384);
+        screenY = Math.clamp(t.getInt("y"), -16384, 16384);
+        scale = Float.isFinite(t.getFloat("scale")) ? Math.clamp(t.getFloat("scale"), 0.1f, 4f) : 1f;
+        embedded = t.getBoolean("embedded");
+        hue = unit(t.getFloat("h"));
+        saturation = unit(t.getFloat("s"));
+        brightness = unit(t.getFloat("b"));
+        alpha = Math.clamp(t.getInt("a"), 0, 255);
+        updatingHexFromPicker = true;
+        try {
+            String hex = t.getString("hex");
+            hexInput.setValue(hex.length() <= 8 && hex.matches("[0-9a-fA-F]*") ? hex : "");
+        } finally {
+            updatingHexFromPicker = false;
+        }
+        int caret = Math.clamp(t.getInt("caret"), 0, hexInput.getValue().length());
+        hexInput.setCursorPosition(caret);
+        hexInput.setHighlightPos(caret);
+        hexInput.setFocused(t.getBoolean("focus"));
+        panelFavoriteRows = Math.clamp(t.getInt("rows"), 0, 128);
+        favScrollRow = Math.clamp(t.getInt("first"), 0, Math.max(0, panelFavoriteRows - favVisibleRows()));
+        selectedFavIdx = t.getInt("selected");
+        panelFavorites = java.util.Arrays.stream(t.getIntArray("fav")).limit((long) favVisibleRows() * GRID_COLS).boxed().toList();
+        panelRecents = java.util.Arrays.stream(t.getIntArray("recent")).limit((long) recVisibleRows() * GRID_COLS).boxed().toList();
+        draggingSwatch = t.contains("drag");
+        dragColor = t.getInt("drag");
+    }
+
+    private static float unit(float value) {
+        return Float.isFinite(value) ? Math.clamp(value, 0f, 1f) : 0f;
+    }
     /** 屏幕空间命中（含缩放后的边界）。/ screen-space hit test (uses the scaled bounds). */
     public boolean contains(int mx, int my) {
         return visible && mx >= screenX && mx < screenX + WIDTH * scale
@@ -404,8 +475,9 @@ public class ColorPickerWidget {
     }
 
     private void renderColorGrid(GuiGraphics g, int px, int py, boolean isFav, int mx, int my) {
-        List<Integer> colors = isFav ? RecentColors.getFavorites() : RecentColors.getRecents();
-        int totalRows = (colors.size() + GRID_COLS - 1) / GRID_COLS; // swatches use full 8-col layout
+        List<Integer> colors = panelFavorites != null ? (isFav ? panelFavorites : panelRecents)
+            : (isFav ? RecentColors.getFavorites() : RecentColors.getRecents());
+        int totalRows = isFav && panelFavorites != null ? panelFavoriteRows : (colors.size() + GRID_COLS - 1) / GRID_COLS;
         int visibleRows = isFav ? favVisibleRows() : recVisibleRows();
         int headerH = isFav ? favHeaderH() : recHeaderH();
         int gridH = visibleRows * CELL;
@@ -445,7 +517,7 @@ public class ColorPickerWidget {
         for (int i = 0; i < colors.size(); i++) {
             int row = i / GRID_COLS, col = i % GRID_COLS;
             int sx = gridX + col * CELL;
-            int sy = gridY + row * CELL - off;
+            int sy = gridY + row * CELL - (panelFavorites == null ? off : 0);
             if (sy + SWATCH <= gridY || sy >= gridY + gridH) continue;
             int c = colors.get(i);
             // Checkerboard behind semi-transparent swatches

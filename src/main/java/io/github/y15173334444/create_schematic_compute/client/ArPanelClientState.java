@@ -50,7 +50,7 @@ public final class ArPanelClientState {
         return lastSessionId;
     }
 
-    private static void useWorld(ClientLevel level) {
+    static void useWorld(ClientLevel level) {
         if (world == level) return;
         reset();
         world = level;
@@ -232,6 +232,7 @@ public final class ArPanelClientState {
         Minecraft mc = Minecraft.getInstance();
         useWorld(mc.level);
         if (world == null) return;
+        ArPanelStreams.tick(mc);
         long now = System.currentTimeMillis();
         if (!graphs.isEmpty()) {
             graphs.entrySet().removeIf(entry -> entry.getValue().prune(now, id ->
@@ -255,6 +256,7 @@ public final class ArPanelClientState {
 
     /** 离开世界，连同未到达实体的图一并清空。 / Drop all views on exit, including pending spawns. */
     public static void reset() {
+        ArPanelStreams.reset();
         BlobRegistry.clearPanelTransfers();
         world = null;
         graphs.clear();

@@ -5,6 +5,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.state.BlockState;
 import org.lwjgl.glfw.GLFW;
@@ -347,6 +348,28 @@ public final class RadarScanPanel {
         if (focused != null) focused.setFocused(false);
         focused = widget;
         if (focused != null) focused.setFocused(true);
+    }
+
+    void capturePanel(CompoundTag tag) {
+        tag.putInt("scroll", scroll);
+        tag.putInt("range", range);
+        tag.putFloat("distance", lockDistance);
+        tag.put("rangeField", ArGraphPresentation.field(rangeField, 10));
+        tag.put("lockField", ArGraphPresentation.field(lockField, 24));
+    }
+
+    // 非法数字草稿继续显示上次有效的预览，不调用 source.applyScan。
+    // An invalid draft keeps its last valid preview and never invokes source.applyScan.
+    void applyPanel(CompoundTag tag) {
+        if (scroll != tag.getInt("scroll")) laidOutH = -1;
+        scroll = Math.max(0, tag.getInt("scroll"));
+        range = Math.clamp(tag.getInt("range"), RANGE_MIN, RANGE_MAX);
+        lockDistance = Math.clamp(ArGraphPresentation.coord(tag.getFloat("distance")), 0f, LOCK_TICKS / 10f);
+        rangeSlider.reflect(range);
+        lockSlider.reflect(toTicks(lockDistance));
+        ArGraphPresentation.reflect(rangeField, tag.getCompound("rangeField"), 10);
+        ArGraphPresentation.reflect(lockField, tag.getCompound("lockField"), 24);
+        updateSave();
     }
 
     private void updateSave() {

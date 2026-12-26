@@ -7,6 +7,12 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.FormattedText;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 
 import java.util.List;
@@ -108,6 +114,155 @@ final class GraphSidebar {
     private AmplifierMonitorPanel amplifierMonitor;
 
     GraphSidebar(GraphEditor ed) { this.ed = ed; }
+
+    // 共享的是面板当前可见的行。旁观不切真实页面、不读取本地文件、不执行控制台命令。
+    // Share visible rows only. A spectator never navigates real pages, opens files or executes commands.
+    private CompoundTag panel;
+    private List<String> panelRows = List.of();
+    private ArMonitorReport panelReport;
+
+    void capturePanel(CompoundTag tag, boolean display) {
+        tag.putInt("section", open.ordinal());
+        tag.putInt("page", railPage);
+        tag.putBoolean("expanded", railExpanded);
+        switch (open) {
+            case GRAPH -> {
+                if (display) {
+                    if (displayTools != null) displayTools.capturePanel(tag);
+                } else {
+                    if (ed.isGraphNameEditing() && !ed.isInSubGraph())
+                        tag.put("name", ArGraphPresentation.field(ed.topBarNameEdit, 32));
+                    if (!addonTitles.isEmpty()) captureRows(tag, addonTitles, PANEL_W - 16);
+                }
+            }
+            case FILES -> {
+                tag.putInt("filePage", filesView.ordinal());
+                if (filesView == FilesView.IMPORT) {
+                    tag.putInt("fileCount", filesList.size());
+                    int first = Math.clamp(filesScroll, 0, importMaxScroll());
+                    tag.putInt("fileScroll", first);
+                    int count = Math.min(filesList.size() - first, Math.min(96, importVisibleRows()));
+                    var names = new java.util.ArrayList<String>();
+                    for (int i = 0; i < count; i++) names.add(importName(first + i));
+                    captureRows(tag, names, importListRect()[2] - 8);
+                } else if (filesView == FilesView.EXPORT && exportNameBox != null)
+                    tag.put("export", ArGraphPresentation.field(exportNameBox, 64));
+            }
+            case TERMINAL -> {
+                var core = ed.console.core;
+                var ir = inputRowRect();
+                int rows = Math.max(0, (ir[1] - panelRect()[1] - 32) / 10);
+                captureRows(tag, visibleTerminalRows(core.outputSnapshot(), consoleScroll, rows), ir[2]);
+                String input = Minecraft.getInstance().font.plainSubstrByWidth("> " + core.inputLine(), ir[2] - 8);
+                tag.putString("input", ArGraphPresentation.limit(input.substring(Math.min(2, input.length())), 256));
+                tag.putBoolean("inputFocus", core.isFocused());
+                tag.putInt("cursor", core.caretIndex());
+                tag.putBoolean("waiting", core.isAwaitingResponse());
+            }
+            case MONITOR -> captureMonitor(tag);
+            case RADAR_SCAN -> { if (radarScan != null) radarScan.capturePanel(tag); }
+            case RADAR_VISUAL -> { if (radarVisual != null) radarVisual.capturePanel(tag); }
+            case MONITOR_SETTINGS -> { if (monitorSettings != null) monitorSettings.capturePanel(tag); }
+            case AMPLIFIER_MONITOR -> { if (amplifierMonitor != null) tag.putInt("scroll", amplifierMonitor.scroll); }
+            case BLOCK_PANEL -> {
+                tag.putString("title", ArGraphPresentation.limit(blockSettingsTitle, 96));
+                if (blockSettingsPage != null) blockSettingsPage.capturePanel(tag);
+            }
+            default -> { }
+        }
+    }
+
+    // 滚轮事件与下一帧绘制之间也可能采样，按可见顺序从新到旧取出实际行。
+    // A sample may land between wheel input and drawing. Clamp before slicing, newest first.
+    static List<String> visibleTerminalRows(List<String> output, int scroll, int rows) {
+        int count = Math.clamp(rows, 0, output.size());
+        int end = output.size() - Math.clamp(scroll, 0, output.size() - count);
+        return output.subList(end - count, end).reversed();
+    }
+
+    private static void captureRows(CompoundTag tag, List<String> lines, int width) {
+        var rows = new ListTag();
+        int remaining = 2048;
+        for (String line : lines) {
+            if (rows.size() == 96 || remaining <= 0) break;
+            String s = Minecraft.getInstance().font.plainSubstrByWidth(line, width);
+            s = ArGraphPresentation.limit(s, Math.min(remaining, 192));
+            rows.add(StringTag.valueOf(s));
+            remaining -= s.length();
+        }
+        tag.put("rows", rows);
+    }
+
+    void applyPanel(CompoundTag tag) {
+        if (!ed.spectatorView()) return;
+        // 避开 setSection/openFilesView 的提交、查询和第三方构件生命周期。
+        // Bypass setSection/openFilesView, including commit, query and addon lifecycle hooks.
+        panel = tag;
+        railExpanded = tag.getBoolean("expanded");
+        railPage = Math.clamp(tag.getInt("page"), 0, COMMON_PAGE_ITEMS.size() - 1);
+        int section = tag.getInt("section");
+        open = section < 0 || section >= Section.values().length ? Section.NONE : Section.values()[section];
+        wasInSubGraph = ed.isInSubGraph();
+        var strings = tag.getList("rows", Tag.TAG_STRING);
+        panelRows = strings.stream().limit(96).map(t -> ArGraphPresentation.limit(t.getAsString(), 192)).toList();
+        if (monitorSettings != null && open != Section.MONITOR_SETTINGS) monitorSettings.discard();
+        if (open != Section.MONITOR_SETTINGS) monitorSettings = null;
+        if (open != Section.RADAR_VISUAL) radarVisual = null;
+        if (open != Section.RADAR_SCAN) radarScan = null;
+        if (open != Section.AMPLIFIER_MONITOR) amplifierMonitor = null;
+        if (open != Section.GRAPH || !displayModeActive()) displayTools = null;
+        if (ed.topBarNameEdit != null && (open != Section.GRAPH || !tag.contains("name")))
+            ed.topBarNameEdit.setFocused(false);
+        switch (open) {
+            case GRAPH -> {
+                if (displayModeActive()) inlineTools().applyPanel(tag);
+                else if (!ed.isInSubGraph() && tag.contains("name")) {
+                    if (ed.topBarNameEdit == null) {
+                        ed.topBarNameEdit = new EditBox(Minecraft.getInstance().font, 0, 0, 140, 16, Component.empty());
+                        ed.topBarNameEdit.setMaxLength(32);
+                        ed.topBarNameEdit.setBordered(false);
+                        ed.topBarNameEdit.setEditable(false);
+                    }
+                    ArGraphPresentation.reflect(ed.topBarNameEdit, tag.getCompound("name"), 32);
+                }
+            }
+            case FILES -> {
+                int index = tag.getInt("filePage");
+                filesView = index < 0 || index >= FilesView.values().length ? FilesView.MAIN : FilesView.values()[index];
+                filesScroll = Math.clamp(tag.getInt("fileScroll"), 0, 1_000_000);
+                if (filesView == FilesView.EXPORT) {
+                    if (exportNameBox == null) {
+                        exportNameBox = new EditBox(Minecraft.getInstance().font, 0, 0, PANEL_W - 16, 16, Component.empty());
+                        exportNameBox.setEditable(false);
+                    }
+                    ArGraphPresentation.reflect(exportNameBox, tag.getCompound("export"), 64);
+                }
+            }
+            case RADAR_SCAN -> {
+                if (ed.host.radarSettingsSource() == null) break;
+                if (radarScan == null) radarScan = new RadarScanPanel(ed.host.radarSettingsSource(), () -> {});
+                radarScan.applyPanel(tag);
+            }
+            case RADAR_VISUAL -> {
+                if (ed.host.radarSettingsSource() == null) break;
+                if (radarVisual == null) radarVisual = new RadarVisualPanel(ed.host.radarSettingsSource(), () -> {});
+                radarVisual.applyPanel(tag);
+            }
+            case MONITOR_SETTINGS -> {
+                if (ed.host.displayToolsSource() == null) break;
+                if (monitorSettings == null) monitorSettings = new MonitorSettingsPage(ed.host.displayToolsSource(), () -> {});
+                monitorSettings.applyPanel(tag);
+            }
+            case AMPLIFIER_MONITOR -> {
+                if (ed.host.amplifierMonitorSource() == null) break;
+                if (amplifierMonitor == null) amplifierMonitor = new AmplifierMonitorPanel(ed.host.amplifierMonitorSource(), () -> {});
+                amplifierMonitor.scroll = Math.max(0, tag.getInt("scroll"));
+            }
+            case BLOCK_PANEL -> blockSettingsTitle = ArGraphPresentation.limit(tag.getString("title"), 96);
+            case MONITOR -> applyMonitor(tag);
+            default -> { }
+        }
+    }
 
     Section openSection() { return open; }
     boolean isNodesOpen() { return open == Section.NODES; }
@@ -224,7 +379,7 @@ final class GraphSidebar {
             case GRAPH -> I18n.get("gui.create_schematic_compute.sidebar.block");
             case BOOKMARKS -> I18n.get("gui.create_schematic_compute.sidebar.bookmark");
             case SNAP -> I18n.get("gui.create_schematic_compute.grid");
-            case TBAR -> I18n.get(NodeRenderer.isToolbarBottom()
+            case TBAR -> I18n.get(ed.renderer.toolbarAtBottom()
                 ? "gui.create_schematic_compute.sidebar.toolbar_bottom"
                 : "gui.create_schematic_compute.sidebar.toolbar_top");
             case FILES -> I18n.get("gui.create_schematic_compute.sidebar.files_panel");
@@ -487,7 +642,7 @@ final class GraphSidebar {
     void render(GuiGraphics g, int mx, int my) {
         // 进子图自动展开「方块」板块（返回键一击可达）/ auto-open "Graph" on sub-graph entry
         boolean sub = ed.isInSubGraph();
-        if (sub && !wasInSubGraph && open == Section.NONE) { closeBookmarksFlyout(); setSection(Section.GRAPH); }
+        if (!ed.spectatorView() && sub && !wasInSubGraph && open == Section.NONE) { closeBookmarksFlyout(); setSection(Section.GRAPH); }
         wasInSubGraph = sub;
 
         int w = ed.host.canvasWidth(), h = ed.host.canvasHeight();
@@ -890,7 +1045,7 @@ final class GraphSidebar {
             case GRAPH -> ICON_BLOCK;
             case BOOKMARKS -> ICON_BOOKMARK;
             case SNAP -> ICON_SNAP;
-            case TBAR -> NodeRenderer.isToolbarBottom() ? ICON_BAR_BOTTOM : ICON_BAR_TOP;
+            case TBAR -> ed.renderer.toolbarAtBottom() ? ICON_BAR_BOTTOM : ICON_BAR_TOP;
             case FILES -> ICON_FOLDER;
             case MONITOR -> ICON_MONITOR;
             case TERMINAL -> ICON_TERMINAL;
@@ -965,10 +1120,21 @@ final class GraphSidebar {
 
     /** 画出当前方块已注册的第三方设置页入口行。/ Draws the registered third-party
      *  settings entry rows for the current block. */
+    private final java.util.ArrayList<String> addonTitles = new java.util.ArrayList<>();
     private void drawAddonPanelRows(GuiGraphics g, int mx, int my) {
+        if (ed.spectatorView()) {
+            for (int i = 0; i < panelRows.size(); i++)
+                drawBlockRow(g, mx, my, blockPanelRowRect(i), panelRows.get(i), 7 + i, false, false);
+            return;
+        }
         var panels = BlockSettingsPanelRegistry.panelsFor(ed.host.blockId());
-        for (int i = 0; i < panels.size(); i++)
-            drawBlockRow(g, mx, my, blockPanelRowRect(i), panels.get(i).title(), 7 + i, false, false);
+        addonTitles.clear();
+        for (int i = 0; i < panels.size(); i++) {
+            String title = panels.get(i).title();
+            int[] rect = blockPanelRowRect(i);
+            if (rect[1] < ed.host.canvasHeight()) addonTitles.add(title);
+            drawBlockRow(g, mx, my, rect, title, 7 + i, false, false);
+        }
     }
 
     /** 方块机制行：悬停提亮 + 按下短促提亮（120ms）；过滤开关开/关用填充与文字区分。
@@ -1036,7 +1202,9 @@ final class GraphSidebar {
         g.drawString(Minecraft.getInstance().font, "§l" + blockSettingsTitle,
             p[0] + 8, p[1] + 8, NodeRenderer.CCT(), false);
         var mc = Minecraft.getInstance();
-        if (blockSettingsPage != null)
+        if (panel != null) BlockSettingsPage.renderPanel(panel, g, mc.font, p[0] + 8, p[1] + 24,
+            p[2] - 16, p[3] - 32, (int) mx, (int) my);
+        else if (blockSettingsPage != null)
             blockSettingsPage.render(g, mc.font, p[0] + 8, p[1] + 24, p[2] - 16, p[3] - 24 - 8, mx, my, 0f);
     }
 
@@ -1288,7 +1456,16 @@ final class GraphSidebar {
     }
 
     private int importMaxScroll() {
-        return Math.max(0, filesList.size() - importVisibleRows());
+        return Math.max(0, importCount() - importVisibleRows());
+    }
+
+    private int importCount() {
+        return panel == null ? filesList.size() : Math.clamp(panel.getInt("fileCount"), 0, 1_000_000);
+    }
+
+    private String importName(int row) {
+        String name = filesList.get(row).getFileName().toString();
+        return name.toLowerCase(Locale.ROOT).endsWith(".nbt") ? name.substring(0, name.length() - 4) : name;
     }
 
     /** 主视图行绘制：左像素图标 + 右标签（自绘位图，沿图标条口径）。
@@ -1413,7 +1590,7 @@ final class GraphSidebar {
             br[0] + 8, br[1] + 4, backHover ? EditorTheme.get().textBright() : EditorTheme.get().text(), false);
 
         int[] lr = importListRect();
-        if (filesList.isEmpty()) {
+        if (importCount() == 0) {
             g.drawString(mc.font, "§7" + I18n.get("gui.create_schematic_compute.files_import_empty"),
                 p[0] + 8, FILES_LIST_TOP + 4, EditorTheme.get().textBright(), false);
             return;
@@ -1422,13 +1599,13 @@ final class GraphSidebar {
         if (filesScroll > maxScroll) filesScroll = maxScroll;
         if (filesScroll < 0) filesScroll = 0;
         int visible = importVisibleRows();
-        int endIdx = Math.min(filesList.size(), filesScroll + visible);
+        int endIdx = Math.min(importCount(), filesScroll + visible);
+        if (panel != null) endIdx = Math.min(endIdx, filesScroll + panelRows.size());
         for (int i = filesScroll; i < endIdx; i++) {
             int ry = lr[1] + (i - filesScroll) * FILES_LIST_ROW_H;
             boolean hover = mx >= lr[0] && mx <= lr[0] + lr[2] && my >= ry && my <= ry + FILES_LIST_ROW_H;
             if (hover) g.fill(lr[0], ry, lr[0] + lr[2], ry + FILES_LIST_ROW_H, NodeRenderer.HOV());
-            String name = filesList.get(i).getFileName().toString();
-            if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".nbt")) name = name.substring(0, name.length() - 4);
+            String name = panel == null ? importName(i) : panelRows.get(i - filesScroll);
             name = mc.font.plainSubstrByWidth(name, lr[2] - 8);
             g.drawString(mc.font, (hover ? "§e" : "§7") + name, lr[0] + 4, ry + 4, 0xFFFFFFFF, false);
         }
@@ -1838,6 +2015,7 @@ final class GraphSidebar {
     /** 只有新完成的快照才自动切页；来回切换保留阅读位置。 / Only a newly completed
      *  snapshot opens the report automatically; manual switches retain the reading position. */
     private void syncReportPage() {
+        if (panel != null) return;
         var b = ed.perfBench;
         if (b.hasLastResults() && b.results() != displayedResults) {
             displayedResults = b.results();
@@ -1853,7 +2031,41 @@ final class GraphSidebar {
     }
 
     private boolean showingReport() {
-        return monitorPage == MonitorPage.REPORT && ed.perfBench.hasLastResults();
+        return monitorPage == MonitorPage.REPORT && (panel == null ? ed.perfBench.hasLastResults() : panelReport != null);
+    }
+
+    private void captureMonitor(CompoundTag t) {
+        t.putBoolean("report", monitorPage == MonitorPage.REPORT);
+        t.putBoolean("hasReport", ed.perfBench.hasLastResults());
+        t.putBoolean("canRun", ed.host.canStartPerfTest());
+        var status = monitorStatus();
+        if (status.warning() != null) t.putString("precondition", ArGraphPresentation.limit(status.warning(), 128));
+        t.putBoolean("lost", status.focusLost());
+        t.putBoolean("aborted", status.aborted());
+        if (showingReport()) {
+            t.putInt("scroll", perfReportScroll);
+            t.putBoolean("copied", System.currentTimeMillis() < perfCopiedUntil);
+            t.put("result", ArMonitorReport.local(ed.perfBench).capture(PERF_HIST_BUCKETS));
+        } else if (monitorPage == MonitorPage.LIVE) {
+            t.putInt("fps", Minecraft.getInstance().getFps());
+            int[] samples = new int[fpsHistLen];
+            for (int i = 0; i < samples.length; i++) samples[i] = Math.round(fpsHist[i]);
+            t.putIntArray("samples", samples);
+            var runtime = Runtime.getRuntime();
+            t.putLong("used", (runtime.totalMemory() - runtime.freeMemory()) >> 20);
+            t.putLong("max", runtime.maxMemory() >> 20);
+        }
+    }
+
+    private void applyMonitor(CompoundTag t) {
+        monitorPage = t.getBoolean("report") ? MonitorPage.REPORT : MonitorPage.LIVE;
+        perfCopiedUntil = t.getBoolean("copied") ? Long.MAX_VALUE : 0;
+        perfReportScroll = t.getInt("scroll");
+        panelReport = ArMonitorReport.read(t.getCompound("result"));
+        displayedResults = panelReport == null ? List.of() : panelReport.results();
+        int[] values = t.getIntArray("samples");
+        fpsHistLen = Math.min(HIST_SLOTS, values.length);
+        for (int i = 0; i < fpsHistLen; i++) fpsHist[i] = Math.clamp(values[i], 0, 1_000_000);
     }
 
     private record MonitorStatus(String warning, boolean focusLost, boolean aborted) {
@@ -1861,6 +2073,9 @@ final class GraphSidebar {
     }
 
     private MonitorStatus monitorStatus() {
+        if (panel != null) return new MonitorStatus(panel.contains("precondition")
+            ? ArGraphPresentation.limit(panel.getString("precondition"), 128) : null,
+            panel.getBoolean("lost"), panel.getBoolean("aborted"));
         var b = ed.perfBench;
         if (showingReport()) {
             var env = b.reportEnvironment();
@@ -1913,7 +2128,8 @@ final class GraphSidebar {
         if (bottom > top) {
             g.enableScissor(x - 2, top, x + w + 2, bottom);
             try {
-                if (monitorPage == MonitorPage.LIVE) renderLiveReadings(g, f, x, w, top, bottom, mc.getFps());
+                if (monitorPage == MonitorPage.LIVE) renderLiveReadings(g, f, x, w, top, bottom,
+                    panel == null ? mc.getFps() : Math.clamp(panel.getInt("fps"), 0, 1_000_000));
                 else if (showingReport()) renderPerfFinished(g, f, x, w, top, bottom, layout);
                 else {
                     int y = drawMonitorText(g, f, "empty", x, w, top + 6, bottom, NodeRenderer.CCT());
@@ -1948,8 +2164,9 @@ final class GraphSidebar {
                 : "gui.create_schematic_compute.perfbench.copy"), copied);
         }
         drawPerfButton(g, f, perfActionRect(p, layout, false), mx, my,
-            I18n.get(ed.perfBench.hasLastResults() ? "gui.create_schematic_compute.perfbench.rerun"
-                : "gui.create_schematic_compute.perfbench.run"), ed.host.canStartPerfTest());
+            I18n.get((panel == null ? ed.perfBench.hasLastResults() : panel.getBoolean("hasReport"))
+                ? "gui.create_schematic_compute.perfbench.rerun" : "gui.create_schematic_compute.perfbench.run"),
+            panel == null ? ed.host.canStartPerfTest() : panel.getBoolean("canRun"));
     }
 
     private static void drawPerfButton(GuiGraphics g, Font f, int[] r, int mx, int my, String text, boolean active) {
@@ -1973,7 +2190,7 @@ final class GraphSidebar {
 
     private void renderLiveReadings(GuiGraphics g, Font f, int x, int w, int top, int bottom, int fps) {
         long now = System.currentTimeMillis();
-        if (now - lastSampleAt >= SAMPLE_MS) {
+        if (panel == null && now - lastSampleAt >= SAMPLE_MS) {
             if (now - lastSampleAt >= HIST_SLOTS * SAMPLE_MS) fpsHistLen = 0;
             lastSampleAt = now;
             if (fpsHistLen == HIST_SLOTS) {
@@ -2013,8 +2230,8 @@ final class GraphSidebar {
         }
 
         var runtime = Runtime.getRuntime();
-        long used = (runtime.totalMemory() - runtime.freeMemory()) >> 20;
-        long max = Math.max(1, runtime.maxMemory() >> 20);
+        long used = panel == null ? (runtime.totalMemory() - runtime.freeMemory()) >> 20 : Math.max(0, panel.getLong("used"));
+        long max = Math.max(1, panel == null ? runtime.maxMemory() >> 20 : panel.getLong("max"));
         y = monRow(g, f, x, w, base + 8, I18n.get("gui.create_schematic_compute.perfmon.memory"),
             used + " / " + max + " MiB");
         g.fill(x, y, x + w, y + 4, NodeRenderer.PBR());
@@ -2070,7 +2287,7 @@ final class GraphSidebar {
     private record ReportSections(int summary, int environment, int table, int histogram, int trends, int end) {}
 
     private ReportSections reportSections(int w) {
-        int rows = ed.perfBench.results().size();
+        int rows = displayedResults.size();
         int summary = 16;
         int env = summary + perfSummaryRows(w) * PERF_ROW_H + 8;
         int table = env + PERF_ROW_H + 8;
@@ -2086,7 +2303,7 @@ final class GraphSidebar {
 
     private void renderPerfFinished(GuiGraphics g, Font f, int x, int w, int top, int bottom,
                                     PerfMonitorLayout.Vertical layout) {
-        var b = ed.perfBench;
+        var b = panel != null ? panelReport : ArMonitorReport.local(ed.perfBench);
         var sections = reportSections(w);
         perfReportScroll = Math.clamp(perfReportScroll, 0, layout.maxScroll(sections.end()));
         int y = top - perfReportScroll;
@@ -2134,7 +2351,7 @@ final class GraphSidebar {
      *  / The rating row: the global 1% low banded into a coloured ★ word, plus the "worst shot
      *  X" (short name + FPS) right-aligned when it fits. */
     private void drawPerfRatingRow(GuiGraphics g, Font f, int x0, int w, int y,
-                                   PerfBenchDriver b, PerfBenchmark.Summary s) {
+                                   ArMonitorReport b, PerfBenchmark.Summary s) {
         PerfBenchmark.Rating rating = PerfBenchmark.rating(s.low1Fps());
         String line = I18n.get("gui.create_schematic_compute.perfbench.rating_line",
             I18n.get(ratingKey(rating)));
@@ -2156,7 +2373,7 @@ final class GraphSidebar {
      *  trend window's own drawing), median / p99 vertical tick lines plus a value row beneath;
      *  the axis only with no samples. */
     private void drawPerfHistogram(GuiGraphics g, Font f, int x0, int w, int y,
-                                   PerfBenchmark.Summary s, PerfBenchDriver b) {
+                                   PerfBenchmark.Summary s, ArMonitorReport b) {
         g.drawString(f, I18n.get("gui.create_schematic_compute.perfbench.hist_title"),
             x0, y, NodeRenderer.CCT(), false);
         String peak = I18n.get("gui.create_schematic_compute.perfbench.hist_max",
@@ -2210,7 +2427,7 @@ final class GraphSidebar {
      *  bar (full scale = the ladder cap of the peak chapter FPS) with the **1% low blue tick**
      *  (same colour as the trend window). */
     private void drawPerfChapterRowFull(GuiGraphics g, Font f, int x0, int w, int y,
-                                        PerfBenchmark.Result r, boolean band, PerfBenchDriver b) {
+                                        PerfBenchmark.Result r, boolean band, ArMonitorReport b) {
         if (band) g.fill(x0 - 2, y - 1, x0 + w + 2, y + PERF_CHAPTER_ROW_H_FULL - 1,
             NodeRenderer.withAlpha(NodeRenderer.ACC(), 0x10));
         drawPerfTableRow(g, f, x0, w, y, r);
@@ -2228,7 +2445,7 @@ final class GraphSidebar {
 
     /** 各段峰值 FPS（走势条满格用的阶梯档输入）。 / The peak chapter FPS (the ladder-cap input
      *  for the bar full scale). */
-    private static double perfPeakChapterFps(PerfBenchDriver b) {
+    private static double perfPeakChapterFps(ArMonitorReport b) {
         double peak = 0;
         for (PerfBenchmark.Result r : b.results()) peak = Math.max(peak, r.fps());
         return peak;
@@ -2280,7 +2497,7 @@ final class GraphSidebar {
      *  hitches; canvas mean / canvas p95; worst-shot FPS / frame samples. The right group is
      *  skipped when it does not fit (perfSumPair adapts). */
     private void drawPerfSummaryFull(GuiGraphics g, Font f, int x0, int w, int y,
-                                     PerfBenchDriver b) {
+                                     ArMonitorReport b) {
         var s = b.summary();
         int pairH = perfSummaryRows(w) / 5 * PERF_ROW_H;
         perfSumPair(g, f, x0, w, y,
@@ -2454,7 +2671,8 @@ final class GraphSidebar {
         int[] ir = inputRowRect();
         int top = p[1] + 26, bottom = ir[1] - 6, rowH = 10;
         int rows = Math.max(0, (bottom - top) / rowH);
-        var lines = core.outputSnapshot();
+        var lines = panel == null ? core.outputSnapshot() : panelRows.reversed();
+        boolean focused = panel == null ? core.isFocused() : panel.getBoolean("inputFocus");
         int maxScroll = Math.max(0, lines.size() - rows);
         if (consoleScroll > maxScroll) consoleScroll = maxScroll;
         if (consoleScroll < 0) consoleScroll = 0;
@@ -2465,18 +2683,18 @@ final class GraphSidebar {
             g.drawString(mc.font, mc.font.plainSubstrByWidth(s, ir[2]), p[0] + 8, top + i * rowH, EditorTheme.get().textMuted(), false);
         }
         g.fill(ir[0], ir[1], ir[0] + ir[2], ir[1] + ir[3], EditorTheme.get().insetBg());
-        g.renderOutline(ir[0], ir[1], ir[2], ir[3], core.isFocused() ? NodeRenderer.ACC() : EditorTheme.get().panelBorder());
+        g.renderOutline(ir[0], ir[1], ir[2], ir[3], focused ? NodeRenderer.ACC() : EditorTheme.get().panelBorder());
         // 输入行 + 插入符（聚焦时半秒闪烁；超宽按可见宽度截断，插入符越界不画）。
         // Input row + caret (half-second blink while focused; overlong text truncates to the
         // visible width and an off-panel caret is not drawn).
-        String in = core.inputLine();
-        int caret = core.caretIndex();
+        String in = panel == null ? core.inputLine() : ArGraphPresentation.limit(panel.getString("input"), 256);
+        int caret = panel == null ? core.caretIndex() : Math.max(0, panel.getInt("cursor"));
         g.drawString(mc.font, mc.font.plainSubstrByWidth("> " + in, ir[2] - 8), ir[0] + 4, ir[1] + 4, EditorTheme.get().textMuted(), false);
-        if (core.isFocused() && (System.currentTimeMillis() / 500) % 2 == 0) {
+        if (focused && (System.currentTimeMillis() / 500) % 2 == 0) {
             int cx = ir[0] + 4 + mc.font.width(in.substring(0, Math.min(caret, in.length()))) + mc.font.width("> ");
             if (cx < ir[0] + ir[2] - 3) g.fill(cx, ir[1] + 4, cx + 1, ir[1] + 12, EditorTheme.get().textMuted());
         }
-        if (core.isAwaitingResponse()) {
+        if (panel == null ? core.isAwaitingResponse() : panel.getBoolean("waiting")) {
             String wait = "…";
             g.drawString(mc.font, wait, ir[0] + ir[2] - 4 - mc.font.width(wait), ir[1] + 4, EditorTheme.get().textMuted(), false);
         }

@@ -155,6 +155,28 @@ final class NodeLibraryDrag {
 
     void cancel() { clearGesture(); }
 
+    // 旁观虚影只复用绘制，不模拟按下或松手，不轮询本机鼠标。
+    // Reuse ghost painting without generating presses, releases or polling the viewer's mouse.
+    void capturePanel(net.minecraft.nbt.CompoundTag tag) {
+        if (!dragging || preview == null) return;
+        tag.putString("ghost", type.id);
+        if (customId != null) tag.putString("custom", ArGraphPresentation.limit(customId, 128));
+        tag.putFloat("gx", (float) curX - grabDx);
+        tag.putFloat("gy", (float) curY - grabDy);
+        tag.putFloat("gz", previewZoom);
+    }
+
+    void applyPanel(net.minecraft.nbt.CompoundTag tag) {
+        clearGesture();
+        var nodeType = NodeType.BY_ID.get(tag.getString("ghost"));
+        if (nodeType == null) return;
+        String id = nodeType == NodeType.CUSTOM ? ArGraphPresentation.limit(tag.getString("custom"), 128) : null;
+        preview = new GraphNode(0, nodeType, id, 0, 0);
+        curX = ArGraphPresentation.coord(tag.getFloat("gx"));
+        curY = ArGraphPresentation.coord(tag.getFloat("gy"));
+        previewZoom = Math.clamp(ArGraphPresentation.coord(tag.getFloat("gz")), 0.1f, 2f);
+    }
+
     private void clearGesture() {
         pressed = false;
         dragging = false;
@@ -170,6 +192,10 @@ final class NodeLibraryDrag {
     /** 拖动中的虚影（最后绘制，盖在侧栏与菜单之上；磁贴预览同尺寸）。
      *  The dragged ghost (drawn last, above the sidebar and menu; the tile's preview size). */
     void renderGhost(GuiGraphics g) {
+        if (ed.spectatorView()) {
+            if (preview != null) paintGhost(g);
+            return;
+        }
         if (!pressed) return;
         // 松手丢失自愈：窗口失焦 / 切屏时 GLFW 可能不派发 mouseReleased——每帧轮询物理
         // 左键态，抬起即取消（与平移的自愈同口径）。虚影不得跨帧残留在画布上。
@@ -182,6 +208,10 @@ final class NodeLibraryDrag {
             return;
         }
         if (!dragging || preview == null) return;
+        paintGhost(g);
+    }
+
+    private void paintGhost(GuiGraphics g) {
         float x = (float) curX - grabDx, y = (float) curY - grabDy;
         float w = NodeRenderer.nw(preview) * previewZoom;
         float h = NodeRenderer.nh(preview) * previewZoom;
@@ -190,7 +220,7 @@ final class NodeLibraryDrag {
         g.fill((int) x + 1, (int) y + 2, (int) (x + w) + 3, (int) (y + h) + 4, 0x33000000);
         NodeRenderer.renderPreviewNodes(g,
             v -> x + v * previewZoom, v -> y + v * previewZoom, previewZoom,
-            List.of(preview), null);
+            List.of(preview), null, Map.of(), ed.spectatorView());
     }
 
     /** 落点虚影：从节点位置向外放大、渐隐（在节点之前绘制，节点缩放时正好从它里面长出来）。

@@ -18,7 +18,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import org.jetbrains.annotations.NotNull;
-import org.joml.Vector3d;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,11 +32,11 @@ import java.util.UUID;
  * renewal when held still) and final {@link #PHASE_END} on release or cancel.
  *
  * <p><b>服务端权威</b>，裁定逻辑在 {@link MoveRules#decide}（纯逻辑，单测覆盖）：三种包先过同一道门
- * ——真实面板、发送者是<b>本图编辑会话</b>成员、图可达（Sable 感知）、<b>玩家眼睛到面板当前位置
+ * ——真实面板、发送者是<b>本面板操作者</b>、图和宿主仍有效、<b>玩家眼睛到面板当前位置
  * 的三维距离不超过 16 格</b>。所有权只由成功的起手取得；流包只许当前合法持有人续租，绝不自行
  * 抢占空闲锁。拖动进行期间暂停旧 Sable 锚跟随；松手（或超时 / 登出）收口后若拖动中发生过移动，
  * 以最终合法世界落点重新判定所属 Sable 结构并广播同步；未移动过则恢复原锚跟随。</p>
- * <p><b>Server authority</b>, ruled by {@link MoveRules#decide} (pure logic, unit-tested). During
+ * <p><b>Server authority</b>, ruled by {@link MoveRules#decide} for this panel's operator only. During
  * an active drag the old Sable anchor is paused; on release (or timeout / logout) any moved panel
  * re-evaluates its Sable anchor from the final legal world drop point and broadcasts its pose,
  * while an unmoved panel resumes its intact old anchor.</p>
@@ -185,21 +184,19 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
 
             boolean wasHolderBefore = kind == Phase.END && OWNERS.isOwner(entityId, who, nowMs);
             boolean movedBefore = wasHolderBefore && OWNERS.hasMoved(entityId, who, nowMs);
-            // 只有本人打开的这一面板能拖离宿主。普通近距编辑者仍受原来的宿主距离限制。
-            // Only the bound panel may travel away from its host. Ordinary editors keep the host gate.
+            // 仅能移动本人打开的面板，普通全屏编辑者与同图别的面板操作者都无权拖动。
+            // Neither fullscreen editors nor operators of other panels of the same graph may move this panel.
             boolean bound = ArPanelSessions.sessionId(sp, panel) > 0;
-            Vector3d hc = bound ? null : SablePacketHelper.hostWorldCenter(sw, host, new Vector3d());
-            double[] hostCenter = hc == null ? null : new double[] {hc.x, hc.y, hc.z};
             Verdict target = kind == Phase.BEGIN ? Verdict.OK
                 : MoveRules.check(panel.getX(), panel.getY(), panel.getZ(), x, y, z,
-                    eye.x, eye.y, eye.z, hostCenter);
+                    eye.x, eye.y, eye.z, null);
 
             // 在当前维度清扫作用域内跑 decide：绝不静默删掉其他维度面板的过期锁
             // Scope sweep inside decide to sw so other levels' expired locks are never silently dropped.
             Decision d = OWNERS.runWithSweepScope(id -> sw.getEntity(id) instanceof ArPanelEntity, () ->
                 MoveRules.decide(kind,
                     EditSessionRegistry.getEditors(sw, host).contains(who),
-                    (bound || !ArPanelSessions.isPanelEditor(sp, host)) && ArPanelSessions.canReach(sp, host),
+                    bound && ArPanelSessions.canReach(sp, host),
                     MoveRules.distSq(panel.getX(), panel.getY(), panel.getZ(), eye.x, eye.y, eye.z),
                     target, OWNERS, entityId, who, nowMs));
             if (d == Decision.GRABBED) return;                            // 起手不落位 / a grab moves nothing

@@ -37,6 +37,35 @@ class ArPanelDevicesTest {
     private final ArPanelDevices devices = new ArPanelDevices(host, sent::add);
 
     @Test
+    void panelPreviewRoundTripsVisibleControlsWithoutApplyingSettings() {
+        var preview = new ArPanelDevices(host, p -> fail("a spectator must never send settings"));
+        devices.receive(new RadarSettingsPacket(POS, 72, 1, true, false, true, 0, true, 17f), Direction.EAST);
+        devices.receive(new RadarVisualSettingsPacket(POS, 1, 8, 2f, 1f, -5f), Direction.EAST);
+        var tag = devices.capture();
+        assertFalse(tag.contains("excludeHost"));
+        preview.restorePreview(tag);
+        assertEquals(72, preview.radar().scanRange());
+        assertEquals(-5f, preview.radar().displayZ());
+        assertEquals(tag, preview.capture());
+
+        var monitor = new ArPanelDevices(host, sent::add);
+        monitor.receive(new MonitorSettingsPacket(POS, 3, 2, 1, 2, 3, 4, 5, 6, true, 1.5f), Direction.WEST);
+        preview.restorePreview(monitor.capture());
+        assertNull(preview.radar());
+        assertEquals(monitor.capture(), preview.capture());
+        preview.display().enterDisplayMode();
+        preview.restorePreview(monitor.capture());
+        assertTrue(preview.display().active());
+
+        var amp = new ArPanelDevices(host, sent::add);
+        amp.receive(new AmplifierSettingsPacket(POS, 25), Direction.NORTH);
+        preview.restorePreview(amp.capture());
+        assertNull(preview.display());
+        assertEquals(25, preview.amplifier().monitoredNode());
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test
     void radarWaitsForBothGroupsAndPreservesUnexposedFieldsAndVisualDeltas() {
         devices.receive(new RadarSettingsPacket(POS, 90, 1, true, false, true, 0, true, 5f), Direction.SOUTH);
         assertNull(devices.radar());

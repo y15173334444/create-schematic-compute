@@ -101,6 +101,14 @@ public class AllPackets {
                                 io.github.y15173334444.create_schematic_compute.graph.GraphOp.reject(
                                     refused, sp.getUUID())));
                     }
+                    // 丢弃开关屏包也要释放对应操作权，避免面板长期占用。
+                    // Rejected lifecycle packets must not strand an operator on the panel.
+                    if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                        if (payload instanceof ArPanelJoinPacket join)
+                            ctx.enqueueWork(() -> ArPanelSessions.rejectJoin(sp, join));
+                        if (payload instanceof ArPanelLeavePacket leave)
+                            ctx.enqueueWork(() -> ArPanelSessions.rejectLeave(sp, leave));
+                    }
                     // 雷达直控采用乐观预览。拒绝时只标记待校正，不逐包回发。
                     // Mark optimistic radar toggles for correction without replying to each rejected packet.
                     if (payload instanceof ArPanelDevicePacket packet && packet.settings() instanceof RadarSettingsPacket
@@ -236,6 +244,12 @@ public class AllPackets {
                 rateLimited(ArPanelJoinPacket.TYPE, C2SPacketRateGuard.JOIN, ArPanelJoinPacket::handle));
         registrar.playToServer(ArPanelLeavePacket.TYPE, ArPanelLeavePacket.CODEC,
                 rateLimited(ArPanelLeavePacket.TYPE, C2SPacketRateGuard.LEAVE, ArPanelLeavePacket::handle));
+        registrar.playToClient(ArPanelFeedPacket.TYPE, ArPanelFeedPacket.CODEC, ArPanelFeedPacket::handle);
+        registrar.playToClient(ArPanelViewPacket.TYPE, ArPanelViewPacket.CODEC, ArPanelViewPacket::handle);
+        registrar.playToServer(ArPanelWatchPacket.TYPE, ArPanelWatchPacket.CODEC,
+                rateLimited(ArPanelWatchPacket.TYPE, C2SPacketRateGuard.AR_PANEL_WATCH, ArPanelWatchPacket::handle));
+        registrar.playToServer(ArPanelPublishPacket.TYPE, ArPanelPublishPacket.CODEC,
+                rateLimited(ArPanelPublishPacket.TYPE, C2SPacketRateGuard.AR_PANEL_PUBLISH, ArPanelPublishPacket::handle));
         registrar.playToClient(ArPanelGraphPacket.TYPE, ArPanelGraphPacket.CODEC, ArPanelGraphPacket::handle);
         registrar.playToClient(ArPanelStatePacket.TYPE, ArPanelStatePacket.CODEC, ArPanelStatePacket::handle);
         registrar.playToServer(ArPanelDevicePacket.TYPE, ArPanelDevicePacket.CODEC,

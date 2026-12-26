@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.renderer;
 
 import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
@@ -14,9 +15,15 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.neoforged.neoforge.client.GlStateBackup;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL21;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -134,6 +141,7 @@ public final class ArPanelContentSurface {
     }
 
     private static final long SPECTATOR_INTERVAL_MS = 100;
+    private static final GlStateBackup HUD_STATE = new GlStateBackup();
     private static TextureTarget target;
 
     /** 独立复制纹理的 GL id 由 TextureManager.release 经 AbstractTexture.releaseId 释放。
@@ -153,6 +161,17 @@ public final class ArPanelContentSurface {
 
         @Override public void load(ResourceManager manager) {
             // 内容来自离屏复制，无资源文件。 / Content comes from the FBO, with no file to load.
+        }
+
+        private void bindForWrite(int w, int h) {
+            bind();
+            if (physW == w && physH == h) return;
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, w, h, 0,
+                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
         }
 
         boolean needsPaint(ContentPainter painter, boolean editing, long now, int w, int h, double scale) {
@@ -193,9 +212,16 @@ public final class ArPanelContentSurface {
     /** 其余面板 → 旁观画笔（逐面板缓存）。 / every other panel → the spectator painter (cached per panel). */
     private static final Map<Integer, ContentPainter> spectators = new HashMap<>();
 
+    /** 交接或退订后弃用旧画笔，下一帧立即重绘，避免在刷新间隔内显示前任的草稿。
+     *  Drop the previous painter on handoff or unsubscribe so the next frame cannot reuse its drafts. */
+    public static void discardSpectator(int panelId) {
+        spectators.remove(panelId);
+    }
+
     /** 注册交互屏画笔（屏 added() 调用）。 / Register the interaction-screen painter (from the
      *  screen's added()). */
     public static void setEditorPainter(int panelId, ContentPainter painter) {
+        discardSpectator(panelId);
         editorPainters.put(panelId, painter);
     }
 
@@ -297,13 +323,25 @@ public final class ArPanelContentSurface {
                               float vw, float vh, int iw, int ih) {
         final int cw = canvasW(), ch = canvasH();
         Matrix4f prevProj = RenderSystem.getProjectionMatrix();
+        var prevSort = RenderSystem.getVertexSorting();
+        int previousUnit = GlStateManager._getActiveTexture();
+        int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int unpack = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
+        RenderSystem.backupGlState(HUD_STATE);
+        int[] scissor = HUD_STATE.scissorEnabled ? new int[4] : null;
+        if (scissor != null) GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, scissor);
         var mv = RenderSystem.getModelViewStack();
         mv.pushMatrix();
         try {
+            // 原版建纹理传空指针。若残留 PBO，这个参数会变成缓冲区偏移。
+            // Vanilla allocates texture storage with a null pointer. A bound PBO would turn it into an offset.
+            if (unpack != 0) GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
             // scissor 必须先关：clear 本身受 scissor 态影响，遗留的裁剪框会把清屏一起裁掉。
             // The scissor must be off first: clear itself is scissored, so a leftover clip rect
             // would cut the clear too.
             RenderSystem.disableScissor();
+            RenderSystem.colorMask(true, true, true, true);
+            RenderSystem.depthMask(true);
             if (target == null) target = new TextureTarget(cw, ch, true, Minecraft.ON_OSX);
             else if (target.width != cw || target.height != ch) target.resize(cw, ch, Minecraft.ON_OSX);
             target.setClearColor(BG_R, BG_G, BG_B, BG_A);
@@ -331,39 +369,27 @@ public final class ArPanelContentSurface {
             painter.paint(g, mc, iw, ih);
             g.flush();
             // 降级链 ②：本环境采样「当过渲染目标的纹理」不出正确内容——画完把 FBO 复制进普通纹理，
-            // 世界 quad 采样副本。裸 GL 仅此一处。
+            // 世界 quad 采样副本。防止画笔切换了读目标，复制前再次重绑。
             // Fallback chain step 2: in this environment sampling a texture that has served as a
             // render target yields wrong content — copy the FBO into a plain texture after
-            // painting; the world quad samples the copy. The only raw GL in this class.
-            s.bind();
-            if (s.physW != cw || s.physH != ch) {
-                org.lwjgl.opengl.GL11.glTexImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
-                    org.lwjgl.opengl.GL11.GL_RGBA8, cw, ch, 0,
-                    org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE,
-                    (java.nio.ByteBuffer) null);
-                org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
-                    org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_LINEAR);
-                org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
-                    org.lwjgl.opengl.GL11.GL_TEXTURE_MAG_FILTER, org.lwjgl.opengl.GL11.GL_LINEAR);
-                org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
-                    org.lwjgl.opengl.GL11.GL_TEXTURE_WRAP_S, org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE);
-                org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
-                    org.lwjgl.opengl.GL11.GL_TEXTURE_WRAP_T, org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE);
-            }
-            // FBO 仍绑在 READ 面（bindWrite 绑 GL_FRAMEBUFFER = 读写两面）——此刻复制
-            // The FBO is still bound on the read side (bindWrite binds GL_FRAMEBUFFER = both) —
-            // copy now.
-            org.lwjgl.opengl.GL11.glCopyTexSubImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
-                0, 0, 0, 0, cw, ch);
+            // painting. Rebind in case the painter switched the read target.
+            target.bindWrite(false);
+            s.bindForWrite(cw, ch);
+            GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, cw, ch);
         } finally {
             mv.popMatrix();
             RenderSystem.applyModelViewMatrix();
             if (target != null) target.unbindWrite();
-            RenderSystem.setProjectionMatrix(prevProj, VertexSorting.ORTHOGRAPHIC_Z);
+            RenderSystem.setProjectionMatrix(prevProj, prevSort);
             // 主目标重绑（防御：任何中途异常都不能把 FBO 留成当前写入目标）
             // Rebind the main target defensively: no mid-frame exception may leave the FBO as
             // the current write target.
             mc.getMainRenderTarget().bindWrite(true);
+            if (unpack != 0) GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, unpack);
+            GlStateManager._activeTexture(previousUnit);
+            GlStateManager._bindTexture(previousTexture);
+            RenderSystem.restoreGlState(HUD_STATE);
+            if (scissor != null) RenderSystem.enableScissor(scissor[0], scissor[1], scissor[2], scissor[3]);
         }
     }
 

@@ -164,18 +164,15 @@ class ArPanelBatchWiringTest {
         assertTrue(move.contains("MoveRules.decide(kind,"), "every packet is ruled by the pure decision");
         assertTrue(move.contains("EditSessionRegistry.getEditors(sw, host).contains(who)"),
             "only a member of this graph's edit session can hold the drag lock");
-        assertTrue(move.contains("ArPanelSessions.canReach(sp, host)"), "the edit-op reach gate");
-        assertTrue(move.contains("bound || !ArPanelSessions.isPanelEditor(sp, host)"),
-            "one panel's opening cannot move another panel of the same graph");
+        assertTrue(move.contains("bound && ArPanelSessions.canReach(sp, host)"),
+            "only this panel's operator may drag it, even near the graph host");
         assertTrue(move.contains("boolean bound = ArPanelSessions.sessionId(sp, panel) > 0;"));
-        assertTrue(move.contains("bound ? null : SablePacketHelper.hostWorldCenter("),
-            "only the opened panel bypasses the host-distance limit");
+        assertFalse(move.contains("ArPanelSessions.isPanelEditor("), "no ordinary editor fallback");
         assertTrue(read("network/ArPanelSessions.java").contains("SablePacketHelper.isWithinReachableRange("),
             "ordinary editors retain Sable reach");
         assertTrue(move.contains("MoveRules.distSq(panel.getX(), panel.getY(), panel.getZ(), eye.x, eye.y, eye.z)"),
             "the 3-D player-eye-to-panel distance feeds the every-phase gate");
-        assertTrue(move.contains("SablePacketHelper.hostWorldCenter(sw, host, new Vector3d())"),
-            "the host's world-space centre comes from the Sable pose-library conversion");
+        assertTrue(move.contains("eye.x, eye.y, eye.z, null)"), "the operator can move a panel far from its host");
         assertFalse(move.contains("currentNearHost("),
             "no host gate on the panel's current position (an edge-summoned panel must be draggable back)");
         assertFalse(move.contains("OWNERS.tryClaim"), "claims happen only inside the pure decision (BEGIN)");

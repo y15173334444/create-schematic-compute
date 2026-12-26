@@ -14,6 +14,7 @@ import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.MusicTransport;
 import io.github.y15173334444.create_schematic_compute.graph.NbsSong;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.NoteEvent;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditOpPacket;
 import io.github.y15173334444.create_schematic_compute.network.GraphSaveRequestPacket;
@@ -26,16 +27,24 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import static io.github.y15173334444.create_schematic_compute.client.ArPanelMediaView.checked;
+import static io.github.y15173334444.create_schematic_compute.client.ArPanelMediaView.readField;
+import static io.github.y15173334444.create_schematic_compute.client.ArPanelMediaView.writeField;
 
 /**
  * NBS 钢琴卷帘编辑器屏幕（布局与输入路由），双击 MUSIC 节点打开（像素编辑器同款管线）。
@@ -181,6 +190,14 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     // ── 输入框 / edit boxes ──
     private EditBox tempoBox, layerNameBox, exportNameBox, setValueBox, songNameBox;
 
+    // 旁观曲目仅含可见音符，时间轴另用原曲总长。文件列表只保留可见行的文字。
+    // Spectator songs contain visible notes only. Keep the true length and visible file labels separately.
+    private int panelSongLength = -1;
+    private int panelImportCount;
+    private List<String> panelImportNames;
+    private boolean spectator() { return panelSongLength >= 0; }
+    private int displayedLength() { return spectator() ? panelSongLength : kernel.song().computeLength(); }
+
     public NbsEditorScreen(BlockPos pos, GraphNode node, Screen returnScreen, int ownerNodeId) {
         super(Component.translatable("container." + SchematicCompute.MOD_ID + ".nbs_editor"));
         this.blockPos = pos;
@@ -196,6 +213,10 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     @Override
     protected void init() {
         super.init();
+        createFields();
+    }
+
+    private void createFields() {
         var font = Minecraft.getInstance().font;
         tempoBox = new EditBox(font, 0, 0, 40, 14, Component.literal(""));
         tempoBox.setMaxLength(6);
@@ -208,6 +229,277 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         setValueBox.setMaxLength(8);
         songNameBox = new EditBox(font, 0, 0, 140, 14, Component.literal(""));
         songNameBox.setMaxLength(48);
+    }
+
+    // ══════════════ 面板旁观 / panel spectators ══════════════
+
+    // 限制时间轴坐标，避免恶意滚动量使绘制循环越过整数上限。
+    // Keep the tick loops in both grids well clear of integer overflow.
+    private static final int PANEL_MAX_TICK = 1 << 28;
+    private static final int PANEL_NOTE_BYTES = 7;
+
+    void writePanelView(FriendlyByteBuf b) {
+        if (spectator() || tempoBox == null) throw new IllegalArgumentException("Inactive editor");
+        NbsSong song = kernel.song();
+        int layers = checked(Math.max(1, song.layers.size()), 1, 65535);
+        long now = System.currentTimeMillis();
+        b.writeVarInt(song.computeLength());
+        b.writeShort(song.tempo);
+        b.writeByte(song.timeSignature);
+        b.writeBoolean(song.loop);
+        b.writeBoolean(preview.playing);
+        b.writeFloat(preview.head);
+        b.writeByte(currentInstrument);
+        b.writeShort(layers);
+        b.writeShort(Math.clamp(currentLayer, 0, layers - 1));
+        b.writeBoolean(view == View.LANE);
+        if (view == View.LANE) {
+            b.writeFloat(laneGrid.scrollTick());
+            b.writeFloat(laneGrid.pxPerTick());
+            b.writeVarInt(layerScroll);
+            b.writeByte(toolKey);
+            b.writeByte(pianoStrip.startKey());
+            int lit = 0;
+            for (int i = 0; i < NbsPianoStrip.WINDOW_KEYS; i++)
+                if (keyFlashUntil[pianoStrip.startKey() + i] > now) lit |= 1 << i;
+            b.writeInt(lit);
+        } else {
+            b.writeFloat(roll.scrollTick());
+            b.writeFloat(roll.pxPerTick());
+            b.writeFloat(roll.pxPerKey());
+            b.writeFloat(roll.viewTopKey());
+        }
+        writeField(b, tempoBox);
+        b.writeBoolean(songNameEdit);
+        if (songNameEdit) writeField(b, songNameBox);
+        else ArPanelMediaView.text(b, song.songName.isEmpty() ? node.displayText : song.songName, 128);
+        ArPanelMediaView.text(b, now < feedbackUntil ? feedbackText : "", 128);
+        boolean editingLayer = nameEditLayer >= 0 && nameEditLayer < layers
+            && (view == View.ROLL ? nameEditLayer == currentLayer
+                : nameEditLayer >= layerScroll && nameEditLayer < layerScroll + (rollH() - 18) / LANE_ROW_H);
+        b.writeBoolean(editingLayer);
+        if (editingLayer) {
+            b.writeShort(nameEditLayer);
+            writeField(b, layerNameBox);
+        }
+        b.writeBoolean(layerSettingsOpen);
+        if (layerSettingsOpen) {
+            b.writeShort(Math.clamp(settingsLayer, 0, layers - 1));
+            b.writeVarInt(settingsScroll);
+        }
+        b.writeBoolean(layerOverviewOpen);
+        if (layerOverviewOpen) b.writeVarInt(overviewScroll);
+        b.writeBoolean(showGuide);
+        b.writeBoolean(fileMenuOpen);
+        b.writeBoolean(importOpen);
+        if (importOpen) {
+            b.writeVarInt(importFiles.size());
+            b.writeVarInt(importScroll);
+            for (int i = importScroll; i < Math.min(importFiles.size(), importScroll + IMPORT_ROWS); i++)
+                ArPanelMediaView.text(b, importFiles.get(i).getFileName().toString(), 96);
+        }
+        b.writeBoolean(exportOpen);
+        if (exportOpen) writeField(b, exportNameBox);
+        b.writeBoolean(setOpen);
+        if (setOpen) {
+            b.writeByte(setField);
+            b.writeBoolean(setAbsolute);
+            writeField(b, setValueBox);
+        }
+        b.writeByte(gesture);
+        if (gesture == GESTURE_MARQUEE || gesture == GESTURE_MOVING) {
+            b.writeFloat((float) pressX);
+            b.writeFloat((float) pressY);
+            b.writeFloat((float) marqX);
+            b.writeFloat((float) marqY);
+        }
+        if (gesture == GESTURE_MOVING) {
+            b.writeBoolean(moveSelDrag);
+            b.writeVarInt(moveTick);
+            b.writeShort(moveLayer);
+            b.writeByte(moveKey);
+        }
+        writeVisibleLayers(b, song);
+        writeVisibleNotes(b, song);
+    }
+
+    private void writeVisibleLayers(FriendlyByteBuf b, NbsSong song) {
+        var indices = new LinkedHashSet<Integer>();
+        if (view == View.ROLL) indices.add(currentLayer);
+        if (layerSettingsOpen) indices.add(settingsLayer);
+        if (layerOverviewOpen)
+            for (int i = overviewScroll / OVERVIEW_ROW_H; i * OVERVIEW_ROW_H < overviewScroll + OVERVIEW_VIEW_H; i++)
+                indices.add(i);
+        if (view == View.LANE)
+            for (int i = 0; i < Math.max(0, rollH() - 18) / LANE_ROW_H; i++) indices.add(layerScroll + i);
+        int sizeAt = b.writerIndex(), count = 0;
+        b.writeShort(0);
+        for (int i : indices) {
+            if (i < 0 || i >= song.layers.size()) continue;
+            if (b.maxWritableBytes() < 10 * 1024) break;
+            var layer = song.layers.get(i);
+            b.writeShort(i);
+            ArPanelMediaView.text(b, layer.name, 32);
+            b.writeBoolean(layer.locked);
+            b.writeBoolean(layer.muted);
+            b.writeByte(layer.volume);
+            b.writeByte(layer.panning);
+            count++;
+        }
+        b.setShort(sizeAt, count);
+    }
+
+    // 只遍历视口时间段，优先光标所在列，再向两侧展开。每个音符占 7 字节，选中位借用键号高位。
+    // Walk the visible time range from the pointer outwards. Each note fits in seven bytes
+    // with selection in the high bit of the key, regardless of total song length.
+    private void writeVisibleNotes(FriendlyByteBuf b, NbsSong song) {
+        boolean lane = view == View.LANE;
+        float start = lane ? laneGrid.scrollTick() : roll.scrollTick();
+        float ppt = lane ? laneGrid.pxPerTick() : roll.pxPerTick();
+        int x = rollX() + (lane ? 0 : NbsPianoRoll.GUTTER_W);
+        int right = rollX() + gridW();
+        int first = (int) start;
+        int last = (int) Math.ceil(start + Math.max(1, right - x) / ppt);
+        int focus = hoverX >= x && hoverX < right ? (int) (start + (hoverX - x) / ppt)
+            : preview.playing ? preview.headTick() : (first + last) / 2;
+        focus = Math.clamp(focus, first, last);
+        int minKey = (int) Math.ceil(roll.viewTopKey() - (gridH() - NbsPianoRoll.RULER_H) / roll.pxPerKey()) - 1;
+        int lastLayer = layerScroll + Math.max(0, gridH() - NbsLaneGrid.RULER_H + LANE_ROW_H - 1) / LANE_ROW_H;
+        int capacity = (b.maxWritableBytes() - Short.BYTES) / PANEL_NOTE_BYTES;
+        List<NbsSong.Note> visible = new ArrayList<>();
+        scan: for (int step = 0; step <= 2 * (last - first); step++) {
+            int tick = focus + (step % 2 == 0 ? step / 2 : -(step + 1) / 2);
+            if (tick < first || tick > last) continue;
+            for (NbsSong.Note note : song.notesAtTick(tick)) {
+                if (note.key < 0 || note.key > 87 || note.layer < 0 || note.layer >= song.layers.size()) continue;
+                if (lane ? note.layer < layerScroll || note.layer >= lastLayer
+                         : note.key < minKey || note.key > roll.viewTopKey()) continue;
+                if (visible.size() >= capacity) break scan;
+                visible.add(note);
+            }
+        }
+        // 同一批音符保持固定顺序，单纯移动鼠标不会重发整份草稿。
+        // A stable order avoids resending the draft just because the pointer moved.
+        visible.sort(Comparator.comparingInt(note -> note.tick));
+        b.writeShort(visible.size());
+        for (NbsSong.Note note : visible) {
+            b.writeShort(note.tick - first);
+            b.writeShort(note.layer);
+            b.writeByte(note.key | (selection.contains(note.tick, note.layer) ? 128 : 0));
+            b.writeByte(note.instrument);
+            b.writeByte(note.velocity);
+        }
+    }
+
+    static NbsEditorScreen readPanelView(FriendlyByteBuf b, int width, int height) {
+        var node = new GraphNode(0, NodeType.MUSIC, 0f, 0f);
+        var screen = new NbsEditorScreen(BlockPos.ZERO, node, null, -1);
+        screen.width = width;
+        screen.height = height;
+        screen.font = Minecraft.getInstance().font;
+        screen.createFields();
+        screen.restorePanelView(b);
+        return screen;
+    }
+
+    private void restorePanelView(FriendlyByteBuf b) {
+        NbsSong song = kernel.song();
+        panelSongLength = checked(b.readVarInt(), 0, PANEL_MAX_TICK);
+        song.tempo = b.readUnsignedShort();
+        song.timeSignature = b.readUnsignedByte();
+        song.loop = b.readBoolean();
+        preview.playing = b.readBoolean();
+        preview.head = checked(b.readFloat(), 0, PANEL_MAX_TICK);
+        currentInstrument = b.readUnsignedByte();
+        int layers = checked(b.readUnsignedShort(), 1, 65535);
+        currentLayer = checked(b.readUnsignedShort(), 0, layers - 1);
+        view = b.readBoolean() ? View.LANE : View.ROLL;
+        float scroll = checked(b.readFloat(), 0, PANEL_MAX_TICK);
+        if (view == View.LANE) {
+            laneGrid.setScrollTick(scroll);
+            laneGrid.setPanelZoom(b.readFloat());
+            layerScroll = checked(b.readVarInt(), 0, 65535);
+            toolKey = checked(b.readUnsignedByte(), 0, 87);
+            pianoStrip.shift(checked(b.readUnsignedByte(), 0, 88 - NbsPianoStrip.WINDOW_KEYS) - pianoStrip.startKey());
+            int lit = b.readInt();
+            for (int i = 0; i < NbsPianoStrip.WINDOW_KEYS; i++)
+                if ((lit & (1 << i)) != 0) flashKey(pianoStrip.startKey() + i);
+        } else {
+            roll.setScrollTick(scroll);
+            roll.setPanelZoom(b.readFloat(), b.readFloat());
+            roll.setViewTopKey(checked(b.readFloat(), 2, 92));
+        }
+        readField(b, tempoBox, 6);
+        songNameEdit = b.readBoolean();
+        if (songNameEdit) readField(b, songNameBox, 48);
+        else song.songName = b.readUtf(128);
+        feedback(b.readUtf(128));
+        if (b.readBoolean()) {
+            nameEditLayer = checked(b.readUnsignedShort(), 0, layers - 1);
+            readField(b, layerNameBox, 32);
+        }
+        layerSettingsOpen = b.readBoolean();
+        if (layerSettingsOpen) {
+            settingsLayer = checked(b.readUnsignedShort(), 0, layers - 1);
+            settingsScroll = checked(b.readVarInt(), 0, SETTINGS_ROWS * SETTINGS_ROW_H - SETTINGS_VIEW_H);
+        }
+        layerOverviewOpen = b.readBoolean();
+        if (layerOverviewOpen) overviewScroll = checked(b.readVarInt(), 0, clampOverviewScroll(Integer.MAX_VALUE, layers));
+        showGuide = b.readBoolean();
+        fileMenuOpen = b.readBoolean();
+        importOpen = b.readBoolean();
+        if (importOpen) {
+            panelImportCount = checked(b.readVarInt(), 0, 1_000_000);
+            importScroll = checked(b.readVarInt(), 0, Math.max(0, panelImportCount - IMPORT_ROWS));
+            panelImportNames = new ArrayList<>();
+            for (int i = importScroll; i < Math.min(panelImportCount, importScroll + IMPORT_ROWS); i++)
+                panelImportNames.add(b.readUtf(96));
+        }
+        exportOpen = b.readBoolean();
+        if (exportOpen) readField(b, exportNameBox, 48);
+        setOpen = b.readBoolean();
+        if (setOpen) {
+            setField = checked(b.readUnsignedByte(), NbsEditorKernel.FIELD_VELOCITY, NbsEditorKernel.FIELD_PITCH);
+            setAbsolute = b.readBoolean();
+            readField(b, setValueBox, 8);
+        }
+        gesture = checked(b.readUnsignedByte(), GESTURE_NONE, GESTURE_MOVING);
+        if (gesture == GESTURE_MARQUEE || gesture == GESTURE_MOVING) {
+            pressX = checked(b.readFloat(), -16384, 16384);
+            pressY = checked(b.readFloat(), -16384, 16384);
+            marqX = checked(b.readFloat(), -16384, 16384);
+            marqY = checked(b.readFloat(), -16384, 16384);
+        }
+        if (gesture == GESTURE_MOVING) {
+            moveSelDrag = b.readBoolean();
+            moveTick = checked(b.readVarInt(), 0, PANEL_MAX_TICK);
+            moveLayer = checked(b.readUnsignedShort(), 0, layers - 1);
+            moveKey = checked(b.readUnsignedByte(), 0, 87);
+        }
+        // 不可见的层共用一个空占位，只有显示出的行才有各自的数据。
+        // Unseen layers share one placeholder. Only displayed rows get distinct metadata.
+        int rows = checked(b.readUnsignedShort(), 0, Math.min(layers, 1024));
+        song.layers.clear();
+        song.layers.addAll(Collections.nCopies(layers, new NbsSong.Layer()));
+        for (int i = 0; i < rows; i++) {
+            int index = checked(b.readUnsignedShort(), 0, layers - 1);
+            var layer = new NbsSong.Layer();
+            layer.name = b.readUtf(32);
+            layer.locked = b.readBoolean();
+            layer.muted = b.readBoolean();
+            layer.volume = b.readUnsignedByte();
+            layer.panning = b.readUnsignedByte();
+            song.layers.set(index, layer);
+        }
+        if (b.readUnsignedShort() * PANEL_NOTE_BYTES != b.readableBytes())
+            throw new IllegalArgumentException("Truncated notes");
+        while (b.isReadable()) {
+            int tick = checked((int) scroll + b.readUnsignedShort(), 0, panelSongLength - 1);
+            int layer = checked(b.readUnsignedShort(), 0, layers - 1);
+            int key = b.readUnsignedByte();
+            song.putNote(tick, layer, b.readUnsignedByte(), checked(key & 127, 0, 87), b.readUnsignedByte(), 100, 0);
+            if ((key & 128) != 0) selection.toggleCell(song, tick, layer);
+        }
     }
 
     // ══════════════ GraphEditor.Host ══════════════
@@ -257,6 +549,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         return null;
     }
     @Override public void sendOp(GraphOp op) {
+        if (spectator()) return;
         if (returnScreen instanceof ArGraphScreen && editState() == null) return;
         var ed = getEditor();
         if (ed != null) {
@@ -269,6 +562,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     }
 
     @Override public EditStateView editState() {
+        if (spectator()) return null;
         // 面板会话不依赖本地设备。远端换曲后，内核持有的旧曲不能再覆盖新曲。
         // A panel needs no local device. Never overwrite a remote song replacement with the kernel's old song.
         if (returnScreen instanceof ArGraphScreen ar)
@@ -289,6 +583,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     @Override
     public void tick() {
+        if (spectator()) return;
         if (editState() == null) {
             discard();
             return;
@@ -326,6 +621,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     @Override
     public void removed() {
+        if (spectator()) return;
         // 面板失效、外部换屏也会撤下编辑器，取消预播窗内尚未发声的音符。
         // Also cancel queued preview voices on panel loss or an external screen change.
         preview.stop();
@@ -335,6 +631,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     @Override
     public void onClose() {
+        if (spectator()) return;
         if (editState() == null) { discard(); return; }
         applyPendingInputs();
         syncSongToServer();
@@ -347,6 +644,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     /** 保存/关闭/导入时把工作曲目上传到服务端（SET_SONG）；成功后标已同步。 */
     private void syncSongToServer() {
+        if (spectator()) return;
         if (!kernel.isDirty()) return;
         // 上传分片前先校验。普通屏只从主图打开，面板按当前作用域写回。
         // Validate before the first chunk. Fullscreen opens root nodes, panels write to the active scope.
@@ -477,7 +775,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     /** 滚动条映射（单一真相源，渲染与命中共用）：横 = 时间轴（tick）。
      *  返回 {总量, 可见量, 位置}。 */
     private int[] hScrollState() {
-        int total = kernel.song().computeLength() + 16;
+        int total = displayedLength() + 16;
         float ppt = view == View.ROLL ? roll.pxPerTick() : laneGrid.pxPerTick();
         int visible = Math.max(1, (int) Math.ceil(gridW() / ppt));
         float st = view == View.ROLL ? roll.scrollTick() : laneGrid.scrollTick();
@@ -537,6 +835,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
      *  Edit audition (community habit: placing, overwriting and key picks sound at once);
      *  the piano strip lights the key along. */
     private void audition(NbsSong.Note n) {
+        if (spectator()) return;
         flashKey(n.key);
         CscAudioEngine.playAtListener(new NoteEvent(n.instrument, n.key, n.velocity, n.panning, n.pitch, 1f));
     }
@@ -853,7 +1152,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
         float tps = Math.max(0.01f, kernel.song().tempo / 100f);
         int headT = (int) preview.head;
-        int len = kernel.song().computeLength();
+        int len = displayedLength();
         String pos = String.format("tick %d / %d  %d:%02d", headT, len,
             (int) (preview.head / tps) / 60, (int) (preview.head / tps) % 60);
         g.drawString(font, pos, r[TR_TEMPO][0] + 46, y + 9, C_TEXT, false);
@@ -1033,7 +1332,8 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         // so no row can paint over the panel header (the mask fallback).
         g.enableScissor(0, listTop, PANEL_W, listBottom);
         try {
-            for (int i = 0; i < layers.size(); i++) {
+            int end = Math.min(layers.size(), layerScroll + Math.max(0, listBottom - listTop) / rh);
+            for (int i = layerScroll; i < end; i++) {
                 int y = listTop + (i - layerScroll) * rh;
                 if (!layerRowVisible(y, rh, listTop, listBottom)) continue;
                 boolean sel = i == currentLayer;
@@ -1208,7 +1508,8 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         g.drawString(font, I18n.get("gui.create_schematic_compute.nbs_layer_overview"), px + 8, py + 8, C_TEXT, false);
         button(g, px + OVERVIEW_W - 18, py + 4, 12, 12, "x", mx, my, false);
         g.enableScissor(px + 1, contentTop, px + OVERVIEW_W - 1, contentBottom);
-        for (int i = 0; i < layers.size(); i++) {
+        int end = Math.min(layers.size(), (overviewScroll + OVERVIEW_VIEW_H + OVERVIEW_ROW_H - 1) / OVERVIEW_ROW_H);
+        for (int i = overviewScroll / OVERVIEW_ROW_H; i < end; i++) {
             int[] r = layerOverviewRow(width, height, i, overviewScroll);
             if (r[1] + OVERVIEW_ROW_H <= contentTop || r[1] >= contentBottom) continue;
             boolean hov = inRect(r[0], r[1], r[2], r[3], mx, my);
@@ -1334,25 +1635,27 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         g.renderOutline(x, y, IMPORT_W, IMPORT_H, C_BORDER());
         g.drawString(font, I18n.get("gui.create_schematic_compute.nbs_import_title"), x + 8, y + 6, C_TEXT, false);
         int rowY = y + 20;
-        for (int i = 0; i < importFiles.size() && i < IMPORT_ROWS; i++) {
+        int count = spectator() ? panelImportCount : importFiles.size();
+        for (int i = 0; i < count && i < IMPORT_ROWS; i++) {
             int idx = i + importScroll;
-            if (idx >= importFiles.size()) break;
+            if (idx >= count) break;
             int ry = rowY + i * ROW_H;
             boolean hover = inRect(x + 8, ry, IMPORT_W - 16, ROW_H, mx, my);
             g.fill(x + 8, ry, x + IMPORT_W - 8, ry + ROW_H - 1, hover ? C_HOVER() : C_BTN());
-            g.drawString(font, importFiles.get(idx).getFileName().toString(), x + 12, ry + 3, C_TEXT, false);
+            String label = spectator() ? panelImportNames.get(i) : importFiles.get(idx).getFileName().toString();
+            g.drawString(font, label, x + 12, ry + 3, C_TEXT, false);
         }
         // 滚动条：过一屏才画（与滚轮同源滚动；拇指可拖、点轨翻页——此前只有滚轮、滚了无反馈）
         // The scrollbar appears past one screen (same scroll as the wheel; draggable thumb and
         // track paging — there used to be no feedback at all when the wheel scrolled).
         int listH = IMPORT_ROWS * ROW_H;
-        if (importFiles.size() > IMPORT_ROWS) {
+        if (count > IMPORT_ROWS) {
             int sbX = x + IMPORT_W - NbsScrollBar.THICK - 2;
             NbsScrollBar.render(g, sbX, rowY, NbsScrollBar.THICK, listH,
-                importFiles.size() * ROW_H, listH, importScroll * ROW_H,
+                count * ROW_H, listH, importScroll * ROW_H,
                 inRect(sbX, rowY, NbsScrollBar.THICK, listH, mx, my));
         }
-        g.drawString(font, I18n.get("gui.create_schematic_compute.nbs_import_count", importFiles.size()),
+        g.drawString(font, I18n.get("gui.create_schematic_compute.nbs_import_count", count),
             x + 8, y + IMPORT_H - 19, C_TEXT_DIM, false);
         button(g, x + IMPORT_W - 68, y + IMPORT_H - 24, 58, 18, I18n.get("gui.create_schematic_compute.nbs_close"), mx, my, false);
     }
@@ -1506,6 +1809,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     @Override
     public boolean mouseClicked(double mx, double my, int btn) {
+        if (spectator()) return false;
         // 点别处 = 取消行内改名（草稿丢弃；点在框内不打断——实测反馈：输入框滞留吃键）
         // An outside click cancels the inline rename (the draft is discarded; clicks inside
         // the box do not interrupt — field feedback: the box lingered and ate keystrokes).
@@ -2244,6 +2548,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     @Override
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+        if (spectator()) return false;
         if (draggingSlider != 0) {
             applySlider(mx);
             return true;
@@ -2311,6 +2616,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     @Override
     public boolean mouseReleased(double mx, double my, int btn) {
+        if (spectator()) return false;
         draggingSlider = 0;
         draggingScrollBar = 0;
         if (gesture != GESTURE_NONE) {
@@ -2333,6 +2639,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     @Override
     public void mouseMoved(double mx, double my) {
+        if (spectator()) return;
         hoverX = mx;
         hoverY = my;
         super.mouseMoved(mx, my);
@@ -2340,6 +2647,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (spectator()) return false;
         lastWheelAt = System.currentTimeMillis();   // 滚动防误触窗口起点 / arm the scroll guard
         if (layerSettingsOpen) return true;         // 设置面板吞滚轮 / the settings panel swallows the wheel
         if (fileMenuOpen) return true;              // 文件菜单吞滚轮 / the file menu swallows the wheel
@@ -2414,6 +2722,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     @Override
     public boolean keyPressed(int key, int sc, int mod) {
+        if (spectator()) return false;
         if (key == 256) {                       // ESC
             if (showGuide) { showGuide = false; return true; }
             if (fileMenuOpen) { fileMenuOpen = false; return true; }
@@ -2615,6 +2924,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     @Override
     public boolean charTyped(char ch, int mod) {
+        if (spectator()) return false;
         if (setOpen && setValueBox != null && setValueBox.isFocused()) return setValueBox.charTyped(ch, mod);
         if (tempoBox != null && tempoBox.isFocused()) return tempoBox.charTyped(ch, mod);
         if (layerNameBox != null && layerNameBox.isFocused()) return layerNameBox.charTyped(ch, mod);

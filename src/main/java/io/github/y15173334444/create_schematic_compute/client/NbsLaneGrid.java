@@ -65,6 +65,11 @@ public final class NbsLaneGrid {
     public float scrollTick() { return scrollTick; }
     public void setScrollTick(float t) { scrollTick = Math.max(0f, t); }
 
+    // 与交互缩放共用上下界。 / Share the interactive zoom limits.
+    void setPanelZoom(float ticks) {
+        pxPerTick = ArPanelMediaView.checked(ticks, MIN_PX_PER_TICK, MAX_PX_PER_TICK);
+    }
+
     // ══════════════ 渲染 / rendering ══════════════
 
     /**

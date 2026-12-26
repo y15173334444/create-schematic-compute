@@ -5,6 +5,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.client.resources.language.I18n;
 
 import static io.github.y15173334444.create_schematic_compute.client.GeometryConstants.*;
@@ -72,6 +73,10 @@ final class MonitorDisplayCanvas {
     // ════ 以下自 MonitorDisplayEditor 原样搬迁（接收者 ed.* 改写）/ verbatim-moved ════
 
     void renderDisplayArea(GuiGraphics g, int mx, int my) {
+        renderDisplayArea(g, mx, my, null);
+    }
+
+    void renderDisplayArea(GuiGraphics g, int mx, int my, CompoundTag preview) {
         var da = computeDisplayArea();
         int w = host.screenWidth(), h = host.screenHeight();
 
@@ -101,7 +106,7 @@ final class MonitorDisplayCanvas {
 
         // Collect and render display elements (cached when graph is static — Phase 2)
         // When running, output values change each tick so we must rebuild.
-        boolean layoutLerpActive = advanceLayoutLerp(graph);
+        boolean layoutLerpActive = preview == null && advanceLayoutLerp(graph);
         // 拖动临场帧影的 begin/end 在整帧入口（MonitorDisplayEditor.render）——窗口罩住缓存
         // 重建与协作叠加层（软锁框按 layoutX 现值定位）；此处只需感知「影子活跃」来强制重建
         // 缓存（拖拽插值不 bump 代际）。
@@ -115,9 +120,10 @@ final class MonitorDisplayCanvas {
         int curGen = graph.graphGeneration;
         boolean displayChanged = curGen != lastDisplayGen || efsw != lastDisplaySW || efsl != lastDisplaySL
             || isRunning || ed.draggedDisplayNode != null || layoutLerpActive || dragShadowActive;
-        if (displayChanged || cachedDisplayElements == null) {
+        if (preview != null || displayChanged || cachedDisplayElements == null) {
             lastDisplayGen = curGen; lastDisplaySW = efsw; lastDisplaySL = efsl;
             cachedDisplayElements = collectDisplayElements(graph, evalOutputs);
+            if (preview != null) ed.previewLayer(preview, cachedDisplayElements);
             cachedDisplayArea = da;
         }
         var elements = cachedDisplayElements;

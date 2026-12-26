@@ -9,6 +9,7 @@ import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableBridge
 import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath;
 import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.LocalAnchor;
 import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.WorldPose;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelCamera;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelPoseSyncPacket;
 import net.minecraft.core.BlockPos;
@@ -29,8 +30,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * AR 图面板：世界里悬浮的图编辑窗口（多人同见同操作）。
- * The AR graph panel: a floating graph-editor window in the world (shared by all players).
+ * AR 图面板：世界里悬浮的图编辑窗口（单人操作、多人观看）。
+ * The AR graph panel: a floating graph-editor window in the world (one operator and multiple viewers).
  *
  * <p>图身份 = (level, {@link #getGraphPos()})，与 {@code GraphOp} 一致——面板只是视图，
  * 编辑仍走既有 op 链路。位姿支持世界锚定（实体世界坐标 + 完整四元数朝向含滚转）与 Sable
@@ -93,6 +94,9 @@ public class ArPanelEntity extends Entity {
     }
 
     // ── 服务端权威状态 / server-authoritative state ──
+    // 服务器只保留实体存续期间的图视角，不保存操作者画面或未提交的内容。
+    // Retain only the graph camera for this entity's lifetime, never the operator's pixels or drafts.
+    public ArPanelCamera arLastCamera = ArPanelCamera.DEFAULT;
     private @Nullable LocalAnchor serverAnchor;
     private final ArPanelAnchorStateMachine anchorState = new ArPanelAnchorStateMachine(false);
     private Quaternionf serverWorldOrient = new Quaternionf();
@@ -115,6 +119,7 @@ public class ArPanelEntity extends Entity {
 
     /** 服务端设置宿主图方块坐标 / server-side setter for the host graph block position. */
     public void setGraphPos(BlockPos pos) {
+        if (!pos.equals(getGraphPos())) arLastCamera = ArPanelCamera.DEFAULT;
         this.entityData.set(GRAPH_POS, pos);
     }
 

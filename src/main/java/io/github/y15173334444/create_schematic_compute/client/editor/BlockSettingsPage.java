@@ -7,6 +7,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
@@ -221,6 +222,70 @@ final class BlockSettingsPage {
         }
         drawScrollbar(g);
         back.render(g, (int) mx, (int) my, pt);
+    }
+
+    // 附属页只复制已生成且可见的控件读数。旁观者不创建附属页或触发其回调。
+    // Share the values of visible, already-built controls. Spectators never construct addon pages or run their callbacks.
+    void capturePanel(CompoundTag tag) {
+        var rows = new net.minecraft.nbt.ListTag();
+        for (var widget : widgets) {
+            if (widget.getY() + widget.getHeight() <= viewportTop || widget.getY() >= viewportBottom) continue;
+            var row = new CompoundTag();
+            row.putInt("y", widget.getY() - y);
+            row.putString("label", ArGraphPresentation.limit(widget.getMessage().getString(), 80));
+            row.putBoolean("focus", widget.isFocused());
+            if (widget instanceof EditBox field) row.put("field", ArGraphPresentation.field(field, 32));
+            if (widget instanceof BlockSettingsControls.Slider slider) row.putFloat("fraction", slider.fraction());
+            rows.add(row);
+            if (rows.size() >= 24) break;
+        }
+        tag.put("rows", rows);
+        tag.putInt("scroll", scroll);
+        tag.putInt("content", contentH);
+    }
+
+    static void renderPanel(CompoundTag tag, GuiGraphics g, Font font, int x, int y, int w, int h, int mx, int my) {
+        int top = y + 4, bottom = y + h - 26;
+        int height = Math.max(1, bottom - top);
+        int content = Math.clamp(tag.getInt("content"), 1, 100000);
+        int width = w - (content > height ? 8 : 0);
+        var rows = tag.getList("rows", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        g.enableScissor(x, top, x + w, bottom);
+        try {
+            for (int i = 0; i < Math.min(24, rows.size()); i++) {
+                var row = rows.getCompound(i);
+                int cy = y + Math.clamp(row.getInt("y"), -32, 16384);
+                String label = ArGraphPresentation.limit(row.getString("label"), 80);
+                if (row.contains("field")) {
+                    g.drawString(font, label, x, cy - 11, NodeRenderer.CMN(), false);
+                    var field = new EditBox(font, x, cy, width, 18, Component.empty());
+                    field.setEditable(false);
+                    ArGraphPresentation.reflect(field, row.getCompound("field"), 32);
+                    field.render(g, mx, my, 0);
+                } else if (row.contains("fraction")) {
+                    int tick = Math.clamp(Math.round(row.getFloat("fraction") * 1000), 0, 1000);
+                    var slider = new BlockSettingsControls.Slider(x, cy, width, ROW_H - 2,
+                        Component.literal(label), 0, 1000, tick, ignored -> {});
+                    slider.setFocused(row.getBoolean("focus"));
+                    slider.render(g, mx, my, 0);
+                } else {
+                    BlockSettingsControls.button(g, font, Component.literal(label), x, cy, width, ROW_H - 2,
+                        true, mx >= x && mx < x + width && my >= cy && my < cy + ROW_H - 2,
+                        row.getBoolean("focus"), false);
+                }
+            }
+        } finally {
+            g.disableScissor();
+        }
+        if (content > height) {
+            int offset = Math.clamp(tag.getInt("scroll"), 0, content - height);
+            int thumb = Math.max(8, height * height / content);
+            int pos = top + (height - thumb) * offset / (content - height);
+            g.fill(x + w - SCROLLBAR_W, top, x + w, bottom, NodeRenderer.PBR());
+            g.fill(x + w - SCROLLBAR_W, pos, x + w, pos + thumb, NodeRenderer.ACC());
+        }
+        BlockSettingsControls.button(g, font, Component.translatable("gui.create_schematic_compute.back"),
+            x, bottom + 4, w, 18, true, mx >= x && mx < x + w && my >= bottom + 4 && my < bottom + 22, false, false);
     }
 
     private void drawScrollbar(GuiGraphics g) {
