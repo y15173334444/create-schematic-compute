@@ -739,7 +739,7 @@ class ConsoleDataCommandsTest {
     @Test
     @DisplayName("help 表：五条已接线命令无「未接线」标注，perf 保留标注，七条命令齐全")
     void helpTableAnnotationsFollowTheWiring() {
-        List<String> help = ConsoleProtocol.respond("help");
+        List<String> help = ConsoleProtocol.respond("help", null, "zh_cn");
         String joined = String.join("\n", help);
         for (String cmd : new String[]{"stale", "topo", "ring", "bus", "hosts"}) {
             var row = help.stream().filter(l -> l.contains("  " + cmd + "  ")).findFirst().orElseThrow();

@@ -1,14 +1,20 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -44,16 +50,17 @@ class GraphConsoleCoreTest {
     private static final int ESC = 256, ENTER = 257, BACKSPACE = 259, DELETE = 261;
     private static final int LEFT = 263, RIGHT = 262, UP = 265, DOWN = 264, HOME = 268, END = 269;
 
-    // Wiring 是 record——可记录的二元组（onFocus 计数 / 发送收集）用字段 + lambda 组装。
-    // Wiring is a record — the recording pair (an onFocus counter / a send collector) is
-    // assembled from fields + lambdas.
+    // 注入首开提示，测试无需初始化游戏语言资源。
+    // Inject the hint so the tests never initialize the game language manager.
     private int focusCount = 0;
     private final List<String> sent = new ArrayList<>();
 
+    private GraphConsole.Wiring wiring() {
+        return new GraphConsole.Wiring(() -> focusCount++, sent::add, () -> "Type help");
+    }
+
     private GraphConsole.Core newCore() {
-        return new GraphConsole.Core(new GraphConsole.Wiring(
-            () -> focusCount++,
-            line -> sent.add(line)));
+        return new GraphConsole.Core(wiring());
     }
 
     private String outputTail(GraphConsole.Core core) {
@@ -102,6 +109,34 @@ class GraphConsoleCoreTest {
         c.keyPressed(ESC, 0, 0);
         c.focus();
         assertEquals(lines, c.outputSnapshot().size(), "提示只出一次 / the hint is one-shot");
+    }
+
+    @Test
+    @DisplayName("首次聚焦才读取当前语言的提示，切回输入时不重写历史 / resolve the initial hint on first focus only")
+    void firstFocusUsesCurrentLanguageOnce() throws IOException {
+        String en = hint("en_us");
+        String zh = hint("zh_cn");
+        assertTrue(en.contains("help") && zh.contains("help"));
+        assertFalse(en.equals(zh));
+        var text = new AtomicReference<>(en);
+        var c = new GraphConsole.Core(new GraphConsole.Wiring(() -> {}, sent::add, text::get));
+        text.set(zh);
+        c.focus();
+        c.blur();
+        text.set(en);
+        c.focus();
+        assertEquals(List.of(zh), c.outputSnapshot());
+        assertTrue(sent.isEmpty());
+    }
+
+    private String hint(String language) throws IOException {
+        String path = "/assets/create_schematic_compute/lang/" + language + ".json";
+        try (var stream = getClass().getResourceAsStream(path)) {
+            assertNotNull(stream, path);
+            var lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+            assertTrue(lang.has(GraphConsole.HINT_KEY), language);
+            return lang.get(GraphConsole.HINT_KEY).getAsString();
+        }
     }
 
     @Test
@@ -187,7 +222,7 @@ class GraphConsoleCoreTest {
     @DisplayName("终端等待五秒后停止显示等待标记，迟到的回复仍可读取 / time out after five seconds and accept late replies")
     void timeoutKeepsDraftAndAcceptsLateReply() {
         AtomicLong clock = new AtomicLong();
-        var c = new GraphConsole.Core(new GraphConsole.Wiring(() -> {}, sent::add), clock::get);
+        var c = new GraphConsole.Core(wiring(), clock::get);
         c.focus();
         type(c, "help");
         c.keyPressed(ENTER, 0, 0);
@@ -211,7 +246,7 @@ class GraphConsoleCoreTest {
     @DisplayName("空行不重置超时，新命令重新计时 / blank submissions keep the timeout, new queries restart it")
     void newQueryRestartsTimeout() {
         AtomicLong clock = new AtomicLong();
-        var c = new GraphConsole.Core(new GraphConsole.Wiring(() -> {}, sent::add), clock::get);
+        var c = new GraphConsole.Core(wiring(), clock::get);
         c.focus();
         assertFalse(c.isResponseTimedOut());
         type(c, "hosts");
