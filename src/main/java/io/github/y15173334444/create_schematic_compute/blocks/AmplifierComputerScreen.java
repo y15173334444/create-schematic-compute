@@ -13,7 +13,6 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.network.AmplifierSettingsPacket;
 import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePacket;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -43,8 +42,6 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
     // ── Double-click tracking ──
     private long lastClickTime = 0;
     private int lastClickNodeId = -1;
-    /** NBS 编辑器转移时置位：本次 onClose 跳过离开协作会话。 */
-    private boolean transferToNbsEditor = false;
 
     /** 侧栏「监听音频」页的数据缝（页只读候选与目标；提交经设置包）。
      *  The Monitor Audio sidebar page's data seam (the page reads candidates and the target;
@@ -85,13 +82,6 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
     public AmplifierComputerScreen(BlockPos pos) {
         super(Component.translatable("container." + SchematicCompute.MOD_ID + ".amplifier_computer"), pos);
         setNodeAllowance(BlockNodeAllowances.AMPLIFIER);
-    }
-
-    /** 关闭时是否跳过离开协作会话（NBS 编辑器转移用；消费一次即复位）。 */
-    @Override protected boolean skipLeaveOnClose() {
-        boolean t = transferToNbsEditor;
-        transferToNbsEditor = false;
-        return t;
     }
 
     @Override protected AmplifierComputerBlockEntity getBE() {
@@ -173,8 +163,7 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
         return super.handleMouseClicked(mx, my, btn);
     }
 
-    /** 打开 NBS 钢琴卷帘编辑器（转移前标记跳过离开协作会话）。
-     *  @OnlyIn(CLIENT)：new NbsEditorScreen 是客户端类引用，专用服务器上由 dist cleaner 剥离。 */
+    /** NBS 与原屏共享编辑会话。 / Keep the same editor session while the piano roll is open. */
     @net.neoforged.api.distmarker.OnlyIn(net.neoforged.api.distmarker.Dist.CLIENT)
     private void openNbsEditor(GraphNode node) {
         if (node.type != NodeType.MUSIC) return;
@@ -184,19 +173,8 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
         // frame is showing) — the double-click detection bypasses GraphEditor's hit-rejection
         // path, so the entry must gate itself.
         if (editor.isNodeLockedByOther(node.id, editor.ownerNodeId())) return;
-        transferToNbsEditor = true;
-        Minecraft.getInstance().setScreen(new io.github.y15173334444.create_schematic_compute.client.NbsEditorScreen(
-            blockPos, node, computeNbsEditorReturn(), editor.ownerNodeId()));
-    }
-
-    /** NBS 编辑器关闭后要恢复的界面：便携终端包装内 → 重建包装；否则新的本屏（重 join 会话，幂等）。 */
-    private Screen computeNbsEditorReturn() {
         var mc = Minecraft.getInstance();
-        if (mc.screen instanceof io.github.y15173334444.create_schematic_compute.client.PortableTerminalScreen.HostWrapper w
-            && w.getInnerScreen() == this
-            && w.getTerminalScreen() instanceof io.github.y15173334444.create_schematic_compute.client.PortableTerminalScreen pts) {
-            return pts.wrapForEditing(new AmplifierComputerScreen(blockPos));
-        }
-        return new AmplifierComputerScreen(blockPos);
+        mc.setScreen(new io.github.y15173334444.create_schematic_compute.client.NbsEditorScreen(
+            blockPos, node, mc.screen, editor.ownerNodeId()));
     }
 }

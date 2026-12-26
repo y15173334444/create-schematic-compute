@@ -67,6 +67,14 @@ public class GraphEditor {
         return null;
     }
 
+    /** 独立媒体页与原编辑器共享待发队列，终端内的编辑器也一样。
+     *  Standalone media screens share their source editor's queue, including inside a terminal. */
+    public static GraphEditor editorForReturnScreen(Screen screen) {
+        if (screen instanceof io.github.y15173334444.create_schematic_compute.client.PortableTerminalScreen.HostWrapper wrapped)
+            screen = wrapped.getInnerScreen();
+        return screen instanceof Host host ? host.getEditor() : null;
+    }
+
     /**
      * 画布段输入的接管：宿主屏用自己的画布替换节点画布时实现（全息显示器显示布局模式）。
      * 侧栏列的各道守卫——侧栏本体、图名框失焦、命名对话框、书签面板、终端、文件页、侧栏页、

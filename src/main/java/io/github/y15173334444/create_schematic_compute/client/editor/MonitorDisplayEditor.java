@@ -64,8 +64,6 @@ public final class MonitorDisplayEditor {
 
     /** true = 屏幕处于显示布局模式 / the screen is in display-layout mode. */
     private boolean active = false;
-    /** 打开像素编辑器时置位：本次 onClose 跳过离开协作会话 / set while transferring to the pixel editor. */
-    private boolean transferToPixelEditor = false;
 
     /** 统一 op 出口：经 GraphEditor 的 temp-id 漏斗（host.sendOp 直连传输层会绕过挂起守卫）。
      *  回退分支仅在无编辑器时可达 —— 无编辑器即无编辑会话、也没有临时 id 在途，无挂起可守；
@@ -211,9 +209,6 @@ public final class MonitorDisplayEditor {
             n.displayScale, n.displayRotation,
             n.moveScale, host.playerUUID()));
     }
-    /** 转移标记消费一次即复位 / consume the transfer flag once. */
-    public boolean consumeSkipLeave() { boolean t = transferToPixelEditor; transferToPixelEditor = false; return t; }
-    public void markPixelEditorTransfer() { transferToPixelEditor = true; }
     public boolean displayDragInProgress() { return draggedDisplayNode != null || layers.isDragActive(); }
     public int presenceMode() { return active ? 1 : 0; }
     public float presenceCursorX() { return active ? lastDisplayMouseX : -1f; }
