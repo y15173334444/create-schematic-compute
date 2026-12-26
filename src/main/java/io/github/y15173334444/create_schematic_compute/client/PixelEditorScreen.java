@@ -124,7 +124,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     /** 占用和面板写回共用的作用域（-1=主图，>0=封装节点 ID）。
      *  Scope for presence and panel writes (-1=main, >0=encapsulation ID). */
     private final int ownerNodeId;
-    /** presence 保活节流（120ms，与 GraphEditor 同间隔）。/ keep-alive throttle (120 ms, same interval as GraphEditor). */
+    /** presence 保活节流（120ms）。/ keep-alive throttle (120 ms). */
     private long lastPresenceSendMs = 0;
 
     // ── 画布视图 / canvas view ──

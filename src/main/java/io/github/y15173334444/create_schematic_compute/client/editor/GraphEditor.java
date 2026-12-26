@@ -177,11 +177,11 @@ public class GraphEditor {
         /** 存在包编辑模式：0=节点图编辑器，1=显示器布局编辑器。
          *  Presence editing mode: 0 = node graph editor, 1 = monitor display layout editor. */
         default int getPresenceMode() { return 0; }
-        /** 显示布局模式下光标的屏幕 X 坐标；返回 -1 时走节点图光标坐标。
-         *  Display-layout cursor screen X; -1 falls back to the node-graph cursor. */
+        /** 显示布局模式下光标的屏幕 X 坐标，负值隐藏。
+         *  Display-layout cursor screen X, hidden if negative. */
         default float getPresenceCursorX() { return -1f; }
-        /** 显示布局模式下光标的屏幕 Y 坐标；返回 -1 时走节点图光标坐标。
-         *  Display-layout cursor screen Y; -1 falls back to the node-graph cursor. */
+        /** 显示布局模式下光标的屏幕 Y 坐标，负值隐藏。
+         *  Display-layout cursor screen Y, hidden if negative. */
         default float getPresenceCursorY() { return -1f; }
         /** 显示布局编辑器中正在拖拽的节点 id（-1 = 无）。
          *  Node currently dragged in the display layout editor, or -1. */
@@ -1099,8 +1099,8 @@ public class GraphEditor {
     /** Remove stale remote presences (>30s). 过期清理（显示器显示模式叠加层也调用）。 */
     public void cleanupStalePresences() { presence.cleanupStalePresences(); }
 
-    /** Send local presence to server (throttled). mouseMoved 与 renderBg 心跳、显示器显示模式
-     *  持续调用（实现见 GraphPresenceTracker）。 */
+    /** 每帧采样，待机保活，焦点变化时立即上报。
+     *  Sample per frame, maintain idle heartbeats and report focus changes immediately. */
     public void sendPresenceIfNeeded() { if (!spectatorView) presence.sendPresenceIfNeeded(); }
 
     /** Render remote cursors and online player list (graph-mode overlay; see GraphPresenceTracker).
@@ -2305,6 +2305,7 @@ public class GraphEditor {
     }
 
     public boolean mouseClicked(double mx, double my, int btn) {
+        lastMouseX = mx; lastMouseY = my;
         history.resetBatch(); // discard any incomplete batch to prevent undo stack freeze
         var graph = getGraph();
         // 添加节点菜单面板内点击优先于顶栏/工具栏——菜单最后渲染、盖在顶栏上，
@@ -2811,6 +2812,7 @@ public class GraphEditor {
      *  @param my 鼠标 Y（屏幕坐标）/ mouse Y (screen coords)
      *  @param btn 鼠标按键 / mouse button */
     public void mouseReleased(double mx, double my, int btn) {
+        lastMouseX = mx; lastMouseY = my;
         if (colorPicker.isVisible()) { colorPicker.mouseReleased(mx, my, btn); return; }
         // 节点库拖动/点击收尾（按下在预览磁贴上；松手才建点或取消）。
         // Node-library drag/click finish (armed on a preview tile; release creates or cancels).
@@ -3110,7 +3112,6 @@ public class GraphEditor {
      *  @param my 鼠标 Y（屏幕坐标）/ mouse Y (screen coords) */
     public void mouseMoved(double mx, double my) {
         lastMouseX = mx; lastMouseY = my;
-        sendPresenceIfNeeded();
         // Comment resize
         if (commentOps.handleCommentResize(mx, my)) return;
         // 书签拖拽排序 / bookmark drag reorder（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
@@ -3264,6 +3265,7 @@ public class GraphEditor {
      *  @param dy Y 方向拖拽增量（屏幕空间）/ drag delta Y (screen space)
      *  @return true 如果事件被消费 / true if consumed */
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+        lastMouseX = mx; lastMouseY = my;
         if (colorPicker.isVisible()) return colorPicker.mouseDragged(mx, my, btn, dx, dy);
         // 节点库拖动建点：按下在磁贴上时本手势独占（阈值前也吞掉，防误触画布拖动）。
         // Node-library drag-to-create owns the gesture once a tile is pressed (swallowed
@@ -3441,9 +3443,9 @@ public class GraphEditor {
         if (nameLocked && topBarNameEdit.isFocused()) topBarNameEdit.setFocused(false);
         topBarNameEdit.setEditable(!nameLocked && !spectatorView);
         // 方块名编辑期间 presence 持续流动（键盘输入不触发 mouseMoved；焦点翻转在
-        // sendPresenceIfNeeded 内绕过 120ms 节流立即发送）。
+        // sendPresenceIfNeeded 内绕过移动节流立即发送）。
         // Keep presence flowing while renaming (keyboard input never fires mouseMoved; a focus
-        // flip bypasses the 120 ms throttle inside sendPresenceIfNeeded).
+        // flip bypasses the motion throttle inside sendPresenceIfNeeded).
         sendPresenceIfNeeded();
         // 图被整体替换（重载/多人同步）后 customName 可能变化 —— 未聚焦时跟随权威值，
         // 聚焦时绝不覆盖（用户正在输入）。
