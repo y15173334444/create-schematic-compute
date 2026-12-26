@@ -730,8 +730,11 @@ public class GraphNode {
             // REDSTONE exclusion zone, test schemas avoid ITEM).
             if (spec != null) {
                 int items = 0;
-                for (CustomNodeType.CustomParam cp : spec.params())
+                int index = 0;
+                for (CustomNodeType.CustomParam cp : spec.params()) {
+                    this.params[index++] = cp.defaultNumber();
                     if (cp.kind() == CustomNodeType.CustomParam.ParamKind.ITEM) items++;
+                }
                 if (items > 0) {
                     this.itemParams = new ItemStack[items];
                     java.util.Arrays.fill(this.itemParams, ItemStack.EMPTY);
@@ -938,6 +941,13 @@ public class GraphNode {
         }
     }
 
+    // 旧图和撤销快照缺失的自定义槽位仍为零。 / Missing custom slots on load or undo retain legacy zeros.
+    void restoreParams(CompoundTag tag) {
+        int count = Math.clamp(tag.getInt("pcount"), 0, params.length);
+        if (type == NodeType.CUSTOM) java.util.Arrays.fill(params, count, params.length, 0f);
+        for (int i = 0; i < count; i++) params[i] = tag.getFloat("p" + i);
+    }
+
     // 保存到 NBT / Save to NBT
     public CompoundTag save(HolderLookup.Provider registries) {
         CompoundTag tag = new CompoundTag();
@@ -1084,9 +1094,7 @@ public class GraphNode {
         }
         GraphNode node = new GraphNode(tag.getInt("id"), type == null ? NodeType.CONST : type, customId, tag.getFloat("x"), tag.getFloat("y"));
         node.unknownTypeFallback = (type == null);
-        int pc = tag.getInt("pcount");
-        for (int i = 0; i < pc && i < node.params.length; i++)
-            node.params[i] = tag.getFloat("p" + i);
+        node.restoreParams(tag);
         int ic = tag.getInt("icount");
         node.itemParams = new ItemStack[ic];
         for (int i = 0; i < ic; i++) {

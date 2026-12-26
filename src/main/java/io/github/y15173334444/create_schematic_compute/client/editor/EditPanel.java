@@ -137,6 +137,7 @@ public class EditPanel {
             py = EditWidgetGeometry.rowBase(py, st.customScroll);
         }
         int contentW = pw - customOverflowPad;
+        int widgetWidth = EditWidgetGeometry.rowWidth(EditWidgetGeometry.contentRight(customSpec, pw));
 
         // KEYBOARD / GAMEPAD_BUTTON 节点：绑定UI
         if (node.type == NodeType.KEYBOARD || node.type == NodeType.GAMEPAD_BUTTON) {
@@ -505,7 +506,7 @@ public class EditPanel {
                     if (params.get(bi).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.BOOL) continue;
                     boolean on = bi < node.params.length && node.params[bi] > 0.5f;
                     int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
-                    int bw = contentW - 8, bh = 16;
+                    int bw = widgetWidth, bh = 16;
                     g.fill(bx, by, bx + bw, by + bh, on ? 0xFF3A5A2A : NodeRenderer.HOV());
                     g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
                     g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
@@ -560,7 +561,7 @@ public class EditPanel {
                     float vy = yAuto ? widgetFeedback(node, st, pad.yPin(), snapshot)
                         : (yIdx >= 0 && yIdx < node.params.length ? node.params[yIdx] : 0f);
                     int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
-                    int bw = contentW - 8, bh = EditWidgetGeometry.padBlockH();
+                    int bw = widgetWidth, bh = EditWidgetGeometry.padBlockH();
                     g.fill(bx, by, bx + bw, by + bh, NodeRenderer.PINS());
                     g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
                     int cx0 = bx + 4, cx1 = bx + bw - 4, cy0 = by + 4, cy1 = by + bh - 4;
@@ -592,7 +593,7 @@ public class EditPanel {
                     float value = auto ? widgetFeedback(node, st, widget.pin(), snapshot)
                         : (pIdx >= 0 && pIdx < node.params.length ? node.params[pIdx] : 0f);
                     int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
-                    int bw = contentW - 8, bh = 16;
+                    int bw = widgetWidth, bh = 16;
                     g.fill(bx, by, bx + bw, by + bh, auto ? NodeRenderer.PINS() : NodeRenderer.HOV());
                     g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
                     g.renderOutline(bx + 1, by + 1, bw - 2, bh - 2, NodeRenderer.PINS());
@@ -1082,7 +1083,7 @@ public class EditPanel {
     private static boolean widgetReadOnly(GraphNode node,
                                           io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.EditState st,
                                           int pin) {
-        return pin >= 0 && st.graph != null && st.graph.hasInputConnection(node.id, pin);
+        return GraphEditor.customPinConnected(st.graph, node, pin);
     }
 
     /** 只读反馈值：上游输出 + 当前图连线（与求值侧同源）。/ The read-only feedback value:

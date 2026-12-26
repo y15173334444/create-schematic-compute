@@ -132,6 +132,9 @@ public record CustomWidget(String paramKey, WidgetKind kind, float step, int sta
 
 - `CustomNodeType` 追加第 6 个组件 `ui`；**保留 5 参兼容构造**（`ui = NONE`）——record 加字段用
   兼容构造收编，附属旧源码不改也能编。
+- 附属可用 `new CustomNodeType.CustomParam("gain", CustomNodeType.CustomParam.ParamKind.NUMBER, true, 1f)`
+  让新节点的增益从 1 开始。第四个参数必须是有限数，只有 `NUMBER` 可以声明非零初值。
+  两参和三参构造仍以零为初值。加载、复制和撤销删除时保留原值，包括用户设定的零。
 - 校验（构造期启动即炸，与 `MAX_SCHEMA_PARAMS` 同款）：
   - `extraWidth ∈ [0, 320]`、`extraHeight ∈ [0, 400]`；
   - widget 的 `paramKey` 必须指向 schema 中已声明的 NUMBER 参数（否则抛）；
@@ -300,9 +303,10 @@ public final class CustomNodePainters {
 用户追加需求：**侧栏「方块」分类也开放 API**，附属能在其中放置自己的调整参数区域。
 
 - **API（`api.client`，客户端专用）**：`BlockSettingsPanels.register(blockId, panel)`；
-  `BlockSettingsPanel` = `title()` + `build(BlockSettingsContext, BlockSettingsUi)`
-  （上下文给宿主坐标 + 客户端方块实体，附属据此读写自己的设备）；`BlockSettingsUi` 提供六类行：
-  滑块（min/max/step）、开关、数值输入、文本输入、整行按钮、留白。
+  `BlockSettingsPanel` 提供 `title()`、`build(BlockSettingsContext, BlockSettingsUi)` 和可选的
+  `revision(context)`，上下文给出宿主坐标与客户端方块实体。数据版本变化后，页面在拖动和文本输入结束时刷新。
+  `BlockSettingsUi` 提供滑块（min/max/step）、开关、数值输入、文本输入、整行按钮、留白和自绘行。
+  `widget(height, factory)` 让附属按页面分配的坐标与尺寸创建 `AbstractWidget`，滚动后按控件当前坐标绘制与命中。
 - **归属**：按**方块注册名**（`modid:block`）匹配当前打开编辑器所处方块；一个方块可登记
   多个面板（同 id 标题唯一，重复启动即炸），「方块」板块按登记序列出入口行，点击打开
   侧栏内页（与雷达设置页同款页框/滚动/返回）。
@@ -313,8 +317,7 @@ public final class CustomNodePainters {
   底部返回键 + Esc 回「方块」页；控件沿用 `BlockSettingsControls` 的编辑器皮肤。
 - **方块 id 来源**：`GraphEditor.Host.blockId()` 默认 null（不参与匹配），
   `AbstractGraphScreen` 从当前方块状态解析注册名——CSC 自有宿主与泛用屏自动生效。
-- **边界**：只此六类行，不做附属任意绘制/任意控件与面板内自定义弹窗；不做服务端面板
-  （客户端 UI 面）。
+- **边界**：自绘控件按行布局，复用页面的视口裁剪和鼠标路由。API 不提供面板内自定义弹窗或服务端面板。
 
 ---
 
@@ -333,7 +336,7 @@ public final class CustomNodePainters {
 | V9 | API 版本 | **保持 0.1.0，不升版**（2026-12-06 用户口径） | API 尚未正式发布；公开发布前全部面同属 0.1.0 experimental，不累计升版。0.2.0 的波 2 升版同步回退；电推仓的 `isAtLeast(0,2,0)` 门需在其仓另行下调 |
 | V10 | 「调用节点跟工具类」词义 | **已澄清 = 编辑区滚动条与按钮**（closed） | 原 Java 调用工厂/共享子图两读均被否（§1.2） |
 | V11 | 动作按钮（服务端回调） | **v1 不做**，按真实需求另批 | 需新 op + 提供方回调 + 撤销/准入语义，超出「组件化」范围 |
-| V12 | 侧栏方块设置页 API | **客户端控件集 + 按方块 id 注册 + 值域归附属**（2026-12-06 追加） | 六类引擎控件、零协议新增；面板按当前方块匹配；不支持任意绘制/服务端面板 |
+| V12 | 侧栏方块设置页 API | **客户端控件集 + 按方块 id 注册 + 值域归附属**（2026-12-06 追加） | 六类内置行和自绘行，零协议新增，面板按当前方块匹配 |
 
 ---
 
@@ -366,7 +369,7 @@ public final class CustomNodePainters {
   点击走既有 `SET_PARAM`；滚动条只在 CUSTOM 溢出时出现，内置节点零变化。
 - **批 E（侧栏方块设置页，2026-12-06 追加）**：`api.client` 三件
   `BlockSettingsPanels`/`BlockSettingsPanel`/`BlockSettingsUi` + 注册表（按方块 id、标题唯一）；
-  `BlockSettingsPage` 引擎页（可滚动六类控件、底部返回、滚轮不缩放画布）；侧栏新增
+  `BlockSettingsPage` 引擎页（可滚动内置控件及自绘行、底部返回、滚轮不缩放画布）；侧栏新增
   `Section.BLOCK_PANEL` 与「方块」板块入口行（所有宿主可见）；`Host.blockId()` 由
   `AbstractGraphScreen` 从方块状态解析。键盘/拖动/滚轮/点击全部沿雷达页的既有路由扩展。
 - **首个真实消费者（另一仓，2026-12-06）**：电推仓的「电推 · 最大推力」页——滑块

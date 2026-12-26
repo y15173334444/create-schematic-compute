@@ -29,6 +29,13 @@
 - 光标、拖线端点、节点、批注和显示组件的拖动预览每秒最多同步 24 次，接收端按本地帧率逐帧插值。大选区自动降频、分批发送，松手位置由服务端确认。 / Pointers, wire tips and drag previews for nodes, comments and display elements sync up to 24 times per second and interpolate at the viewer’s frame rate. Large selections use slower, batched updates. The server confirms final positions on release.
 - 修复队友在显示布局选中组件时，普通图中的同号节点可能被误锁的问题。 / Selecting a display element no longer blocks a graph node with the same ID.
 
+### 附属模组编辑控件 / Addon editor controls
+
+- 附属模组可以用 `CustomParam.defaultNumber` 为新建节点指定数值初值。读取旧图、复制或撤销删除时保留原值，包括手动设定的零。 / Addons can set an initial value for numeric parameters on new nodes through `CustomParam.defaultNumber`. Loading a graph, copying a node or undoing a deletion preserves saved values, including zero.
+- 打开附属的方块设置页时，仍可在画布中使用退格、回车和节点快捷键。侧栏文本框聚焦时才会接管键盘。 / Backspace, Enter and node shortcuts keep working on the canvas with addon settings open. Sidebar text fields take keyboard input only when focused.
+- 附属可用 `BlockSettingsUi.widget` 在方块设置页加入可点击的自绘控件。控件随页面滚动，鼠标拖出控件后仍能收到释放事件。 / Addons can use `BlockSettingsUi.widget` to add clickable custom controls to block settings. Controls scroll with the page and receive mouse releases even after a drag leaves the control.
+- 自定义节点的二维面板只修改未接线的轴，滑块点击与拖动位置和绘制刻度一致。附属方块设置页可通过 `revision` 在数据变化后自动刷新，保留滚动位置，并等当前拖动或输入结束。 / Custom node pads update only unwired axes. Slider clicks and drags follow the drawn track. Addon block settings can use `revision` to refresh after data changes while preserving scroll position and waiting for active drags or text edits to finish.
+
 ### 图编辑器侧栏终端 / Graph editor terminal
 
 - 终端输入行支持 Ctrl+V（macOS 为 ⌘V）。粘贴只插入第一行，按回车才发送。 / Paste with Ctrl+V (⌘V on macOS). Only the first line is inserted. Press Enter to send it.

@@ -43,6 +43,18 @@ final class EditWidgetGeometry {
         return nodeW - RIGHT_PAD - overflowRightPad(spec);
     }
 
+    /** 右缘已扣右边距，控件宽度只需再扣一次左边距。
+     *  The right edge already excludes the right margin. Deduct only the left margin. */
+    static int rowWidth(int contentRight) {
+        return contentRight - 4;
+    }
+
+    /** 排除滚动视口以外的隐藏行。 / Exclude rows clipped outside the scrolling viewport. */
+    static boolean rowVisibleAt(CustomNodeType spec, int editTop, int localY) {
+        return localY >= editTop + EditAreaGeometry.ROW_GAP
+            && localY < editTop + SpatialIndex.customEditViewHeight(spec);
+    }
+
     /** 最大滚动偏移。/ the maximum scroll offset. */
     static int maxScroll(CustomNodeType spec) {
         return Math.max(0, SpatialIndex.customEditContentHeight(spec)

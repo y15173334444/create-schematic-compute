@@ -1,6 +1,8 @@
 package io.github.y15173334444.create_schematic_compute.graph;
 
 import io.github.y15173334444.create_schematic_compute.api.CustomNodeType;
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam;
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind;
 
 import io.netty.buffer.Unpooled;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditOpPacket;
@@ -116,6 +118,34 @@ class CustomNodeFoundationTest {
     }
 
     // ── NBT：cid 持久化与降级装载 ──────────────────────────────────────
+
+    @Test
+    @DisplayName("新节点各端初值一致，改成零后复制和重载仍为零 / New nodes agree across peers, copies and reloads keep explicit zero")
+    void customNumberDefaultsApplyOnlyOnCreation() {
+        var schema = new CustomNodeType(MODID + ":defaults", "Test", List.of(), List.of(), List.of(
+            new CustomParam("label", ParamKind.TEXT),
+            new CustomParam("gain", ParamKind.NUMBER, true, 10f),
+            new CustomParam("offset", ParamKind.NUMBER, true, -1f)));
+        GraphNode local = customGraph(schema).nodes.get(0);
+        var request = GraphOp.addNodeRequest(BlockPos.ZERO, -1, -2, NodeType.CUSTOM, schema.id(), 0f, 0f, ACTOR);
+        NodeGraph server = new NodeGraph();
+        GraphNode added = OpExecutor.apply(server, request);
+        GraphNode peer = OpExecutor.apply(new NodeGraph(), request.assignedNode(added, 1L));
+        assertArrayEquals(new float[]{ 0f, 10f, -1f }, local.params);
+        assertArrayEquals(local.params, added.params);
+        assertArrayEquals(local.params, peer.params);
+
+        OpExecutor.apply(server, GraphOp.setParam(BlockPos.ZERO, -1, added.id, 1, 0f, ACTOR));
+        OpExecutor.apply(server, GraphOp.setParam(BlockPos.ZERO, -1, added.id, 2, 3f, ACTOR));
+        assertArrayEquals(new float[]{ 0f, 0f, 3f }, added.params);
+        assertArrayEquals(added.params, added.shallowCopyWithNewId(11).params);
+        CompoundTag tag = added.save(null);
+        assertArrayEquals(added.params, GraphNode.load(tag, null).params);
+
+        // 旧图缺少参数记录时沿用原本的零值。 / Missing parameters in legacy saves keep their original zero value.
+        tag.remove("pcount");
+        assertArrayEquals(new float[3], GraphNode.load(tag, null).params);
+    }
 
     @Test
     @DisplayName("save/load round-trip：type=custom + cid 独立键，params 逐值恢复")

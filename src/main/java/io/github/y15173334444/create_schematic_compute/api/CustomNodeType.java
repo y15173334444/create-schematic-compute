@@ -82,8 +82,23 @@ public record CustomNodeType(
      *                  true). A param fully presented by a widget/pad may set false so the
      *                  edit area does not repeat a field row beside the control; false
      *                  requires the key to be bound by a widget or pad and the kind to be
-     *                  NUMBER (checked at construction). */
-    public record CustomParam(String key, ParamKind kind, boolean fieldRow) {
+     *                  NUMBER (checked at construction).
+     *  @param defaultNumber 新建节点数值参数的初始值，其他类型必须为零。
+     *                       Initial numeric value for a new node. Must be zero for other kinds. */
+    public record CustomParam(String key, ParamKind kind, boolean fieldRow, float defaultNumber) {
+        public CustomParam {
+            if (!Float.isFinite(defaultNumber) || (kind != ParamKind.NUMBER && defaultNumber != 0))
+                throw new IllegalArgumentException("Invalid default for custom parameter " + key);
+        }
+
+        /** 已有控件默认从零开始。 / Preserve zero defaults for existing controls.
+         *  @param key 参数键 / parameter key
+         *  @param kind 控件类型 / control kind
+         *  @param fieldRow 是否呈现字段行 / show the raw field row */
+        public CustomParam(String key, ParamKind kind, boolean fieldRow) {
+            this(key, kind, fieldRow, 0f);
+        }
+
         /** 控件类型 / the control kind. */
         public enum ParamKind {
             /** 数值输入框，经 {@link CustomNodeContext#numberParam} 读取 / a number field, read via numberParam. */
