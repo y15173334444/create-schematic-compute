@@ -342,8 +342,10 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         return idle.mousePressed(btn, System.nanoTime(), toggle) || handleMouseClicked(mx, my, btn);
     }
     @Override public final boolean mouseReleased(double mx, double my, int btn) {
-        if (editor.perfBench.isRunning()) return true;
-        return idle.mouseReleased(btn, System.nanoTime()) || handleMouseReleased(mx, my, btn);
+        // 启动测试的按键已被待机时钟记为按下。即使编辑器锁定也要清除这条记录。
+        // The idle clock saw the click that started the run. Clear its hold even while input is locked.
+        boolean consumed = idle.mouseReleased(btn, System.nanoTime());
+        return editor.perfBench.isRunning() || consumed || handleMouseReleased(mx, my, btn);
     }
     @Override public final void mouseMoved(double mx, double my) {
         if (editor.perfBench.isRunning()) return; // 运行中不更新悬停 / no hover tracking while running

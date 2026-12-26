@@ -40,10 +40,13 @@ class ArPanelSessionsTest {
         assertFalse(current.matches(graph, 7, UUID.randomUUID()));
         assertFalse(new Binding(graph, 7, PANEL, 0).matches(graph, 7, PANEL), "spectator");
         assertFalse(new Binding(graph, 7, PANEL, -3).matches(graph, 7, PANEL), "invalid opening");
-        assertFalse(current.acceptsLeave(graph, 7, PANEL, 51), "late leave from the previous opening");
-        assertFalse(current.acceptsLeave(graph("other", POS), 7, PANEL, 52));
-        assertFalse(current.acceptsLeave(graph, 8, PANEL, 52));
-        assertTrue(current.acceptsLeave(graph, 7, PANEL, 52));
+        assertFalse(current.matchesOpening(graph, 7, PANEL, 51), "stale leave or setting from the previous opening");
+        assertFalse(current.matchesOpening(graph("other", POS), 7, PANEL, 52));
+        assertFalse(current.matchesOpening(graph, 8, PANEL, 52));
+        assertFalse(current.matchesOpening(graph, 7, PANEL, 0), "spectators cannot change settings");
+        assertFalse(current.matchesOpening(graph("world", POS.above()), 7, PANEL, 52));
+        assertFalse(current.matchesOpening(graph, 7, UUID.randomUUID(), 52));
+        assertTrue(current.matchesOpening(graph, 7, PANEL, 52));
     }
 
     @Test
@@ -106,7 +109,7 @@ class ArPanelSessionsTest {
     }
 
     @Test
-    void remoteReachIsLimitedToGraphEditorTrafficAndKeepsMembershipChecks() throws IOException {
+    void ordinarySettingsKeepHostReachAndGraphEditorsKeepMembershipChecks() throws IOException {
         for (String packet : new String[]{"GraphEditOpPacket", "GraphDragStreamPacket", "GraphPresencePacket",
             "GraphSaveRequestPacket", "GraphImportPacket", "BlueprintTogglePacket", "BlobPacketHandler",
             "BusBandUploadPacket"}) {
@@ -122,6 +125,35 @@ class ArPanelSessionsTest {
             assertFalse(src.contains("ArPanelSessions.canReach("), packet);
         }
         assertTrue(source("network/GraphImportPacket").contains("ArPanelGraphPacket.refresh(sl, pos)"));
+    }
+
+    @Test
+    void remoteDeviceSettingsRequireAnExactOpeningAndDoNotRefreshTheGraph() throws IOException {
+        String src = source("network/ArPanelSessions");
+        int start = src.indexOf("Opening deviceOpening(");
+        String submit = src.substring(start, src.indexOf("static void beforeNormalJoin(", start));
+        int match = submit.indexOf("current.binding.matchesOpening(graph, pkt.panelId(), pkt.panelUuid(), pkt.sessionId())");
+        int opening = submit.indexOf("var current = deviceOpening(sp, pkt)", submit.indexOf("static void applyDeviceSettings("));
+        int recheck = submit.indexOf("!valid(sp, current)");
+        int apply = submit.indexOf("pkt.applyTo(current.host, sp)");
+        assertTrue(match >= 0 && opening > match && recheck > opening && apply > recheck);
+        assertFalse(submit.contains("canReach("), "ordinary reach is not proof of an opening");
+        assertFalse(submit.contains("ArPanelGraphPacket"));
+        int authorized = src.indexOf("OPEN.put(");
+        assertTrue(authorized >= 0 && src.indexOf("current.sent.sync(sp, binding, host, null)") > authorized);
+        assertTrue(src.contains("else active.sent.sync(sp, active.binding, active.host, null)"));
+        String handlers = source("network/AllPackets");
+        assertTrue(handlers.contains("rateLimited(ArPanelDevicePacket.TYPE, C2SPacketRateGuard.AR_PANEL_DEVICE,"));
+        assertTrue(handlers.contains("ArPanelSessions.rejectRadarScan(sp, packet)"));
+        assertTrue(handlers.contains("registrar.playToClient(ArPanelDeviceSyncPacket.TYPE,"));
+        String updates = source("network/ArPanelDeviceSyncPacket");
+        assertTrue(updates.contains("PacketDistributor.sendToPlayer("));
+        assertFalse(updates.contains("ArPanelSessions.viewers("));
+        assertFalse(updates.contains("ArPanelGraphPacket"));
+        String radar = source("network/RadarVisualSyncPacket");
+        int remote = radar.indexOf("recipients.removeIf(id -> ArPanelSessions.isPanelEditor(level, pos, id))");
+        assertTrue(remote >= 0 && remote < radar.indexOf("recipients.addAll(sableTrackers)"));
+        assertTrue(remote < radar.indexOf("recipients.add(watcher.getUUID())"));
     }
 
     @Test

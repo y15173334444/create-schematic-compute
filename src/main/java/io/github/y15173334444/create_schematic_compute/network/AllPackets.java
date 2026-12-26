@@ -101,6 +101,12 @@ public class AllPackets {
                                 io.github.y15173334444.create_schematic_compute.graph.GraphOp.reject(
                                     refused, sp.getUUID())));
                     }
+                    // 雷达直控采用乐观预览。拒绝时只标记待校正，不逐包回发。
+                    // Mark optimistic radar toggles for correction without replying to each rejected packet.
+                    if (payload instanceof ArPanelDevicePacket packet && packet.settings() instanceof RadarSettingsPacket
+                            && ctx.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                        ctx.enqueueWork(() -> ArPanelSessions.rejectRadarScan(sp, packet));
+                    }
                 }
                 case DISCONNECT -> {
                     // 一条 WARN = 一次逐出（连接随之终止，天然自节流）。拒绝期间保护早已生效
@@ -232,12 +238,15 @@ public class AllPackets {
                 rateLimited(ArPanelLeavePacket.TYPE, C2SPacketRateGuard.LEAVE, ArPanelLeavePacket::handle));
         registrar.playToClient(ArPanelGraphPacket.TYPE, ArPanelGraphPacket.CODEC, ArPanelGraphPacket::handle);
         registrar.playToClient(ArPanelStatePacket.TYPE, ArPanelStatePacket.CODEC, ArPanelStatePacket::handle);
+        registrar.playToServer(ArPanelDevicePacket.TYPE, ArPanelDevicePacket.CODEC,
+                rateLimited(ArPanelDevicePacket.TYPE, C2SPacketRateGuard.AR_PANEL_DEVICE, ArPanelDevicePacket::handle));
+        registrar.playToClient(ArPanelDeviceSyncPacket.TYPE, ArPanelDeviceSyncPacket.CODEC, ArPanelDeviceSyncPacket::handle);
         // v1.2.4+: Multiplayer collaboration
         // 批 2：编辑 op opt-in 丢弃回执——限流拒绝以 REJECT 契约回执发回（堵 pendingLocalOps
-        // 静默泄漏），其余类型无客户端挂起状态、保持静默。
+        // 静默泄漏）。AR 雷达扫描在下个 tick 校正预览。
         // Batch 2: edit ops opt in to the drop receipt — a rate-limit rejection answers with a
-        // REJECT-contract receipt (sealing the silent pendingLocalOps leak); other types track
-        // no client pending state and stay silent.
+        // REJECT-contract receipt (sealing the silent pendingLocalOps leak). AR radar scan
+        // previews are corrected at the next tick.
         registrar.playToServer(GraphEditOpPacket.TYPE, GraphEditOpPacket.CODEC,
                 rateLimited(GraphEditOpPacket.TYPE, C2SPacketRateGuard.EDIT_OP, GraphEditOpPacket::handleServer,
                         pkt -> pkt.op()));

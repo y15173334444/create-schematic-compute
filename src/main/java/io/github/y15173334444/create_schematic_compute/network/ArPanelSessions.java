@@ -38,12 +38,12 @@ public final class ArPanelSessions {
             return sessionId > 0 && graph.equals(target) && panelId == id && panelUuid.equals(uuid);
         }
 
-        boolean acceptsLeave(GlobalPos target, int id, UUID uuid, int opening) {
+        boolean matchesOpening(GlobalPos target, int id, UUID uuid, int opening) {
             return sessionId == opening && matches(target, id, uuid);
         }
     }
 
-    private record Opening(Binding binding, BlockEntity host) {}
+    private record Opening(Binding binding, BlockEntity host, ArPanelDeviceSyncPacket.Sent sent) {}
 
     /** 同图多板仍只收一份增量。 / Multiple panels of one graph still get a single delta per player. */
     static final class Watch {
@@ -200,16 +200,42 @@ public final class ArPanelSessions {
             close(sp.server, sp.getUUID(), previous, false);
         }
         EditSessionRegistry.join(level, pkt.pos(), sp.getUUID());
-        OPEN.put(sp.getUUID(), new Opening(binding, host));
+        var current = new Opening(binding, host, new ArPanelDeviceSyncPacket.Sent());
+        OPEN.put(sp.getUUID(), current);
+        current.sent.sync(sp, binding, host, null);
     }
 
     static void leave(ServerPlayer sp, ArPanelLeavePacket pkt) {
         var current = OPEN.get(sp.getUUID());
         var graph = GlobalPos.of(sp.serverLevel().dimension(), pkt.pos());
-        if (current == null || !current.binding.acceptsLeave(
+        if (current == null || !current.binding.matchesOpening(
             graph, pkt.panelId(), pkt.panelUuid(), pkt.sessionId())) return;
         close(sp.server, sp.getUUID(), current, false);
         if (pkt.refresh()) restoreView(sp, current.binding);
+    }
+
+    private static @Nullable Opening deviceOpening(ServerPlayer sp, ArPanelDevicePacket pkt) {
+        var current = OPEN.get(sp.getUUID());
+        if (current == null) return null;
+        var graph = GlobalPos.of(sp.serverLevel().dimension(), pkt.pos());
+        return current.binding.matchesOpening(graph, pkt.panelId(), pkt.panelUuid(), pkt.sessionId()) ? current : null;
+    }
+
+    /** 限流丢弃只清发送记录。下次 tick 鉴权通过才会合并校正，不访问设备。
+     *  A rate drop only invalidates the last send. The next authorized tick coalesces corrections. */
+    static void rejectRadarScan(ServerPlayer sp, ArPanelDevicePacket pkt) {
+        var current = deviceOpening(sp, pkt);
+        if (current != null) current.sent.invalidateScan();
+    }
+
+    /** 设备设置逐包绑定到本次开屏，禁止回退到普通近距权限。
+     *  Device settings require this exact opening, with no fallback to ordinary reach. */
+    static void applyDeviceSettings(ServerPlayer sp, ArPanelDevicePacket pkt) {
+        var current = deviceOpening(sp, pkt);
+        if (current == null || !valid(sp, current)) return;
+        // 连续点击同一开关可能在一个 tick 内回到原值，立即确认本人每次改动。
+        // Confirm the sender immediately, even when two toggles undo each other within one tick.
+        if (pkt.applyTo(current.host, sp)) current.sent.sync(sp, current.binding, current.host, pkt.settings());
     }
 
     /** 切到全屏时先撤 AR 权限，防止旧会话稍后失效时误删新的全屏成员。
@@ -220,8 +246,12 @@ public final class ArPanelSessions {
     }
 
     static boolean isPanelEditor(ServerPlayer sp, BlockPos pos) {
-        var current = OPEN.get(sp.getUUID());
-        return current != null && current.binding.graph.equals(GlobalPos.of(sp.serverLevel().dimension(), pos));
+        return isPanelEditor(sp.serverLevel(), pos, sp.getUUID());
+    }
+
+    static boolean isPanelEditor(ServerLevel level, BlockPos pos, UUID player) {
+        var current = OPEN.get(player);
+        return current != null && current.binding.graph.equals(GlobalPos.of(level.dimension(), pos));
     }
 
     private static boolean valid(ServerPlayer sp, Opening current) {
@@ -258,14 +288,15 @@ public final class ArPanelSessions {
         }
     }
 
-    /** 每 tick 只校验正在编辑的玩家，每半秒只检查有追踪者的图的宿主变更。
-     * Validate active editors each tick. Probe only watched hosts for replacements twice a second. */
+    /** 每 tick 校验编辑者并补发其他来源的设置改动。每半秒检查一次旁观图的宿主变更。
+     * Validate active editors and relay external setting changes each tick. Probe watched hosts twice a second. */
     public static void tick(MinecraftServer server) {
         if (OPEN.isEmpty() && WATCHED.isEmpty()) return;
         for (var id : Set.copyOf(OPEN.keySet())) {
             var sp = server.getPlayerList().getPlayer(id);
             var active = OPEN.get(id);
             if (sp == null || !valid(sp, active)) close(server, id, active, true);
+            else active.sent.sync(sp, active.binding, active.host, null);
         }
         if (server.getTickCount() % 10 != 0) return;
         WATCHED.entrySet().removeIf(entry -> {

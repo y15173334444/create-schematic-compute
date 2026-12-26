@@ -2,10 +2,17 @@ package io.github.y15173334444.create_schematic_compute.client;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.client.editor.AbstractGraphScreen;
+import io.github.y15173334444.create_schematic_compute.client.editor.AmplifierMonitorSource;
+import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
+import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
+import io.github.y15173334444.create_schematic_compute.client.editor.MonitorDisplayEditor;
+import io.github.y15173334444.create_schematic_compute.client.editor.RadarSettingsSource;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.OpType;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelDevicePacket;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelDeviceSyncPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelGraphPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelJoinPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelLeavePacket;
@@ -60,6 +67,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     private final net.minecraft.world.level.Level panelWorld;
     private int sessionId;
     private ArPanelGraph view;
+    private ArPanelDevices devices;
     private boolean refresh;
     private long requestedAt;
     private static final long JOIN_TIMEOUT_MS = 10_000;
@@ -99,7 +107,15 @@ public class ArGraphScreen extends AbstractGraphScreen {
     }
 
     @Override protected void joinSession() {
+        if (devices != null) editor.closeSidebar();
         sessionId = ArPanelClientState.nextSessionId();
+        int opening = sessionId;
+        devices = new ArPanelDevices(this, settings -> {
+            if (sessionId == opening && readyForEditing() && !isPerfTestRunning()
+                    && panelWorld == Minecraft.getInstance().level) {
+                PacketDistributor.sendToServer(new ArPanelDevicePacket(blockPos, panelId, panelUuid, opening, settings));
+            }
+        });
         requestedAt = System.currentTimeMillis();
         view = null;
         PacketDistributor.sendToServer(new ArPanelJoinPacket(blockPos, panelId, panelUuid, sessionId));
@@ -131,7 +147,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         if (!readyForEditing()) return;
         var host = ArPanelClientState.localHost(view);
         if (host == null || !host.isGraphReady() || host.getNodeGraph() == null) return;
-        if (view.getPendingLocalOps() > 0 || isNodeDragInProgress()) {
+        if (view.getPendingLocalOps() > 0 || graphDragInProgress()) {
             requestRefresh();
             return;
         }
@@ -173,9 +189,61 @@ public class ArGraphScreen extends AbstractGraphScreen {
         return view == null ? EvalSnapshot.EMPTY : view.getCachedEvalSnapshot();
     }
 
-    // 设备专属设置页需要实际 BE，远距面板只提供图编辑。
-    // Device settings require a real BE. Panels expose graph editing only.
-    @Override public String blockId() { return null; }
+    // 设备设置只属于打开的具体面板。会话图可由同图面板共享，设置权限不共享。
+    // Settings belong to this opening. Other panels can share the graph without inheriting editing rights.
+    void receiveDevice(ArPanelDeviceSyncPacket sync) {
+        var packet = sync.update();
+        if (devices != null && panelWorld == Minecraft.getInstance().level && sessionId > 0
+                && sessionId == packet.sessionId() && panelId == packet.panelId()
+                && panelUuid.equals(packet.panelUuid()) && blockPos.equals(packet.pos())) {
+            devices.receive(packet.settings(), sync.facing());
+        }
+    }
+
+    @Override public String blockId() { return view == null ? null : view.blockId(); }
+    @Override public boolean supportsRadarSettings() { return radarSettingsSource() != null; }
+    @Override public RadarSettingsSource radarSettingsSource() {
+        return view == null || devices == null ? null : devices.radar();
+    }
+    @Override public boolean supportsAmplifierMonitor() { return amplifierMonitorSource() != null; }
+    @Override public AmplifierMonitorSource amplifierMonitorSource() {
+        return view == null || devices == null ? null : devices.amplifier();
+    }
+    @Override public boolean supportsDisplayTools() { return displayToolsSource() != null; }
+    @Override public DisplayToolsSource displayToolsSource() {
+        return view == null || devices == null ? null : devices.tools();
+    }
+
+    private MonitorDisplayEditor layout() {
+        var display = view == null || devices == null ? null : devices.display();
+        return display != null && display.active() ? display : null;
+    }
+
+    @Override public GraphEditor.CanvasInput canvasInput() { return layout() == null ? null : devices.tools(); }
+    @Override public boolean canStartPerfTest() { return readyForEditing() && layout() == null; }
+    @Override public int getPresenceMode() { return layout() == null ? 0 : 1; }
+    @Override public float getPresenceCursorX() { return layout() == null ? -1 : layout().presenceCursorX(); }
+    @Override public float getPresenceCursorY() { return layout() == null ? -1 : layout().presenceCursorY(); }
+    @Override public int getPresenceDraggedNodeId() { return layout() == null ? -1 : layout().presenceDraggedNodeId(); }
+    @Override public int getPresenceSelectedNodeId() { return layout() == null ? -1 : layout().presenceSelectedNodeId(); }
+    @Override public boolean isDisplayDragInProgress() { return layout() != null && layout().displayDragInProgress(); }
+
+    boolean graphDragInProgress() { return isNodeDragInProgress() || isDisplayDragInProgress(); }
+
+    // 显示布局在离开会话前提交，断线或换世界时不得发送旧图操作。
+    // Commit layout edits before leaving, but never send old-world edits after disconnect or transfer.
+    private void finishLayoutEdits() {
+        var display = layout();
+        if (display == null) return;
+        var mc = Minecraft.getInstance();
+        if (mc.level == panelWorld && mc.getConnection() != null) display.preClose();
+    }
+
+    @Override protected void renderGraphCanvas(GuiGraphics g, int mx, int my, float pt) {
+        var display = layout();
+        if (display == null || isPerfTestRunning()) super.renderGraphCanvas(g, mx, my, pt);
+        else display.render(g, mx, my);
+    }
 
     @Override public void sendOp(GraphOp op) {
         if (readyForEditing()) super.sendOp(op);
@@ -234,7 +302,10 @@ public class ArGraphScreen extends AbstractGraphScreen {
             if (now - requestedAt >= JOIN_TIMEOUT_MS) unavailable();
             return;
         }
-        if (refresh && view.getPendingLocalOps() == 0 && !panelDrag.active() && !isNodeDragInProgress()
+        // 重入会暂时清空会话图。测试结束、补发操作收到回执后再刷新。
+        // A rejoin temporarily clears the session graph. Wait for the run and any replayed ops to settle.
+        if (refresh && !isPerfTestRunning() && view.getPendingLocalOps() == 0
+                && !panelDrag.active() && !graphDragInProgress()
                 && now - requestedAt >= REFRESH_INTERVAL_MS) {
             joinSession();
             return;
@@ -251,11 +322,15 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public void onClose() {
+        // 恢复用户图可能补发编辑，随后再判断是否需要纠正旁观图。
+        // Restoring the user graph may replay edits. Check for pending corrections afterwards.
+        cancelPerfTestIfRunning();
+        finishLayoutEdits();
         finishPanelDrag();
         ArPanelContentSurface.clearEditorPainter(panelId, editorPainter);
         // 基类关屏会复位计数，先记录是否需要服务端纠正旁观图。
         // Record a needed spectator correction before the base screen clears the ledger.
-        if (view != null && (view.getPendingLocalOps() > 0 || isNodeDragInProgress())) refresh = true;
+        if (view != null && (view.getPendingLocalOps() > 0 || graphDragInProgress())) refresh = true;
         super.onClose(); // LEAVE + 保存临时视角书签 / leave + temp-view bookmark
     }
 
@@ -264,9 +339,13 @@ public class ArGraphScreen extends AbstractGraphScreen {
      *  drag and unregister the painter all the same. */
     @Override
     public void removed() {
+        // 外部换屏也要在保存书签和离开会话前恢复用户图与相机。
+        // External screen changes must also restore the graph and camera before saving the view and leaving.
+        cancelPerfTestIfRunning();
+        finishLayoutEdits();
         finishPanelDrag();
         ArPanelContentSurface.clearEditorPainter(panelId, editorPainter);
-        if (view != null && (view.getPendingLocalOps() > 0 || isNodeDragInProgress())) {
+        if (view != null && (view.getPendingLocalOps() > 0 || graphDragInProgress())) {
             refresh = true;
             view.setPendingLocalOps(0);
         }
@@ -296,7 +375,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         // 和 MouseHandler 一样使用窗口尺寸（高 DPI 下与帧缓冲尺寸不同）。
         // Match MouseHandler's window dimensions, which differ from the framebuffer on HiDPI.
         var window = mc.getWindow();
-        var hit = looking || panelDrag.active() ? null : panelHit(
+        var hit = isPerfTestRunning() || looking || panelDrag.active() ? null : panelHit(
             mc.mouseHandler.xpos() * ArPanelContentSurface.layoutW() / Math.max(1, window.getScreenWidth()),
             mc.mouseHandler.ypos() * ArPanelContentSurface.layoutH() / Math.max(1, window.getScreenHeight()));
         if (hit == null || !hit.onContent()) clearHover();
@@ -304,9 +383,15 @@ public class ArGraphScreen extends AbstractGraphScreen {
             hoverX = hit.cx();
             hoverY = hit.cy();
         }
-        int hx = (int) hoverX, hy = (int) hoverY;
-        renderGraphCanvas(g, hx, hy, 0f);
-        for (var r : renderables) r.render(g, hx, hy, 0f);
+        // 每次实际绘制只驱动一次完整帧，复用建景、运镜、计时、HUD 与报告收尾。
+        // Drive one full frame per surface paint, including scene setup, camera, timing, HUD and report.
+        super.render(g, (int) hoverX, (int) hoverY, 0f);
+    }
+
+    @Override
+    public void renderBackground(GuiGraphics g, int mx, int my, float pt) {
+        // 离屏目标已有底色，原版世界模糊会切回主渲染目标。
+        // The offscreen surface already has a backdrop. Vanilla world blur would rebind the main target.
     }
 
     /** 全屏透明：内容全在世界面板上 / the full screen stays transparent; content lives on the world panel. */
@@ -345,6 +430,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         hoverX = hit.cx();
         hoverY = hit.cy();
         super.handleMouseMoved(hoverX, hoverY);
+        if (layout() != null) layout().handleMouseMoved(hoverX, hoverY);
     }
 
     private void clearHover() {
@@ -362,7 +448,14 @@ public class ArGraphScreen extends AbstractGraphScreen {
         if (hit.onContent()) {
             canvasButtons.add(btn);
             rememberCanvas(hit);
-            return super.handleMouseClicked(hit.cx(), hit.cy(), btn);
+            boolean handled = super.handleMouseClicked(hit.cx(), hit.cy(), btn);
+            if (isPerfTestRunning()) {
+                // 开测会锁住后续松手。在此释放画布抓取，避免测试后头栏一直无法拖动。
+                // Starting a run swallows the release. Drop the canvas capture so the header stays draggable.
+                canvasButtons.clear();
+                hasLastCanvas = false;
+            }
+            return handled;
         }
         // 头栏带左键 = 抓面板（不进编辑器）/ left button on the header band = grab the panel
         // (never reaches the editor)
@@ -395,7 +488,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
         double[] r = ArPanelViewMath.releasePoint(hasLastCanvas, lastCanvasX, lastCanvasY,
             onContent, onContent ? hit.cx() : 0, onContent ? hit.cy() : 0);
         if (onContent) rememberCanvas(hit);
-        return super.handleMouseReleased(r[0], r[1], btn);
+        boolean handled = super.handleMouseReleased(r[0], r[1], btn);
+        return layout() != null ? layout().handleMouseReleased(r[0], r[1]) : handled;
     }
 
     @Override
@@ -421,7 +515,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
         rememberCanvas(hit);
         hoverX = hit.cx();
         hoverY = hit.cy();
-        return super.handleMouseDragged(hit.cx(), hit.cy(), btn, d[0], d[1]);
+        return super.handleMouseDragged(hit.cx(), hit.cy(), btn, d[0], d[1])
+            || (layout() != null && layout().handleMouseDragged(hit.cx(), hit.cy()));
     }
 
     @Override
@@ -438,6 +533,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         ArPanelHit hit = panelHit(mx, my);
         if (hit == null) return false;
         if (!hit.onContent()) return hit.onHeader(); // 头栏上滚轮不缩放 / no zoom on the header
+        if (layout() != null) return layout().handleMouseScrolled(hit.cx(), hit.cy(), sy);
         return super.handleMouseScrolled(hit.cx(), hit.cy(), sx, sy);
     }
 

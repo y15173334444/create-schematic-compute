@@ -586,6 +586,9 @@ public class GraphEditor {
     // ── 右缘侧边栏（节点库/工具/书签/设置；docs/graph-editor-sidebar-plan.md）──
     // ── Right-edge sidebar (node library / tools / bookmarks / settings) ──
     final GraphSidebar sidebar = new GraphSidebar(this);
+
+    /** 会话更换前释放仍引用旧数据源的侧栏页。 / Drop pages that hold the previous session's data sources. */
+    public void closeSidebar() { sidebar.close(); }
     // ── 侧栏性能测试运行器（构造只存本编辑器引用；生命周期跟随编辑器，状态在
     //    PerfBenchmark 里；docs/graph-editor-render-performance-plan.md §3.6）──
     // ── Sidebar performance-test runner (construction only stores this editor; its

@@ -111,7 +111,7 @@ public final class ArPanelClientState {
         // 旁观首帧不授予编辑资格，也不能替换已经打开的同图编辑器。
         // A spectator backfill grants no edit access and cannot replace an active editor's graph.
         if (packet.sessionId() == 0 && screen != null && screen.readyForEditing()) return;
-        if (!graph.install(snapshot, screen != null && screen.readyForEditing() && screen.isNodeDragInProgress())) {
+        if (!graph.install(snapshot, screen != null && screen.readyForEditing() && screen.graphDragInProgress())) {
             if (screen != null) screen.requestRefresh();
             return;
         }

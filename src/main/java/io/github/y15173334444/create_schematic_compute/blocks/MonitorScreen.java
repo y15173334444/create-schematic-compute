@@ -4,6 +4,7 @@ import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.client.GeometryConstants;
 import io.github.y15173334444.create_schematic_compute.client.MonitorScreenGeometry;
 import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
+import io.github.y15173334444.create_schematic_compute.client.editor.MonitorDisplayTools;
 import io.github.y15173334444.create_schematic_compute.graph.*;
 import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePacket;
 import io.github.y15173334444.create_schematic_compute.network.MonitorSettingsPacket;
@@ -42,7 +43,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
      *  The data seam for the sidebar's Screen Settings page and the Block page's HUD toggle:
      *  it only reads the block entity and always submits through MonitorSettingsPacket
      *  (server-authoritative, no optimistic local write — the old settings panel's contract). */
-    private final DisplayToolsSource displaySource = new DisplayToolsSource() {
+    private final MonitorDisplayTools displaySource = new MonitorDisplayTools(displayEditor) {
         @Override public MonitorScreenGeometry screenGeometry() {
             MonitorBlockEntity be = getBE();
             return be != null ? MonitorScreenGeometry.of(be) : MonitorScreenGeometry.DEFAULT;
@@ -72,72 +73,14 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
                 !be.isHudMode(), be.getVirtualImageScale()));
         }
 
-        @Override public void previewScreenSize(float width, float length) {
-            displayEditor.setScreenPreview(width, length);
-        }
-
         @Override public net.minecraft.world.level.block.state.BlockState previewState() {
             MonitorBlockEntity be = getBE();
             return be != null ? be.getBlockState() : null;
         }
-
-        // ── 模式与图层：状态与拖拽都归显示编辑器，这里只转发。
-        // Mode and layers: the display editor owns the state and the drags; these only forward.
-
-        @Override public boolean displayModeActive() { return displayEditor.active(); }
-
-        @Override public void enterDisplayMode() { displayEditor.enterDisplayMode(); }
-
-        @Override public void leaveDisplayMode() { displayEditor.leaveDisplayMode(); }
-
-        @Override public int layerCount() { return displayEditor.layerCount(); }
-
-        @Override public void renderLayers(GuiGraphics g, int x, int y, int width, int height,
-                                           double mx, double my) {
-            displayEditor.renderLayers(g, x, y, width, height, mx, my);
-        }
-
-        @Override public boolean layersClick(double mx, double my, int button) {
-            return displayEditor.layersClick(mx, my, button);
-        }
-
-        @Override public boolean layersDrag(double my) { return displayEditor.layersDrag(my); }
-
-        @Override public boolean layersRelease() { return displayEditor.layersRelease(); }
-
-        @Override public void layersScroll(double dy) { displayEditor.layersScroll(dy); }
-
-        @Override public boolean cancelLayerDrag() { return displayEditor.cancelLayerDrag(); }
-
-        @Override public int selectedLayerId() { return displayEditor.selectedLayerId(); }
-
-        @Override public boolean layerLocked(int nodeId) { return displayEditor.layerLocked(nodeId); }
-
-        @Override public float layerScale(int nodeId) { return displayEditor.layerScale(nodeId); }
-
-        @Override public float layerRotation(int nodeId) { return displayEditor.layerRotation(nodeId); }
-
-        @Override public void setLayerScaleRotation(int nodeId, Float scale, Float rotation, boolean ship) {
-            displayEditor.setLayerScaleRotation(nodeId, scale, rotation, ship);
-        }
     };
 
-    /** 画布输入接管：显示布局模式激活时交给显示编辑器；其余时候宿主答 null（图画布照常）。
-     *  The canvas-input takeover: the display editor takes it while display-layout mode is
-     *  active; otherwise the host answers null and the graph canvas behaves as usual. */
-    private final GraphEditor.CanvasInput displayCanvas = new GraphEditor.CanvasInput() {
-        @Override public boolean click(double mx, double my, int button) {
-            return displayEditor.handleClick(mx, my, button);
-        }
-
-        @Override public boolean key(int key, int scanCode, int modifiers) {
-            return displayEditor.handleCanvasKey(key, scanCode, modifiers);
-        }
-
-        @Override public boolean charTyped(char ch, int modifiers) {
-            return displayEditor.handleCanvasChar(ch, modifiers);
-        }
-    };
+    // 只在显示布局模式接管画布。 / Take over the canvas only in layout mode.
+    private final GraphEditor.CanvasInput displayCanvas = displaySource;
 
     /** 像素编辑器转移时跳过离开协作会话（委托显示编辑器，消费一次即复位）。
      *  Skip leaving the collab session during pixel-editor transfer (delegated). */

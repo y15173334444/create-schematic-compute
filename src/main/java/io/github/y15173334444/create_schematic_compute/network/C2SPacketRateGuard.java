@@ -160,6 +160,10 @@ public class C2SPacketRateGuard {
      *  an open-screen packet, so it is not a high-frequency input. */
     public static final Policy AR_PANEL_SUMMON = new Policy(3, 0.5);
 
+    /** AR 设备设置共用一个桶，容纳雷达扫描与显示两组各自的快捷操作。
+     *  AR uses one bucket for both the radar scan and visual settings shortcuts. */
+    public static final Policy AR_PANEL_DEVICE = new Policy(20, 2.0);
+
     /** 保存/编译请求：服务端环检测 + 落盘 + 全量同步（O(图大小)，且同步发给全部编辑者——
      *  放大）。合法节奏 = 保存-检查-微调循环，约每 4-10 秒一次；突发 5 容纳一次迭代里的
      *  连续保存，回填 0.25/s（每 4 秒 1 次）覆盖密集保存循环。 / Save/compile request: the

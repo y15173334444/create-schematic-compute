@@ -43,17 +43,21 @@ public record RadarSettingsPacket(BlockPos pos, int scanRange, int scanMode,
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer player)) return;
             var radar = editableRadar(player, pos);
-            if (radar == null) return;
-            radar.scanRange = Math.clamp(scanRange, 1, 128);
-            radar.scanMode = Math.clamp(scanMode, 0, 1);
-            radar.showPlayers = showPlayers;
-            radar.showMobs = showMobs;
-            radar.showSable = showSable;
-            radar.lockMode = Math.clamp(lockMode, 0, 1);
-            radar.excludeHost = excludeHost;
-            radar.lockDistance = Float.isFinite(lockDistance) ? Math.max(0f, lockDistance) : 0f;
-            radar.setChanged();
+            if (radar != null) applyTo(radar);
         });
+    }
+
+    /** 两种编辑入口各自鉴权，再走同一组校验。 / Both editors authorize first and share validation. */
+    void applyTo(RadarBlockEntity radar) {
+        radar.scanRange = Math.clamp(scanRange, 1, 128);
+        radar.scanMode = Math.clamp(scanMode, 0, 1);
+        radar.showPlayers = showPlayers;
+        radar.showMobs = showMobs;
+        radar.showSable = showSable;
+        radar.lockMode = Math.clamp(lockMode, 0, 1);
+        radar.excludeHost = excludeHost;
+        radar.lockDistance = Float.isFinite(lockDistance) ? Math.max(0f, lockDistance) : 0f;
+        radar.setChanged();
     }
 
     /** 两种配置共用会话成员和可达性校验。 / Both settings channels share edit-session and reach checks. */

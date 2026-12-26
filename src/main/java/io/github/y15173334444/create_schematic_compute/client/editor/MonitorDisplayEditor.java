@@ -54,8 +54,8 @@ public final class MonitorDisplayEditor {
         BlockPos blockPos();
         void sendOp(GraphOp op);
         UUID playerUUID();
-        /** 打开独立像素编辑器（v1.2.6+）/ open the standalone pixel editor. */
-        void openPixelEditor(GraphNode node);
+        /** 独立像素编辑器由普通显示器屏打开。 / Only the regular monitor opens a separate pixel editor. */
+        default void openPixelEditor(GraphNode node) {}
     }
 
     private final Host host;
@@ -219,7 +219,7 @@ public final class MonitorDisplayEditor {
     /** 转移标记消费一次即复位 / consume the transfer flag once. */
     public boolean consumeSkipLeave() { boolean t = transferToPixelEditor; transferToPixelEditor = false; return t; }
     public void markPixelEditorTransfer() { transferToPixelEditor = true; }
-    public boolean displayDragInProgress() { return draggedDisplayNode != null; }
+    public boolean displayDragInProgress() { return draggedDisplayNode != null || layers.isDragActive(); }
     public int presenceMode() { return active ? 1 : 0; }
     public float presenceCursorX() { return active ? lastDisplayMouseX : -1f; }
     public float presenceCursorY() { return active ? lastDisplayMouseY : -1f; }

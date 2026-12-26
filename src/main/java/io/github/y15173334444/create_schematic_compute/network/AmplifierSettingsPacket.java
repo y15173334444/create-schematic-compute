@@ -2,8 +2,8 @@ package io.github.y15173334444.create_schematic_compute.network;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.blocks.AmplifierComputerBlockEntity;
+import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -26,7 +26,7 @@ public record AmplifierSettingsPacket(BlockPos pos, int nodeId) implements Custo
     public static final CustomPacketPayload.Type<AmplifierSettingsPacket> TYPE =
         new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(SchematicCompute.MOD_ID, "amplifier_settings"));
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, AmplifierSettingsPacket> CODEC = StreamCodec.composite(
+    public static final StreamCodec<ByteBuf, AmplifierSettingsPacket> CODEC = StreamCodec.composite(
         BlockPos.STREAM_CODEC, AmplifierSettingsPacket::pos,
         ByteBufCodecs.VAR_INT, AmplifierSettingsPacket::nodeId,
         AmplifierSettingsPacket::new);

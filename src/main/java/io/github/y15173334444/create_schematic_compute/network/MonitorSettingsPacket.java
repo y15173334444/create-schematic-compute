@@ -60,11 +60,21 @@ public record MonitorSettingsPacket(BlockPos pos,
             if (!io.github.y15173334444.create_schematic_compute.network.SablePacketHelper.isWithinReachableRange(sp, pos, 16384.0)) return;
             if (!io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.getEditors(sl, pos).contains(sp.getUUID()))
                 return;
-            if (ctx.player().level().getBlockEntity(pos) instanceof MonitorBlockEntity mbe) {
-                mbe.applySettings(screenWidth, screenLength, screenX, screenY, screenZ,
-                    screenRoll, screenPitch, screenYaw,
-                    hudMode, virtualImageScale);
-            }
+            if (sl.getBlockEntity(pos) instanceof MonitorBlockEntity mbe) applyTo(mbe);
         });
+    }
+
+    /** 非有限值不能进入方块几何，尤其角度取余会产生 NaN。
+     *  Reject non-finite geometry before clamping or reducing the angles modulo 360. */
+    boolean finite() {
+        return Float.isFinite(screenWidth) && Float.isFinite(screenLength)
+            && Float.isFinite(screenX) && Float.isFinite(screenY) && Float.isFinite(screenZ)
+            && Float.isFinite(screenRoll) && Float.isFinite(screenPitch) && Float.isFinite(screenYaw)
+            && Float.isFinite(virtualImageScale);
+    }
+
+    void applyTo(MonitorBlockEntity monitor) {
+        if (finite()) monitor.applySettings(screenWidth, screenLength, screenX, screenY, screenZ,
+            screenRoll, screenPitch, screenYaw, hudMode, virtualImageScale);
     }
 }

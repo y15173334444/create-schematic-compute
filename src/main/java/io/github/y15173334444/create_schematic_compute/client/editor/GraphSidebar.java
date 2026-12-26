@@ -1047,10 +1047,18 @@ final class GraphSidebar {
     private void openBlockSettings(io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsPanel panel) {
         var pos = ed.host.getBlockPos();
         var level = Minecraft.getInstance().level;
-        var be = level != null ? level.getBlockEntity(pos) : null;
+        var blockId = ed.host.blockId();
         var context = new io.github.y15173334444.create_schematic_compute.api.client.BlockSettingsContext() {
             @Override public net.minecraft.core.BlockPos pos() { return pos; }
-            @Override public net.minecraft.world.level.block.entity.BlockEntity blockEntity() { return be; }
+            @Override public net.minecraft.world.level.block.entity.BlockEntity blockEntity() {
+                // 远端页只交出仍在追踪的匹配设备，卸载后按附属 API 约定返回 null。
+                // Addons may receive null when the device is untracked, unloaded or replaced.
+                if (level == null || level != Minecraft.getInstance().level || !level.hasChunkAt(pos)) return null;
+                var be = level.getBlockEntity(pos);
+                if (be == null || be.isRemoved()) return null;
+                var key = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock());
+                return key.toString().equals(blockId) ? be : null;
+            }
         };
         blockSettingsPage = new BlockSettingsPage(panel, context, this::backToBlockSection);
         blockSettingsTitle = panel.title();
