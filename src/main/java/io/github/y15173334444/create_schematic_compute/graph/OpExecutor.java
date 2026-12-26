@@ -982,10 +982,7 @@ public final class OpExecutor {
     }
 
     private static void restoreNodeFromNbt(GraphNode node, net.minecraft.nbt.CompoundTag tag) {
-        // params
-        int pc = tag.getInt("pcount");
-        for (int i = 0; i < pc && i < node.params.length; i++)
-            node.params[i] = tag.getFloat("p" + i);
+        node.restoreParams(tag);
         // TEXT 参数存储（公开 API 波 1 批 C，审查批 (c)2）：撤销删除后回填——否则 Ctrl+Z
         // 看似成功而 TEXT 控件全部清空（P2-6 同族数据丢失面）。
         // TEXT param storage (wave 1 batch C, review (c)2): restored on undo-delete —

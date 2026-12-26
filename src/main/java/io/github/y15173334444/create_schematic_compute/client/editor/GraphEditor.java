@@ -1905,12 +1905,7 @@ public class GraphEditor {
                 gpos, ownerNodeId, sn.id, sn.id, sn.type, sn.x, sn.y, 0, 0, 0, 0, 0, 0f,
                 sn.channelCopySnapshot(), 0, 0, 0, 0, null, 0, 0, 0, null, 0L, uid, 0, null, sn.customId));
             // 节点数据 / node data
-            if (sn.params != null) {
-                for (int pi = 0; pi < sn.params.length; pi++) {
-                    if (sn.params[pi] != 0) sendCopiedChildOp(
-                        io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(gpos, ownerNodeId, sn.id, pi, sn.params[pi], uid));
-                }
-            }
+            GraphSelectionOps.copyParams(sn, gpos, ownerNodeId, sn.id, uid, this::sendCopiedChildOp);
             if (sn.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.FORMULA && sn.formula != null && !sn.formula.isEmpty())
                 sendCopiedChildOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setFormula(gpos, ownerNodeId, sn.id, sn.formula, uid));
             if (!sn.isChannelNode() && sn.displayText != null && !sn.displayText.isEmpty()) sendCopiedChildOp(
