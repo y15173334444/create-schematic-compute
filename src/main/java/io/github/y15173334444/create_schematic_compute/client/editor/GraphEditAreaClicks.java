@@ -125,6 +125,7 @@ final class GraphEditAreaClicks {
         if (en.type == NodeType.CUSTOM) {
             var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(en.customId);
             if (spec != null) {
+                if (!EditWidgetGeometry.rowVisibleAt(spec, editLocalY, lmy)) return false;
                 var cst = ed.nodeEditStatesById.get(en.id);
                 int fieldRows = cst != null ? cst.fields.size() : 0;
                 int nodeW = Math.round(NodeRenderer.nw(en));
@@ -212,8 +213,8 @@ final class GraphEditAreaClicks {
                         int yIdx = EditWidgetGeometry.paramIndex(spec, pad.yParamKey());
                         if (xIdx < 0 || yIdx < 0 || xIdx >= en.params.length || yIdx >= en.params.length)
                             return true;
-                        boolean xAuto = padPinConnected(ed, en, pad.xPin());
-                        boolean yAuto = padPinConnected(ed, en, pad.yPin());
+                        boolean xAuto = GraphEditor.customPinConnected(ed.getGraph(), en, pad.xPin());
+                        boolean yAuto = GraphEditor.customPinConnected(ed.getGraph(), en, pad.yPin());
                         int cx0 = 8, cx1 = contentRight - 4;
                         int cy0 = rowLocalY + 4, cy1 = padBottom - 4;
                         if (!xAuto) {
@@ -232,7 +233,9 @@ final class GraphEditAreaClicks {
                                 ed.host.getBlockPos(), ed.ownerNodeId(), en.id, yIdx, vy, ed.host.getPlayerUUID());
                             ed.sendOp(op); ed.recordOp(op, 0, 0, 0, null);
                         }
-                        if (!xAuto || !yAuto) ed.beginCustomWidgetDrag(en.id, pi, true);
+                        if (!xAuto || !yAuto)
+                            ed.beginCustomWidgetDrag(en.id, pi, true,
+                                xAuto ? Float.NaN : en.params[xIdx], yAuto ? Float.NaN : en.params[yIdx]);
                         return true;
                     }
                     padRowIndex += io.github.y15173334444.create_schematic_compute.api.CustomPad.PAD_ROWS;
@@ -250,7 +253,7 @@ final class GraphEditAreaClicks {
                     if (lmx < 4 || lmx > contentRight || lmy < rowLocalY || lmy > rowLocalY + 16) continue;
                     int pIdx = EditWidgetGeometry.paramIndex(spec, widget.paramKey());
                     if (pIdx < 0 || pIdx >= en.params.length) return true;
-                    if (padPinConnected(ed, en, widget.pin())) return true; // 接入只读 / read-only
+                    if (GraphEditor.customPinConnected(ed.getGraph(), en, widget.pin())) return true;
                     float cur = en.params[pIdx];
                     float next;
                     if (widget.kind() == io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.STEPPER) {
@@ -259,11 +262,11 @@ final class GraphEditAreaClicks {
                     } else if (widget.kind() == io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.CYCLER) {
                         next = EditWidgetGeometry.cycleNext(cur, widget.states());
                     } else {
-                        int bw = contentRight - 8;
+                        int bw = EditWidgetGeometry.rowWidth(contentRight);
                         next = EditWidgetGeometry.sliderValueAt(widget, lmx,
                             EditWidgetGeometry.sliderTrackX0(4, bw),
                             EditWidgetGeometry.sliderTrackX1(4, bw));
-                        ed.beginCustomWidgetDrag(en.id, wi, false);
+                        ed.beginCustomWidgetDrag(en.id, wi, false, next, Float.NaN);
                     }
                     en.params[pIdx] = next;
                     var wOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
@@ -784,9 +787,18 @@ final class GraphEditAreaClicks {
                     return true;
                 }
             }
+            int fieldBase = editLocalY;
+            if (en.type == NodeType.CUSTOM) {
+                var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(en.customId);
+                if (!EditWidgetGeometry.rowVisibleAt(spec, editLocalY, lmy)) {
+                    for (var field : st.fields) field.setFocused(false);
+                    return false;
+                }
+                fieldBase = EditWidgetGeometry.rowBase(editLocalY, st.customScroll);
+            }
             for (int fi = 0; fi < st.fields.size(); fi++) {
                 var b = st.fields.get(fi);
-                int fy = EditAreaGeometry.rowY(editLocalY, fi);
+                int fy = EditAreaGeometry.rowY(fieldBase, fi);
                 if (lmx >= 0 && lmx <= enW && lmy >= fy && lmy <= fy + 18) {
                     b.setFocused(true); b.mouseClicked(mx, my, 0);
                     // 点击编辑区时自动选中所属节点 (auto-select owning node on edit-area click)
@@ -804,16 +816,6 @@ final class GraphEditAreaClicks {
      *  Handle DEBUG_SIGNAL_GEN mode-toggle clicks (implementation extracted to NodeEditStateFactory). */
     void handleModeToggleClick(GraphNode node, GraphEditor.EditState st, String hit) {
         NodeEditStateFactory.handleModeToggleClick(ed, node, st, hit);
-    }
-
-    /** 组件绑定的输入引脚是否有连线（「接入 = 只读」的客户端判定）。/ Whether a widget's
-     *  bound input pin has a wire (the client side of "connected = read-only").
-     *  @param ed 编辑器 / the editor
-     *  @param en 节点 / the node
-     *  @param pin 输入引脚序号（-1 = 不绑定）/ the input-pin index (-1 = unbound)
-     *  @return 有连线时为 true / true when the pin has a wire */
-    private static boolean padPinConnected(GraphEditor ed, GraphNode en, int pin) {
-        return pin >= 0 && ed.getGraph() != null && ed.getGraph().hasInputConnection(en.id, pin);
     }
 
 }
