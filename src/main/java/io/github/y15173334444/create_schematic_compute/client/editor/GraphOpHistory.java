@@ -101,7 +101,7 @@ final class GraphOpHistory {
         if (op.type() == OpType.ADD_NODE_REQUEST) {
             op = new GraphOp(OpType.ADD_NODE, op.graphPos(), op.ownerNodeId(), op.tempId(),
                 0, op.nodeType(), op.x(), op.y(), 0, 0, 0, 0, 0, 0f,
-                null, 0, 0, 0, 0, null, 0, 0, 0, null, 0L, op.actor(), 0, null, op.customNodeId());
+                op.stringValue(), 0, 0, 0, 0, null, 0, 0, 0, null, 0L, op.actor(), 0, null, op.customNodeId());
         }
         var entry = new UndoEntry(op, oldX, oldY, oldVal, oldStr);
         if (batchDepth > 0) {

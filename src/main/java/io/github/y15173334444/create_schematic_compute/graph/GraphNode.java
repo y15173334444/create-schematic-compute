@@ -887,6 +887,57 @@ public class GraphNode {
         return n;
     }
 
+    /** 总线或私有频道的发布端。 / A BUS or PRIVATE publisher. */
+    public boolean isChannelPublisher() {
+        return type == NodeType.BUS_OUT || type == NodeType.PRIVATE_OUT;
+    }
+
+    /** 使用频道名和动态引脚的收发节点。 / Readers and publishers with named channels and dynamic pins. */
+    public boolean isChannelNode() {
+        return isChannelPublisher() || type == NodeType.BUS_IN || type == NodeType.PRIVATE_IN;
+    }
+
+    /**
+     * 复制时只带订阅名和引脚声明。新发布端尚未占用频道，不能继承原件的运行数据。
+     * Copy only subscriptions and pin declarations. A new publisher owns no channel or runtime values.
+     * @return 频道快照，非频道或超出传输上限时为空 / the snapshot, or null for other nodes or oversized declarations
+     */
+    public String channelCopySnapshot() {
+        if (!isChannelNode()) return null;
+        if ((signalBands != null && signalBands.size() > OpExecutor.MAX_BANDS)
+                || (bandTypes != null && bandTypes.size() > OpExecutor.MAX_BANDS)) return null;
+        var tag = new CompoundTag();
+        tag.putString("type", type.id);
+        tag.putBoolean("channelCopy", true);
+        if (!isChannelPublisher() && !signalName.isEmpty()) tag.putString("sig", signalName);
+        writeBandDeclarations(tag);
+        // 旧档异常长的名称不能超出操作包的 writeUtf 上限。 / Keep legacy names within the op's writeUtf limit.
+        String snapshot = tag.toString();
+        return snapshot.length() <= Short.MAX_VALUE ? snapshot : null;
+    }
+
+    private void writeBandDeclarations(CompoundTag tag) {
+        if (signalBands != null && !signalBands.isEmpty()) {
+            ListTag bandsTag = new ListTag();
+            for (String b : signalBands) bandsTag.add(net.minecraft.nbt.StringTag.valueOf(b));
+            tag.put("bands", bandsTag);
+        }
+        // 声明载荷类型表（缺省全 FLOAT；只在有动态声明引脚的节点上写）。
+        // Declared payload-type table (all-FLOAT by default; written only on nodes
+        // with declared dynamic pins).
+        if (isChannelNode() && bandTypes != null && !bandTypes.isEmpty()) {
+            ListTag typesTag = new ListTag();
+            // null 槽位（未知码空标）写回 empty —— NBT 层面自愈（未连接⟺灰）：重存即
+            // 固化，不把无法解析的码带进新档。
+            // Null slots (unknown-code markers) write back as "empty" — NBT-level
+            // self-heal (the unwired-⟹-grey rule): a resave cements the slot instead of
+            // carrying the unparseable code into the new save.
+            for (PinType t : bandTypes)
+                typesTag.add(net.minecraft.nbt.StringTag.valueOf(t != null ? t.code : PinType.EMPTY.code));
+            tag.put("bandTypes", typesTag);
+        }
+    }
+
     // 保存到 NBT / Save to NBT
     public CompoundTag save(HolderLookup.Provider registries) {
         CompoundTag tag = new CompoundTag();
@@ -913,27 +964,7 @@ public class GraphNode {
         for (int i = 0; i < itemParams.length; i++)
             tag.put("i" + i, itemParams[i].saveOptional(registries));
         if (!signalName.isEmpty()) tag.putString("sig", signalName);
-        if (signalBands != null && !signalBands.isEmpty()) {
-            ListTag bandsTag = new ListTag();
-            for (String b : signalBands) bandsTag.add(net.minecraft.nbt.StringTag.valueOf(b));
-            tag.put("bands", bandsTag);
-        }
-        // 声明载荷类型表（缺省全 FLOAT；只在有动态声明引脚的节点上写）。
-        // Declared payload-type table (all-FLOAT by default; written only on nodes
-        // with declared dynamic pins).
-        if ((type == NodeType.BUS_IN || type == NodeType.BUS_OUT
-                || type == NodeType.PRIVATE_IN || type == NodeType.PRIVATE_OUT)
-                && bandTypes != null && !bandTypes.isEmpty()) {
-            ListTag typesTag = new ListTag();
-            // null 槽位（未知码空标）写回 empty —— NBT 层面自愈（未连接⟺灰）：重存即
-            // 固化，不把无法解析的码带进新档。
-            // Null slots (unknown-code markers) write back as "empty" — NBT-level
-            // self-heal (the unwired-⟹-grey rule): a resave cements the slot instead of
-            // carrying the unparseable code into the new save.
-            for (PinType t : bandTypes)
-                typesTag.add(net.minecraft.nbt.StringTag.valueOf(t != null ? t.code : PinType.EMPTY.code));
-            tag.put("bandTypes", typesTag);
-        }
+        writeBandDeclarations(tag);
         // BUS_OUT internalMap — 仅保存本地数据，不保存全局状态
         // BUS_OUT internalMap — only save local data, not global state
         if (type == NodeType.BUS_OUT && busInternalMap != null && !busInternalMap.isEmpty()) {

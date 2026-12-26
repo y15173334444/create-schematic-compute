@@ -8,6 +8,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
 import io.github.y15173334444.create_schematic_compute.graph.OpType;
+import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
 import net.minecraft.client.gui.screens.Screen;
 import org.junit.jupiter.api.Test;
@@ -91,6 +92,143 @@ class GraphCopyAckTest {
         host.ed.history.opRedo();
         assertEquals(source.customId, host.graph.findNode(7).customId);
         assertEquals(source.customId, host.sent.getLast().customNodeId());
+    }
+
+    private static GraphNode channel(NodeGraph graph, NodeType type) {
+        var source = graph.addNode(type, 0, 0);
+        source.signalName = "温度";
+        source.displayText = "旧名称";
+        if (type == NodeType.BUS_IN || type == NodeType.BUS_OUT) {
+            source.signalBands.addAll(List.of("a", "b"));
+            source.bandTypes = new ArrayList<>(List.of(PinType.AUDIO, PinType.VEC3));
+        } else {
+            source.bandTypes = new ArrayList<>(List.of(PinType.VEC3));
+        }
+        if (type == NodeType.BUS_OUT || type == NodeType.PRIVATE_OUT) {
+            source.busConflict = true;
+            source.busInternalMap = new java.util.HashMap<>(java.util.Map.of("b", 2f));
+        }
+        return source;
+    }
+
+    private static void assertChannelCopy(GraphNode source, GraphNode copy) {
+        assertNotNull(copy);
+        assertEquals(source.type, copy.type);
+        boolean reader = source.type == NodeType.BUS_IN || source.type == NodeType.PRIVATE_IN;
+        assertEquals(reader ? "温度" : "", copy.signalName);
+        assertEquals(copy.signalName, copy.displayText);
+        assertEquals(source.signalBands, copy.signalBands);
+        assertEquals(source.bandTypes, copy.bandTypes);
+        assertEquals(source.displayScale, copy.displayScale);
+        assertEquals(source.layoutX, copy.layoutX);
+        assertEquals(source.layoutY, copy.layoutY);
+        assertFalse(copy.busConflict);
+        assertNull(copy.busInternalMap);
+        assertEquals("温度", source.signalName);
+        assertEquals("旧名称", source.displayText);
+        assertEquals(!reader, source.busConflict);
+    }
+
+    @Test void copyBusReader() { checkChannelCopyAndRedo(NodeType.BUS_IN); }
+    @Test void copyPrivateReader() { checkChannelCopyAndRedo(NodeType.PRIVATE_IN); }
+    @Test void copyBusPublisher() { checkChannelCopyAndRedo(NodeType.BUS_OUT); }
+    @Test void copyPrivatePublisher() { checkChannelCopyAndRedo(NodeType.PRIVATE_OUT); }
+
+    private static void checkChannelCopyAndRedo(NodeType type) {
+        var host = new Host();
+        var source = channel(host.graph, type);
+        host.ed.selectedNodes.add(source);
+        assertTrue(host.ed.sel.duplicateSelection());
+        var request = host.sent.getFirst();
+        var server = new NodeGraph();
+        server.nextNodeId = 7;
+        var added = OpExecutor.apply(server, request);
+        assertEquals(7, added.id);
+        host.handleAck(new GraphEditAckPacket(host.getBlockPos(), request.tempId(), added.id, 1));
+        for (var op : host.sent.subList(1, host.sent.size())) OpExecutor.apply(server, op);
+        assertChannelCopy(source, added);
+        var peer = OpExecutor.apply(new NodeGraph(), request.assignedNode(added, 1L));
+        assertChannelCopy(source, peer);
+        assertChannelCopy(source, host.graph.findNode(7));
+        assertTrue(host.sent.stream().noneMatch(op -> op.type() == OpType.SET_DISPLAY_TEXT));
+        host.ed.history.opUndo();
+        assertNull(host.graph.findNode(7));
+        host.ed.history.opRedo();
+        assertChannelCopy(source, host.graph.findNode(7));
+        assertChannelCopy(source, OpExecutor.apply(new NodeGraph(), host.sent.getLast()));
+    }
+
+    @Test
+    void copiedEncapsulationKeepsChannelRulesInItsNewNamespace() {
+        var host = new Host();
+        var owner = host.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        owner.subGraph = new NodeGraph();
+        for (var type : List.of(NodeType.BUS_IN, NodeType.PRIVATE_IN, NodeType.BUS_OUT, NodeType.PRIVATE_OUT))
+            channel(owner.subGraph, type);
+        host.ed.selectedNodes.add(owner);
+        assertTrue(host.ed.sel.duplicateSelection());
+        host.handleAck(new GraphEditAckPacket(host.getBlockPos(), host.sent.getFirst().tempId(), 7, 1));
+        var serverSub = new NodeGraph();
+        for (var op : host.sent) if (op.ownerNodeId() == 7) OpExecutor.apply(serverSub, op);
+        for (var original : owner.subGraph.nodes) {
+            assertChannelCopy(original, serverSub.findNode(original.id));
+            assertChannelCopy(original, host.graph.findNode(7).subGraph.findNode(original.id));
+        }
+    }
+
+    @Test
+    void rekeyingTwoPendingChannelCopiesRetainsTheSecondName() {
+        var host = new Host();
+        for (String name : List.of("first", "second")) {
+            var owner = host.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+            host.ed.enterSubGraph(owner);
+            var source = channel(owner.subGraph, NodeType.PRIVATE_IN);
+            source.signalName = name;
+            host.ed.selectedNodes.add(source);
+            assertTrue(host.ed.sel.duplicateSelection());
+            host.ed.exitSubGraph();
+        }
+        assertNotEquals(host.sent.getFirst().tempId(), host.sent.get(1).tempId());
+        assertEquals("second", OpExecutor.apply(new NodeGraph(), host.sent.get(1)).signalName);
+    }
+
+    @Test
+    void oversizedNestedChannelLeavesTheWholeSelectionUntouched() {
+        var host = new Host();
+        var valid = channel(host.graph, NodeType.PRIVATE_IN);
+        var owner = host.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        owner.subGraph = new NodeGraph();
+        var invalid = channel(owner.subGraph, NodeType.BUS_IN);
+        invalid.signalName = "x".repeat(Short.MAX_VALUE);
+        host.ed.selectedNodes.addAll(List.of(valid, owner));
+        assertTrue(host.ed.sel.duplicateSelection());
+        assertEquals(2, host.graph.nodes.size());
+        assertTrue(host.sent.isEmpty());
+        assertEquals(0, host.ed.history.undoDepth());
+    }
+
+    @Test
+    void copiedTypedWireResolvesOnServer() {
+        var host = new Host();
+        var reader = channel(host.graph, NodeType.BUS_IN);
+        var writer = channel(host.graph, NodeType.PRIVATE_OUT);
+        assertTrue(host.graph.addConnection(reader.id, 1, writer.id, 0));
+        host.ed.selectedNodes.addAll(List.of(reader, writer));
+        assertTrue(host.ed.sel.duplicateSelection());
+        var server = new NodeGraph();
+        server.nextNodeId = 7;
+        for (var request : List.copyOf(host.sent)) {
+            var node = OpExecutor.apply(server, request);
+            host.handleAck(new GraphEditAckPacket(host.getBlockPos(), request.tempId(), node.id, 1));
+        }
+        for (var op : host.sent.subList(2, host.sent.size())) {
+            assertNotEquals(OpType.SET_PIN_TYPE, op.type());
+            assertNotEquals(OpType.SET_BANDS, op.type());
+            OpExecutor.apply(server, op);
+        }
+        assertEquals(1, server.connections.size());
+        assertEquals(reader.outputPinId(1), server.connections.getFirst().fromPinId);
+        assertEquals(writer.inputPinId(0), server.connections.getFirst().toPinId);
     }
 
     @Test

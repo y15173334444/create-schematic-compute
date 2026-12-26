@@ -414,14 +414,7 @@ public final class EditSessionRegistry {
             // ACK 携带 tempId→realId 映射，使发起者可以用权威节点 ID 替换其占位符。
             PacketDistributor.sendToPlayer(actor,
                 new GraphEditAckPacket(pos, op.tempId(), node.id, version));
-            var broadcastOp = new GraphOp(
-                OpType.ADD_NODE, op.graphPos(), op.ownerNodeId(), node.id,
-                node.id, op.nodeType(), op.x(), op.y(),
-                0, 0, 0, 0, 0, 0f,
-                null, 0, 0, 0, 0, null, 0, 0, 0,
-                net.minecraft.world.item.ItemStack.EMPTY, version, op.actor(), 0, null,
-                op.customNodeId()
-            );
+            var broadcastOp = op.assignedNode(node, version);
             var syncPkt = new GraphEditOpSyncPacket(broadcastOp);
             var editors = getEditors(level, pos);
             for (var editorId : editors) {

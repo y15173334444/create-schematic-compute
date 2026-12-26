@@ -336,7 +336,7 @@ public class GraphEditor {
             pendingTempIds.put(requestId, new PendingAdd(op.ownerNodeId(), op.tempId()));
             if (requestId != op.tempId()) {
                 op = GraphOp.addNodeRequest(op.graphPos(), op.ownerNodeId(), requestId, op.nodeType(),
-                    op.customNodeId(), op.x(), op.y(), op.actor());
+                    op.customNodeId(), op.x(), op.y(), op.actor(), op.stringValue());
             }
         }
         host.sendOp(op);
@@ -1069,9 +1069,13 @@ public class GraphEditor {
 
     /** 占用删除提示（动作栏）。 / Occupied-deletion hint (action bar). */
     void hintEncapOccupied() {
+        showActionBarError("gui.create_schematic_compute.encap_occupied");
+    }
+
+    void showActionBarError(String key) {
         var p = Minecraft.getInstance().player;
         if (p != null) p.displayClientMessage(net.minecraft.network.chat.Component.literal(
-            "§c⚠ " + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.encap_occupied")), true);
+            "§c⚠ " + net.minecraft.client.resources.language.I18n.get(key)), true);
     }
 
     /** Store a remote player's presence. Called from packet handler.
@@ -1833,7 +1837,7 @@ public class GraphEditor {
             sendOp(new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                 io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE,
                 gpos, ownerNodeId, sn.id, sn.id, sn.type, sn.x, sn.y, 0, 0, 0, 0, 0, 0f,
-                null, 0, 0, 0, 0, null, 0, 0, 0, null, 0L, uid, 0, null, sn.customId));
+                sn.channelCopySnapshot(), 0, 0, 0, 0, null, 0, 0, 0, null, 0L, uid, 0, null, sn.customId));
             // 节点数据 / node data
             if (sn.params != null) {
                 for (int pi = 0; pi < sn.params.length; pi++) {
@@ -1843,11 +1847,11 @@ public class GraphEditor {
             }
             if (sn.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.FORMULA && sn.formula != null && !sn.formula.isEmpty())
                 sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setFormula(gpos, ownerNodeId, sn.id, sn.formula, uid));
-            if (sn.displayText != null && !sn.displayText.isEmpty()) sendOp(
+            if (!sn.isChannelNode() && sn.displayText != null && !sn.displayText.isEmpty()) sendOp(
                 new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                     io.github.y15173334444.create_schematic_compute.graph.OpType.SET_DISPLAY_TEXT, gpos, ownerNodeId, sn.id,
                     0, null, 0f, 0f, 0, 0, 0, 0, 0, 0f, sn.displayText, 0, 0, 0, 0, null, 0, 0, 0,
-                    net.minecraft.world.item.ItemStack.EMPTY, 0L, uid));
+                    null, 0L, uid));
             if (sn.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.COMMENT) {
                 sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(gpos, ownerNodeId, sn.id, sn.commentWidth, sn.commentHeight, uid));
                 sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(gpos, ownerNodeId, sn.id, sn.commentBgColor, sn.commentBorderColor, sn.commentTextColor, uid));

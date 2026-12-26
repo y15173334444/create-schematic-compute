@@ -59,6 +59,63 @@ class AddNodeSnapshotSanitizeTest {
         return OpExecutor.apply(g, addNodeOp(type, nodeId, snapshot));
     }
 
+    @Test
+    void duplicateOnlyAcceptsChannelDeclarationsAndRebuildsPeerPayload() {
+        var tag = new CompoundTag();
+        tag.putString("type", NodeType.BUS_OUT.id);
+        tag.putString("sig", "taken");
+        tag.putString("dtext", "stale");
+        tag.putBoolean("busConflict", true);
+        tag.put("busData", new CompoundTag());
+        tag.putFloat("ds", 8f);
+        var bands = new ListTag();
+        var types = new ListTag();
+        for (int i = 0; i < OpExecutor.MAX_BANDS + 3; i++) {
+            bands.add(StringTag.valueOf("b" + i));
+            types.add(StringTag.valueOf(PinType.VEC3.code));
+        }
+        tag.put("bands", bands);
+        tag.put("bandTypes", types);
+        var request = GraphOp.addNodeRequest(POS, -1, 17, NodeType.BUS_OUT, null, 11, 22, ACTOR, tag.toString());
+        var server = OpExecutor.apply(new NodeGraph(), request);
+        var broadcast = request.assignedNode(server, 42L);
+        assertNotEquals(17, broadcast.targetNodeId());
+        assertEquals(42L, broadcast.editVersion());
+        assertFalse(broadcast.stringValue().contains("taken"));
+        assertFalse(broadcast.stringValue().contains("busData"));
+        var peer = OpExecutor.apply(new NodeGraph(), broadcast);
+        for (var copy : List.of(server, peer)) {
+            assertEquals("", copy.signalName);
+            assertEquals("", copy.displayText);
+            assertFalse(copy.busConflict);
+            assertNull(copy.busInternalMap);
+            assertEquals(1f, copy.displayScale);
+            assertEquals(OpExecutor.MAX_BANDS, copy.signalBands.size());
+            assertEquals(OpExecutor.MAX_BANDS, copy.bandTypes.size());
+            assertEquals(PinType.VEC3, copy.bandType(0));
+        }
+        // 正常撤销仍然恢复原发布名。 / A regular undo still restores the original publisher.
+        assertEquals("taken", apply(NodeType.BUS_OUT, 17, tag.toString()).signalName);
+    }
+
+    @Test
+    void duplicateRejectsWrongNodeTypesAndIgnoresNonChannelPayloads() {
+        for (var type : List.of(NodeType.BUS_IN, NodeType.CONST)) {
+            var tag = new CompoundTag();
+            tag.putString("type", type == NodeType.CONST ? type.id : NodeType.PRIVATE_IN.id);
+            tag.putString("sig", "foreign");
+            tag.putInt("pcount", 1);
+            tag.putFloat("p0", 99);
+            var request = GraphOp.addNodeRequest(POS, -1, 9, type, null, 0, 0, ACTOR, tag.toString());
+            var node = OpExecutor.apply(new NodeGraph(), request);
+            assertEquals("", node.signalName);
+            if (type == NodeType.CONST) {
+                assertNotEquals(99f, node.params[0]);
+                assertNull(request.assignedNode(node, 1L).stringValue());
+            }
+        }
+    }
+
     /** 合法快照的构造基线：live 节点 save(null).toString() —— 与客户端撤销路径
      *  （GraphSelectionOps.saveNodeNbt）同一产物形状。/ Baseline for legitimate snapshots:
      *  save(null).toString() on a live node — the same shape the client undo path produces. */
