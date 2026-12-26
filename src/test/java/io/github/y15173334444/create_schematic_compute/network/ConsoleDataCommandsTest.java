@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute.network;
 
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.TopoStats;
 import io.github.y15173334444.create_schematic_compute.graph.TopoStats.ChannelCensus;
 import io.github.y15173334444.create_schematic_compute.graph.TopoStats.CollectSnapshot;
@@ -431,6 +432,132 @@ class ConsoleDataCommandsTest {
         List<String> conflicted = ConsoleProtocol.respond("bus", A);
         String conflictedAlpha = conflicted.stream().filter(l -> l.contains("[BUS] alpha")).findFirst().orElseThrow();
         assertTrue(conflictedAlpha.contains("冲突: 有"), "冲突标记 = 被拒注册候选在场 / the conflict mark = refused-registration claimants present: " + conflictedAlpha);
+    }
+
+    @Test
+    @DisplayName("bus 同名 BUS / PRIVATE 独立列值、占用、冲突和读者宿主数，子图与重复读不增行")
+    void busSplitsSameNameByCarrier() {
+        var publisher = graph(g -> {
+            channel(g, NodeType.BUS_OUT, "x", "a");
+            g.addNode(NodeType.ENCAPSULATION, 0, 0).subGraph =
+                graph(sub -> channel(sub, NodeType.PRIVATE_OUT, "x"));
+        });
+        var both = graph(g -> {
+            channel(g, NodeType.BUS_IN, "x");
+            channel(g, NodeType.PRIVATE_IN, "x");
+            channel(g, NodeType.PRIVATE_IN, "x");
+        });
+        var reader = graph(g -> channel(g, NodeType.PRIVATE_IN, "x"));
+        TopoStats.hostLoaded(A, () -> censusOf(publisher, DIM));
+        TopoStats.hostLoaded(B, () -> censusOf(both, DIM));
+        TopoStats.hostLoaded(C, () -> censusOf(reader, DIM));
+        TopoStats.hostLoaded(A2, () -> censusOf(both, DIM2));
+        var pos = new BlockPos(1, 2, 3);
+        SignalBus.runInDimension(DIM, () -> {
+            assertTrue(SignalBus.registerChannel("x", Map.of("a", 1f), new ChannelOwner(pos, 7)));
+            assertFalse(SignalBus.registerChannel("x", Map.of(), new ChannelOwner(pos, 9)));
+            assertTrue(SignalBus.registerPrivateChannel("x", new ChannelOwner(pos, 3, 5)));
+            SignalBus.put("x", 0.5f);
+        });
+
+        for (var host : List.of(A, B)) {
+            var lines = ConsoleProtocol.respond("bus", host);
+            assertEquals(3, lines.size(), lines.toString());
+            String bus = lines.get(1), pv = lines.get(2);
+            assertTrue(bus.contains("[BUS] x") && bus.contains("a=1.0") && bus.contains("[1, 2, 3]#7")
+                && bus.contains("订阅: 1") && bus.contains("冲突: 有"), bus);
+            assertTrue(pv.contains("[PRIVATE] x") && pv.contains("值: 0.5") && pv.contains("[1, 2, 3]sub3:#5")
+                && pv.contains("订阅: 2") && pv.contains("冲突: —"), pv);
+            assertEquals(lines, ConsoleProtocol.respond("bus", host));
+        }
+        assertEquals(2, ConsoleQueryCache.hostGraph().edges().size(), "同名载体仍按原通道键成边");
+    }
+
+    @Test
+    @DisplayName("bus 只显示宿主实际使用的载体，悬空 BUS 不借同名 PRIVATE 的值或 owner")
+    void busShowsOnlyReferencedCarriers() {
+        var gA = graph(g -> {
+            channel(g, NodeType.PRIVATE_IN, "p");
+            channel(g, NodeType.BUS_IN, "q");
+        });
+        TopoStats.hostLoaded(A, () -> censusOf(gA, DIM));
+        SignalBus.runInDimension(DIM, () -> {
+            var foreign = new ChannelOwner(new BlockPos(10, 2, 3), 42);
+            assertTrue(SignalBus.registerChannel("p", Map.of("a", 9f), foreign));
+            assertTrue(SignalBus.registerPrivateChannel("q", foreign));
+            SignalBus.put("q", 8f);
+        });
+        var lines = ConsoleProtocol.respond("bus", A);
+        assertEquals(3, lines.size());
+        assertTrue(lines.get(1).contains("[PRIVATE] p"));
+        assertTrue(lines.get(2).contains("[BUS] q"));
+        for (var row : lines.subList(1, 3))
+            assertTrue(row.contains("值: —") && row.contains("owner: —") && row.contains("订阅: 1"), row);
+    }
+
+    @Test
+    @DisplayName("bus 停机只列本维度本宿主实际持有的频道，不列冲突候选、异维或无作用域的占用")
+    void busShowsOnlyOccupancyHeldByStoppedHost() {
+        TopoStats.hostLoaded(STOPPED, () -> ChannelCensus.EMPTY);
+        var gA = graph(g -> channel(g, NodeType.PRIVATE_IN, "kept"));
+        TopoStats.hostLoaded(A, () -> censusOf(gA, DIM));
+        var pos = new BlockPos(30, 2, 3);
+        var bus = new ChannelOwner(pos, 1);
+        var pv = new ChannelOwner(pos, 2);
+        var foreign = new ChannelOwner(new BlockPos(31, 2, 3), 1);
+        SignalBus.runInDimension(DIM, () -> {
+            var bands = new HashMap<String, Float>();
+            bands.put("a", 3f);
+            assertTrue(SignalBus.registerChannel("kept", bands, bus));
+            assertTrue(SignalBus.registerPrivateChannel("kept", pv));
+            SignalBus.put("kept", 2f);
+            bands.clear();
+            assertTrue(SignalBus.clearPrivateValue("kept", pv));
+            assertTrue(SignalBus.registerChannel("foreign", Map.of(), foreign));
+            assertFalse(SignalBus.registerChannel("foreign", Map.of(), bus));
+            assertTrue(SignalBus.registerPrivateChannel("other", foreign));
+            assertFalse(SignalBus.registerPrivateChannel("other", pv));
+        });
+        SignalBus.runInDimension(DIM2, () -> {
+            assertTrue(SignalBus.registerChannel("dim2", Map.of("a", 9f), bus));
+            assertTrue(SignalBus.registerPrivateChannel("dim2", pv));
+        });
+        assertTrue(SignalBus.registerChannel("local", Map.of(), bus));
+        assertTrue(SignalBus.registerPrivateChannel("local", pv));
+
+        var lines = ConsoleProtocol.respond("bus", STOPPED);
+        assertEquals(3, lines.size(), lines.toString());
+        String first = lines.get(1), second = lines.get(2);
+        assertTrue(first.contains("[BUS] kept") && first.contains("值: —") && first.contains("[30, 2, 3]#1")
+            && first.contains("订阅: 0"), first);
+        assertTrue(second.contains("[PRIVATE] kept") && second.contains("值: —") && second.contains("[30, 2, 3]#2")
+            && second.contains("订阅: 1"), second);
+        assertFalse(ConsoleQueryCache.hostGraph().hosts().contains(STOPPED), "停机占用不进入拓扑");
+        SignalBus.runInDimension(DIM, () -> {
+            assertTrue(SignalBus.releaseChannel("kept", bus));
+            assertTrue(SignalBus.unregisterPrivateChannel("kept", pv));
+        });
+        assertTrue(ConsoleProtocol.respond("bus", STOPPED).get(1).contains("无通道"));
+    }
+
+    @Test
+    @DisplayName("bus 不显示音频辅助键或非浮点信号的清零占位")
+    void busSkipsAudioIdentityKeys() {
+        var gA = graph(g -> {
+            channel(g, NodeType.AUDIO_OUT, "music");
+            var pv = g.addNode(NodeType.PRIVATE_IN, 0, 0);
+            pv.signalName = "sound";
+            pv.bandTypes = new ArrayList<>(List.of(PinType.AUDIO));
+        });
+        TopoStats.hostLoaded(A, () -> censusOf(gA, DIM));
+        SignalBus.runInDimension(DIM, () -> {
+            SignalBus.setPrivateType("sound", PinType.AUDIO);
+            SignalBus.put("sound", 0f);
+        });
+        var lines = ConsoleProtocol.respond("bus", A);
+        assertEquals(2, lines.size(), lines.toString());
+        assertTrue(lines.get(1).contains("[PRIVATE] sound") && lines.get(1).contains("值: —"));
+        assertFalse(lines.get(1).contains("\u0002"));
     }
 
     @Test

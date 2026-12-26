@@ -1,7 +1,9 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
 import io.github.y15173334444.create_schematic_compute.graph.ChannelCuts;
+import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.TopoStats;
+import io.github.y15173334444.create_schematic_compute.graph.TopoStats.ChannelCarrier;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,10 +30,10 @@ import java.util.TreeSet;
  * 上游/下游按通道配对）。</li>
  * <li>{@code ring} —— {@link TopoStats#cyclicComponents}（§5.3 切边唯一输入；成员 + 环上
  * 通道名；无环图明确回「无环」而非空行——可诊断性）。</li>
- * <li>{@code bus} —— 通道清单取普查口径（本 host 读写集），值 / 占用 / 冲突证据<b>在宿主
+ * <li>{@code bus} —— 按本宿主读写载体列行，停机仅列保留的占用，值 / 占用 / 冲突证据<b>在宿主
  * 维度作用域内</b>读 {@code SignalBus} 服务端表（{@link SignalBus#runInDimension} 包住——
  * issue #29 硬口径：不包 = 读无作用域键空间 = 错数据）；订阅者数 = 该通道在依赖图内的
- * 读者宿主数（结构性口径——逐节点的订阅注册不存在，{@code ChannelEntry.refCount} 计的是
+ * 同载体读者宿主数（结构性口径——逐节点的订阅注册不存在，{@code ChannelEntry.refCount} 计的是
  * 发布方注册次数，不是订阅者）。</li>
  * <li>{@code hosts} —— {@link TopoStats#hostsSnapshot()}（登记清单）+ 缓存图的节点集
  * （running = 普查非空即入图，§3.2 口径）+ {@code collectionSnapshot().byHost}（陈旧
@@ -67,11 +69,11 @@ import java.util.TreeSet;
  * <li>{@code ring} — {@link TopoStats#cyclicComponents} (the sole input of §5.3 edge cutting;
  * members + the channels on the ring; an acyclic graph explicitly answers "acyclic", never an
  * empty reply — diagnosability).</li>
- * <li>{@code bus} — the channel list rides the census (this host's read/write sets); values /
+ * <li>{@code bus} — the host's read/write carriers, or retained ownership when stopped. Values /
  * occupancy / conflict evidence are read from the server's {@code SignalBus} tables <b>inside
  * the host's dimension scope</b> (wrapped in {@link SignalBus#runInDimension} — the issue #29
  * hard rule: unwrapped, reads land in the scope-free keyspace = wrong data); the subscriber
- * count = the channel's reader-host count within the dependency graph (the structural measure
+ * count = the carrier's reader-host count within the dependency graph (the structural measure
  * — no per-node subscriber registration exists anywhere, and {@code ChannelEntry.refCount}
  * counts publisher registrations, not subscribers).</li>
  * <li>{@code hosts} — {@link TopoStats#hostsSnapshot()} (the registry listing) + the cached
@@ -281,18 +283,8 @@ public final class ConsoleDataPlane {
 
     // ── bus（本 host 通道一览，§4.3） / bus (this host's channels, §4.3) ────────────────
 
-    /** 单通道行视图（采集自 SignalBus 服务端表；值/占用读取发生在宿主维度作用域内——调用方
-     *  {@code ConsoleProtocol.respond} 的 bus 分支以 {@link SignalBus#runInDimension} 包住）。
-     *  载体判定 = 查 CHANNELS 在场（BUS 载体）否则按 PRIVATE 载体读——普查集不区分
-     *  BUS_IN/PRIVATE_IN（issue #25 的普查形状），同名通道双载体并存时优先显示 BUS 载体
-     *  （其状态更丰富），诚实记录于 javadoc。
-     *  <p>One channel's row view (collected from the server's SignalBus tables; the value/
-     *  occupancy reads happen inside the host's dimension scope — the caller's bus branch in
-     *  {@code ConsoleProtocol.respond} wraps them in {@link SignalBus#runInDimension}). Carrier
-     *  judgement = a CHANNELS entry present (BUS carrier), else the PRIVATE carrier — the
-     *  census set does not distinguish BUS_IN/PRIVATE_IN (issue #25's census shape); when both
-     *  carriers coexist under one name the BUS carrier is displayed (the richer state), an
-     *  honest record in this javadoc.</p> */
+    /** 同名 BUS 和 PRIVATE 分行，读者计数和切边标记只看对应载体。
+     *  BUS and PRIVATE get separate rows, reader counts and cut marks even when names coincide. */
     record BusChannelRow(String channel, String carrier, String value, String owner,
                          int subscribers, boolean conflict, boolean crossTick) {
         /** 既有六参形态（跨 tick 标记 = 否）：存量构造点/测试零改动。
@@ -329,41 +321,59 @@ public final class ConsoleDataPlane {
      */
     static List<BusChannelRow> collectBusRows(TopoStats.HostGraph g, TopoStats.HostId target) {
         var census = g.censusOf(target);
-        var channels = new TreeSet<String>();
-        channels.addAll(census.reads());
-        channels.addAll(census.writes());
+        // 停机宿主仍保留占用，但不读写。查询不把它放回拓扑图。
+        // Stopped hosts retain ownership without reading or writing. Keep them out of the DAG.
+        boolean occupancyOnly = census.isEmpty();
+        var channels = occupancyOnly ? SignalBus.ownedChannels(target) : new TreeMap<String, ChannelCarrier>();
+        census.readCarriers().forEach((key, carrier) -> addCarrier(channels, key, carrier));
+        census.writeCarriers().forEach((key, carrier) -> addCarrier(channels, key, carrier));
         var rows = new ArrayList<BusChannelRow>();
-        for (String ch : channels) {
+        if (channels.isEmpty()) return rows;
+        var hosts = g.hosts();
+        for (var channel : channels.entrySet()) {
+            String ch = channel.getKey();
             String logical = SignalBus.logicalName(ch);
-            int subscribers = subscriberCount(g, ch);
-            // §5.3 (c) 被切边标记：查询目标宿主对该通道的读是否被切（读上 tick 末快照）。
-            // §5.3 (c) the cut-edge mark: whether the queried host's read of this channel is
-            // cut (reads last tick's committed snapshot).
-            boolean crossTick = ChannelCuts.isReaderCut(target, ch);
-            var entry = SignalBus.getChannel(logical);
-            if (entry != null) {
-                var bands = new TreeMap<>(entry.internalMap);
-                rows.add(new BusChannelRow(logical, "BUS", bandSummary(bands),
-                    ownerString(entry.owner), subscribers, !SignalBus.claimants(logical).isEmpty(),
-                    crossTick));
-            } else {
-                Float v = SignalBus.signalValue(logical);
-                rows.add(new BusChannelRow(logical, "PRIVATE",
-                    v != null ? Float.toString(v) : "—",
-                    ownerString(SignalBus.getPrivateOwner(logical)), subscribers, false, crossTick));
+            if (!ch.equals(SignalBus.key(logical))) continue;
+            int busReaders = 0, privateReaders = 0;
+            for (var h : hosts) {
+                var read = g.censusOf(h).readCarriers().get(ch);
+                if (read == ChannelCarrier.BUS || read == ChannelCarrier.BOTH) busReaders++;
+                if (read == ChannelCarrier.PRIVATE || read == ChannelCarrier.BOTH) privateReaders++;
+            }
+            var cut = ChannelCuts.isReaderCut(target, ch) ? census.readCarriers().get(ch) : null;
+            var carrier = channel.getValue();
+            if (carrier == ChannelCarrier.BUS || carrier == ChannelCarrier.BOTH) {
+                var entry = SignalBus.getChannel(logical);
+                String value = "—";
+                if (entry != null && !occupancyOnly) {
+                    var bands = new TreeMap<>(entry.internalMap);
+                    var types = SignalBus.getBandTypes(logical);
+                    bands.keySet().removeIf(band -> nonFloat(types.get(band)));
+                    value = bandSummary(bands);
+                }
+                rows.add(new BusChannelRow(logical, "BUS", value, ownerString(entry == null ? null : entry.owner),
+                    busReaders, !SignalBus.claimants(logical).isEmpty(),
+                    cut == ChannelCarrier.BUS || cut == ChannelCarrier.BOTH));
+            }
+            if (carrier == ChannelCarrier.PRIVATE || carrier == ChannelCarrier.BOTH) {
+                Float v = occupancyOnly || nonFloat(SignalBus.privateType(logical))
+                    ? null : SignalBus.signalValue(logical);
+                rows.add(new BusChannelRow(logical, "PRIVATE", v != null ? Float.toString(v) : "—",
+                    ownerString(SignalBus.getPrivateOwner(logical)), privateReaders, false,
+                    cut == ChannelCarrier.PRIVATE || cut == ChannelCarrier.BOTH));
             }
         }
         return rows;
     }
 
-    /** 通道的读者宿主数（依赖图内普查含该读通道的宿主数——结构性订阅口径）。
-     *  The channel's reader-host count (hosts whose census reads the channel within the graph
-     *  — the structural subscriber measure). */
-    private static int subscriberCount(TopoStats.HostGraph g, String channelKey) {
-        int n = 0;
-        for (var h : g.hosts())
-            if (g.censusOf(h).reads().contains(channelKey)) n++;
-        return n;
+    private static void addCarrier(Map<String, ChannelCarrier> channels, String key, ChannelCarrier carrier) {
+        if (carrier != null && carrier != ChannelCarrier.AUXILIARY)
+            channels.merge(key, carrier, ChannelCarrier::merge);
+    }
+
+    /** 非浮点载体可能有清零占位，不能当作实测值。 / Non-float carriers can have zero placeholders. */
+    private static boolean nonFloat(PinType type) {
+        return type == PinType.AUDIO || type == PinType.VEC3;
     }
 
     /** 频段值摘要：{@code band=value} 逗号连接，最多 {@link #MAX_BANDS_SHOWN} 个，超出
@@ -393,15 +403,12 @@ public final class ConsoleDataPlane {
      *  = "—"). */
     static String ownerString(ChannelOwner o) {
         if (o == null) return "—";
-        return "[" + (o.pos() != null ? o.pos().toShortString() : "?") + "]#" + o.nodeId();
+        return o.pos() != null ? o.toString() : "[?]#" + o.nodeId();
     }
 
     /**
-     * {@code bus} 渲染：每通道一行（载体 / 名 / 值 / owner / 订阅者数 / 冲突标记）。空通道
-     * 集（停机或空图宿主，§3.2 口径）明确回一行而非空数据。
-     * <p>The {@code bus} renderer: one line per channel (carrier / name / value / owner /
-     * subscriber count / conflict mark). An empty channel set (a stopped or empty-graph host,
-     * the §3.2 criterion) explicitly answers one line instead of empty data.</p>
+     * {@code bus} 渲染：每个频道的每种载体一行。通道与占用皆空时仍有明确回执。
+     * <p>One line per channel and carrier, with an explicit reply when both use and occupancy are empty.</p>
      *
      * @param target 目标宿主 / the target host
      * @param rows   作用域内收集的通道行 / the rows collected inside the scope
@@ -409,10 +416,10 @@ public final class ConsoleDataPlane {
      */
     static List<String> renderBus(TopoStats.HostId target, List<BusChannelRow> rows) {
         var out = new ArrayList<String>();
-        out.add("bus — host " + target + "（通道=普查口径；值/占用=宿主维度作用域内读取 / channels "
-            + "per the census; values read inside the host's dimension scope）:");
+        out.add("bus — host " + target + "（按载体统计订阅宿主，停机仅列占用 / reader hosts per carrier, "
+            + "ownership only when stopped）:");
         if (rows.isEmpty()) {
-            out.add("  本 host 无通道（停机或空图，§3.2）/ no channels (stopped or empty graph, §3.2)");
+            out.add("  本 host 无通道或占用 / no channels or retained ownership");
             return out;
         }
         for (var r : rows) {

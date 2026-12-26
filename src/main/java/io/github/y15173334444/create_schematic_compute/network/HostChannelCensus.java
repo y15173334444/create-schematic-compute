@@ -5,10 +5,12 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.TopoStats;
+import io.github.y15173334444.create_schematic_compute.graph.TopoStats.ChannelCarrier;
 
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
+import java.util.TreeMap;
 
 /**
  * <h2>宿主通道普查（§6.4 步骤 3 / issue #25）：图 → 读/写通道集的枚举胶水</h2>
@@ -124,11 +126,12 @@ public final class HostChannelCensus {
      *         {@link TopoStats.ChannelCensus#EMPTY})
      */
     public static TopoStats.ChannelCensus census(NodeGraph root, String dimensionId) {
-        var reads = new TreeSet<String>();
-        var writes = new TreeSet<String>();
+        var reads = new TreeMap<String, ChannelCarrier>();
+        var writes = new TreeMap<String, ChannelCarrier>();
         if (root != null) {
             SignalBus.runInDimension(dimensionId, () -> collect(root, reads, writes, new HashSet<>()));
         }
+        if (reads.isEmpty() && writes.isEmpty()) return TopoStats.ChannelCensus.EMPTY;
         return new TopoStats.ChannelCensus(reads, writes);
     }
 
@@ -142,7 +145,7 @@ public final class HostChannelCensus {
      *  #audioCensusKey} and {@link #collectAudioFaces}); ENCAPSULATION drills into its
      *  sub-graph ({@code visited} cuts the theoretical nested-reference cycle by graph-object
      *  identity). */
-    private static void collect(NodeGraph g, Set<String> reads, Set<String> writes,
+    private static void collect(NodeGraph g, Map<String, ChannelCarrier> reads, Map<String, ChannelCarrier> writes,
                                 Set<NodeGraph> visited) {
         if (g == null || !visited.add(g)) return;
         for (var n : g.nodes) {
@@ -153,11 +156,13 @@ public final class HostChannelCensus {
             if (n.signalName == null || n.signalName.isEmpty()) continue;
             switch (n.type) {
                 case BUS_IN, PRIVATE_IN -> {
-                    reads.add(SignalBus.key(n.signalName));
+                    reads.merge(SignalBus.key(n.signalName),
+                        n.type == NodeType.BUS_IN ? ChannelCarrier.BUS : ChannelCarrier.PRIVATE, ChannelCarrier::merge);
                     collectAudioFaces(n, reads, false);
                 }
                 case BUS_OUT, PRIVATE_OUT -> {
-                    writes.add(SignalBus.key(n.signalName));
+                    writes.merge(SignalBus.key(n.signalName),
+                        n.type == NodeType.BUS_OUT ? ChannelCarrier.BUS : ChannelCarrier.PRIVATE, ChannelCarrier::merge);
                     collectAudioFaces(n, writes, true);
                 }
                 // AUDIO_OUT 专属发布面：表键 = bandKey(名, 名)（AudioEval AUDIO_OUT 同款）。
@@ -167,7 +172,7 @@ public final class HostChannelCensus {
                 // float carrier, and one would forge a phantom dependency onto float readers
                 // of the same channel.
                 case AUDIO_OUT ->
-                    writes.add(audioCensusKey(AudioBands.bandKey(n.signalName, n.signalName)));
+                    writes.put(audioCensusKey(AudioBands.bandKey(n.signalName, n.signalName)), ChannelCarrier.AUXILIARY);
                 default -> { }
             }
         }
@@ -184,18 +189,18 @@ public final class HostChannelCensus {
      *  list drift is covered host-order-wise by the channel-granularity edge; the
      *  audio-identity edge keeps the declared list as a possible dependency, the same
      *  philosophy as a conflicted BUS_OUT still counting as a writer). */
-    private static void collectAudioFaces(GraphNode n, Set<String> keys, boolean writeSide) {
+    private static void collectAudioFaces(GraphNode n, Map<String, ChannelCarrier> keys, boolean writeSide) {
         if (n.type == NodeType.PRIVATE_IN || n.type == NodeType.PRIVATE_OUT) {
             boolean audio = writeSide ? n.inputType(0) == PinType.AUDIO
                                       : n.outputType(0) == PinType.AUDIO;
-            if (audio) keys.add(audioCensusKey(n.signalName));
+            if (audio) keys.put(audioCensusKey(n.signalName), ChannelCarrier.AUXILIARY);
             return;
         }
         for (int bi = 0; bi < n.bandCount(); bi++) {
             boolean audio = writeSide ? n.inputType(bi) == PinType.AUDIO
                                       : n.outputType(bi) == PinType.AUDIO;
             if (audio)
-                keys.add(audioCensusKey(AudioBands.bandKey(n.signalName, n.signalBands.get(bi))));
+                keys.put(audioCensusKey(AudioBands.bandKey(n.signalName, n.signalBands.get(bi))), ChannelCarrier.AUXILIARY);
         }
     }
 

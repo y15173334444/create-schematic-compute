@@ -136,26 +136,54 @@ public final class TopoStats {
         @Override public String toString() { return dimension + " " + x + "," + y + "," + z; }
     }
 
-    /** 宿主的通道普查：读集（BUS_IN / PRIVATE_IN 枚举）与写集（BUS_OUT / PRIVATE_OUT 枚举），
-     *  元素 = {@code SignalBus.key()} 前缀后的通道键。不可变、有序（TreeSet 归一）。
-     *  A host's channel census: the read set (enumerated from BUS_IN / PRIVATE_IN) and the
-     *  write set (enumerated from BUS_OUT / PRIVATE_OUT), elements being
-     *  {@code SignalBus.key()}-prefixed channel keys. Immutable and ordered
-     *  (TreeSet-normalized). */
-    public record ChannelCensus(Set<String> reads, Set<String> writes) {
-        /** 归一构造：null 收敛为空集 + 不可变有序副本。 / Normalizing constructor: nulls
-         *  collapse to empty sets + immutable ordered copies. */
-        public ChannelCensus {
-            reads = Collections.unmodifiableSortedSet(
-                new TreeSet<>(reads != null ? reads : Set.<String>of()));
-            writes = Collections.unmodifiableSortedSet(
-                new TreeSet<>(writes != null ? writes : Set.<String>of()));
+    /** 按宿主、通道和读写方向区分载体。辅助键只参与拓扑。
+     *  Carriers per host, channel and direction. Auxiliary keys only participate in topology. */
+    public enum ChannelCarrier {
+        BUS, PRIVATE, BOTH, AUXILIARY;
+
+        public ChannelCarrier merge(ChannelCarrier other) {
+            return this == other ? this : BOTH;
         }
+    }
+
+    /** 宿主的通道普查：读集（BUS_IN / PRIVATE_IN 枚举）与写集（BUS_OUT / PRIVATE_OUT 枚举），
+     *  元素 = {@code SignalBus.key()} 前缀后的通道键或音频身份键。不可变、有序。
+     *  A host's channel census: the read set (enumerated from BUS_IN / PRIVATE_IN) and the
+     *  write set (enumerated from BUS_OUT / PRIVATE_OUT), with dimension-prefixed channel
+     *  keys and audio identities. Immutable and ordered. */
+    public record ChannelCensus(Map<String, ChannelCarrier> readCarriers, Map<String, ChannelCarrier> writeCarriers) {
+        // 用同一棵有序树同时提供拓扑键集和载体，普查无需额外索引。
+        // One ordered map supplies both the topology keys and their carriers, with no secondary index.
+        public ChannelCensus {
+            readCarriers = freeze(readCarriers);
+            writeCarriers = freeze(writeCarriers);
+        }
+
+        private static Map<String, ChannelCarrier> freeze(Map<String, ChannelCarrier> source) {
+            if (source == null || source.isEmpty()) return Map.of();
+            return Collections.unmodifiableMap(new TreeMap<>(source));
+        }
+
+        /** 仅有拓扑键时不猜测载体。 / Topology-only keys do not imply a particular carrier. */
+        public ChannelCensus(Set<String> reads, Set<String> writes) {
+            this(topologyKeys(reads), topologyKeys(writes));
+        }
+
+        private static Map<String, ChannelCarrier> topologyKeys(Set<String> keys) {
+            if (keys == null || keys.isEmpty()) return Map.of();
+            var map = new TreeMap<String, ChannelCarrier>();
+            for (String key : keys) map.put(key, ChannelCarrier.AUXILIARY);
+            return map;
+        }
+
+        public Set<String> reads() { return readCarriers.keySet(); }
+        public Set<String> writes() { return writeCarriers.keySet(); }
+
         /** 空普查常量：停机宿主（§3.2 口径）与测试占位用。 / The empty census: stopped hosts
          *  (the §3.2 criterion) and test placeholders. */
         public static final ChannelCensus EMPTY = new ChannelCensus(Set.of(), Set.of());
         /** 读集与写集皆空。 / Both sets empty. */
-        public boolean isEmpty() { return reads.isEmpty() && writes.isEmpty(); }
+        public boolean isEmpty() { return readCarriers.isEmpty() && writeCarriers.isEmpty(); }
     }
 
     /** 普查供给缝（判定与执行分离，{@code C2SPacketRateGuard} 先例）：生产实现 = GraphHost
