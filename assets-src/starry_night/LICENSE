@@ -2,7 +2,7 @@
 Copyright (c) 2026 StarryNight_Luo (y15173334444)
 保留所有权利 / All Rights Reserved (ARR)
 
-本声明适用于 assets-src/luo_xingyao/ 下的洛星遥 Blockbench 工程、
+本声明适用于 assets-src/starry_night/ 下的洛星遥 Blockbench 工程、
 模型几何、骨架、动画和贴图，包括嵌入工程的贴图和单独存放的副本。
 仓库根目录的 MIT 许可证不适用于这些资产。项目代码的许可保持不变。
 
@@ -11,7 +11,7 @@ Copyright (c) 2026 StarryNight_Luo (y15173334444)
 提取其中一部分、转换格式或标注出处均不构成授权。
 
 This notice covers the StarryNight Blockbench project, geometry, rig,
-animations and textures under assets-src/luo_xingyao/, including embedded
+animations and textures under assets-src/starry_night/, including embedded
 and standalone copies. The repository's MIT license does not apply to
 these assets. The license for the project code remains unchanged.
 

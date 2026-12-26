@@ -15,5 +15,5 @@
 
 # 洛星遥模型与贴图单独保留权利。git archive 只保留许可声明。
 # Keep the ARR notice in git archives and omit the model and texture.
-assets-src/luo_xingyao/*.bbmodel binary export-ignore
-assets-src/luo_xingyao/*.png export-ignore
+assets-src/starry_night/*.bbmodel binary export-ignore
+assets-src/starry_night/*.png export-ignore

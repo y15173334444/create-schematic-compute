@@ -58,4 +58,4 @@ tools/sable-compat/jars/
 
 # 洛星遥的编号草稿仅存本地，目录根下维护一份定稿。
 # Keep numbered StarryNight drafts local. Track one canonical project.
-/assets-src/luo_xingyao/v[0-9]*/
+/assets-src/starry_night/v[0-9]*/
