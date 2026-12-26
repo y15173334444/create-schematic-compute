@@ -61,12 +61,19 @@ public record ArPanelSummonPacket(BlockPos graphPos) implements CustomPacketPayl
                 return;
             }
             ArPanelEntity panel = findPanel(sw, graphPos);
-            if (panel == null) {
+            boolean fresh = panel == null;
+            if (fresh) {
                 panel = new ArPanelEntity(SchematicCompute.AR_PANEL_ENTITY.get(), sw);
                 panel.setGraphPos(graphPos);
-                sw.addFreshEntity(panel);
             }
+            // 先定位再生成：实体进场即带最终位姿，不会先在原点被追踪再跳到面前。
+            // Position before spawning: the entity enters with its final pose instead of being
+            // tracked at the origin first and jumping into view after.
             placeInView(panel, sp);
+            if (fresh && !sw.addFreshEntity(panel)) return;
+            // 开屏包可能早于实体的追踪包到达——客户端对未到的实体挂起重试（ArPanelClientState）。
+            // The open packet can beat the entity's tracking packet — the client defers the open
+            // for an entity it does not have yet (ArPanelClientState).
             PacketDistributor.sendToPlayer(sp, new ArPanelOpenPacket(panel.getId()));
         });
     }

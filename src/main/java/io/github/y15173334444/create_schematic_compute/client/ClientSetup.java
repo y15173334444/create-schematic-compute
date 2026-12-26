@@ -63,19 +63,19 @@ public class ClientSetup {
             net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
                 net.neoforged.neoforge.client.event.RenderGuiEvent.Pre.class,
                 ClientSetup::onRenderGuiPre);
+            // AR 图面板：开屏包可能早于实体追踪包到达——每 tick 重试挂起的开屏（ArPanelClientState）
+            // AR graph panel: the open packet can beat the entity's tracking packet — retry a
+            // deferred open each tick (ArPanelClientState).
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                net.neoforged.neoforge.client.event.ClientTickEvent.Post.class,
+                tick -> ArPanelClientState.clientTick());
             // AR 图面板：实体右键/召唤回包都开 AR 交互屏（common 类只持钩子，不 import client）
             // AR graph panel: entity right-click and the summon reply both open the AR
             // interaction screen (the common class holds the hook only, never imports client).
             io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity.screenOpener =
                 panel -> Minecraft.getInstance().setScreen(new ArGraphScreen(panel));
             io.github.y15173334444.create_schematic_compute.network.ArPanelOpenPacket.clientHandler =
-                entityId -> {
-                    var lvl = Minecraft.getInstance().level;
-                    if (lvl != null && lvl.getEntity(entityId)
-                        instanceof io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity panel) {
-                        Minecraft.getInstance().setScreen(new ArGraphScreen(panel));
-                    }
-                };
+                ArPanelClientState::requestOpen;
             // 宿主套件（波 2）：把泛用屏开启实现注册进 api 门面的 client-only 钩子
             // （专用服务器上钩子恒空，openEditor 在服务端抛 ISE）——api 包不 import
             // client 类件的纪律由这条委托边维持。
@@ -135,6 +135,12 @@ public class ClientSetup {
     @net.neoforged.bus.api.SubscribeEvent
     public static void onClientLoggingOut(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
         RadarBlockEntity.clearClientRadars();
+        // AR 图面板：逐面板离屏面与挂起的开屏随世界一起释放（防跨世界残留串图）
+        // AR graph panels: the per-panel offscreen surfaces and any pending open go with the
+        // world (nothing survives into the next world to mix graphs).
+        io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface
+            .releaseAll(Minecraft.getInstance());
+        ArPanelClientState.reset();
     }
 
     @net.neoforged.bus.api.SubscribeEvent
@@ -162,13 +168,19 @@ public class ClientSetup {
             renderGuiHookSeen = true;
             SchematicCompute.LOGGER.info("[ardiag] RenderGuiEvent.Pre hook fired (once)");
         }
+        // 本客户端追踪到的面板：平滑推进每帧一次，渲染与点击命中（帧间）读同一份位姿。
+        // The panels this client tracks: the smoothing advance runs once per frame, so
+        // rendering and the between-frame click hit test read the same pose.
+        var panels = io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelRenderer
+            .trackedPanels(mc);
+        for (var p : panels) p.arAdvanceSmoothing();
         io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface
-            .renderOffscreen(mc);
+            .renderAll(mc, panels);
         // 顺序：先写离屏内容面，再在 HUD 阶段画面板四边形（ArPanelRenderer.drawAllAtHudStage）。
         // Order: paint the offscreen content surface first, then draw the panel quads at the
         // HUD stage (ArPanelRenderer.drawAllAtHudStage).
         io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelRenderer
-            .drawAllAtHudStage(mc);
+            .drawAllAtHudStage(mc, panels);
     }
 
     private static boolean renderGuiHookSeen;

@@ -105,11 +105,11 @@ public final class SchematicComputeCommands {
                     ctx.getSource().sendSuccess(() -> Component.literal(line), false);
                 return 1;
             }));
-        // 批 0 渲染管脚刀尖的临时召唤口（批 1 换成终端「AR 弹出」入口后可退役）：
-        // 在视线前方生成 AR 图面板，内容为离屏测试图案。
-        // Batch-0 render-spike summoner (retire once batch 1 lands the terminal "AR pop-up"
-        // entry): spawns the AR panel in front of the view, content = the offscreen test
-        // pattern.
+        // 批 0 渲染管脚刀尖的临时召唤口（批 1 起日常入口是终端「AR 弹出」；批 2 起测试图案退役，
+        // 面板内容 = 绑定宿主的真实图）。
+        // Batch-0 render-spike summoner (the everyday entry is the terminal's "AR pop-up" since
+        // batch 1; the test pattern retired in batch 2 — the panel shows the bound host's real
+        // graph).
         dispatcher.register(Commands.literal("cscarspike")
             .requires(src -> src.hasPermission(2))
             .executes(ctx -> {
