@@ -338,7 +338,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         if (editor.perfBench.isRunning()) return true;
         // 切换绑定在模组自有键位表（EditorKeys.IDLE_TOGGLE），不占原版键位。
         // The toggle binds in the mod's own key table (EditorKeys.IDLE_TOGGLE), not vanilla's.
-        boolean toggle = getPresenceMode() == 0 && EditorKeys.matchesIdleToggleClick(btn);
+        boolean toggle = !isPixelEditorOpen() && getPresenceMode() == 0 && EditorKeys.matchesIdleToggleClick(btn);
         return idle.mousePressed(btn, System.nanoTime(), toggle) || handleMouseClicked(mx, my, btn);
     }
     @Override public final boolean mouseReleased(double mx, double my, int btn) {
@@ -367,7 +367,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
             if (key == 256) editor.perfBench.cancel(); // GLFW_KEY_ESCAPE
             return true;
         }
-        boolean toggle = getPresenceMode() == 0 && EditorKeys.matchesIdleToggle(key, editorMods());
+        boolean toggle = !isPixelEditorOpen() && getPresenceMode() == 0 && EditorKeys.matchesIdleToggle(key, editorMods());
         return idle.keyPressed(key, System.nanoTime(), toggle) || handleKeyPressed(key, sc, mod);
     }
     @Override public final boolean keyReleased(int key, int sc, int mod) {

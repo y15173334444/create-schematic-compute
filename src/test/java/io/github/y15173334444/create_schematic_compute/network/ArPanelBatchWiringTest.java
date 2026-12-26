@@ -116,7 +116,7 @@ class ArPanelBatchWiringTest {
     }
 
     @Test
-    void spectatorPainterHasNoOutboundPathAndBuildsNoEditState() throws IOException {
+    void spectatorPainterHasNoOutboundPathAndBuildsOnlyReadOnlyEditState() throws IOException {
         String view = read("client/ArPanelSpectatorView.java");
         assertFalse(view.contains("GraphJoinPacket"), "no JOIN");
         assertFalse(view.contains("GraphPresencePacket"), "no presence");
@@ -136,7 +136,9 @@ class ArPanelBatchWiringTest {
         // 旧输入框回写 BUS 的两条路对旁观者关闭
         // The two paths where stale edit boxes write back into BUS are closed to spectators.
         assertTrue(editor.contains("if (!spectatorView) restoreOrRebuildEditStates();"),
-            "no edit-state for spectators (NodeEditStateFactory write-back)");
+            "no interactive edit-state factory for spectators (BUS write-back)");
+        assertTrue(editor.contains("else syncSpectatorEditStates(graph);"),
+            "read-only fields follow the shared graph's expanded nodes");
         assertTrue(editor.contains("if (!spectatorView) refreshBusBandEditStates(graph);"),
             "no band refresh (it can upload SET_BANDS) for spectators");
         assertEquals(1, count(editor, "restoreOrRebuildEditStates();"), "the only call site is the guarded one");

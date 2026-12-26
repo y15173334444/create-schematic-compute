@@ -155,6 +155,9 @@ public class GraphEditor {
          *  Whether the pixel editor is open (full-sync guard: never replace the local graph
          *  with server data while canvas editing is in progress). */
         default boolean isPixelEditorOpen() { return false; }
+        /** 节点本体通过遮挡、控件和软锁检查后，宿主可在拖动前接管点击。
+         *  Let the host consume a node-body press after occlusion, controls and locks, before drag. */
+        default boolean onNodeBodyClick(GraphNode node) { return false; }
         /** 显示区拖拽是否进行中（整图同步守卫：拖拽中替换本地图会孤儿化 draggedDisplayNode，
          *  实时更新全部落空、松手时才跳变 —— "拖拽不跟手、松手才同步"的根因）。
          *  Whether a display-area drag is in progress (full-sync guard: replacing the local
@@ -1826,6 +1829,21 @@ public class GraphEditor {
         }
     }
 
+    /** 展开/收起和字段改值不一定抬升图代际。每次旁观内容刷新时按当前图对账，复用未变的只读框。
+     *  Expansion and value changes need not bump the graph generation. Reconcile on each spectator
+     *  refresh, retaining unchanged read-only fields. */
+    void syncSpectatorEditStates(NodeGraph graph) {
+        expandedNodeIds.clear();
+        for (var node : graph.nodes) {
+            if (!node.expanded || node.type == NodeType.ENCAPSULATION || !shouldOpenPanel(node)) continue;
+            expandedNodeIds.add(node.id);
+            if (nodeEditStatesById.get(node.id) instanceof SpectatorEditState preview
+                && preview.matches(graph, node)) continue;
+            nodeEditStatesById.put(node.id, new SpectatorEditState(graph, node));
+        }
+        nodeEditStatesById.keySet().retainAll(expandedNodeIds);
+    }
+
     /** 渲染编辑器背景（网格、连线、节点、叠加层/UI 等全部内容）。
      *  Render the editor background — grid, connections, nodes, overlays, UI, everything.
      *  <p>
@@ -1882,10 +1900,10 @@ public class GraphEditor {
             editStatesNeedRebuild = true;
         }
         lastInitGeneration = graph.graphGeneration;
-        // 只读旁观视图不建编辑区状态：NodeEditStateFactory 的旧输入框回写 BUS 的那条路对旁观者关闭。
-        // The read-only spectator view builds no edit-state: the path where NodeEditStateFactory's
-        // stale edit boxes write back into BUS nodes stays closed to spectators.
+        // 旁观者只建无响应器的预览，不走会把旧频段框写回 BUS 的交互状态恢复路径。
+        // Spectators build responder-free previews, bypassing interactive BUS draft write-back.
         if (!spectatorView) restoreOrRebuildEditStates();
+        else syncSpectatorEditStates(graph);
 
         // Phase 2: update render generation tracking (used by MonitorScreen cache)
         lastRenderedGen = graph.graphGeneration;
@@ -2312,6 +2330,8 @@ public class GraphEditor {
     if(hit!=null && presence.isNodeLockedByOther(hit.id, ownerNodeId())) hit = null; // soft lock (same scope only)
     if(hit!=null){
         // 仅在非 ▶/▼ 区域允许拖拽 (Only allow drag outside the expand indicator area)
+        if (my <= ScreenTransform.nodeY(this::c2sY, hit) + ScreenTransform.px(NodeRenderer.nh(hit) * zoom + 4)
+                && host.onNodeBodyClick(hit)) return true;
         float sy=c2sY(hit.y);
         boolean inHeader = my>=sy && my<=sy+HH*zoom+4;
         if (inHeader) {

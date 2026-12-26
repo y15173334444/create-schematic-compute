@@ -21,9 +21,10 @@ import java.util.UUID;
  * see the <b>real graph</b> of the panel's bound host too.
  *
  * <p>只读画笔使用面板追踪得到的同图副本，无需宿主区块。它不加入、不上报、不收手势或
- * 手柄输入，也不创建编辑区控件。</p>
+ * 手柄输入。展开节点按图中当前值绘制只读预览，不提交草稿。</p>
  * <p>The read-only painter uses the tracked panel graph even outside host chunk range.
- * It never joins, sends presence, takes gestures or gamepad input, or creates edit widgets.</p>
+ * It never joins, sends presence or takes gestures or gamepad input. Expanded nodes preview
+ * the current graph values without committing drafts.</p>
  */
 public final class ArPanelSpectatorView implements ArPanelContentSurface.ContentPainter {
 

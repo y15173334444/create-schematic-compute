@@ -4,7 +4,9 @@ import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.client.editor.EditorKeys;
 import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity;
 import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditStateView;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
+import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
 import io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer;
 import io.github.y15173334444.create_schematic_compute.client.audio.CscAudioEngine;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
@@ -90,11 +92,10 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     // ── 核心状态 / core state ──
     private final BlockPos blockPos;
-    private final GraphNode node;          // BE 图中的活跃引用（整图同步守卫防止被替换）
+    private final GraphNode node;          // 编辑会话中的活节点 / live node in the editing session
     private final Screen returnScreen;
-    /** 来源图的作用域（-1=主图，>0=封装节点 ID）——presence 保活的 ownerNodeId，占用锁
-     *  的同作用域判定靠它。 / The source graph's scope (-1=main, >0=encap node ID) — the
-     *  presence keep-alive's ownerNodeId; the same-scope soft-lock lookup rides on it. */
+    /** 占用和面板写回共用的作用域（-1=主图，>0=封装节点 ID）。
+     *  Scope for presence and panel writes (-1=main, >0=encapsulation ID). */
     private final int ownerNodeId;
     /** presence 保活节流（120ms，与 GraphEditor 同间隔）。 / keep-alive throttle (120 ms, same interval as GraphEditor). */
     private long lastPresenceSendMs = 0;
@@ -211,15 +212,23 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     // ══════════════ GraphEditor.Host ══════════════
 
-    @Override public NodeGraph getGraph() { GraphBlockEntity be = getBE(); return be != null ? be.getNodeGraph() : new NodeGraph(); }
+    @Override public NodeGraph getGraph() {
+        var state = editState();
+        if (state instanceof HostGraphView view) return view.getNodeGraph();
+        return state instanceof GraphBlockEntity be ? be.getNodeGraph() : new NodeGraph();
+    }
     @Override public void saveGraph() {
-        var be = getBE();
+        var be = editState();
         if (be == null) return;
         // 保存走既有保存请求（服务端权威落盘；plan §3.2 编辑会话）
         PacketDistributor.sendToServer(new GraphSaveRequestPacket(be.getBlockPos()));
     }
     @Override public void toggleRunning(boolean start) { /* no-op */ }
-    @Override public boolean isRunning() { GraphBlockEntity be = getBE(); return be != null && be.isRunning(); }
+    @Override public boolean isRunning() {
+        var state = editState();
+        return state instanceof HostGraphView view ? view.isRunning()
+            : state instanceof GraphBlockEntity be && be.isRunning();
+    }
     @Override public Screen asScreen() { return this; }
     @Override public BlockPos getBlockPos() { return blockPos; }
     @Override public UUID getPlayerUUID() {
@@ -248,17 +257,22 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         return null;
     }
     @Override public void sendOp(GraphOp op) {
+        if (returnScreen instanceof ArGraphScreen && editState() == null) return;
         var ed = getEditor();
         if (ed != null) {
             ed.sendOp(op); // 统一出口：temp-id 挂起守卫 + 来源屏的 pendingLocalOps 计数 / the funnel
             return;
         }
-        var be = getBE();
+        var be = editState();
         if (be != null) be.setPendingLocalOps(be.getPendingLocalOps() + 1);
         PacketDistributor.sendToServer(new GraphEditOpPacket(op));
     }
 
-    private GraphBlockEntity getBE() {
+    @Override public EditStateView editState() {
+        // 面板会话不依赖本地设备。远端换曲后，内核持有的旧曲不能再覆盖新曲。
+        // A panel needs no local device. Never overwrite a remote song replacement with the kernel's old song.
+        if (returnScreen instanceof ArGraphScreen ar)
+            return node.song == kernel.song() ? ar.mediaView(this, ownerNodeId, node) : null;
         if (minecraft != null && minecraft.level != null) {
             var be = GraphBlockEntities.resolve(minecraft.level.getBlockEntity(blockPos));
             if (be != null) return be;
@@ -268,10 +282,15 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
 
     // ══════════════ 生命周期 / lifecycle ══════════════
 
+    private void discard() {
+        if (returnScreen instanceof ArGraphScreen ar) ar.discardMedia(this);
+        else minecraft.setScreen(null);
+    }
+
     @Override
     public void tick() {
-        if (getBE() == null) {
-            minecraft.setScreen(null);
+        if (editState() == null) {
+            discard();
             return;
         }
         // 子编辑器 presence 保活：GraphEditor 的每帧保活不跑（屏幕已转移），占用软锁由本包
@@ -306,32 +325,34 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     }
 
     @Override
-    public void onClose() {
-        // 退出即停试听（NBS_STOP 同款惯用法）：预播窗内已调度未播的试听音符一并撤销——
-        // 不撤则退出后余音继续响完（实测「直接退出编辑器留尾音」）。BE 消失分支同样先撤。
-        // Exiting stops the preview (the NBS_STOP idiom): already-dispatched unplayed
-        // preview voices are cancelled — otherwise they ring out after the screen is gone
-        // (the measured "exit leaves a tail"). The BE-gone branch cancels first too.
+    public void removed() {
+        // 面板失效、外部换屏也会撤下编辑器，取消预播窗内尚未发声的音符。
+        // Also cancel queued preview voices on panel loss or an external screen change.
         preview.stop();
         CscAudioEngine.cancelListenerFuture();
-        // BE 已消失（方块被拆/区块卸载）：目标会话不存在——跳过同步（op 必被服务端 REJECT）、
-        // 不回旧实例（tick 的存活守卫同口径）。
-        // The BE is gone (block broken / chunk unloaded): the target session no longer
-        // exists — skip the sync (the server would REJECT the op) and never resurface the
-        // stale return screen (same policy as tick's liveness guard).
-        if (getBE() == null) { minecraft.setScreen(null); return; }
+        super.removed();
+    }
+
+    @Override
+    public void onClose() {
+        if (editState() == null) { discard(); return; }
         applyPendingInputs();
-        syncSongToServer();                 // 关闭前把本地编辑定向同步（像素编辑器同款）
-        // 不调用 super.onClose()：Screen 默认实现会 setScreen(null) 覆盖返回界面
-        // （像素编辑器同款口径）——直接恢复打开前的图编辑器/终端包装。
-        if (returnScreen != null) minecraft.setScreen(returnScreen);
+        syncSongToServer();
+        // 内嵌编辑器只归还面板画布，不能切换 Minecraft 的当前屏幕。
+        // Embedded editors hand back the canvas without replacing Minecraft's current screen.
+        if (returnScreen instanceof ArGraphScreen ar) ar.closeMedia(this);
+        else if (returnScreen != null) minecraft.setScreen(returnScreen);
         else super.onClose();
     }
 
     /** 保存/关闭/导入时把工作曲目上传到服务端（SET_SONG）；成功后标已同步。 */
     private void syncSongToServer() {
         if (!kernel.isDirty()) return;
-        if (SongSync.upload(blockPos, -1, node.id, kernel.song(), getPlayerUUID(), this::sendOp)) {
+        // 上传分片前先校验。普通屏只从主图打开，面板按当前作用域写回。
+        // Validate before the first chunk. Fullscreen opens root nodes, panels write to the active scope.
+        boolean embedded = returnScreen instanceof ArGraphScreen;
+        if (embedded && editState() == null) return;
+        if (SongSync.upload(blockPos, embedded ? ownerNodeId : -1, node.id, kernel.song(), getPlayerUUID(), this::sendOp)) {
             kernel.markClean();
             saveGraph();
             feedback(I18n.get("gui.create_schematic_compute.nbs_saved"));
