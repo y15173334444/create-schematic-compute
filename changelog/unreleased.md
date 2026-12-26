@@ -10,6 +10,28 @@
 > batches follow the three review documents; the plan and deferral rationale live in
 > `docs/1.3.0-debt-cleanup-plan.md`.
 
+### 持续集成 / Continuous integration
+
+- PR 测试与六平台原生构建改用支持 Node.js 24 的 GitHub Actions。项目继续使用 Java 21，并保留 PR 上的 Java 编译诊断。 / PR tests and native builds for all six platforms now use GitHub Actions that run on Node.js 24. The project continues to use Java 21 and report Java compiler diagnostics on pull requests.
+
+### 图编辑器侧栏终端 / Graph editor terminal
+
+- 终端输入行支持 Ctrl+V（macOS 为 ⌘V）。粘贴只插入第一行，按回车才发送。 / Paste with Ctrl+V (⌘V on macOS). Only the first line is inserted. Press Enter to send it.
+- 多行回复按时间从上到下显示。滚轮回看期间，新回复会保留当前阅读位置，横向滚动不再翻页。提交命令后自动回到最新输出。 / Replies now read from top to bottom. New replies preserve your position in scrollback, and horizontal scrolling no longer moves the output. Sending a command returns to the latest lines.
+- 发送命令 5 秒后仍无回复时，终端提示重试。迟到的回复仍会显示，命令不会自动重发。 / The terminal suggests retrying after five seconds without a reply. Late replies still appear, and commands are never resent automatically.
+
+### 封装子图 / Encapsulated graphs
+
+- 修复了在蓝图子图中添加封装输入或封装输出后，节点随即消失的问题。复制、撤销恢复和导入子图接口时也会保留它们。 / Fixed encapsulation inputs and outputs disappearing right after placement in a blueprint subgraph. Copying, restoring and importing these ports now works in new subgraphs too.
+- 修复在封装子图里新建或拖入节点时，子节点与父封装编号相同可能导致的编辑器崩溃。连续建点、复制节点或切回主图后撤销和重做时，编辑会保留在原来的图里。 / Fixed an editor crash when a new node inside an encapsulation shared its parent's ID. Rapid drops, duplication, undo and redo now target the original graph even after you switch views.
+
+### 信号探针与公式 / Signal probes and formulas
+
+- 修复了重进世界后恒定信号可能一直没有读数的问题。设备重新启动后，即使信号与停机前相同，探针也能收到首次读数。 / Fixed missing readings for constant signals after rejoining a world. Probes also receive the first reading after a restart even when the signal is unchanged.
+- 信号探针会区分「暂无采样」、上次采样和真实零值。停机或缺少读数时趋势图暂停更新，双击冻结会保留当前读数。 / Signal probes distinguish missing data from the last sample and an actual zero. The chart pauses when the graph stops or a reading is missing. Double-clicking freezes the displayed value.
+- 公式编辑器对每处未配对的括号只提示一次，其他语法错误照常显示。 / The formula editor reports each unmatched parenthesis once and still shows unrelated syntax errors.
+- 在游戏或服务端的 JVM 启动参数中添加 `-Dcsc.disableFormulaNative` 可强制使用 Java 公式解释器。移除参数并重启即可恢复自动检测。 / Add `-Dcsc.disableFormulaNative` to the game or server JVM options to force the Java formula interpreter. Remove the flag and restart to restore automatic detection.
+
 ### ✨ 便携终端：2D 平面搜索 / Portable Terminal: 2D Plane Search
 
 - 便携终端的设备列表改为**以玩家为中心的 2D 俯视平面**：每台设备是落在其世界坐标上的标记（按设备类型着色，底部图例只列当前出现的类型；Sable 结构上的设备为紫描边菱形），玩家处画朝向箭头，世界对齐网格带坐标刻度、扫描区画边界方框。滚轮以光标为锚缩放，空白处拖动平移，「回到玩家」钮复位；朝向可在北朝上与朝向朝上之间切换（本次游戏内记住）。单击标记选中并在平面下方显示详情卡（名称、坐标、距离、高差），双击或回车打开设备界面；多处设备重叠时带数量角标，重复点击在同一叠里循环；高差超过 8 格的设备变暗并带 ▲/▼ 角标。从设备编辑器返回后缩放、平移、朝向、搜索词与选中项全部保持。 / The portable terminal's device list is replaced by a **2D top-down plane centred on the player**: every device is a marker at its world position (coloured by device type, with a legend listing only the types present; devices on Sable structures are purple-ringed diamonds), a heading arrow marks the player, and a world-aligned grid with coordinate ticks plus the scan-area border give the scale. The wheel zooms about the cursor, dragging empty space pans, and the back-to-player button resets the view; the heading toggles between north-up and heading-up (remembered for the session). Clicking a marker selects it and shows a detail card under the plane (name, coordinates, distance, height gap); double-click or Enter opens the device. Overlapping devices carry a count badge and repeated clicks cycle through the stack; devices more than 8 blocks above or below dim and get a ▲/▼ chevron. Zoom, pan, heading, query and selection all survive returning from a device editor.

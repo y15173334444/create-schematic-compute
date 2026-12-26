@@ -4,7 +4,9 @@ import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 /**
  * 图内 CSC 控制台的逻辑核心 + S→C 汇点（侧栏「终端」面板的数据面）。
@@ -121,7 +123,9 @@ public class GraphConsole {
         /** 输出环形缓冲容量（行）。 / Output ring capacity (lines). */
         public static final int MAX_OUTPUT_LINES = 400;
 
+        private static final long RESPONSE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(5);
         private final Wiring wiring;
+        private final LongSupplier nanoTime;
         private boolean focused = false;
         private final StringBuilder input = new StringBuilder();
         private int caret = 0;
@@ -134,16 +138,22 @@ public class GraphConsole {
          *  to the live position). */
         private String draft = "";
         private final ArrayList<String> output = new ArrayList<>();
-        /** 提交后等待服务端响应（外观标记；限流拒绝 = 永无响应，下一次提交自然覆盖——
-         *  超时提示为暂缓项）。 / Set after submit while awaiting the server response
-         *  (cosmetic; a rate-limit rejection means no response ever arrives and the next
-         *  submit naturally supersedes it — a timeout hint is deferred). */
-        private boolean awaitingResponse = false;
+        /** 距最新行的偏移，零表示跟随输出。 / Lines above the tail, zero follows new output. */
+        private int outputScroll;
+        // 协议没有请求编号，提示只反映最近一次提交后是否收到过回复。
+        // There are no request IDs. Show whether any reply has arrived since the latest submit.
+        private boolean unanswered;
+        private long submittedAtNanos;
         private boolean hintShown = false;
 
         /** @param wiring 两根编辑器侧接线 / the two editor-side wires */
         public Core(Wiring wiring) {
+            this(wiring, System::nanoTime);
+        }
+
+        Core(Wiring wiring, LongSupplier nanoTime) {
             this.wiring = wiring;
+            this.nanoTime = nanoTime;
         }
 
         // ── 聚焦态 / focus state ─────────────────────────────────────────────────
@@ -190,10 +200,10 @@ public class GraphConsole {
                 case KEY_BACKSPACE -> deleteBefore();
                 case KEY_DELETE -> deleteAfter();
                 case KEY_LEFT -> {
-                    if (caret > 0) caret--;
+                    if (caret > 0) caret = input.offsetByCodePoints(caret, -1);
                 }
                 case KEY_RIGHT -> {
-                    if (caret < input.length()) caret++;
+                    if (caret < input.length()) caret = input.offsetByCodePoints(caret, 1);
                 }
                 case KEY_HOME -> caret = 0;
                 case KEY_END -> caret = input.length();
@@ -220,6 +230,23 @@ public class GraphConsole {
             return true;
         }
 
+        /** 只插入首行，不触发提交。长度上限按 UTF-16 计，不能截断代理对。
+         *  Insert only the first line, without submitting. Respect the UTF-16 cap without splitting pairs. */
+        public void paste(String text) {
+            if (!focused) return;
+            for (int i = 0; i < text.length() && input.length() < MAX_INPUT; ) {
+                int cp = text.codePointAt(i);
+                if (cp == '\n' || cp == '\r' || cp == 0x2028 || cp == 0x2029) break;
+                int size = Character.charCount(cp);
+                if (input.length() + size > MAX_INPUT) break;
+                if (!Character.isISOControl(cp) && Character.getType(cp) != Character.SURROGATE) {
+                    input.insert(caret, text, i, i + size);
+                    caret += size;
+                }
+                i += size;
+            }
+        }
+
         /** 提交：trim、空行拒绝、原样发送（不解释命令名——服务端唯一真相源）；本地回显 +
          *  历史 + 等待标记。 / Submit: trim, blank rejection, verbatim send (the command name
          *  is never interpreted — the server is the single source of truth); plus local echo,
@@ -232,8 +259,10 @@ public class GraphConsole {
             draft = "";
             input.setLength(0);
             caret = 0;
+            outputScroll = 0;
             addOutput("> " + raw);
-            awaitingResponse = true;
+            submittedAtNanos = nanoTime.getAsLong();
+            unanswered = true;
             wiring.querySender().accept(raw);
         }
 
@@ -243,7 +272,7 @@ public class GraphConsole {
          *  text lines and clears the awaiting marker. Lines are displayed <b>verbatim</b> —
          *  grammar and semantics both live server-side. */
         public void receiveServerLines(List<String> lines) {
-            awaitingResponse = false;
+            unanswered = false;
             if (lines == null) return;
             for (String line : lines) addOutput(line);
         }
@@ -252,13 +281,14 @@ public class GraphConsole {
 
         private void deleteBefore() {
             if (caret == 0) return;
-            input.deleteCharAt(caret - 1);
-            caret--;
+            int before = input.offsetByCodePoints(caret, -1);
+            input.delete(before, caret);
+            caret = before;
         }
 
         private void deleteAfter() {
             if (caret >= input.length()) return;
-            input.deleteCharAt(caret);
+            input.delete(caret, input.offsetByCodePoints(caret, 1));
         }
 
         private void historyUp() {
@@ -289,8 +319,25 @@ public class GraphConsole {
         }
 
         private void addOutput(String line) {
+            // 回看时保持当前行，直到旧行被挤出。 / Anchor scrollback until the oldest lines expire.
+            if (outputScroll > 0 && outputScroll < MAX_OUTPUT_LINES) outputScroll++;
             output.add(line);
             while (output.size() > MAX_OUTPUT_LINES) output.remove(0);
+        }
+
+        /** 滚轮每次翻三行，纯横向滚动不翻页。 / Move three lines per vertical wheel event. */
+        public void scrollOutput(double sy) {
+            if (sy > 0) outputScroll = Math.min(output.size(), outputScroll + 3);
+            if (sy < 0) outputScroll = Math.max(0, outputScroll - 3);
+        }
+
+        /** 按时间顺序返回可见行，面板大小变化后重新限制滚动范围。
+         *  Return visible rows in chronological order, clamping scrollback after panel resizes. */
+        public List<String> visibleOutput(int rows) {
+            int count = Math.clamp(rows, 0, output.size());
+            outputScroll = Math.min(outputScroll, output.size() - count);
+            int end = output.size() - outputScroll;
+            return new ArrayList<>(output.subList(end - count, end));
         }
 
         // ── 渲染层读取面 / the render-layer read face ─────────────────────────────
@@ -311,10 +358,15 @@ public class GraphConsole {
             return caret;
         }
 
-        /** 是否在等待服务端响应（外观标记）。 / Whether a server response is awaited
-         *  (cosmetic marker). */
+        /** 是否显示等待标记。 / Whether to show the waiting indicator. */
         public boolean isAwaitingResponse() {
-            return awaitingResponse;
+            return unanswered && !isResponseTimedOut();
+        }
+
+        /** 仅提示超时，不自动重发，迟到的回复仍正常显示。
+         *  A timeout is a hint only. Never resend automatically or discard a late reply. */
+        public boolean isResponseTimedOut() {
+            return unanswered && nanoTime.getAsLong() - submittedAtNanos >= RESPONSE_TIMEOUT_NANOS;
         }
     }
 }

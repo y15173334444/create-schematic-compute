@@ -7,10 +7,10 @@ import java.util.EnumSet;
  * Per-block node allowances for the twelve graph editors.
  *
  * <p>与 docs/node-category-allowance-plan.md §3 表对应（2026-10-24 复核见该文末尾）。
- * 子图过滤器（{@code GraphEditor} 内的 ENCAP_INPUT/ENCAP_OUTPUT）不在此处，由编辑器自理。</p>
+ * 封装接口只允许在子图中创建。菜单、建点和导入共用 {@link NodeAdmission} 的接口判定。</p>
  * <p>Matches the §3 table in docs/node-category-allowance-plan.md (see the 2026-10-24
- * review addendum at the end of that doc). The sub-graph filter (ENCAP_INPUT/ENCAP_OUTPUT
- * in {@code GraphEditor}) stays separate.</p>
+ * review addendum at the end of that doc). The menu, adds and imports use
+ * {@link NodeAdmission} to recognize subgraph-only ports.</p>
  */
 public final class BlockNodeAllowances {
 

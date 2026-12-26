@@ -63,9 +63,10 @@ public final class HostGraphs {
      * @param behavior 缝面（逐 tick 宿主行为）/ the seam face (per-tick host behaviour)
      * @return 引擎柄 / the engine handle
      * @throws NullPointerException     任一参数为 {@code null} / any argument is {@code null}
-     * @throws IllegalArgumentException 键非 {@code modid:name} 形态，或命名空间落在保留段
-     *                                  / the key is not {@code modid:name}, or its namespace
-     *                                  is reserved
+     * @throws IllegalArgumentException 宿主键格式不符合 {@code modid:name}、命名空间被保留，
+     *                                  或准入规则排除了未知的内置节点 ID
+     *                                  / if the key lacks the {@code modid:name} form, its namespace
+     *                                  is reserved, or the admission rules exclude an unknown built-in node ID
      * @throws IllegalStateException    键与 CSC 显式白名单撞键（经声明口） / the key
      *                                  collides with the CSC allowlist (via the
      *                                  declaration point)
@@ -99,11 +100,9 @@ public final class HostGraphs {
      * {@code useWithoutItem}). The target must be a bound host BE (or this mod's own
      * host); otherwise this returns silently (no editor to open is not an error).</p>
      *
-     * @throws IllegalStateException 在专用服务器/服务端线程调用（编辑器是客户端行为，
-     *                               开启实现只在客户端注册）
-     *                               / called on a dedicated server or server thread
-     *                               (the editor is a client-side behaviour; the opener
-     *                               registers client-side only)
+     * @param pos 宿主方块在客户端当前世界中的位置 / position of the host block in the current client level
+     * @throws IllegalStateException 尚未注册客户端编辑器开启回调（例如在专用服务器上）
+     *                               / if no client opener is registered, as on a dedicated server
      */
     public static void openEditor(BlockPos pos) {
         Consumer<BlockPos> opener = editorOpener;
@@ -114,9 +113,13 @@ public final class HostGraphs {
     }
 
     /**
-     * 注册编辑器开启实现（内部缝：本模组客户端初始化调用；第三方不经过此口）。
-     * <p>Registers the editor-opener implementation (internal seam: called by this mod's
-     * client init; third parties never touch this).</p>
+     * 本模组在客户端初始化时注册打开编辑器的回调。附属模组请调用 {@link #openEditor}。
+     * <p>Registers the editor callback during client initialization. Addons should call
+     * {@link #openEditor}.</p>
+     *
+     * @param opener 接收宿主方块位置并打开编辑器的回调
+     *               / callback that opens the editor at the supplied host block position
+     * @throws NullPointerException 若 {@code opener} 为 {@code null} / if {@code opener} is {@code null}
      */
     public static void registerEditorOpener(Consumer<BlockPos> opener) {
         editorOpener = java.util.Objects.requireNonNull(opener, "editor opener");

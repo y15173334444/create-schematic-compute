@@ -487,11 +487,11 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     }
     @Override public Screen asScreen() { return this; }
     /** 图编辑 op 出口的硬守卫：性能测试期间**不允许**任何图 op 离开客户端，但也不能直接丢
-     *  ——开测前 <1 RTT 内刚 ADD_NODE / 复制的用户编辑，其 ACK 补发（deferred ops）可能正好
+     *  ——开测前 {@code <1 RTT} 内刚 ADD_NODE / 复制的用户编辑，其 ACK 补发（deferred ops）可能正好
      *  在测试中到达，丢弃会让服务端节点停在默认值。这里把它们交给运行器暂存，restore 后
      *  （临时图已摘、用户图已回）经统一出口重放；服务端权威在测试期间零污染。
      *  Hard guard on the graph-op outlet: <b>no graph op may leave the client</b> during a
-     *  perf test, but they must not be dropped either — an ACK flush for user edits made <1 RTT
+     *  perf test, but they must not be dropped either — an ACK flush for user edits made {@code <1 RTT}
      *  before starting can arrive mid-test, and dropping it would leave the server node at its
      *  defaults. The runner queues them and replays them through the unified outlet after
      *  restore (temporary graph detached, user graph back); the server authority stays

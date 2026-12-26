@@ -52,9 +52,13 @@ public interface HostGraphBehavior {
     /** 缝 10：⑭ 后。Seam 10: after ⑭. */
     default void afterSetChanged() {}
 
-    /** ⑤ 停机路径本体；默认 = 引擎的停机收尾（{@link HostGraphHandle#stopRunning()}）。
-     *  Step ⑤'s stop-path body; the default is the engine's stop epilogue
-     *  ({@link HostGraphHandle#stopRunning()}). */
+    /**
+     * 在步骤 ⑤ 处理宿主停机。默认实现调用 {@link HostGraphHandle#stopRunning()} 完成清理。
+     * <p>Handles a stopped host at step ⑤. The default implementation calls
+     * {@link HostGraphHandle#stopRunning()} for cleanup.</p>
+     *
+     * @param handle 当前宿主绑定的引擎句柄 / the engine handle bound to this host
+     */
     default void stopBody(HostGraphHandle handle) {
         handle.stopRunning();
     }

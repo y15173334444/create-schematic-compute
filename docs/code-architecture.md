@@ -576,6 +576,7 @@ Sable 子层级兼容工具 / Sable sub-level compat utilities.
 - `join(level, pos, uuid)` — 加入会话 / Join session
 - `leave(level, pos, uuid)` — 离开会话 / Leave session
 - `applyOp(level, pos, op, player)` — 验证 + 执行 + 广播 + ACK / Validate + execute + broadcast + ack
+- `editTarget` 为编辑和导入核实封装父节点。`NodeAdmission.typeViolation` 只允许在子图创建封装输入和输出，其余类型沿用宿主名单和装载普查。 / Edits and imports validate the parent through `editTarget`. Encapsulation ports require a subgraph. Other types follow the host allowlist and load-time census.
 - `applyGraphImport(level, pos, player, gbe, ownerNodeId, anchor, blobId)` — 图文件导入落地（追加式片段：blob 取回 → 严格同型 → 准入 → 全有或全无落图 → 落盘 + 全量同步；不进 op 流/opLogs）+ 纯核 `applyGraphImportBytes` 无头可测 / graph-file import landing (an additive fragment: blob retrieval → strict same-type → admission → all-or-nothing insertion → persist + full sync; not op-flow/opLogs) with the headless-testable pure core `applyGraphImportBytes`
 
 ---

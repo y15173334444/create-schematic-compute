@@ -208,12 +208,19 @@ class ArGraphPresentationTest {
 
     @Test
     void terminalCanBeSampledBetweenWheelInputAndRenderClamping() {
-        var output = List.of("oldest", "middle", "latest");
-        assertEquals(List.of("latest", "middle"), GraphSidebar.visibleTerminalRows(output, -3, 2));
-        assertEquals(List.of("middle", "oldest"), GraphSidebar.visibleTerminalRows(output, 99, 2));
-        assertEquals(output.reversed(), GraphSidebar.visibleTerminalRows(output, Integer.MIN_VALUE, 128));
-        assertTrue(GraphSidebar.visibleTerminalRows(List.of(), -3, 32).isEmpty());
-        assertTrue(GraphSidebar.visibleTerminalRows(output, -3, -9).isEmpty());
+        var core = new GraphEditor(new Host(), null).console.core;
+        core.receiveServerLines(List.of("oldest", "middle", "latest"));
+        core.scrollOutput(-1);
+        var sample = core.visibleOutput(2).reversed();
+        assertEquals(List.of("middle", "latest"), GraphSidebar.visibleTerminalRows(sample, 2));
+        assertEquals(List.of("latest"), GraphSidebar.visibleTerminalRows(sample, 1));
+        core.scrollOutput(1);
+        sample = core.visibleOutput(2).reversed();
+        assertEquals(List.of("oldest", "middle"), GraphSidebar.visibleTerminalRows(sample, 128));
+        core.receiveServerLines(List.of("new"));
+        assertEquals(sample, core.visibleOutput(2).reversed());
+        assertTrue(GraphSidebar.visibleTerminalRows(List.of(), 32).isEmpty());
+        assertTrue(GraphSidebar.visibleTerminalRows(sample, -9).isEmpty());
     }
 
     @Test

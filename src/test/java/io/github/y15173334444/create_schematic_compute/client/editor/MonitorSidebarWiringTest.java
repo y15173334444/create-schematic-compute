@@ -311,7 +311,8 @@ class MonitorSidebarWiringTest {
     @Test
     @DisplayName("退役界面的语言键两份都不剩 / the retired UI's lang keys are gone from both files")
     void retiredLangKeysAreGone() throws Exception {
-        for (String suffix : new String[]{"display", "display_mode", "settings", "save_close", "hud_mode_cb"}) {
+        for (String suffix : new String[]{"display", "display_mode", "settings", "save_close", "hud_mode_cb",
+                "block_screen", "hud"}) {
             String key = MONITOR_PREFIX + suffix;
             assertFalse(monitorKeys(read(LANG + "zh_cn.json")).contains(key), "zh_cn 仍留有 " + key);
             assertFalse(monitorKeys(read(LANG + "en_us.json")).contains(key), "en_us 仍留有 " + key);

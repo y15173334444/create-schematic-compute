@@ -8,11 +8,14 @@ import io.github.y15173334444.create_schematic_compute.api.HostGraphType;
 import io.github.y15173334444.create_schematic_compute.api.HostGraphs;
 import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRoster;
+import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -64,6 +67,44 @@ class HostGraphSuiteTest {
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("zombie BlockEntity unavailable", e);
         }
+    }
+
+    private static GraphHost graphHost() {
+        var owner = be();
+        return new GraphHost(new StubSableDevice() {
+            @Override public BlockEntity asBlockEntity() { return owner; }
+        });
+    }
+
+    @Test
+    @DisplayName("停机期间加入的玩家能收到重启后的恒定值 / send the first sample to players who joined while stopped")
+    void unchangedSignalIsSentOncePerRun() {
+        var host = graphHost();
+        var zero = new EvalSnapshot(Map.of(1, new float[]{0}), Map.of(), Map.of(), Map.of(), Map.of());
+        host.setRunning(true);
+        assertTrue(host.cacheForBroadcast(zero));
+        host.setRunning(true);
+        assertFalse(host.cacheForBroadcast(zero), "redundant start must not trigger a broadcast");
+        host.setRunning(false);
+        host.setRunning(true);
+        assertSame(EvalSnapshot.EMPTY, host.getCachedEvalSnapshot(), "no stale backfill before evaluation");
+        assertTrue(host.cacheForBroadcast(zero), "a player joining while stopped missed the first run");
+        assertFalse(host.cacheForBroadcast(zero), "unchanged ticks must stay silent");
+    }
+
+    @Test
+    @DisplayName("保留客户端的上次读数 / keep the last received client reading")
+    void clientDoesNotForgetTheLastReadingOnToggle() {
+        var host = graphHost();
+        var sample = new EvalSnapshot(Map.of(1, new float[]{10}), Map.of(), Map.of(), Map.of(), Map.of());
+        host.setRunning(true);
+        host.setCachedEvalSnapshot(sample);
+        host.setRunning(false);
+        assertSame(sample, host.getCachedEvalSnapshot());
+        var tag = new CompoundTag();
+        tag.putBoolean("running", true);
+        host.loadHostNBT(tag, null);
+        assertSame(sample, host.getCachedEvalSnapshot());
     }
 
     private static HostGraphType spec(String key) {

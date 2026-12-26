@@ -68,6 +68,46 @@ class NodeAdmissionGateTest {
     }
 
     @Test
+    void directAddsCanRestoreBothPortsInANewSubGraph() {
+        var ports = java.util.Set.of(NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT);
+        for (var type : ports) {
+            var restore = new GraphOp(OpType.ADD_NODE, POS, 1, 7, type, 0f, 0f, 0L, ACTOR);
+            assertNull(NodeAdmission.violation(restore, BlockNodeAllowances.BLUEPRINT, java.util.Set.of(), new NodeGraph()));
+        }
+    }
+
+    @Test
+    void loadedPortsDoNotEnableMainGraphPorts() {
+        var graph = new NodeGraph();
+        var encap = graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        encap.subGraph = new NodeGraph();
+        encap.subGraph.addNode(NodeType.ENCAP_INPUT, 0, 0);
+        encap.subGraph.addNode(NodeType.ENCAP_OUTPUT, 0, 0);
+        var census = NodeAdmission.census(graph);
+        for (var type : java.util.List.of(NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT)) {
+            var request = GraphOp.addNodeRequest(POS, encap.id, 3, type, 0, 0, ACTOR);
+            assertNull(NodeAdmission.violation(request, BlockNodeAllowances.BLUEPRINT, census, encap.subGraph));
+            for (var main : java.util.List.of(GraphOp.addNodeRequest(POS, -1, 3, type, 0, 0, ACTOR),
+                    new GraphOp(OpType.ADD_NODE, POS, -1, 3, type, 0f, 0f, 0L, ACTOR))) {
+                assertNotNull(NodeAdmission.violation(main, BlockNodeAllowances.BLUEPRINT, census, graph),
+                    "a recursive census must not expose ports on the main graph");
+            }
+        }
+    }
+
+    @Test
+    void subGraphAdmissionStillChecksHostAndCapacity() {
+        var graph = new NodeGraph();
+        var forbidden = GraphOp.addNodeRequest(POS, 1, 1, NodeType.AMP, 0, 0, ACTOR);
+        assertNotNull(NodeAdmission.violation(forbidden, BlockNodeAllowances.BLUEPRINT, java.util.Set.of(), graph));
+        for (int i = 0; i < NodeAdmission.MAX_NODES; i++) graph.addNode(NodeType.CONST, 0, 0);
+        var input = GraphOp.addNodeRequest(POS, 1, 1, NodeType.ENCAP_INPUT, 0, 0, ACTOR);
+        var refusal = NodeAdmission.violation(input, BlockNodeAllowances.BLUEPRINT, java.util.Set.of(), graph);
+        assertNotNull(refusal);
+        assertTrue(refusal.contains("at cap"), refusal);
+    }
+
+    @Test
     @DisplayName("旧档兼容：装载普查在场即放行（撤销恢复不受损）/ legacy census admits")
     void legacyCensusAdmits() {
         // 旧档形态：装载时图里已有 REDSTONE_OUT（旧版本名单允许），现行 MONITOR 名单已不含。

@@ -170,6 +170,9 @@ public final class OpExecutor {
                 // carry null, identical to the old overload.
                 var node = graph.addNode(op.nodeType(), op.customNodeId(), op.x(), op.y());
                 node.id = op.targetNodeId();
+                // 重做时子图可能刚刚重建。让下一次建点跳过已恢复的编号。
+                // Redo can start with an empty subgraph. Keep its next allocation past the restored ID.
+                graph.nextNodeId = Math.max(graph.nextNodeId, node.id + 1);
                 // 这里**不要**再加「按本地频段表给新建 BUS_IN 初始化频段」（issue #13）：
                 // 新建节点的 signalName 必为空（NodeGraph.addNode 不设名字），
                 // 因此 `!node.signalName.isEmpty()` 这类条件永假——该分支曾经存在但不可达。

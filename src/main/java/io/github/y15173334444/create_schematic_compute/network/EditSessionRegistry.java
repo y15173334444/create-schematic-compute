@@ -3,6 +3,8 @@ package io.github.y15173334444.create_schematic_compute.network;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.EditSessionTarget;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
 import io.github.y15173334444.create_schematic_compute.graph.OpType;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
@@ -294,6 +296,16 @@ public final class EditSessionRegistry {
 
     // ── Core: applyOp / 核心：applyOp ──
 
+    /** 编辑和导入共用。只为主图中真实存在的封装节点创建子图。
+     *  Edits and imports can open a subgraph only on a live encapsulation in the main graph. */
+    private static NodeGraph editTarget(NodeGraph root, int ownerNodeId) {
+        if (root == null || ownerNodeId < 0) return root;
+        var parent = root.findNode(ownerNodeId);
+        if (parent == null || parent.type != NodeType.ENCAPSULATION) return null;
+        if (parent.subGraph == null) parent.subGraph = new NodeGraph();
+        return parent.subGraph;
+    }
+
     /**
      * Validate, apply, broadcast, and ack an edit op received from a client.
      * 验证、应用、广播并确认从客户端收到的编辑操作。
@@ -317,21 +329,11 @@ public final class EditSessionRegistry {
             return;
         }
         var graph = gbe.getNodeGraph();
-        if (graph == null) {
+        // 2. Route to a verified subgraph / 路由到验证过的子图
+        var targetGraph = editTarget(graph, op.ownerNodeId());
+        if (targetGraph == null) {
             PacketDistributor.sendToPlayer(actor, new GraphEditOpSyncPacket(GraphOp.reject(op, actor.getUUID())));
             return;
-        }
-
-        // 2. Route to sub-graph / 路由到子图
-        var targetGraph = graph;
-        if (op.ownerNodeId() >= 0) {
-            var encap = graph.findNode(op.ownerNodeId());
-            if (encap == null) { // 封装节点不存在 / encap node doesn't exist
-                PacketDistributor.sendToPlayer(actor, new GraphEditOpSyncPacket(GraphOp.reject(op, actor.getUUID())));
-                return;
-            }
-            if (encap.subGraph == null) encap.subGraph = new io.github.y15173334444.create_schematic_compute.graph.NodeGraph();
-            targetGraph = encap.subGraph;
         }
 
         // 2b. Admission gate (P2-7 server-side admission + K10 server-side count cap,
@@ -397,11 +399,11 @@ public final class EditSessionRegistry {
         // 4. ADD_NODE_REQUEST: server allocates real ID → ACK originator → broadcast to others
         // 4. ADD_NODE_REQUEST: 服务端分配真实 ID → 确认发起者 → 广播给其他人
         //
-        // Two-phase: the client sends a temporary (negative) ID; the server
+        // Two-phase: the client sends a temporary request ID. The server
         // allocates a permanent positive ID, ACKs the mapping back to the
         // originator, and broadcasts a real ADD_NODE to everyone else.
         // This prevents ID collisions when multiple editors add nodes concurrently.
-        // 两阶段机制：客户端发送临时（负数）ID；服务端分配永久正数 ID，
+        // 两阶段机制：客户端发送临时请求 ID，服务端分配永久正数 ID，
         // 将映射通过 ACK 发回给发起者，并将真实的 ADD_NODE 广播给所有其他人。
         // 这防止了多个编辑者同时添加节点时的 ID 冲突。
         if (op.type() == OpType.ADD_NODE_REQUEST) {
@@ -434,7 +436,9 @@ public final class EditSessionRegistry {
             // panel bound to this graph; they do not join the session.
             ArPanelOpRelay.relay(level, pos, editors, syncPkt);
             appendToLog(gk, broadcastOp);
-            gbe.getNodeGraph().bumpGeneration();
+            // addNode 已通知目标图。若改的是子图，父图只需重新定位外部连线（见步骤 9）。
+            // addNode already signalled the target graph. Only refresh outer wires for subgraphs (step 9).
+            if (targetGraph != graph) graph.invalidateTopo();
             markDirty(gbe);
             return;
         }
@@ -469,9 +473,7 @@ public final class EditSessionRegistry {
         // mappings — never the redraw half (see the note at step 9).
         // 子图编辑后补父图的拓扑半边（内含输入缓存重建），使服务端评估器使用正确的
         // ENCAP 引脚→索引映射——不发渲染半边（见步骤 9 的说明）。
-        if (op.ownerNodeId() >= 0 && gbe.getNodeGraph() != null) {
-            gbe.getNodeGraph().invalidateTopo();
-        }
+        if (targetGraph != graph) graph.invalidateTopo();
         // Assign version AFTER applying — the op is already committed to graph
         // state, so the version reflects the definitive order.
         // 在应用之后分配版本号 — 操作已提交到图状态，版本号反映最终顺序。
@@ -746,15 +748,9 @@ public final class EditSessionRegistry {
             if (!parsed.sourceShortType().equals(hostType))
                 return "type mismatch: " + parsed.sourceShortType() + " vs " + hostType;
         }
-        // 目标图路由（沿 applyOp 的子图路由口径，懒建子图同款）。
-        // Target-graph routing (applyOp's sub-graph shape, lazy subGraph creation included).
-        var target = gbe.getNodeGraph();
-        if (ownerNodeId >= 0) {
-            var encap = target.findNode(ownerNodeId);
-            if (encap == null) return "encap missing";
-            if (encap.subGraph == null) encap.subGraph = new io.github.y15173334444.create_schematic_compute.graph.NodeGraph();
-            target = encap.subGraph;
-        }
+        var graph = gbe.getNodeGraph();
+        var target = editTarget(graph, ownerNodeId);
+        if (target == null) return "encap missing";
         // 准入（与 NodeAdmission.violation 同法：名单 ∪ 装载普查拼装谓词）。
         // Admission (the NodeAdmission.violation shape: the allowlist ∪ census predicate).
         String admission = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
@@ -768,6 +764,7 @@ public final class EditSessionRegistry {
         String insert = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
             .insertFragment(target, parsed.fragment(), anchorX, anchorY);
         if (insert != null) return insert;
+        if (target != graph) graph.invalidateTopo();
         markDirty(gbe);
         gbe.requestFullSync();
         return null;

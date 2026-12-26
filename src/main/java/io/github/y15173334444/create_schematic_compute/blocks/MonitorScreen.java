@@ -1,7 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.blocks;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
-import io.github.y15173334444.create_schematic_compute.client.GeometryConstants;
 import io.github.y15173334444.create_schematic_compute.client.MonitorScreenGeometry;
 import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
 import io.github.y15173334444.create_schematic_compute.client.editor.MonitorDisplayTools;
@@ -11,22 +10,16 @@ import io.github.y15173334444.create_schematic_compute.network.MonitorSettingsPa
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
-import com.mojang.math.Axis;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import static io.github.y15173334444.create_schematic_compute.client.GeometryConstants.*;
 import io.github.y15173334444.create_schematic_compute.client.editor.AbstractGraphScreen;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
 import io.github.y15173334444.create_schematic_compute.client.editor.MonitorDisplayEditor;
-import io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer;
 
 public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplayEditor.Host {
 

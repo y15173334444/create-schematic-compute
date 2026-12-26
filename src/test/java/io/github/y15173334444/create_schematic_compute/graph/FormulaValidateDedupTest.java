@@ -46,16 +46,29 @@ class FormulaValidateDedupTest {
     }
 
     @Test
-    @DisplayName("产物携带自身问题（坏脚本）同样被吸收 / the artifact's own issues are absorbed")
-    void artifactIssuesAbsorbed() {
-        // 坏脚本的解析产物自带 ERROR（如未闭合括号）——复用与重跑都必须把它透出到徽章面。
-        // A broken script's parse artifact carries its own ERRORs — both reuse and re-parse
-        // must surface them.
-        var pre = FormulaParser.parseScript(BROKEN);
-        var with = FormulaParser.validate(BROKEN, pre);
-        var plain = FormulaParser.validate(BROKEN);
-        assertFalse(plain.isEmpty(), "the broken script must surface issues");
-        assertEquals(plain, with);
+    @DisplayName("每处括号错误只提示一次 / each unmatched parenthesis is reported once")
+    void reportEachParenIssueOnce() {
+        for (String src : List.of("1 + (2", BROKEN, "1)")) {
+            var parsed = FormulaParser.parseScript(src);
+            assertEquals(1, parsed.issues.size(), src);
+            assertEquals(FormulaParser.Severity.ERROR, parsed.issues.getFirst().severity());
+            assertAll(src,
+                () -> assertEquals(parsed.issues, FormulaParser.validate(src)),
+                () -> assertEquals(parsed.issues, FormulaParser.validate(src, parsed)));
+        }
+    }
+
+    @Test
+    @DisplayName("保留不同位置的同类错误和其他语法问题 / keep distinct locations and unrelated syntax issues")
+    void keepSeparatePositionsAndOtherIssues() {
+        String src = "1))\n}";
+        var parsed = FormulaParser.parseScript(src);
+        for (var issues : List.of(FormulaParser.validate(src), FormulaParser.validate(src, parsed))) {
+            assertEquals(3, issues.size(), issues::toString);
+            assertEquals(List.of(1, 2), issues.stream().filter(i -> i.line() == 0)
+                .map(FormulaParser.FormulaIssue::col).toList());
+            assertTrue(issues.stream().anyMatch(i -> i.line() == 1 && i.message().contains("右大括号")));
+        }
     }
 
     @Test

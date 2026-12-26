@@ -78,7 +78,8 @@ final class FormulaValidator {
         if (tokens.isEmpty()) return issues;
 
         // ── 1) Bracket matching ──（单一真相源：parseScript 的畸形脚本降级预检复用同一 helper）
-        issues.addAll(parenIssues(s, tokens));
+        var parenErrors = parenIssues(s, tokens);
+        issues.addAll(parenErrors);
 
         // ── 2) UNKNOWN tokens ──
         for (Token t : tokens) {
@@ -247,6 +248,11 @@ final class FormulaValidator {
                     "无效的分量访问 '.'" + t.text() + "(仅支持 x/y/z)"));
             }
         }
+
+        // 括号不匹配时 parseScript 只返回第 1 组已有的错误。保留其余语法检查，跳过重复合并。
+        // On mismatched parentheses, parseScript returns only the errors from group 1.
+        // Keep the other syntax checks above and skip merging those errors a second time.
+        if (!parenErrors.isEmpty()) return issues;
 
         // ── 13) 类型感知检查(AST 模式,复用 parseScript 的类型检查结果)/ type-aware checks (AST mode) ──
         // §13 去重（2026-10-31 拍板批）：调用方已持有同文本的解析产物时直接复用，不再完整

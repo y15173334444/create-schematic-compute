@@ -61,11 +61,22 @@ public final class FormulaNative {
         return slots * 25 + 1332;
     }
 
-    /** native 库是否可用（加载探测一次，进程级）。 / whether the native lib loaded. */
+    /**
+     * 仅在类初始化时探测。启动参数 {@code -Dcsc.disableFormulaNative} 跳过原生库加载，
+     * 直接使用 Java 解释器。省略该参数或设为 {@code false} / {@code 0} 则正常探测。
+     * Probe once at class initialization. Start with {@code -Dcsc.disableFormulaNative} to
+     * use the Java interpreter without loading JNI. Omit the flag or set it to false or 0
+     * to probe normally.
+     */
     public static final boolean AVAILABLE = probe();
 
     private static boolean probe() {
         try {
+            String disabled = System.getProperty("csc.disableFormulaNative");
+            if (disabled != null) {
+                String value = disabled.trim();
+                if (!value.equalsIgnoreCase("false") && !value.equals("0")) return false;
+            }
             System.load(extractNativeLibrary());
             return abiVersion() == ABI_VERSION;
         } catch (Throwable t) {

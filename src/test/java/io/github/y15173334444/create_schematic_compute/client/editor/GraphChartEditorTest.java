@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -7,6 +8,8 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
+
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -40,6 +43,77 @@ class GraphChartEditorTest {
         screen.size(800, 600);
         var ed = new GraphEditor(new StubHost(new NodeGraph(), screen), screen);
         return ed.chart;
+    }
+
+    @Test
+    void freezeRetainsTheReadingShownBeforeTheFirstTick() {
+        var probe = new GraphNode(7, NodeType.DEBUG_PROBE, 0, 0);
+        var cached = new EvalSnapshot(Map.of(probe.id, new float[]{7}), Map.of(), Map.of(), Map.of(), Map.of());
+        assertNull(GraphChartEditor.probeReading(probe, null, -1, true));
+        assertNull(GraphChartEditor.probeReading(probe, EvalSnapshot.EMPTY, -1, true));
+        assertEquals(new GraphChartEditor.ProbeReading(7, true),
+            GraphChartEditor.probeReading(probe, cached, -1, true));
+        assertEquals(0, probe.probeCount);
+        GraphChartEditor.toggleProbeFreeze(probe, cached, -1, true);
+        assertTrue(probe.probeFrozen);
+        var changed = new EvalSnapshot(Map.of(probe.id, new float[]{9}), Map.of(), Map.of(), Map.of(), Map.of());
+        assertEquals(new GraphChartEditor.ProbeReading(7, false),
+            GraphChartEditor.probeReading(probe, changed, -1, true));
+        GraphChartEditor.toggleProbeFreeze(probe, changed, -1, true);
+        assertEquals(new GraphChartEditor.ProbeReading(9, true),
+            GraphChartEditor.probeReading(probe, changed, -1, true));
+        GraphChartEditor.toggleProbeFreeze(probe, cached, -1, true);
+        assertEquals(1, probe.probeCount);
+    }
+
+    @Test
+    void stoppedGraphShowsCachedValueWithoutExtendingTheTrend() {
+        var graph = new NodeGraph();
+        var probe = graph.addNode(NodeType.DEBUG_PROBE, 0, 0);
+        var cached = new EvalSnapshot(Map.of(probe.id, new float[]{3}), Map.of(), Map.of(), Map.of(), Map.of());
+        GraphChartEditor.sampleProbes(graph, cached, -1, false);
+        assertEquals(0, probe.probeCount);
+        var last = new GraphChartEditor.ProbeReading(3, false);
+        assertEquals(last, GraphChartEditor.probeReading(probe, cached, -1, false));
+        GraphChartEditor.sampleProbes(graph, cached, -1, true);
+        GraphChartEditor.sampleProbes(graph, cached, -1, false);
+        assertEquals(1, probe.probeCount);
+        assertEquals(last, GraphChartEditor.probeReading(probe, EvalSnapshot.EMPTY, -1, true));
+    }
+
+    @Test
+    void missingProbeOutputIsNotAZeroSample() {
+        var graph = new NodeGraph();
+        var probe = graph.addNode(NodeType.DEBUG_PROBE, 0, 0);
+        var other = graph.addNode(NodeType.CONST, 0, 0);
+        var missing = new EvalSnapshot(Map.of(other.id, new float[]{4}), Map.of(), Map.of(), Map.of(), Map.of());
+        GraphChartEditor.sampleProbes(graph, missing, -1, true);
+        assertEquals(0, probe.probeCount);
+        var zero = new EvalSnapshot(Map.of(probe.id, new float[]{0}), Map.of(), Map.of(), Map.of(), Map.of());
+        GraphChartEditor.sampleProbes(graph, zero, -1, true);
+        GraphChartEditor.sampleProbes(graph, missing, -1, true);
+        assertEquals(1, probe.probeCount);
+        assertEquals(1, probe.probeHead);
+        assertEquals(0f, probe.probeHistory[0]);
+        assertEquals(0, other.probeCount);
+    }
+
+    @Test
+    void subgraphProbeIgnoresMissingPinsAndSamplesOnlyItsOwnGraph() {
+        var graph = new NodeGraph();
+        var probe = graph.addNode(NodeType.DEBUG_PROBE, 0, 0);
+        var snapshot = new EvalSnapshot(Map.of(probe.id, new float[]{8}), Map.of(),
+            Map.of(2, Map.of(probe.id, new float[0]), 3, Map.of(probe.id, new float[]{-2})),
+            Map.of(), Map.of());
+        GraphChartEditor.sampleProbes(graph, snapshot, 1, true);
+        GraphChartEditor.sampleProbes(graph, snapshot, 2, true);
+        assertEquals(0, probe.probeCount);
+        GraphChartEditor.sampleProbes(graph, snapshot, 3, true);
+        GraphChartEditor.sampleProbes(graph, snapshot, 3, true);
+        probe.probeFrozen = true;
+        GraphChartEditor.sampleProbes(graph, snapshot, -1, true);
+        assertEquals(2, probe.probeCount);
+        assertEquals(-2f, probe.probeHistory[1]);
     }
 
     @Test

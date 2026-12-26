@@ -16,19 +16,41 @@ public final class FormulaAst {
     public sealed interface Stmt permits AssignStmt, ExprStmt, RepeatStmt, WhileStmt,
             IfStmt, BreakStmt, ContinueStmt {}
 
-    /** 赋值:var = expr(RPN)。 / Assignment: var = expr (RPN). */
+    /**
+     * 赋值语句。 / Assignment.
+     * @param var 目标变量名 / target variable name
+     * @param rpn 赋值右侧表达式的逆波兰式 / right-hand expression in reverse Polish notation
+     */
     public record AssignStmt(String var, List<Object> rpn) implements Stmt {}
 
-    /** 独立表达式语句(末行表达式 = 默认输出)。 / Standalone expression (last line = default output). */
+    /**
+     * 独立表达式。未声明输出时，最后一个顶层独立表达式提供默认输出。
+     * / Without an explicit output, the last standalone top-level expression supplies the default output.
+     * @param rpn 表达式的逆波兰式 / expression in reverse Polish notation
+     */
     public record ExprStmt(List<Object> rpn) implements Stmt {}
 
-    /** 定长循环 repeat N { ... }。 / Fixed-count loop. */
+    /**
+     * 定长循环 {@code repeat N { ... }}。 / Fixed-count loop.
+     * @param count 指定的非负迭代次数 / requested nonnegative iteration count
+     * @param body 每轮执行的语句 / statements executed on each iteration
+     */
     public record RepeatStmt(long count, List<Stmt> body) implements Stmt {}
 
-    /** 条件循环 while (cond) { ... }。 / Conditional loop. */
+    /**
+     * 条件循环 {@code while (cond) { ... }}。 / Conditional loop.
+     * @param condRpn 每轮开始前求值的条件逆波兰式 / condition in RPN evaluated before each iteration
+     * @param body 条件为真时执行的循环体 / loop body executed while the condition is true
+     */
     public record WhileStmt(List<Object> condRpn, List<Stmt> body) implements Stmt {}
 
-    /** 条件分支 if (cond) { ... } else { ... }(else 可为空)。 / Conditional branch (elseBody may be empty). */
+    /**
+     * 条件分支 {@code if (cond) { ... } else { ... }}。 / Conditional branch.
+     * @param condRpn 分支条件的逆波兰式 / branch condition in RPN
+     * @param body 条件为真时执行的语句 / statements executed when the condition is true
+     * @param elseBody 条件为假时执行的语句，省略 {@code else} 时为空列表
+     *                 / statements executed when false, empty if {@code else} is omitted
+     */
     public record IfStmt(List<Object> condRpn, List<Stmt> body, List<Stmt> elseBody) implements Stmt {}
 
     /** 退出最内层循环。 / Exit the innermost loop. */

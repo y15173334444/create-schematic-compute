@@ -87,10 +87,6 @@ final class GraphSidebar {
     private static final long BLOCK_PRESS_MS = 140;
     private int blockPressedIndex = -1;
     private long blockPressedAt;
-    /** 浮窗弹出动画：面板从图标条底下滑出到位（170ms ease-out，与按压回弹同口径）。
-     *  Flyout pop animation: the panel slides out from under the rail (170ms ease-out,
-     *  same duration as the press bounce). */
-    private static final long FLY_MS = 170;
     /** 最近一次浮窗打开的时刻（图/文件/节点库/书签共用一口钟）。
      *  When the current flyout opened (one clock shared by graph/files/nodes/bookmarks). */
     private long flyoutOpenedAt;
@@ -152,12 +148,13 @@ final class GraphSidebar {
                 var core = ed.console.core;
                 var ir = inputRowRect();
                 int rows = Math.max(0, (ir[1] - panelRect()[1] - 32) / 10);
-                captureRows(tag, visibleTerminalRows(core.outputSnapshot(), consoleScroll, rows), ir[2]);
+                captureRows(tag, core.visibleOutput(rows).reversed(), ir[2]);
                 String input = Minecraft.getInstance().font.plainSubstrByWidth("> " + core.inputLine(), ir[2] - 8);
                 tag.putString("input", ArGraphPresentation.limit(input.substring(Math.min(2, input.length())), 256));
                 tag.putBoolean("inputFocus", core.isFocused());
                 tag.putInt("cursor", core.caretIndex());
                 tag.putBoolean("waiting", core.isAwaitingResponse());
+                tag.putBoolean("timedOut", core.isResponseTimedOut());
             }
             case MONITOR -> captureMonitor(tag);
             case RADAR_SCAN -> { if (radarScan != null) radarScan.capturePanel(tag); }
@@ -172,12 +169,10 @@ final class GraphSidebar {
         }
     }
 
-    // 滚轮事件与下一帧绘制之间也可能采样，按可见顺序从新到旧取出实际行。
-    // A sample may land between wheel input and drawing. Clamp before slicing, newest first.
-    static List<String> visibleTerminalRows(List<String> output, int scroll, int rows) {
-        int count = Math.clamp(rows, 0, output.size());
-        int end = output.size() - Math.clamp(scroll, 0, output.size() - count);
-        return output.subList(end - count, end).reversed();
+    // 传输预算优先留给最近的可见行。旁观窗口较小时先裁剪，再按时间正序贴底绘制。
+    // Send newest visible rows first to fit the budget. Clip to the viewer's height before drawing oldest first.
+    static List<String> visibleTerminalRows(List<String> newestFirst, int rows) {
+        return newestFirst.subList(0, Math.clamp(rows, 0, newestFirst.size())).reversed();
     }
 
     private static void captureRows(CompoundTag tag, List<String> lines, int width) {
@@ -572,20 +567,10 @@ final class GraphSidebar {
         return (float) Math.sin(Math.PI * dt / PRESS_MS);
     }
 
-    /** 浮窗滑出进度：0（刚打开，全藏在图标条后）→ 1（就位）；ease-out 三次曲线。
-     *  Flyout slide progress: 0 (just opened, fully hidden behind the rail) → 1 (in
-     *  place); ease-out cubic. */
-    static float slideProgress(long openedAt) {
-        long dt = System.currentTimeMillis() - openedAt;
-        if (dt < 0 || dt >= FLY_MS) return 1f;
-        float t = (float) dt / FLY_MS;
-        return 1f - (1f - t) * (1f - t) * (1f - t);
-    }
-
     /** 浮窗本帧的弹出偏移（加到 x 上：正值朝图标条一侧，动画结束后为 0）。
      *  This frame's flyout offset (added to x: positive toward the rail, 0 once done). */
     int flyoutDx(int dist) {
-        return Math.round((1f - slideProgress(flyoutOpenedAt)) * dist);
+        return EditorSettingsMotion.flyoutOffset(flyoutOpenedAt, System.currentTimeMillis(), dist);
     }
 
     /** 向白色提亮（0=原色，1=纯白）。/ Blend toward white (0 = as-is, 1 = pure white). */
@@ -2626,13 +2611,6 @@ final class GraphSidebar {
 
     // ── 终端控制台面板 / terminal console panel ──
 
-    /** 输出区滚动偏移（0 = 贴底跟新行）。输入行与输出环都住在
-     *  {@code ed.console.core}（第十二轮：控制台整块搬进侧栏，`/` 叠加层退役）。
-     *  The output scroll offset (0 = pinned to the bottom, following new lines). The input
-     *  row and the output ring live in {@code ed.console.core} (round 12: the console moved
-     *  into the sidebar, the "/" overlay retired). */
-    private int consoleScroll = 0;
-
     /** 终端输入行矩形（渲染与命中同源，挂在面板底部）。/ The input-row rect (render + hit
      *  single source, docked at the panel's bottom). */
     private int[] inputRowRect() {
@@ -2671,16 +2649,12 @@ final class GraphSidebar {
         int[] ir = inputRowRect();
         int top = p[1] + 26, bottom = ir[1] - 6, rowH = 10;
         int rows = Math.max(0, (bottom - top) / rowH);
-        var lines = panel == null ? core.outputSnapshot() : panelRows.reversed();
+        var lines = panel == null ? core.visibleOutput(rows) : visibleTerminalRows(panelRows, rows);
         boolean focused = panel == null ? core.isFocused() : panel.getBoolean("inputFocus");
-        int maxScroll = Math.max(0, lines.size() - rows);
-        if (consoleScroll > maxScroll) consoleScroll = maxScroll;
-        if (consoleScroll < 0) consoleScroll = 0;
-        for (int i = 0; i < rows; i++) {
-            int idx = lines.size() - 1 - consoleScroll - i;
-            if (idx < 0) break;
-            String s = lines.get(idx);
-            g.drawString(mc.font, mc.font.plainSubstrByWidth(s, ir[2]), p[0] + 8, top + i * rowH, EditorTheme.get().textMuted(), false);
+        int firstY = top + (rows - lines.size()) * rowH;
+        for (int i = 0; i < lines.size(); i++) {
+            String s = lines.get(i);
+            g.drawString(mc.font, mc.font.plainSubstrByWidth(s, ir[2]), p[0] + 8, firstY + i * rowH, EditorTheme.get().textMuted(), false);
         }
         g.fill(ir[0], ir[1], ir[0] + ir[2], ir[1] + ir[3], EditorTheme.get().insetBg());
         g.renderOutline(ir[0], ir[1], ir[2], ir[3], focused ? NodeRenderer.ACC() : EditorTheme.get().panelBorder());
@@ -2697,6 +2671,10 @@ final class GraphSidebar {
         if (panel == null ? core.isAwaitingResponse() : panel.getBoolean("waiting")) {
             String wait = "…";
             g.drawString(mc.font, wait, ir[0] + ir[2] - 4 - mc.font.width(wait), ir[1] + 4, EditorTheme.get().textMuted(), false);
+        } else if (panel == null ? core.isResponseTimedOut() : panel.getBoolean("timedOut")) {
+            String hint = I18n.get("gui.create_schematic_compute.sidebar.terminal_timeout");
+            g.drawString(mc.font, hint, p[0] + p[2] - 8 - mc.font.width(hint), p[1] + 8,
+                EditorTheme.get().warning(), false);
         }
     }
 
@@ -3028,7 +3006,7 @@ final class GraphSidebar {
             // history (exact clamping happens on the render frame)
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
-                consoleScroll += sy > 0 ? 3 : -3;
+                ed.console.core.scrollOutput(sy);
                 return true;
             }
         }

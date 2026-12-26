@@ -43,34 +43,81 @@ final class GraphRemoteApplier {
         return fieldParamIndices.indexOf(paramIndex);
     }
 
+    /** 父封装在上一层；同层同号的删除只影响子节点。
+     *  The parent lives one scope up. A same-scope ID collision only removes a child. */
+    void afterNodeRemoval(boolean sameScope, int rid) {
+        if (!sameScope) {
+            ed.rebindSubGraphPath();
+            return;
+        }
+        if (ed.selectedNode != null && ed.selectedNode.id == rid) ed.selectedNode = null;
+        ed.selectedNodes.removeIf(n -> n.id == rid);
+        ed.expandedNodeIds.remove(rid);
+        ed.nodeEditStatesById.remove(rid);
+        if (ed.draggingNode != null && ed.draggingNode.id == rid) ed.draggingNode = null;
+        if (ed.resizingComment != null && ed.resizingComment.id == rid) ed.resizingComment = null;
+        if (ed.wireFromNode == rid) {
+            ed.draggingWire = false;
+            ed.wireFromNode = ed.wireFromPin = -1;
+        }
+    }
+
     /** Apply a remote edit op received from the server (multiplayer collaboration). */
     void applyRemote(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {
-        // 即使封装已被同伴删除，被拒操作也要归还计数并释放临时 id。
-        // Return the receipt and release the temp id even if another editor deleted the parent.
+        // UI 刷新只作用于当前正在编辑的同一作用域，避免子图/主图同 id 互相污染。
+        // UI refresh only for the scope currently on screen — main/sub ids can collide.
+        boolean sameScope = op.ownerNodeId() == ed.ownerNodeId();
+
+        // 子图可能已经关闭或父节点已删除，仍需释放请求号并归还待确认计数。
+        // Release the request ID and pending count even if the parent has already gone away.
         if (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.REJECT) {
+            var graph = ed.graphForOwner(op.ownerNodeId());
+            // 被拒 op 的类型经 paramIndex 回显、临时 id 经 tempId 回显（GraphOp.reject 打包）。
+            // 按类型回滚本地乐观态：连线回滚连线；被拒的加点清挂起队列（否则其挂起编辑会挂到
+            // 关屏，等同修复前的丢失）；其余被拒 op 只归还待 ACK 计数。
+            // The refused op's type arrives packed in paramIndex and its temp id in tempId
+            // (GraphOp.reject). Roll back per type: wires roll back as wires; a rejected add
+            // clears the pending queue (its deferred edits would otherwise hang until close —
+            // the very loss being fixed); other refused ops only return the pending count.
+            var refusedType = op.paramIndex() >= 0
+                    && op.paramIndex() < io.github.y15173334444.create_schematic_compute.graph.OpType.values().length
+                ? io.github.y15173334444.create_schematic_compute.graph.OpType.values()[op.paramIndex()]
+                : io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_CONN; // 旧回执无类型：按连线处理 / legacy receipts carry no type
+            if (graph != null && refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_CONN) {
+                // The op carries the rejected ADD_CONN details — remove the local connection.
+                // For non-originator editors this is a no-op (they never applied it).
+                graph.removeConnection(op.fromId(), op.fromPin(), op.toId(), op.toPin());
+            } else if (refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE_REQUEST
+                && op.tempId() > 0) {
+                ed.onAddNodeRejected(op.tempId());
+            } else if (graph != null && refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE
+                && op.targetNodeId() > 0) {
+                // 被拒的直发 ADD_NODE（P2-7 准入门 / K10 满额的新拒绝源；直发形态 =
+                // 撤销恢复与子图复制，都是本地已乐观落地）：移除本地乐观节点并清 UI 态，
+                // 否则客户端与服务端各说各话到下一次全量同步。回执只发给发起者，
+                // 非发起编辑者不会走到这里（同 ADD_CONN 分支的注释口径）。
+                // A rejected direct ADD_NODE (a new refusal source of the P2-7 admission
+                // gate / the K10 cap; the direct forms are undo-restore and sub-graph
+                // copy, both applied locally-optimistically): drop the local optimistic
+                // node and its UI state, otherwise the client and server disagree until
+                // the next full sync. Receipts go to the originator only — non-originator
+                // editors never reach here (same reasoning as the ADD_CONN branch).
+                int rid = op.targetNodeId();
+                graph.removeNode(rid);
+                afterNodeRemoval(sameScope, rid);
+            }
+            // A rejected op never receives an ACK — decrement the pending-op counter so the
+            // bounce-back guard doesn't stay latched. / 被拒 op 不会收到 ACK —— 递减待 ACK 计数。
             var state = ed.host.editState();
             if (state != null) state.setPendingLocalOps(Math.max(0, state.getPendingLocalOps() - 1));
-            if (op.paramIndex() == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE_REQUEST.ordinal()
-                && op.tempId() > 0) ed.onAddNodeRejected(op.tempId());
+            return;
         }
         // 先按 ownerNodeId 定位目标图（子图 / 主图），EXPAND/COLLAPSE 也要走同一张图——
         // 否则子图节点会落到主图撞号节点上（封装子图同步异常）。
         // Resolve the target graph first (sub-graph / top-level); EXPAND/COLLAPSE must
         // use it too, or sub-graph ops land on a colliding main-graph id.
-        io.github.y15173334444.create_schematic_compute.graph.NodeGraph graph;
-        if (op.ownerNodeId() >= 0) {
-            var encap = ed.host.getGraph().findNode(op.ownerNodeId());
-            if (encap == null || encap.type != io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION)
-                return; // 此 id 的封装节点已不存在 / no live enclosure with this id
-            if (encap.subGraph == null) encap.subGraph = new io.github.y15173334444.create_schematic_compute.graph.NodeGraph();
-            graph = encap.subGraph;
-        } else {
-            graph = ed.host.getGraph();
-        }
-        // UI 刷新只作用于当前正在编辑的同一作用域，避免子图/主图同 id 互相污染。
-        // UI refresh only for the scope currently on screen — main/sub ids can collide.
-        boolean sameScope = op.ownerNodeId() == ed.ownerNodeId();
-
+        var graph = ed.graphForOwner(op.ownerNodeId(), true);
+        if (graph == null) return;
         // Handle UI-state ops before graph-level apply
         if (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.EXPAND_NODE) {
             var n = graph.findNode(op.targetNodeId());
@@ -100,53 +147,7 @@ final class GraphRemoteApplier {
             }
             return;
         }
-        // REJECT: roll back the locally-applied change that the server refused
-        if (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.REJECT) {
-            // 被拒 op 的类型经 paramIndex 回显、临时 id 经 tempId 回显（GraphOp.reject 打包）。
-            // 按类型回滚本地乐观态：连线回滚连线；被拒的加点清挂起队列（否则其挂起编辑会挂到
-            // 关屏，等同修复前的丢失）；其余被拒 op 只归还待 ACK 计数。
-            // The refused op's type arrives packed in paramIndex and its temp id in tempId
-            // (GraphOp.reject). Roll back per type: wires roll back as wires; a rejected add
-            // clears the pending queue (its deferred edits would otherwise hang until close —
-            // the very loss being fixed); other refused ops only return the pending count.
-            var refusedType = op.paramIndex() >= 0
-                    && op.paramIndex() < io.github.y15173334444.create_schematic_compute.graph.OpType.values().length
-                ? io.github.y15173334444.create_schematic_compute.graph.OpType.values()[op.paramIndex()]
-                : io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_CONN; // 旧回执无类型：按连线处理 / legacy receipts carry no type
-            if (refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_CONN) {
-                // The op carries the rejected ADD_CONN details — remove the local connection.
-                // For non-originator editors this is a no-op (they never applied it).
-                graph.removeConnection(op.fromId(), op.fromPin(), op.toId(), op.toPin());
-            } else if (refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE
-                && op.targetNodeId() > 0) {
-                // 被拒的直发 ADD_NODE（P2-7 准入门 / K10 满额的新拒绝源；直发形态 =
-                // 撤销恢复与子图复制，都是本地已乐观落地）：移除本地乐观节点并清 UI 态，
-                // 否则客户端与服务端各说各话到下一次全量同步。回执只发给发起者，
-                // 非发起编辑者不会走到这里（同 ADD_CONN 分支的注释口径）。
-                // A rejected direct ADD_NODE (a new refusal source of the P2-7 admission
-                // gate / the K10 cap; the direct forms are undo-restore and sub-graph
-                // copy, both applied locally-optimistically): drop the local optimistic
-                // node and its UI state, otherwise the client and server disagree until
-                // the next full sync. Receipts go to the originator only — non-originator
-                // editors never reach here (same reasoning as the ADD_CONN branch).
-                int rid = op.targetNodeId();
-                graph.removeNode(rid);
-                if (sameScope) {
-                    if (ed.selectedNode != null && ed.selectedNode.id == rid) ed.selectedNode = null;
-                    ed.selectedNodes.removeIf(n -> n.id == rid);
-                    ed.expandedNodeIds.remove(rid);
-                    ed.nodeEditStatesById.remove(rid);
-                }
-            }
-            return;
-        }
         io.github.y15173334444.create_schematic_compute.graph.OpExecutor.apply(graph, op, /*animateMoves=*/true);
-        // 同伴删除当前封装时立即退回主图，子图和主图节点 id 可能相同。
-        // Leave a deleted enclosure immediately. Child and parent nodes may share an id.
-        if (op.ownerNodeId() < 0 && ed.isInSubGraph() && ed.ownerNodeId() == op.targetNodeId()
-                && op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE) {
-            ed.exitSubGraph();
-        }
         // 批 1.1：权威坐标落地后，把仍新鲜的拖动临场覆盖层目标接管为权威终值——影子平滑滑向
         // 终值并随之过期，而不是冻结在流末位、过期时跳变。REJECT 分支上方已提前返回，被拒
         // op 到不了这里。
@@ -168,15 +169,8 @@ final class GraphRemoteApplier {
             ed.host.getGraph().invalidateTopo();
         }
         // Clean up UI state for remote REMOVE_NODE (local delete path does this manually) (M5)
-        if (sameScope && op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE) {
-            int rid = op.targetNodeId();
-            if (ed.selectedNode != null && ed.selectedNode.id == rid) ed.selectedNode = null;
-            ed.selectedNodes.removeIf(n -> n.id == rid);
-            ed.expandedNodeIds.remove(rid);
-            ed.nodeEditStatesById.remove(rid);
-            if (ed.draggingNode != null && ed.draggingNode.id == rid) ed.draggingNode = null;
-            if (ed.resizingComment != null && ed.resizingComment.id == rid) ed.resizingComment = null;
-            if (ed.wireFromNode == rid) { ed.wireFromNode = -1; ed.wireFromPin = 0; }
+        if (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE) {
+            afterNodeRemoval(sameScope, op.targetNodeId());
         }
         // Refresh edit panel UI for data changes
         if (sameScope && (op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.SET_PARAM

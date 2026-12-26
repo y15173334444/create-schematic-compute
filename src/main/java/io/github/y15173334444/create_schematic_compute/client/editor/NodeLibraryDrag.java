@@ -271,6 +271,12 @@ final class NodeLibraryDrag {
             previewW, previewH, NodeRenderer.HH * previewZoom));
     }
 
+    /** 服务端改号后继续原落点动画。 / Keep the drop animation across server ID assignment. */
+    void remapSpawn(int oldId, int newId) {
+        var spawn = spawns.remove(oldId);
+        if (spawn != null) spawns.put(newId, spawn);
+    }
+
     /** 本帧各在建节点的落点姿态（倍率 + 轴心）；顺带清理过期登记。
      *  This frame's drop pose per spawning node (scale + pivot); expired entries are pruned. */
     Map<Integer, SpawnPose> spawnPoses() {

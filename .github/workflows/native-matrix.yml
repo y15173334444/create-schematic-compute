@@ -80,7 +80,7 @@ jobs:
             lib: libformula_native.dylib
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Add Rust target
         run: rustup target add ${{ matrix.target }}
@@ -110,7 +110,7 @@ jobs:
           ls -l stage/${{ matrix.dir }}/
 
       - name: Upload native artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: natives-${{ matrix.dir }}
           path: stage
@@ -130,10 +130,10 @@ jobs:
       GRADLE_OPTS: -Xmx4g -Dorg.gradle.daemon=false
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download all native artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: natives-*
           path: build/natives
@@ -168,13 +168,14 @@ jobs:
           assert build/natives/windows-aarch64/formula_native.dll    'aarch64'
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
+          problem-matcher: true
 
       - name: Set up Gradle (caches dependencies / neoForm outputs)
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       # -x buildNative：六份 natives 一律取矩阵产物（见文件头注释）。
       # -x buildNative: the six natives must come from the matrix artifacts (see header).
@@ -221,7 +222,7 @@ jobs:
 
       - name: Upload assembled jar (six-platform natives)
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: formula-jar-all-natives
           path: dist

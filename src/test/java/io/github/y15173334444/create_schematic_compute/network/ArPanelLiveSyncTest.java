@@ -189,7 +189,9 @@ class ArPanelLiveSyncTest {
         var channels = Files.readString(src.resolve("network/BusChannelHelper.java"));
         assertFalse(host.contains("sendToPlayersTrackingChunk("));
         assertFalse(channels.contains("sendToPlayersTrackingChunk("));
-        assertTrue(host.contains("if (snapshot.sameContent(lastSentEvalSnapshot)) return;"));
+        assertTrue(host.contains("if (!cacheForBroadcast(snapshot)) return;"));
+        assertTrue(host.contains("if (snapshot.sameContent(lastSentEvalSnapshot)) return false;"));
+        assertTrue(host.contains("ArPanelLiveSync.broadcast(sl, pos(), ClientboundGraphEvalPacket.of(pos(), snapshot))"));
         assertTrue(host.contains("lastSentEvalSnapshot = null;"));
         assertTrue(host.contains("ArPanelLiveSync.sendRunning("));
         assertTrue(live.contains("if (!host.isRunning()) return;"));
