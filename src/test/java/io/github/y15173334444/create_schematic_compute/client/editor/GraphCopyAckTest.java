@@ -174,6 +174,11 @@ class GraphCopyAckTest {
             assertChannelCopy(original, serverSub.findNode(original.id));
             assertChannelCopy(original, host.graph.findNode(7).subGraph.findNode(original.id));
         }
+        host.ed.history.opUndo();
+        assertNull(host.graph.findNode(7));
+        host.ed.history.opRedo();
+        for (var original : owner.subGraph.nodes)
+            assertChannelCopy(original, host.graph.findNode(7).subGraph.findNode(original.id));
     }
 
     @Test
@@ -208,7 +213,7 @@ class GraphCopyAckTest {
     }
 
     @Test
-    void copiedTypedWireResolvesOnServer() {
+    void copiedTypedWireResolvesOnServerAndAfterRedo() {
         var host = new Host();
         var reader = channel(host.graph, NodeType.BUS_IN);
         var writer = channel(host.graph, NodeType.PRIVATE_OUT);
@@ -228,7 +233,45 @@ class GraphCopyAckTest {
         }
         assertEquals(1, server.connections.size());
         assertEquals(reader.outputPinId(1), server.connections.getFirst().fromPinId);
+        host.sent.clear();
+        host.ed.history.opUndo();
+        assertEquals(1, host.graph.connections.size());
+        host.ed.history.opRedo();
+        assertEquals(2, host.graph.connections.size());
+        for (var op : host.sent) OpExecutor.apply(server, op);
+        assertEquals(1, server.connections.size());
+        assertEquals(reader.outputPinId(1), server.connections.getFirst().fromPinId);
         assertEquals(writer.inputPinId(0), server.connections.getFirst().toPinId);
+    }
+
+    @Test
+    void copiedPortExistsBeforeItsOuterWireOnServerAndRedo() {
+        var host = new Host();
+        var reader = host.graph.addNode(NodeType.BUS_IN, 0, 0);
+        reader.signalName = "speed";
+        reader.signalBands.add("a");
+        reader.bandTypes.add(PinType.FLOAT);
+        var owner = host.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        owner.subGraph = new NodeGraph();
+        owner.subGraph.addNode(NodeType.ENCAP_INPUT, 0, 0);
+        assertTrue(host.graph.addConnection(reader.id, 0, owner.id, 0));
+        host.ed.selectedNodes.addAll(List.of(reader, owner));
+        assertTrue(host.ed.sel.duplicateSelection());
+        var server = new NodeGraph();
+        server.nextNodeId = 7;
+        for (var request : List.copyOf(host.sent)) {
+            var node = OpExecutor.apply(server, request);
+            if (node.type == NodeType.ENCAPSULATION) node.subGraph = new NodeGraph();
+            host.handleAck(new GraphEditAckPacket(host.getBlockPos(), request.tempId(), node.id, 1));
+        }
+        for (var op : host.sent.subList(2, host.sent.size())) {
+            var target = op.ownerNodeId() < 0 ? server : server.findNode(op.ownerNodeId()).subGraph;
+            OpExecutor.apply(target, op);
+        }
+        assertEquals(1, server.connections.size());
+        host.ed.history.opUndo();
+        host.ed.history.opRedo();
+        assertEquals(2, host.graph.connections.size());
     }
 
     @Test

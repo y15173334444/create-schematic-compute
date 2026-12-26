@@ -182,16 +182,6 @@ final class GraphSelectionOps {
                     c.fromPinId(), c.toPinId(), g.uid));
             }
         }
-        // 封装节点含子图时，递归发送子图内所有节点/连线/数据
-        // For ENCAPSULATION nodes with sub-graphs, recursively send all subGraph content
-        for (var entry : g.nodes.entrySet()) {
-            var dup = entry.getValue();
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION
-                && dup.subGraph != null && !dup.subGraph.nodes.isEmpty()) {
-                int encapRealId = g.tempToReal.get(entry.getKey());
-                if (encapRealId > 0) ed.sendSubGraphOps(dup.subGraph, encapRealId, g.gpos, g.uid);
-            }
-        }
     }
 
     /** 把触及给定节点集的连线逐条摘下，并以 REMOVE_CONN（携带稳定 pinId）入同一撤销批 +
@@ -389,6 +379,11 @@ final class GraphSelectionOps {
             var anOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(gpos, oid, tempId, dup.type,
                 dup.customId, dup.x, dup.y, uid, dup.channelCopySnapshot());
             ed.sendOp(anOp); ed.recordOp(anOp, 0, 0, 0, null);
+            // 子图操作跟随父节点等回执，先建端口再连接外部连线。重做也按这个顺序回放。
+            // Child ops wait for their parent's ACK and create the ports before outer wires, also on redo.
+            if (dup.type == NodeType.ENCAPSULATION && dup.subGraph != null) {
+                ed.sendSubGraphOps(dup.subGraph, tempId, gpos, uid);
+            }
         }
         // 复制选中节点之间的连接（本地 + 待发送，带稳定 pinId）。pinId 解析失败回落索引
         // ——与 buildFragment「导出不丢线」同纪律；落线结果不得静默丢弃。
@@ -418,6 +413,8 @@ final class GraphSelectionOps {
                 if (!ok) continue; // 双路都不收（占用/自环）——与导出侧同口径放弃该条 / both paths refuse it
                 group.conns.add(new PendingCopyGroup.PendingConn(
                     fromNew, fPid, c.fromPin, toNew, tPid, c.toPin));
+                ed.recordOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.addConn(
+                    gpos, oid, fromNew, c.fromPin, toNew, c.toPin, fPid, tPid, uid), 0, 0, 0, null);
             }
         }
         ed.endUndoBatch();

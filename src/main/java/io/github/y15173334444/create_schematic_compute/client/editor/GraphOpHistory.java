@@ -49,6 +49,7 @@ final class GraphOpHistory {
         io.github.y15173334444.create_schematic_compute.graph.GraphOp op; // mutable for ID remapping
         final float oldX, oldY, oldVal;
         final String oldStr;
+        boolean copiedChild;
         final java.util.List<UndoEntry> batch; // null = single op; non-null = batch marker
         UndoEntry(io.github.y15173334444.create_schematic_compute.graph.GraphOp op,
                   float oldX, float oldY, float oldVal, String oldStr) {
@@ -86,6 +87,14 @@ final class GraphOpHistory {
             redoStack2.clear();
         }
     }
+    /** 撤销父节点时子图整体消失。重做须按原次序重建子图，并沿用回执改号。
+     *  Undo removes the whole subgraph with its parent. Redo replays the child ops in order with remapped IDs. */
+    void recordCopiedChild(GraphOp op) {
+        var entry = new UndoEntry(op, 0, 0, 0, null);
+        entry.copiedChild = true;
+        currentBatch.add(entry);
+    }
+
     /** Abandon any incomplete batch (called at start of new actions to prevent stack freeze).
      *  丢弃任何未完成的批量组（在新操作开始时调用，防止栈冻结）。 */
     void resetBatch() {
@@ -274,6 +283,10 @@ final class GraphOpHistory {
             var redone = new java.util.ArrayList<UndoEntry>();
             for (int i = batch.size() - 1; i >= 0; i--) {
                 var e = batch.get(i);
+                if (e.copiedChild) {
+                    redone.add(e);
+                    continue;
+                }
                 var rev = reverseOp(e);
                 if (rev != null) {
                     redone.add(e);
