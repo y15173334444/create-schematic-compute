@@ -5,11 +5,8 @@
 > **Goal**: make "multi-node drag / frequent ops → rate-limit disconnect" mechanically
 > impossible, and turn silent rate-limit drops into visible, state-converging receipts.
 >
-> **状态**：✅ 批 1（§三拖动临场流）+ 批 1.1/1.2（实机回归修复）已落地并双人实机验证通过
-> （2026-11-21）；批 2（§四丢弃回执）未动工。落地注记见 §七。
-> **Status**: batch 1 (§3 drag presence stream) plus batches 1.1/1.2 (live-regression fixes)
-> landed and two-player verified (2026-11-21); batch 2 (§4 drop receipts) not started.
-> See §7 for landing notes.
+> ✅ 批 1 至 3 的实施记录见 §七。2026-12-26 的 24 Hz 更新已通过双客户端复测。当前预算见 §3.2，§七的固定 100 ms 是旧版节拍。光标与拖线见[多人协作设计](collab-plan.md)。
+> Batches 1–3 are recorded in §7. The 24 Hz update passed a two-client test on 2026-12-26. §3.2 supersedes the historical 100 ms interval in §7.
 >
 > **基线**：`csc-packet-flood` 分支（基于 main @ acf0f5ee），诊断期 2026-11-21。
 > **Baseline**: branch `csc-packet-flood` (off main @ acf0f5ee), diagnosed 2026-11-21.
@@ -105,7 +102,7 @@ healthy; the problem is the op packet count itself.
 ### 3.1 包形态 / Packet shapes
 
 - C→S `GraphDragStreamPacket`：graphPos + ownerNodeId + 条目列表。条目 =
-  { nodeId, kind, x, y, w, h }，kind ∈ { NODE_POS, COMMENT_SIZE }（kind 决定哪些字段
+  { nodeId, kind, x, y, w, h }，kind ∈ { NODE_POS, COMMENT_SIZE, DISPLAY_LAYOUT }（kind 决定哪些字段
   有效）。单包条目上限 512（对齐 BlobDataPacket 分片尺寸的既有安全余量；图容量 1024
   节点时下一窗口续传——临场流 last-write-wins，截断无损语义）。
   /C2S drag stream: graph position + owner + entries capped at 512 per packet (aligned
@@ -118,12 +115,10 @@ healthy; the problem is the op packet count itself.
 
 ### 3.2 预算与节流 / Budget & throttle
 
-- 客户端节流 100ms，仅拖动进行中发送；无 presence 那样的强制立即旁路语义。
-  /Client throttle 100 ms, sending only while a drag is live; no forced-send bypass.
-- 预算表新增 `DRAG_STREAM = (burst 20, refill 10.0)`：refill ≥ 发送速率 → 恒满零拒绝；
-  burst 20 吸收鼠标事件抖动。与 presence 桶同款哲学。
-  /New budget row DRAG_STREAM (20, 10.0): refill ≥ send rate keeps the bucket full —
-  zero rejections by construction; same philosophy as the presence bucket.
+- 每包有 `n` 条拖动几何数据（1–512 条），发送频率为 `min(24, floor(5120 / n))` Hz。213 条以内每秒最多 24 包，256 条时 20 包，满包时 10 包。超过 512 条按满包轮转。
+  / For a batch of 1–512 entries, send at most `min(24, floor(5120 / n))` packets per second. Larger selections rotate in full packets.
+- `DRAG_STREAM` 的容量为 20 枚令牌，每秒补充 10 枚。服务端按实际解码条目数确定频率上限，每包扣除 `10 / 频率上限` 枚令牌。所有包大小共用同一玩家的桶。每秒 5120 条的持续预算只统计拖动几何，光标与选区由 `PRESENCE` 单独限速。
+  / Each player shares a bucket across drag sizes. Capacity is 20, refill is 10 per second and cost is 10 divided by the rate for the decoded count. The sustained 5120-entry budget covers drag geometry only. Presence has a separate limit.
 - EDIT_OP 预算不动：松手收口仍是一次性突发（≤1024 op < burst 1100），桶的「离散动作」
   标定从此名实相符。
   /EDIT_OP stays as-is: the release is still a one-shot burst within budget, and the
@@ -152,29 +147,13 @@ admission / cycle / existence checks do not apply (nothing changes).
 
 ### 3.4 编辑者侧：渲染覆盖层而非本地图改写 / Editor side: render overlay
 
-其他编辑者把临场条目应用到**渲染覆盖层**（presence 光标同款），不改写本地图节点：
-渲染时若某节点存在新鲜临场覆盖（条目带时间戳，超时即失效），画覆盖位置，否则画本地图；
-松手后的持久 op 经既有 op 广播路径落地，覆盖层自然失效。
-/Other editors apply transient entries to a render overlay (presence-cursor style),
-never to their local graph nodes: while a fresh overlay entry exists (timestamped,
-expires on silence) the node draws at the overlay position, otherwise at the local
-graph's; the release ops land via the existing op broadcast and the overlay dissolves.
-
-（对照被否形态：直接改写其他编辑者本地图——需要服务端跟踪拖动活性并在静默后广播终结
-标记，状态面大且与 presence 的既有卫生模型分叉，不取。）
-/Rejected shape: mutating the remote editors' local graphs — that needs server-side drag
-liveness tracking and end-marker sweeps, a large state surface diverging from the
-presence hygiene model.
+接收端按作用域、节点 ID 和几何类型记录预览。每帧按经过时间线性插值，在一个采样周期内抵达新坐标。中途收到新位置，从收包时的插值位置继续。渲染结束后还原图数据。来自同一玩家的松手操作立即写入图，预览平滑收敛到服务端终值后立即清除。玩家离开或静默 500 ms 时也清理预览，显示布局在最后一帧后重建缓存。
+/ Each preview belongs to a scope, node and geometry type. Each frame samples one packet period of linear interpolation. Updates continue from the position at arrival. Rendering restores the graph afterwards. A matching release takes effect immediately and the preview retires as soon as it reaches that position. Leave or 500 ms of silence clears a preview and invalidates cached display geometry.
 
 ### 3.5 客户端收口 / Client integration
 
-四条拖拽路径（`handleMultiDrag` / `handleNodeDrag` / `handleCommentParentMove` /
-`handleCommentResize`）的拖动中发送全部改为入流；松手 finish* 路径保持既有持久 op
-（多选松手逐节点 MOVE、注释松手 SET_COMMENT_SIZE + 被撞开节点 MOVE 等）不变。
-`sendOp` 的 `pendingLocalOps` 计数语义不变——只有离散动作进 op 通道。
-/All four drag paths feed the stream while dragging; the finish* release paths keep
-sending durable ops exactly as today. `pendingLocalOps` accounting is untouched — only
-discrete actions enter the op channel.
+普通图和显示布局在帧内调用 `GraphEditor.sampleDragFrame`。单节点、多选、批注移动及缩放、布局组件共用一个发送节拍。静止时只做保活，超大选区持续轮转。渲染中断时由客户端 tick 维持预览。松手沿用原有的持久操作和 `pendingLocalOps` 记账。
+/ Graph and display layout editors sample drags once per frame. Nodes, groups, comment moves and resizes, and layout elements share one cadence. Held drags send heartbeats, oversized groups keep rotating, and client ticks cover rendering pauses. Release ops and pending-op accounting are unchanged.
 
 ## 四、方案 D：丢弃回执 / Drop receipts
 
