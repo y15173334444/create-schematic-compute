@@ -96,16 +96,31 @@ public record GraphOp(
      *  rides the op to the server, whose admission gate validates it against the registry. */
     public static GraphOp addNodeRequest(BlockPos pos, int ownerNodeId, int tempId,
                                           NodeType type, String customNodeId, float x, float y, UUID actor) {
+        return addNodeRequest(pos, ownerNodeId, tempId, type, customNodeId, x, y, actor, null);
+    }
+
+    /** 复制频道节点时随请求发送引脚和订阅名，ID 仍由服务端分配。
+     *  A duplicate carries its pins and subscription while the server still assigns the ID. */
+    public static GraphOp addNodeRequest(BlockPos pos, int ownerNodeId, int tempId,
+                                          NodeType type, String customNodeId, float x, float y, UUID actor,
+                                          String channelSnapshot) {
         return new GraphOp(OpType.ADD_NODE_REQUEST, pos, ownerNodeId, 0,
             tempId, type, x, y, 0, 0, 0, 0, 0, 0f,
-            null, 0, 0, 0, 0, null, 0, 0, 0, null, 0L, actor, 0, null, customNodeId);
+            channelSnapshot, 0, 0, 0, 0, null, 0, 0, 0, null, 0L, actor, 0, null, customNodeId);
     }
 
     public static GraphOp addNodeRequest(BlockPos pos, int ownerNodeId, int tempId,
                                           NodeType type, float x, float y, UUID actor) {
-        return new GraphOp(OpType.ADD_NODE_REQUEST, pos, ownerNodeId, 0,
-            tempId, type, x, y, 0, 0, 0, 0, 0, 0f,
-            null, 0, 0, 0, 0, null, 0, 0, 0, null, 0L, actor, 0, null, null);
+        return addNodeRequest(pos, ownerNodeId, tempId, type, null, x, y, actor);
+    }
+
+    /** 从服务端已接受的节点生成协作者操作，不转发请求中的原始快照。
+     *  Build the peer update from the accepted server node, never from the raw request snapshot. */
+    public GraphOp assignedNode(GraphNode node, long version) {
+        String snapshot = stringValue == null ? null : node.channelCopySnapshot();
+        return new GraphOp(OpType.ADD_NODE, graphPos, ownerNodeId, node.id,
+            node.id, node.type, node.x, node.y, 0, 0, 0, 0, 0, 0f,
+            snapshot, 0, 0, 0, 0, null, 0, 0, 0, null, version, actor, 0, null, node.customId);
     }
 
     public static GraphOp moveNode(BlockPos pos, int ownerNodeId, int nodeId,

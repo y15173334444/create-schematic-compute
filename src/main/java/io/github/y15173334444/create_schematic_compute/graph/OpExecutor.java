@@ -173,88 +173,9 @@ public final class OpExecutor {
                 // 重做时子图可能刚刚重建。让下一次建点跳过已恢复的编号。
                 // Redo can start with an empty subgraph. Keep its next allocation past the restored ID.
                 graph.nextNodeId = Math.max(graph.nextNodeId, node.id + 1);
-                // 这里**不要**再加「按本地频段表给新建 BUS_IN 初始化频段」（issue #13）：
-                // 新建节点的 signalName 必为空（NodeGraph.addNode 不设名字），
-                // 因此 `!node.signalName.isEmpty()` 这类条件永假——该分支曾经存在但不可达。
-                // 它声称要修的「BUS_OUT 写入但 BUS_IN 读 0」实际由评估器的「注册表优先 key 查询」
-                // 解决（求值不依赖节点自身的频段列表，见 GraphEvaluator）；节点自身那份列表是
-                // **引脚结构**，由服务端唯一解析后下发（issue #11）。
-                // Do NOT re-add a local-registry seeding for a new BUS_IN here (issue #13): a freshly
-                // created node's signalName is always empty (NodeGraph.addNode assigns no name), so a
-                // guard like `!node.signalName.isEmpty()` could never pass — the branch used to exist
-                // but was unreachable. The "BUS_OUT writes but BUS_IN reads 0" problem it claimed to
-                // fix is handled by the evaluator's registry-first key lookup (evaluation does not
-                // depend on the node's own band list, see GraphEvaluator); the node's own list is the
-                // *pin structure*, resolved once on the server and pushed to every editor (issue #11).
-                // Undo of REMOVE_NODE: restore full node data from NBT snapshot stored in stringValue
-                // REMOVE_NODE 撤销：从 stringValue 中存储的 NBT 快照恢复完整节点数据
-                //
-                // 条目 16 内容卫生（2026-10-31 拍板 = 登记册修复方向①）：快照由客户端构造、
-                // 协议无签名无对账，K15 预检只覆盖 SET_* 三个 op——恢复路径在此自审三道门，
-                // 任一门不过 = 跳过恢复留空壳（与 NBT 解析失败同口径，绝不抛出/断连）：
-                //   ① 深度预扫描：{a:{a:…}} 深链若直达 TagParser，下面的 catch (Exception)
-                //      接不住解析递归的 StackOverflowError（Error）——解析前先 O(n) 引号感知
-                //      扫描，超 {@link #MAX_SNAPSHOT_DEPTH} 即跳过；
-                //   ② 类型一致：快照必须含 "type" 且与 op.nodeType 一致（GraphNode.save 必写
-                //      "type"，合法客户端天然满足；防 A 类快照灌进 B 类节点）；
-                //   ③ 内容钳制：恢复体内部的控制点/帧/频段三条数组在 restoreNodeFromNbt 内
-                //      钳到 op 级同值（K15 同源常量）。
-                // Entry-16 content hygiene (2026-10-31 ruling = registry fix direction ①):
-                // snapshots are client-constructed and the protocol is unsigned/unreconciled,
-                // and the K15 pre-check only covers three SET_* ops — the restore path audits
-                // three gates here; any failing gate skips the restore and leaves a bare shell
-                // (same policy as an NBT parse failure — never throws, never disconnects):
-                //   (1) depth pre-scan: a {a:{a:…}} chain fed straight to TagParser can overflow
-                //       the parser's recursion, which the catch (Exception) below never catches
-                //       (an Error is not an Exception) — an O(n) quote-aware scan runs first and
-                //       skips restores beyond {@link #MAX_SNAPSHOT_DEPTH};
-                //   (2) type match: the snapshot must carry "type" and match the op's nodeType
-                //       (GraphNode.save always writes "type", so legitimate clients pass for
-                //       free; blocks feeding an A-type snapshot into a B-type node);
-                //   (3) content clamps: the three arrays inside the snapshot (control points /
-                //       frames / bands) are clamped to op-level same values inside
-                //       restoreNodeFromNbt (K15-sourced constants).
-                if (op.stringValue() != null && !op.stringValue().isEmpty() && op.stringValue().charAt(0) == '{') {
-                    String snapshot = op.stringValue();
-                    if (snapshotNbtDepthExceeds(snapshot, MAX_SNAPSHOT_DEPTH)) {
-                        LOGGER.debug(
-                            "[OpExecutor] ADD_NODE snapshot restore skipped: nesting depth exceeds {} (node {})",
-                            MAX_SNAPSHOT_DEPTH, op.targetNodeId());
-                    } else {
-                        try {
-                            var nbtTag = net.minecraft.nbt.TagParser.parseTag(snapshot);
-                            if (nbtTag instanceof net.minecraft.nbt.CompoundTag ct) {
-                                // CUSTOM 哨兵下 type 恒为 "custom"，须再核 cid 一致 ——
-                                // 防 A 节点的快照灌进 B id 的空壳（批 A 形状，批 D 名单制后仍有效）。
-                                // Under the CUSTOM sentinel the type is always "custom", so the
-                                // snapshot's cid must match too — blocks feeding node A's snapshot
-                                // into a B-id shell (right shape in batch A, still valid after the
-                                // batch-D roster).
-                                boolean cidOk = node.type != NodeType.CUSTOM
-                                    || (ct.contains("cid", net.minecraft.nbt.Tag.TAG_STRING) ? ct.getString("cid") : "").equals(node.customId);
-                                if (cidOk
-                                    && ct.contains("type", net.minecraft.nbt.Tag.TAG_STRING)
-                                    && ct.getString("type").equals(node.type.id)) {
-                                    restoreNodeFromNbt(node, ct);
-                                } else {
-                                    // 缺 "type" 键或与 op.nodeType 不一致 —— 不是合法的
-                                    // GraphNode.save 产物，恢复整体跳过（空壳可被后续 op 填充）。
-                                    // Missing "type" or mismatched with the op's nodeType — not a
-                                    // legitimate GraphNode.save product; skip the whole restore
-                                    // (the bare shell can be filled by subsequent ops).
-                                    LOGGER.debug(
-                                        "[OpExecutor] ADD_NODE snapshot restore skipped: type mismatch (snapshot '{}', op '{}', node {})",
-                                        ct.contains("type", net.minecraft.nbt.Tag.TAG_STRING)
-                                            ? ct.getString("type") : "<absent>",
-                                        node.type.id, op.targetNodeId());
-                                }
-                            }
-                        } catch (Exception ex) {
-                            // NBT parse failure — node will be a bare shell; subsequent ops will fill in data
-                            // NBT 解析失败 — 节点将是空壳；后续操作会填充数据
-                        }
-                    }
-                }
+                // 撤销删除或同步副本时按快照恢复，客户端不从本地频道表重算引脚。
+                // Undo and peer copies use the supplied snapshot, never a client-side channel lookup.
+                restoreAddSnapshot(node, op);
                 graph.rebuildNodeMap();
                 yield node;
             }
@@ -265,6 +186,7 @@ public final class OpExecutor {
                 // customNodeId 随 op（见 ADD_NODE case 注）——CUSTOM 建点构造期需要。
                 // customNodeId rides the op (see the ADD_NODE case) — needed at construction for CUSTOM.
                 var node = graph.addNode(op.nodeType(), op.customNodeId(), op.x(), op.y());
+                if (node.isChannelNode()) restoreAddSnapshot(node, op);
                 graph.rebuildNodeMap();
                 yield node;  // 调用方发送 ACK 将 node.id 映射到 tempId  // caller sends ACK with node.id → tempId
             }
@@ -1024,6 +946,64 @@ public final class OpExecutor {
         return p.kind() == kind ? paramIndex : -1;
     }
 
+    // 建点快照沿用相同的深度、类型和数量检查。复制请求只能初始化频道声明。
+    // Both add paths check depth, node identity and array limits. Requests can only seed channel declarations.
+    private static void restoreAddSnapshot(GraphNode node, GraphOp op) {
+        String snapshot = op.stringValue();
+        if (snapshot == null || !snapshot.startsWith("{")) return;
+        if (snapshotNbtDepthExceeds(snapshot, MAX_SNAPSHOT_DEPTH)) {
+            LOGGER.debug("[OpExecutor] Skipping snapshot deeper than {} for node {}", MAX_SNAPSHOT_DEPTH, node.id);
+            return;
+        }
+        try {
+            var tag = net.minecraft.nbt.TagParser.parseTag(snapshot);
+            // CUSTOM 共用 type，还要比对具体 id。 / CUSTOM shares a type, so match its registry id too.
+            if (!node.type.id.equals(tag.getString("type"))
+                    || (node.type == NodeType.CUSTOM && !tag.getString("cid").equals(node.customId))) {
+                LOGGER.debug("[OpExecutor] Skipping mismatched snapshot for node {}", node.id);
+                return;
+            }
+            // 复制请求、旁观同步和重做共用同一份声明。完整撤销快照仍可恢复原发布名。
+            // Copies, spectator updates and redo share the declarations. Full undo restores publisher names too.
+            if (op.type() == OpType.ADD_NODE_REQUEST || (node.isChannelNode() && tag.getBoolean("channelCopy"))) {
+                if (!node.isChannelPublisher()) node.signalName = tag.getString("sig");
+                node.displayText = node.signalName;
+                restoreBandDeclarations(node, tag);
+            } else {
+                restoreNodeFromNbt(node, tag);
+            }
+        } catch (Exception ex) {
+            // 损坏的快照保留空节点，后续操作仍可编辑。 / Leave an editable shell on malformed input.
+            LOGGER.debug("[OpExecutor] Failed to restore snapshot for node {}", node.id, ex);
+        }
+    }
+
+    private static void restoreBandDeclarations(GraphNode node, net.minecraft.nbt.CompoundTag tag) {
+        // signal bands —— 条数钳到 MAX_BANDS（条目 16：与线缆解码同源同值，防快照夹带任意长频段表）
+        // signal bands — count clamped to MAX_BANDS (entry 16: same source and value as wire
+        // decode, blocks smuggling an arbitrarily long band list via a snapshot)
+        if (tag.contains("bands")) {
+            var bandsTag = tag.getList("bands", net.minecraft.nbt.Tag.TAG_STRING);
+            node.signalBands = new java.util.ArrayList<>();
+            for (int i = 0; i < bandsTag.size() && i < MAX_BANDS; i++)
+                node.signalBands.add(bandsTag.getString(i));
+        }
+        // 声明载荷类型表（缺省全 FLOAT；与 bands 平行）/ declared payload types (FLOAT by
+        // default; parallel to bands)
+        if (tag.contains("bandTypes")) {
+            var typesTag = tag.getList("bandTypes", net.minecraft.nbt.Tag.TAG_STRING);
+            node.bandTypes = new java.util.ArrayList<>();
+            for (int i = 0; i < typesTag.size() && i < MAX_BANDS; i++) {
+                // 未知码留 null 空标（同 GraphNode.load）：「解析不到即剪」——触点连线由
+                // rebuildInputCache 剪除后自愈 FLOAT，不静默降级为 FLOAT 声明。
+                // Unknown codes stay as a null marker (same as GraphNode.load):
+                // "unresolvable → prune" — rebuildInputCache cuts the touching wires and
+                // self-heals to FLOAT; never silently degraded into a FLOAT declaration.
+                node.bandTypes.add(PinType.byCode(typesTag.getString(i)));
+            }
+        }
+    }
+
     private static void restoreNodeFromNbt(GraphNode node, net.minecraft.nbt.CompoundTag tag) {
         // params
         int pc = tag.getInt("pcount");
@@ -1056,29 +1036,7 @@ public final class OpExecutor {
         }
         // signal name
         if (tag.contains("sig")) node.signalName = tag.getString("sig");
-        // signal bands —— 条数钳到 MAX_BANDS（条目 16：与线缆解码同源同值，防快照夹带任意长频段表）
-        // signal bands — count clamped to MAX_BANDS (entry 16: same source and value as wire
-        // decode, blocks smuggling an arbitrarily long band list via a snapshot)
-        if (tag.contains("bands")) {
-            var bandsTag = tag.getList("bands", net.minecraft.nbt.Tag.TAG_STRING);
-            node.signalBands = new java.util.ArrayList<>();
-            for (int i = 0; i < bandsTag.size() && i < MAX_BANDS; i++)
-                node.signalBands.add(bandsTag.getString(i));
-        }
-        // 声明载荷类型表（缺省全 FLOAT；与 bands 平行）/ declared payload types (FLOAT by
-        // default; parallel to bands)
-        if (tag.contains("bandTypes")) {
-            var typesTag = tag.getList("bandTypes", net.minecraft.nbt.Tag.TAG_STRING);
-            node.bandTypes = new java.util.ArrayList<>();
-            for (int i = 0; i < typesTag.size() && i < MAX_BANDS; i++) {
-                // 未知码留 null 空标（同 GraphNode.load）：「解析不到即剪」——触点连线由
-                // rebuildInputCache 剪除后自愈 FLOAT，不静默降级为 FLOAT 声明。
-                // Unknown codes stay as a null marker (same as GraphNode.load):
-                // "unresolvable → prune" — rebuildInputCache cuts the touching wires and
-                // self-heals to FLOAT; never silently degraded into a FLOAT declaration.
-                node.bandTypes.add(PinType.byCode(typesTag.getString(i)));
-            }
-        }
+        restoreBandDeclarations(node, tag);
         // BUS_OUT internalMap
         if (tag.contains("busData")) {
             var busData = tag.getCompound("busData");

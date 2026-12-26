@@ -336,7 +336,7 @@ public class GraphEditor {
             pendingTempIds.put(requestId, new PendingAdd(op.ownerNodeId(), op.tempId()));
             if (requestId != op.tempId()) {
                 op = GraphOp.addNodeRequest(op.graphPos(), op.ownerNodeId(), requestId, op.nodeType(),
-                    op.customNodeId(), op.x(), op.y(), op.actor());
+                    op.customNodeId(), op.x(), op.y(), op.actor(), op.stringValue());
             }
         }
         host.sendOp(op);
@@ -1069,9 +1069,13 @@ public class GraphEditor {
 
     /** 占用删除提示（动作栏）。 / Occupied-deletion hint (action bar). */
     void hintEncapOccupied() {
+        showActionBarError("gui.create_schematic_compute.encap_occupied");
+    }
+
+    void showActionBarError(String key) {
         var p = Minecraft.getInstance().player;
         if (p != null) p.displayClientMessage(net.minecraft.network.chat.Component.literal(
-            "§c⚠ " + net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.encap_occupied")), true);
+            "§c⚠ " + net.minecraft.client.resources.language.I18n.get(key)), true);
     }
 
     /** Store a remote player's presence. Called from packet handler.
@@ -1822,6 +1826,11 @@ public class GraphEditor {
         return null;
     }
 
+    private void sendCopiedChildOp(GraphOp op) {
+        sendOp(op);
+        history.recordCopiedChild(op);
+    }
+
     /** 递归发送子图中所有节点的 ADD_NODE + 数据 op + 连线。
      *  新创建的子图（来自复制）为空命名空间，直接用本地 ID 发送 ADD_NODE 是安全的。
      *  Recursively send ADD_NODE + data ops + connections for all nodes in a subGraph.
@@ -1830,27 +1839,27 @@ public class GraphEditor {
                                   int ownerNodeId, net.minecraft.core.BlockPos gpos, java.util.UUID uid) {
         // 先发所有节点 / send all nodes first
         for (var sn : subGraph.nodes) {
-            sendOp(new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
+            sendCopiedChildOp(new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                 io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE,
                 gpos, ownerNodeId, sn.id, sn.id, sn.type, sn.x, sn.y, 0, 0, 0, 0, 0, 0f,
-                null, 0, 0, 0, 0, null, 0, 0, 0, null, 0L, uid, 0, null, sn.customId));
+                sn.channelCopySnapshot(), 0, 0, 0, 0, null, 0, 0, 0, null, 0L, uid, 0, null, sn.customId));
             // 节点数据 / node data
             if (sn.params != null) {
                 for (int pi = 0; pi < sn.params.length; pi++) {
-                    if (sn.params[pi] != 0) sendOp(
+                    if (sn.params[pi] != 0) sendCopiedChildOp(
                         io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(gpos, ownerNodeId, sn.id, pi, sn.params[pi], uid));
                 }
             }
             if (sn.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.FORMULA && sn.formula != null && !sn.formula.isEmpty())
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setFormula(gpos, ownerNodeId, sn.id, sn.formula, uid));
-            if (sn.displayText != null && !sn.displayText.isEmpty()) sendOp(
+                sendCopiedChildOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setFormula(gpos, ownerNodeId, sn.id, sn.formula, uid));
+            if (!sn.isChannelNode() && sn.displayText != null && !sn.displayText.isEmpty()) sendCopiedChildOp(
                 new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                     io.github.y15173334444.create_schematic_compute.graph.OpType.SET_DISPLAY_TEXT, gpos, ownerNodeId, sn.id,
                     0, null, 0f, 0f, 0, 0, 0, 0, 0, 0f, sn.displayText, 0, 0, 0, 0, null, 0, 0, 0,
-                    net.minecraft.world.item.ItemStack.EMPTY, 0L, uid));
+                    null, 0L, uid));
             if (sn.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.COMMENT) {
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(gpos, ownerNodeId, sn.id, sn.commentWidth, sn.commentHeight, uid));
-                sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(gpos, ownerNodeId, sn.id, sn.commentBgColor, sn.commentBorderColor, sn.commentTextColor, uid));
+                sendCopiedChildOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(gpos, ownerNodeId, sn.id, sn.commentWidth, sn.commentHeight, uid));
+                sendCopiedChildOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(gpos, ownerNodeId, sn.id, sn.commentBgColor, sn.commentBorderColor, sn.commentTextColor, uid));
             }
             // 递归处理嵌套封装 / recurse into nested encapsulations
             if (sn.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION
@@ -1860,7 +1869,7 @@ public class GraphEditor {
         }
         // 再发所有连线（带稳定 pinId）/ then send all connections (with stable pinIds)
         for (var sc : subGraph.connections) {
-            sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.addConn(
+            sendCopiedChildOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.addConn(
                 gpos, ownerNodeId, sc.fromId, sc.fromPin, sc.toId, sc.toPin,
                 sc.fromPinId, sc.toPinId, uid));
         }

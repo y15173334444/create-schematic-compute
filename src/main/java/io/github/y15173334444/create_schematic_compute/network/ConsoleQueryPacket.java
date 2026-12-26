@@ -94,7 +94,7 @@ public record ConsoleQueryPacket(BlockPos pos, String command) implements Custom
             // 文法与响应上界都在服务端（§4.4：原始字符串进、文本行出、单次成本有上界）
             // Grammar and response caps are both server-side (§4.4: raw string in, text
             // lines out, per-request cost bounded).
-            List<String> lines = ConsoleProtocol.clampResponse(ConsoleProtocol.respond(command, target));
+            List<String> lines = ConsoleProtocol.clampResponse(ConsoleProtocol.respond(command, target, sp.getLanguage()));
             PacketDistributor.sendToPlayer(sp, new ConsoleResponsePacket(lines));
         });
     }

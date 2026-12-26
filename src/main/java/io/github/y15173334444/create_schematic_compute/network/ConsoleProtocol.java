@@ -71,28 +71,6 @@ public final class ConsoleProtocol {
     public static final String TRUNCATION_MARK = "…(+%d more / 其余 %d 行省略)";
 
     /**
-     * 命令表（服务端定义文法；客户端零文法——规格 §4.3）。<b>含未接线命令名</b>：表先于
-     * 数据面落地（issue #27 的「壳」批），未接线者以 {@code [未接线 / not wired yet]} 标注，
-     * 接线批逐条替换。不可变副本——调用方拿不到可改引用。
-     * <p>The command table (the grammar is server-defined; zero grammar client-side — spec
-     * §4.3). <b>Includes the not-yet-wired command names</b>: the table lands with the shell
-     * batch (issue #27) before the data plane, unwired rows are annotated
-     * {@code [未接线 / not wired yet]}, and the wiring batch replaces them one by one. An
-     * immutable copy — callers get no mutable reference.</p>
-     */
-    public static final List<String> HELP_LINES = List.of(
-            "Console commands / 控制台命令 —— grammar is server-defined / 文法由服务端定义:",
-            "  help   本表 / this table",
-            "  stale  本 host 陈旧读 ①/② 计数（按通道分组）/ stale-read counts (tier 1/2, by channel)",
-            "  topo   本 host 读写集 + 上下游 host / read-write set + upstream/downstream hosts",
-            "  ring   BE 级依赖图 SCC 环列表 / BE-level dependency SCC rings",
-            "  bus    本 host 通道一览 / this host's channels (name/value/owner/subscribers)",
-            "  perf   求值耗时与预算计数 / eval timing + budget counters   [未接线 / not wired yet — see /cscperf]",
-            "  hosts  全局 host 清单 / global host list",
-            "只读命令（C 阶段无任何写操作）/ read-only commands (no write operations in phase C)."
-    );
-
-    /**
      * 命令分发（单参形态）：无目标宿主上下文——数据命令里需要「本 host」视角的
      * {@code stale}/{@code topo}/{@code bus} 回「查询点未解析到登记宿主」的可诊断回执；
      * 全局命令 {@code ring}/{@code hosts} 不受影响。
@@ -133,6 +111,12 @@ public final class ConsoleProtocol {
      * @return 回给客户端的文本行 / the text lines to send back
      */
     public static List<String> respond(String raw, TopoStats.HostId target) {
+        return respond(raw, target, "en_us");
+    }
+
+    // 仅 help 按请求者的游戏语言选表，保留其余命令的原始诊断文本。
+    // Only help uses the requester's game language. Other commands keep their original diagnostics.
+    static List<String> respond(String raw, TopoStats.HostId target, String language) {
         String cmd = raw == null ? "" : raw.trim();
         if (cmd.length() > MAX_COMMAND_LENGTH) {
             return List.of("命令超长（上限 " + MAX_COMMAND_LENGTH + " 字符）/ command too long (cap "
@@ -143,7 +127,7 @@ public final class ConsoleProtocol {
         }
         String head = cmd.split("\\s+")[0].toLowerCase(Locale.ROOT);
         return switch (head) {
-            case "help" -> HELP_LINES;
+            case "help" -> ConsoleHelp.lines(language);
             // 口径 A 核心数据：只走采集快照（§3.3 采样语义警示——绝不直读总线）。
             // Criterion-A's core data: the collection snapshot only (the §3.3 sampling-semantics
             // warning — never a direct bus read).

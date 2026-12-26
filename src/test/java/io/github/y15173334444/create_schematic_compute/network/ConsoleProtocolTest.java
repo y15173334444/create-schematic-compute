@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -42,12 +43,12 @@ class ConsoleProtocolTest {
     @DisplayName("help 表含全部七条命令名（含未接线者）——客户端零文法的服务端定义面")
     void helpTableListsAllSevenCommands() {
         List<String> help = ConsoleProtocol.respond("help");
-        assertEquals(ConsoleProtocol.HELP_LINES, help, "help 分发即命令表本身 / help dispatches the table itself");
+        assertEquals(ConsoleProtocol.respond("help", null, "en_us"), help);
         String joined = String.join("\n", help);
         for (String cmd : ALL_COMMANDS) {
             assertTrue(joined.contains("  " + cmd + "  "), "表内含命令行: " + cmd + " / the table lists: " + cmd);
         }
-        assertTrue(joined.contains("未接线"), "未接线命令名必须显式标注 / unwired rows must be annotated");
+        assertTrue(joined.contains("Not wired yet"), "未接线命令名必须显式标注 / unwired rows must be annotated");
         assertTrue(joined.contains("read-only"), "只读口径入表 / the read-only scope is in the table");
     }
 
@@ -60,6 +61,53 @@ class ConsoleProtocolTest {
             throw new AssertionError("must have thrown UnsupportedOperationException");
         } catch (UnsupportedOperationException expected) {
             // 预期 / expected
+        }
+    }
+
+    @Test
+    @DisplayName("按请求者语言切换 help，命令名与顺序固定 / localize help per requester with stable command names")
+    void helpUsesEachPlayersLanguageAndKeepsTheCommandNames() {
+        var en = ConsoleProtocol.respond("help", null, "en_us");
+        var zh = ConsoleProtocol.respond("  HELP ignored  ", null, "zh_cn");
+        assertEquals("Server console commands", en.getFirst());
+        assertEquals("服务端控制台命令", zh.getFirst());
+        assertTrue(zh.getLast().contains("只读"));
+        for (var table : List.of(en, zh)) {
+            assertEquals(ALL_COMMANDS.size() + 2, table.size());
+            assertEquals(table, ConsoleProtocol.clampResponse(table));
+            for (int i = 0; i < ALL_COMMANDS.size(); i++) {
+                String row = table.get(i + 1);
+                String command = ALL_COMMANDS.get(i);
+                assertTrue(row.startsWith("  " + command + "  "), row);
+                assertFalse(row.strip().equals(command), "Missing description for " + command);
+                assertEquals(command.equals("perf"), row.contains("/cscperf"), row);
+            }
+        }
+        for (int i = 0; i < en.size(); i++) {
+            assertFalse(en.get(i).matches(".*\\p{IsHan}.*"), en.get(i));
+            assertTrue(zh.get(i).matches(".*\\p{IsHan}.*"), zh.get(i));
+        }
+        assertEquals(en, ConsoleProtocol.respond("help", null, "en_us"));
+    }
+
+    @Test
+    @DisplayName("未知语言与缺失翻译回退英语 / unknown languages and missing keys fall back to English")
+    void helpFallsBackToEnglishPerLanguageAndPerRow() {
+        var en = ConsoleProtocol.respond("help", null, "en_us");
+        assertEquals(en, ConsoleProtocol.respond("help", null, null));
+        assertEquals(en, ConsoleProtocol.respond("help", null, "fr_fr"));
+        assertEquals(en, ConsoleProtocol.respond("help", null, "../lang/zh_cn"));
+        var partial = ConsoleHelp.render(Map.of("title", "部分翻译"));
+        assertEquals("部分翻译", partial.getFirst());
+        assertEquals(en.subList(1, en.size()), partial.subList(1, partial.size()));
+    }
+
+    @Test
+    @DisplayName("语言只影响 help，其他回执保持原样 / locale leaves all non-help replies unchanged")
+    void localeDoesNotChangeOtherCommandsOrBypassLengthChecks() {
+        for (String raw : List.of("perf", "topo", "ring", "bus", "hosts", "stale", "unknown", "",
+                "help " + "x".repeat(ConsoleProtocol.MAX_COMMAND_LENGTH))) {
+            assertEquals(ConsoleProtocol.respond(raw, null, "en_us"), ConsoleProtocol.respond(raw, null, "zh_cn"), raw);
         }
     }
 
@@ -91,8 +139,8 @@ class ConsoleProtocolTest {
     @Test
     @DisplayName("首词解析：大小写不敏感、尾随参数忽略（help 同样收参）")
     void firstWordParsingIsCaseInsensitiveAndIgnoresArguments() {
-        assertEquals(ConsoleProtocol.HELP_LINES, ConsoleProtocol.respond("HELP"));
-        assertEquals(ConsoleProtocol.HELP_LINES, ConsoleProtocol.respond("  Help  with args  "),
+        assertEquals(ConsoleProtocol.respond("help"), ConsoleProtocol.respond("HELP"));
+        assertEquals(ConsoleProtocol.respond("help"), ConsoleProtocol.respond("  Help  with args  "),
             "首词后的参数不影响分发 / arguments after the first word do not change dispatch");
         // "Stale --verbose" 现已接入数据面（不再回「尚未接线」）——首词折叠后走进真实分支；
         // 门关（本 JVM 默认）时回采集未启用的可诊断回执，大小写折叠由「stale」前缀证明。
@@ -169,7 +217,7 @@ class ConsoleProtocolTest {
         List<String> help = ConsoleProtocol.respond("help");
         List<String> clamped = ConsoleProtocol.clampResponse(help);
         assertEquals(help, clamped);
-        assertTrue(clamped.get(0).contains("grammar is server-defined"));
+        assertEquals("Server console commands", clamped.getFirst());
     }
 
     @Test

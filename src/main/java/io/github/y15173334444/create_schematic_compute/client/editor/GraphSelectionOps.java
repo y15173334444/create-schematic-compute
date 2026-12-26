@@ -115,8 +115,9 @@ final class GraphSelectionOps {
             // 公式 / formula
             if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.FORMULA && dup.formula != null && !dup.formula.isEmpty())
                 ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setFormula(g.gpos, g.oid, realId, dup.formula, g.uid));
-            // 显示文本 / displayText
-            if (dup.displayText != null && !dup.displayText.isEmpty()) ed.sendOp(
+            // 频道名与引脚已随建点发送，补发旧文本会触发改名并覆盖订阅。
+            // The add already carried the channel and pins. Stale text would rename the subscription.
+            if (!dup.isChannelNode() && dup.displayText != null && !dup.displayText.isEmpty()) ed.sendOp(
                 new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                     io.github.y15173334444.create_schematic_compute.graph.OpType.SET_DISPLAY_TEXT, g.gpos, g.oid, realId,
                     0, null, 0f, 0f, 0, 0, 0, 0, 0, 0f, dup.displayText, 0, 0, 0, 0, null, 0, 0, 0,
@@ -132,27 +133,8 @@ final class GraphSelectionOps {
                 }
             }
             // 信号频段 / signal bands
-            if (dup.signalBands != null && !dup.signalBands.isEmpty())
+            if (!dup.isChannelNode() && dup.signalBands != null && !dup.signalBands.isEmpty())
                 ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setBands(g.gpos, g.oid, realId, dup.signalBands, g.uid));
-            // 引脚声明载荷类型：**必须随频段同步**——连接 pinId 的类型段由声明生成（如
-            // "audio:a"），服务端槽位缺省 FLOAT 会生成 "float:a"，ADD_CONN 解析不到就按
-            // 「不整数回落」纪律静默丢线（多选带连线复制后断线的根因）。SET_BANDS 之后、
-            // 连线之前发；空声明（EMPTY）不发——声明语义只有 空→实。
-            // Declared pin types must ride the bands: a connection pinId's type segment is
-            // generated from the declaration ("audio:a"), and the server's default FLOAT slot
-            // generates "float:a" — ADD_CONN then fails to resolve and silently drops the wire
-            // (the broken-wires-after-duplicate root cause). Sent after SET_BANDS and before
-            // the connections; empty declarations (EMPTY) are not sent — declarations only
-            // ever go empty→real.
-            if (dup.bandTypes != null) {
-                for (int pi = 0; pi < dup.bandTypes.size(); pi++) {
-                    var pt = dup.bandTypes.get(pi);
-                    if (pt != null && pt != io.github.y15173334444.create_schematic_compute.graph.PinType.EMPTY)
-                        ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setPinType(
-                            g.gpos, g.oid, realId, pi, pt.code, g.uid));
-                }
-            }
-            // 注释节点 / comment node
             if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.COMMENT) {
                 ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(g.gpos, g.oid, realId, dup.commentWidth, dup.commentHeight, g.uid));
                 ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(g.gpos, g.oid, realId, dup.commentBgColor, dup.commentBorderColor, dup.commentTextColor, g.uid));
@@ -198,16 +180,6 @@ final class GraphSelectionOps {
                 ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.addConn(
                     g.gpos, g.oid, fromReal, c.fromPin(), toReal, c.toPin(),
                     c.fromPinId(), c.toPinId(), g.uid));
-            }
-        }
-        // 封装节点含子图时，递归发送子图内所有节点/连线/数据
-        // For ENCAPSULATION nodes with sub-graphs, recursively send all subGraph content
-        for (var entry : g.nodes.entrySet()) {
-            var dup = entry.getValue();
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION
-                && dup.subGraph != null && !dup.subGraph.nodes.isEmpty()) {
-                int encapRealId = g.tempToReal.get(entry.getKey());
-                if (encapRealId > 0) ed.sendSubGraphOps(dup.subGraph, encapRealId, g.gpos, g.uid);
             }
         }
     }
@@ -346,6 +318,27 @@ final class GraphSelectionOps {
         ed.selectedNode = null;
     }
 
+    // 只处理复制出来的节点，普通图克隆、撤销删除仍保留原频道。
+    // Apply duplicate rules to the private copy only, never to graph clones or undo-delete.
+    private static void prepareCopiedChannels(GraphNode copy) {
+        if (copy.isChannelNode()) {
+            if (copy.isChannelPublisher()) copy.signalName = "";
+            copy.displayText = copy.signalName;
+            copy.busConflict = false;
+            copy.busConflictTicks = 0;
+            copy.busInternalMap = null;
+            copy.bandsDirty = true;
+        }
+        if (copy.subGraph != null) copy.subGraph.nodes.forEach(GraphSelectionOps::prepareCopiedChannels);
+    }
+
+    // 异常旧档不能让半个选区落地，或把超限频道悄悄变成空节点。
+    // Check legacy data before touching the selection so an oversized channel never becomes a blank node.
+    private static boolean fitsCopyPacket(GraphNode source) {
+        if (source.isChannelNode() && source.channelCopySnapshot() == null) return false;
+        return source.subGraph == null || source.subGraph.nodes.stream().allMatch(GraphSelectionOps::fitsCopyPacket);
+    }
+
     /** 复制选中——「复制」键（默认 Ctrl+D）触发（服务端权威 ID 分配的两阶段协议）。
      *  返回是否执行（无选中 = false，调用方回落常规点击处理）。
      *  Duplicates the selection — fired by the Duplicate key (default Ctrl+D; the
@@ -353,6 +346,10 @@ final class GraphSelectionOps {
      *  selection = false; the caller falls back to normal clicks). */
     boolean duplicateSelection() {
         if (ed.selectedNodes.isEmpty()) return false;
+        if (!ed.selectedNodes.stream().allMatch(GraphSelectionOps::fitsCopyPacket)) {
+            if (ed.host.asScreen() != null) ed.showActionBarError("gui.create_schematic_compute.copy_channel_too_large");
+            return true;
+        }
         var graph = ed.getGraph();
         ed.beginUndoBatch();
         var idMap = new java.util.HashMap<Integer, Integer>();
@@ -367,14 +364,7 @@ final class GraphSelectionOps {
             int tempId = graph.nextNodeId++;
             var dup = n.shallowCopyWithNewId(tempId);
             dup.x += ofs; dup.y += ofs;
-            // BUS_OUT 复制后清空频道名（防止两个 BUS_OUT 同频道冲突）。
-            // BUS_IN 保留频道名——多个 BUS_IN 读同一频道是合法场景。
-            // Clear channel name on BUS_OUT duplicate to prevent conflicts.
-            // BUS_IN keeps its name — multiple readers on the same channel is valid.
-            if (dup.type == NodeType.BUS_OUT) {
-                dup.signalName = "";
-                dup.displayText = "";
-            }
+            prepareCopiedChannels(dup);
             graph.adoptNode(dup);
             idMap.put(n.id, dup.id);
             newNodes.add(dup);
@@ -386,8 +376,14 @@ final class GraphSelectionOps {
                 ed.nodeEditStatesById.put(dup.id, ed.createEditState(dup));
             }
             // 发送 ADD_NODE_REQUEST（服务端分配真实 ID）/ Send ADD_NODE_REQUEST (server assigns real ID)
-            var anOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(gpos, oid, tempId, dup.type, dup.customId, dup.x, dup.y, uid);
+            var anOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(gpos, oid, tempId, dup.type,
+                dup.customId, dup.x, dup.y, uid, dup.channelCopySnapshot());
             ed.sendOp(anOp); ed.recordOp(anOp, 0, 0, 0, null);
+            // 子图操作跟随父节点等回执，先建端口再连接外部连线。重做也按这个顺序回放。
+            // Child ops wait for their parent's ACK and create the ports before outer wires, also on redo.
+            if (dup.type == NodeType.ENCAPSULATION && dup.subGraph != null) {
+                ed.sendSubGraphOps(dup.subGraph, tempId, gpos, uid);
+            }
         }
         // 复制选中节点之间的连接（本地 + 待发送，带稳定 pinId）。pinId 解析失败回落索引
         // ——与 buildFragment「导出不丢线」同纪律；落线结果不得静默丢弃。
@@ -417,6 +413,8 @@ final class GraphSelectionOps {
                 if (!ok) continue; // 双路都不收（占用/自环）——与导出侧同口径放弃该条 / both paths refuse it
                 group.conns.add(new PendingCopyGroup.PendingConn(
                     fromNew, fPid, c.fromPin, toNew, tPid, c.toPin));
+                ed.recordOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.addConn(
+                    gpos, oid, fromNew, c.fromPin, toNew, c.toPin, fPid, tPid, uid), 0, 0, 0, null);
             }
         }
         ed.endUndoBatch();

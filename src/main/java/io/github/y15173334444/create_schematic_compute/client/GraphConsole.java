@@ -1,12 +1,14 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
+import net.minecraft.client.resources.language.I18n;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * 图内 CSC 控制台的逻辑核心 + S→C 汇点（侧栏「终端」面板的数据面）。
@@ -18,8 +20,8 @@ import java.util.function.LongSupplier;
  *
  * <p><b>逻辑层与渲染层分开</b>：输入行编辑与历史、提交门、输出环形缓冲全部在嵌套的
  * {@link Core}（纯 JDK，零 MC 依赖，headless JUnit 可起——MC/Screen/GuiGraphics 类在
- * headless 下起不来）；面板渲染在 {@code GraphSidebar}（渲染层不测）。两根编辑器侧接线经
- * {@link Wiring} 注入：聚焦时清其它输入框焦点（防双焦点）、原始命令发送。</p>
+ * headless 下起不来）；面板渲染在 {@code GraphSidebar}（渲染层不测）。编辑器经
+ * {@link Wiring} 提供焦点切换、原始命令发送和首次输入提示。</p>
  *
  * <p><b>数据面纪律</b>：本类是纯客户端 UI——<b>不读 {@code SignalBus}、不读任何本地求值
  * 状态</b>；输出行的唯一来源是服务端响应（{@link #deliverToOpenEditor}，
@@ -38,8 +40,8 @@ import java.util.function.LongSupplier;
  *
  * <p><b>Logic and rendering are separated</b>: line editing, history, the submit gate and the
  * output ring live in the nested {@link Core} (pure JDK, headless-testable); the panel renders
- * in {@code GraphSidebar} (the render layer is untested). Two editor-side wires arrive via
- * {@link Wiring}: focus clear on taking focus (no double focus) and the raw command sender.</p>
+ * in {@code GraphSidebar} (the render layer is untested). The editor supplies
+ * focus handling, raw command submission and the initial hint through {@link Wiring}.</p>
  *
  * <p><b>Data-plane discipline</b>: this class is pure client-side UI — it never reads
  * {@code SignalBus} or any locally evaluated state; output lines originate only from the
@@ -48,15 +50,21 @@ import java.util.function.LongSupplier;
  * server-side.</p>
  */
 public class GraphConsole {
+    static final String HINT_KEY = "gui.create_schematic_compute.sidebar.terminal_hint";
 
     /** 嵌入式逻辑核心（见类注：纯 JDK，headless 可测）。 / The embedded logic core (see the
      *  class doc: pure JDK, headless-testable). */
     public final Core core;
 
-    /** 编辑器侧接线二元组（见类注）。 / The editor-side wiring pair (see the class doc). */
-    public record Wiring(Runnable onFocus, Consumer<String> querySender) { }
+    /** 首次聚焦时读取当前语言，逻辑核心仅接收文本。
+     *  Resolve the active language on first focus. The core only consumes text. */
+    public record Wiring(Runnable onFocus, Consumer<String> querySender, Supplier<String> firstHint) {
+        public Wiring(Runnable onFocus, Consumer<String> querySender) {
+            this(onFocus, querySender, () -> I18n.get(HINT_KEY));
+        }
+    }
 
-    /** @param wiring 两根编辑器侧接线 / the two editor-side wires */
+    /** @param wiring 编辑器回调与提示 / editor callbacks and hint */
     public GraphConsole(Wiring wiring) {
         this.core = new Core(wiring);
     }
@@ -146,7 +154,7 @@ public class GraphConsole {
         private long submittedAtNanos;
         private boolean hintShown = false;
 
-        /** @param wiring 两根编辑器侧接线 / the two editor-side wires */
+        /** @param wiring 编辑器回调与提示 / editor callbacks and hint */
         public Core(Wiring wiring) {
             this(wiring, System::nanoTime);
         }
@@ -172,7 +180,7 @@ public class GraphConsole {
             wiring.onFocus().run();
             if (!hintShown) {
                 hintShown = true;
-                addOutput("console — 输入 help 查看命令表（文法由服务端定义）/ type help for the command list (grammar is server-defined)");
+                addOutput(wiring.firstHint().get());
             }
         }
 

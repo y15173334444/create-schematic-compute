@@ -1,8 +1,12 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
+import io.github.y15173334444.create_schematic_compute.graph.TopoStats.ChannelCarrier;
+import io.github.y15173334444.create_schematic_compute.graph.TopoStats.HostId;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -158,6 +162,28 @@ public class SignalBus {
      *  The private channel's current float value (null when never written — §4.3's "current
      *  value" PRIVATE carrier). */
     static Float signalValue(String logical) { return SIGNALS.get(key(logical)); }
+
+    /** 仅在 bus 查询空普查宿主时枚举保留的占用。位置不带维度，必须同时核对存储键；
+     *  不从候选、频段定义或残留值猜测占用。
+     *  Only an empty-census bus query needs this scan. Positions lack a dimension, so check
+     *  the stored key too. Claims, definitions and residual values do not prove ownership. */
+    static Map<String, ChannelCarrier> ownedChannels(HostId target) {
+        var result = new TreeMap<String, ChannelCarrier>();
+        if (!target.dimension().equals(SCOPE.get())) return result;
+        CHANNELS.forEach((stored, entry) -> {
+            if (ownedBy(stored, entry.owner, target)) result.put(stored, ChannelCarrier.BUS);
+        });
+        PRIVATE_OWNERS.forEach((stored, owner) -> {
+            if (ownedBy(stored, owner, target)) result.merge(stored, ChannelCarrier.PRIVATE, ChannelCarrier::merge);
+        });
+        return result;
+    }
+
+    private static boolean ownedBy(String stored, ChannelOwner owner, HostId target) {
+        var pos = owner.pos();
+        return pos != null && pos.getX() == target.x() && pos.getY() == target.y() && pos.getZ() == target.z()
+            && stored.equals(key(logicalName(stored)));
+    }
 
     /** BUS 频道的活候选快照（只读副本；空集 = 无占用冲突证据）。§4.3「总线冲突标记」的
      *  服务端真值：候选 = 注册被拒过的 owner（首注册者获胜语义下的排队者）——冲突自愈翻转

@@ -97,30 +97,4 @@ class GraphCopyAndConnectTest {
         duplicateLocalWires(g, List.of(f, busOut));
         assertEquals(before * 2, countWires(g), "original + duplicate FORMULA wires all present");
     }
-
-    // ── 复制冲刷的声明同步（GUI 面无头不可执行，按源码锚纪律钉接线） ──
-    // The copy flush's declaration sync (GUI-side, not headless-executable — pinned by
-    // the source-anchor discipline).
-
-    @Test
-    @DisplayName("the copy flush syncs declared pin types before the connections (source anchor)")
-    void copyFlushSyncsDeclaredPinTypes() throws Exception {
-        var src = java.nio.file.Path.of(
-            "src", "main", "java", "io", "github", "y15173334444", "create_schematic_compute",
-            "client", "editor", "GraphSelectionOps.java");
-        String text = java.nio.file.Files.readString(src);
-        // 三个锚都从 flushCopyGroup 起点向后找——文件别处的同名调用不得干扰排序锚。
-        // All three anchors search from flushCopyGroup's start — same-name calls elsewhere
-        // in the file must not disturb the ordering assertions.
-        int flush = text.indexOf("void flushCopyGroup(");
-        assertTrue(flush >= 0, "flushCopyGroup exists");
-        int setBands = text.indexOf("GraphOp.setBands(", flush);
-        int setPinType = text.indexOf("GraphOp.setPinType(", flush);
-        int addConn = text.indexOf("GraphOp.addConn(", flush);
-        assertTrue(setBands >= 0, "flushCopyGroup sends SET_BANDS");
-        assertTrue(setPinType > setBands,
-            "flushCopyGroup must send SET_PIN_TYPE after SET_BANDS (pinId type segments need it)");
-        assertTrue(addConn > setPinType,
-            "the declarations must land before the ADD_CONN ops (the server resolves pinIds against them)");
-    }
 }
