@@ -163,11 +163,11 @@ public class SpatialIndex {
      *  Built-in nodes are untouched. */
     public static final int CUSTOM_EDIT_VIEW_MAX_H = 216;
 
-    /** CUSTOM 编辑区内容高（未收口）：字段行 18 + BOOL 行 16 + ITEM 行 18 + pad 方块
+    /** CUSTOM 编辑区内容高（未收口）：字段、BOOL、ITEM 行距均为 18（BOOL 按钮高 16）+ pad 方块
      *  {@value io.github.y15173334444.create_schematic_compute.api.CustomPad#PAD_ROWS}×18 +
      *  widget 行 18，与 EditPanel 绘制、点击命中同一账本。
-     *  The CUSTOM edit-area content height (uncapped): field rows 18 + BOOL rows 16 + ITEM
-     *  rows 18 + pad blocks PAD_ROWS×18 + widget rows 18 — the same ledger as the EditPanel
+     *  The CUSTOM edit-area content height (uncapped): field, BOOL and ITEM rows are all
+     *  18px apart (16px BOOL buttons), plus pad blocks and widget rows as in the EditPanel
      *  draw and click hits.
      *  @param spec 节点 schema（null 时为 0）/ the node schema (0 when null)
      *  @return 内容高（图空间像素）/ the content height in graph-space px */
@@ -175,7 +175,7 @@ public class SpatialIndex {
             io.github.y15173334444.create_schematic_compute.api.CustomNodeType spec) {
         if (spec == null) return 0;
         int[] rows = customRowCounts(spec);
-        return 6 + rows[0] * 18 + rows[1] * 16 + rows[2] * 18
+        return 6 + rows[0] * 18 + rows[1] * 18 + rows[2] * 18
             + spec.ui().padCount() * customPadHeight()
             + spec.ui().widgetCount() * 18;
     }

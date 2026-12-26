@@ -1,5 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.api;
 
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam;
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -19,6 +21,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * bind a declared NUMBER param only).
  */
 class CustomNodeUiTest {
+
+    @Test
+    @DisplayName("旧构造器保留零初值，只有 NUMBER 可设置有限非零初值 / Only NUMBER accepts finite nonzero defaults")
+    void customNumberDefaults() {
+        assertEquals(0f, new CustomParam("gain", ParamKind.NUMBER).defaultNumber());
+        assertEquals(0f, new CustomParam("gain", ParamKind.NUMBER, false).defaultNumber());
+        assertEquals(-2.5f, new CustomParam("gain", ParamKind.NUMBER, false, -2.5f).defaultNumber());
+        for (float value : new float[]{ Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY })
+            assertThrows(IllegalArgumentException.class, () -> new CustomParam("gain", ParamKind.NUMBER, true, value));
+        for (var kind : List.of(ParamKind.BOOL, ParamKind.TEXT, ParamKind.ITEM))
+            assertThrows(IllegalArgumentException.class, () -> new CustomParam("other", kind, true, 1f));
+    }
 
     @Test
     @DisplayName("NodeBodySpec 范围 [0,max] 与 NONE / NodeBodySpec range [0,max] and NONE")
