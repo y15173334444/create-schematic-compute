@@ -243,7 +243,175 @@
       "kind": "method",
       "name": "<init>",
       "desc": "(Lorg/joml/Vector3d;Lorg/joml/Quaterniond;Lorg/joml/Vector3d;Lorg/joml/Vector3d;)V",
-      "why": "SablePacketHelperTransformTest 的测试双轨构造（仅测试用）"
+      "why": "SablePacketHelperTransformTest 的测试双轨构造与 ArPanelSableBridge 补全位姿构造"
+    },
+    {
+      "id": "ActiveSableCompanion.getAllIntersecting(Level,BoundingBox3dc)",
+      "class": "dev.ryanhcode.sable.ActiveSableCompanion",
+      "kind": "method",
+      "name": "getAllIntersecting",
+      "desc": "(Lnet/minecraft/world/level/Level;Ldev/ryanhcode/sable/companion/math/BoundingBox3dc;)Ljava/lang/Iterable;",
+      "why": "ArPanelSableBridge 世界落点小包围盒初筛（区别于仅查 plotyard 的 getContaining*）"
+    },
+    {
+      "id": "SubLevelContainer.getSubLevel(UUID)",
+      "class": "dev.ryanhcode.sable.api.sublevel.SubLevelContainer",
+      "kind": "method",
+      "name": "getSubLevel",
+      "desc": "(Ljava/util/UUID;)Ldev/ryanhcode/sable/sublevel/SubLevel;",
+      "why": "ArPanelSableBridge 每 tick / 每帧 O(1) UUID 查表（避免全场扫描）"
+    },
+    {
+      "id": "SubLevelContainer.addObserver(SubLevelObserver)",
+      "class": "dev.ryanhcode.sable.api.sublevel.SubLevelContainer",
+      "kind": "method",
+      "name": "addObserver",
+      "desc": "(Ldev/ryanhcode/sable/api/sublevel/SubLevelObserver;)V",
+      "why": "ArPanelSableBridge 注册子级移除观察者以区分 REMOVED 与 UNLOADED"
+    },
+    {
+      "id": "SubLevelObserver.onSubLevelRemoved",
+      "class": "dev.ryanhcode.sable.api.sublevel.SubLevelObserver",
+      "kind": "method",
+      "name": "onSubLevelRemoved",
+      "desc": "(Ldev/ryanhcode/sable/sublevel/SubLevel;Ldev/ryanhcode/sable/sublevel/storage/SubLevelRemovalReason;)V",
+      "why": "ArPanelSableBridge 接收结构销毁 / 卸载通知"
+    },
+    {
+      "id": "SubLevel.isRemoved",
+      "class": "dev.ryanhcode.sable.sublevel.SubLevel",
+      "kind": "method",
+      "name": "isRemoved",
+      "desc": "()Z",
+      "why": "ArPanelSableBridge 跳过已标记移除的子级"
+    },
+    {
+      "id": "SubLevel.lastPose",
+      "class": "dev.ryanhcode.sable.sublevel.SubLevel",
+      "kind": "method",
+      "name": "lastPose",
+      "desc": "()Ldev/ryanhcode/sable/companion/math/Pose3dc;",
+      "why": "ArPanelSableBridge 客户端按 partialTick 在 lastPose→logicalPose 间插值（零二次低通，禁 renderPose）"
+    },
+    {
+      "id": "LevelPlot.getBoundingBox",
+      "class": "dev.ryanhcode.sable.sublevel.plot.LevelPlot",
+      "kind": "method",
+      "name": "getBoundingBox",
+      "desc": "()Ldev/ryanhcode/sable/companion/math/BoundingBox3ic;",
+      "why": "ArPanelSableBridge 世界落点逆变换后的局部三轴 [min, max+1] 边界判定"
+    },
+    {
+      "id": "ServerSubLevelContainer.getHoldingChunkMap",
+      "class": "dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer",
+      "kind": "method",
+      "name": "getHoldingChunkMap",
+      "desc": "()Ldev/ryanhcode/sable/sublevel/storage/holding/SubLevelHoldingChunkMap;",
+      "why": "ArPanelSableBridge 查询卸载结构的 holding 存储表"
+    },
+    {
+      "id": "SubLevelHoldingChunkMap.getHoldingSubLevel(UUID)",
+      "class": "dev.ryanhcode.sable.sublevel.storage.holding.SubLevelHoldingChunkMap",
+      "kind": "method",
+      "name": "getHoldingSubLevel",
+      "desc": "(Ljava/util/UUID;)Ldev/ryanhcode/sable/sublevel/storage/HoldingSubLevel;",
+      "why": "ArPanelSableBridge 区分卸载休眠（保留锚定等待重载）与永久缺席"
+    },
+    {
+      "id": "SubLevelRemovalReason.REMOVED",
+      "class": "dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason",
+      "kind": "field",
+      "name": "REMOVED",
+      "desc": "Ldev/ryanhcode/sable/sublevel/storage/SubLevelRemovalReason;",
+      "why": "ArPanelSableBridge 区分真实销毁（立即解锚）与暂时卸载（UNLOADED）"
+    },
+    {
+      "id": "BoundingBox3d.<init>(6D)",
+      "class": "dev.ryanhcode.sable.companion.math.BoundingBox3d",
+      "kind": "method",
+      "name": "<init>",
+      "desc": "(DDDDDD)V",
+      "why": "ArPanelSableBridge 构造世界落点初筛小包围盒"
+    },
+    {
+      "id": "BoundingBox3i.EMPTY",
+      "class": "dev.ryanhcode.sable.companion.math.BoundingBox3i",
+      "kind": "field",
+      "name": "EMPTY",
+      "desc": "Ldev/ryanhcode/sable/companion/math/BoundingBox3ic;",
+      "why": "ArPanelSableBridge 跳过空 plot 包围盒"
+    },
+    {
+      "id": "BoundingBox3ic.minX",
+      "class": "dev.ryanhcode.sable.companion.math.BoundingBox3ic",
+      "kind": "method",
+      "name": "minX",
+      "desc": "()I",
+      "why": "ArPanelSableBridge 共用极小容差局部闭区间判定"
+    },
+    {
+      "id": "BoundingBox3ic.minY",
+      "class": "dev.ryanhcode.sable.companion.math.BoundingBox3ic",
+      "kind": "method",
+      "name": "minY",
+      "desc": "()I",
+      "why": "ArPanelSableBridge 共用极小容差局部闭区间判定"
+    },
+    {
+      "id": "BoundingBox3ic.minZ",
+      "class": "dev.ryanhcode.sable.companion.math.BoundingBox3ic",
+      "kind": "method",
+      "name": "minZ",
+      "desc": "()I",
+      "why": "ArPanelSableBridge 共用极小容差局部闭区间判定"
+    },
+    {
+      "id": "BoundingBox3ic.maxX",
+      "class": "dev.ryanhcode.sable.companion.math.BoundingBox3ic",
+      "kind": "method",
+      "name": "maxX",
+      "desc": "()I",
+      "why": "ArPanelSableBridge 共用极小容差局部闭区间判定"
+    },
+    {
+      "id": "BoundingBox3ic.maxY",
+      "class": "dev.ryanhcode.sable.companion.math.BoundingBox3ic",
+      "kind": "method",
+      "name": "maxY",
+      "desc": "()I",
+      "why": "ArPanelSableBridge 共用极小容差局部闭区间判定"
+    },
+    {
+      "id": "BoundingBox3ic.maxZ",
+      "class": "dev.ryanhcode.sable.companion.math.BoundingBox3ic",
+      "kind": "method",
+      "name": "maxZ",
+      "desc": "()I",
+      "why": "ArPanelSableBridge 共用极小容差局部闭区间判定"
+    },
+    {
+      "id": "Pose3dc.scale",
+      "class": "dev.ryanhcode.sable.companion.math.Pose3dc",
+      "kind": "method",
+      "name": "scale",
+      "desc": "()Lorg/joml/Vector3dc;",
+      "why": "ArPanelSableBridge 补全位姿 scale 与帧间插值"
+    },
+    {
+      "id": "Pose3dc.transformPosition(Vector3d)",
+      "class": "dev.ryanhcode.sable.companion.math.Pose3dc",
+      "kind": "method",
+      "name": "transformPosition",
+      "desc": "(Lorg/joml/Vector3d;)Lorg/joml/Vector3d;",
+      "why": "ArPanelSableBridge 局部锚点→世界坐标（含旋转中心与 scale）"
+    },
+    {
+      "id": "Pose3dc.transformPositionInverse(Vector3dc,Vector3d)",
+      "class": "dev.ryanhcode.sable.companion.math.Pose3dc",
+      "kind": "method",
+      "name": "transformPositionInverse",
+      "desc": "(Lorg/joml/Vector3dc;Lorg/joml/Vector3d;)Lorg/joml/Vector3d;",
+      "why": "ArPanelSableBridge 世界落点→结构局部坐标（含旋转中心与 scale）"
     }
   ]
 }
