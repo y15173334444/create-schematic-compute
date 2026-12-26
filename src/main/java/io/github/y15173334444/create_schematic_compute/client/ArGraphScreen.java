@@ -241,7 +241,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         var mc = Minecraft.getInstance();
         if (mc.player != null) mc.player.displayClientMessage(
             Component.translatable("gui." + SchematicCompute.MOD_ID + ".ar_panel.unavailable"), true);
-        if (mc.screen == this) onClose();
+        if (mc.screen == this) closeInvalidated();
     }
 
     @Override protected void leaveSession() {
@@ -257,7 +257,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     }
 
     @Override public boolean readyForEditing() { return view != null; }
-    @Override protected boolean isBlockEntityValid() { return readyForEditing(); }
+    @Override protected boolean isBlockEntityValid() { return readyForEditing() && panel() != null; }
     @Override protected ArPanelGraph getBE() { return view; }
     @Override public NodeGraph getGraph() { return view == null ? null : view.getNodeGraph(); }
     @Override public boolean isRunning() { return view != null && view.isRunning(); }
@@ -441,12 +441,18 @@ public class ArGraphScreen extends AbstractGraphScreen {
         // The panel entity left (cleared / untracked): wrap up and close — no panel, no surface.
         var panel = panel();
         if (panel == null) {
-            onClose();
+            closeInvalidated();
             return;
         }
         long now = System.currentTimeMillis();
         if (!readyForEditing()) {
             if (now - requestedAt >= JOIN_TIMEOUT_MS) unavailable();
+            return;
+        }
+        // 优先完成已请求的关闭。此时重新加入会替换正在接收回执的会话。
+        // Complete a requested close before a refresh can replace the session receiving the replies.
+        if (waitingToClose()) {
+            super.tick();
             return;
         }
         restoreCamera(panel);
@@ -468,11 +474,12 @@ public class ArGraphScreen extends AbstractGraphScreen {
     }
 
     @Override
-    public void onClose() {
-        // 恢复用户图可能补发编辑，随后再判断是否需要纠正旁观图。
-        // Restoring the user graph may replay edits. Check for pending corrections afterwards.
-        cancelPerfTestIfRunning();
+    protected void preClose() {
         finishLayoutEdits();
+    }
+
+    @Override
+    protected void finishClose() {
         finishPanelDrag();
         cursor.release();
         ArPanelContentSurface.clearEditorPainter(panelId, editorPainter);
@@ -480,7 +487,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         // Record a needed spectator correction before the base screen clears the ledger.
         if (view != null && (view.getPendingLocalOps() > 0 || holdsGraphReference())) refresh = true;
         if (mediaEditor != null) closeMedia(mediaEditor);
-        super.onClose(); // 保存面板视角再离开 / publish the panel camera before leaving
+        super.finishClose(); // 保存面板视角再离开 / publish the panel camera before leaving
     }
 
     /** 未经 onClose 的撤屏（外部 setScreen / 断开 / 切世界）：同样收口、撤销画笔登记。

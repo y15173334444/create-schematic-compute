@@ -571,6 +571,8 @@
   "node.create_schematic_compute.encap_output": "Output",
   "gui.create_schematic_compute.encap_mode": "Encapsulation Edit Mode",
   "gui.create_schematic_compute.copy_channel_too_large": "Cannot duplicate selection. Channel data exceeds the transfer limit.",
+  "gui.create_schematic_compute.editor.close_waiting": "Waiting for the server to assign node IDs…",
+  "gui.create_schematic_compute.editor.close_timeout": "Some edits remain unsent. You can wait, or close again to discard them.",
   "gui.create_schematic_compute.editor.edit_rejected": "The server rejected some edits. Check your changes.",
   "gui.create_schematic_compute.encap_occupied": "Cannot delete: players are editing inside this encapsulation",
   "gui.create_schematic_compute.monitor.pixel_from_current": "From current",

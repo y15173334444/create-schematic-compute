@@ -323,9 +323,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
      *  explicit-Apply contract (ESC/× discards). */
     @Override protected void preClose() {
         if (getBE() == null) return;
-        // 图编辑区的未提交输入（聚焦 EditBox、TAB 切焦点遗留文本、busBox、频段改名）
-        // Pending graph-editor inputs (focused EditBox, text left by TAB focus move, busBox, band renames)
-        editor.commitPendingEditsForClose();
+        // 图编辑区输入已由基类统一提交。 / The base screen already committed graph inputs.
         // 显示模式：进行中的拖拽等不到 mouseReleased → 补发最终 op
         // Display mode: an in-progress drag never gets mouseReleased → flush the final op
         if (displayEditor.active()) displayEditor.preClose();

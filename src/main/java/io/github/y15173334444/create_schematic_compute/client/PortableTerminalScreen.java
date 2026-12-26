@@ -877,6 +877,9 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
          */
         @Override public void onClose() {
             inner.onClose();
+            // 等待回执时保持包装屏，内屏真正关闭后由 removed() 恢复终端。
+            // Keep routing receipts to the inner screen. Its eventual close restores the terminal via removed().
+            if (mc.screen == this) return;
             if (activeInstance != null) {
                 needsRescan = true;
                 mc.setScreen(terminal);
