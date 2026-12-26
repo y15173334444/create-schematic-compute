@@ -3,15 +3,15 @@
 > ✅ 2026-12-27 完成白羽龙造型与首批动画，当前美术版本为 v27。<br>
 > 🔶 教程尚未接入游戏。模组和源码 JAR 均不包含角色资产。
 
-洛星遥的英文名由创作者定为 **StarryNight**，工程标识和资源路径沿用 `luo_xingyao`。
+洛星遥的英文名由创作者定为 **StarryNight**。资源目录、文件主名和模型标识（`model_identifier`）统一使用 `starry_night`。
 
 教程设计中，洛星遥以成年白羽龙的形态担任导师。登场时她会展翼。日常对话采用右侧收翼的头肩近景，让左侧的节点和连线保持可见。观察接线时，她先看向目标引脚，再转动头颈。
 
 ## 查看定稿
 
-在 Blockbench 中打开 `assets-src/luo_xingyao/luo_xingyao.bbmodel`，切到「动画」模式。先播放 `entrance.full` 看全身，再播放 `showcase.dialogue` 看表情。后者从 **11.75 秒**开始是好奇反应。
+在 Blockbench 中打开 `assets-src/starry_night/starry_night.bbmodel`，切到「动画」模式。先播放 `entrance.full` 看全身，再播放 `showcase.dialogue` 看表情。后者从 **11.75 秒**开始是好奇反应。
 
-工程采用自由模型格式，包含 1,231 个方块、246 个分组和一张 512 × 512 贴图。内嵌贴图与同目录的 `luo_xingyao.png` 一致。仓库只维护一份定稿，编号草稿留在本地。模型、骨架、动画和贴图均[单独保留所有权利](../assets-src/luo_xingyao/LICENSE)，不适用项目的 MIT 许可证。`git archive` 会省略工程和贴图，完整克隆仍包含两者。
+工程采用自由模型格式，包含 1,231 个方块、246 个分组和一张 512 × 512 贴图。内嵌贴图与同目录的 `starry_night.png` 一致。仓库只维护一份定稿，编号草稿留在本地。模型、骨架、动画和贴图均[单独保留所有权利](../assets-src/starry_night/LICENSE)，不适用项目的 MIT 许可证。`git archive` 会省略工程和贴图，完整克隆仍包含两者。
 
 ## 进度
 
