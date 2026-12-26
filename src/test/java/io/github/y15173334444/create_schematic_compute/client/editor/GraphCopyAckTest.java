@@ -1,6 +1,8 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeType;
 import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
+import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
@@ -77,6 +79,36 @@ class GraphCopyAckTest {
         assertTrue(host.ed.sel.pendingCopyGroups.isEmpty());
         assertTrue(host.sent.stream().anyMatch(op -> op.type() == OpType.SET_PARAM
             && op.ownerNodeId() == 9 && op.targetNodeId() == 8 && op.paramValue() == 33f));
+    }
+
+    @Test
+    void explicitZeroSurvivesCopyAckAndRedoInBothScopes() {
+        String id = "test:copy_numeric_default";
+        var kind = CustomNodeType.CustomParam.ParamKind.NUMBER;
+        CustomNodeRegistry.register(new CustomNodeType(id, "Defaults", List.of(), List.of(), List.of(
+            new CustomNodeType.CustomParam("s", kind, true, 10),
+            new CustomNodeType.CustomParam("other", kind, true, 3))));
+        for (boolean nested : new boolean[]{ false, true }) {
+            var host = new Host();
+            var owner = nested ? host.graph.addNode(NodeType.ENCAPSULATION, 0, 0) : null;
+            if (nested) owner.subGraph = new NodeGraph();
+            var source = (nested ? owner.subGraph : host.graph).addNode(NodeType.CUSTOM, id, 0, 0);
+            source.params[0] = 0;
+            host.ed.selectedNodes.add(nested ? owner : source);
+            assertTrue(host.ed.sel.duplicateSelection());
+            var server = new NodeGraph();
+            server.nextNodeId = 7;
+            var copy = OpExecutor.apply(server, host.sent.getFirst());
+            host.handleAck(new GraphEditAckPacket(host.getBlockPos(), host.sent.getFirst().tempId(), copy.id, 1));
+            var target = nested ? new NodeGraph() : server;
+            host.sent.stream().skip(1).forEach(op -> OpExecutor.apply(target, op));
+            assertEquals(1, host.sent.stream().filter(op -> op.type() == OpType.SET_PARAM).count());
+            assertArrayEquals(source.params, target.findNode(nested ? source.id : copy.id).params);
+            host.ed.history.opUndo();
+            host.ed.history.opRedo();
+            var restored = host.graph.findNode(copy.id);
+            assertArrayEquals(source.params, (nested ? restored.subGraph.findNode(source.id) : restored).params);
+        }
     }
 
     @Test

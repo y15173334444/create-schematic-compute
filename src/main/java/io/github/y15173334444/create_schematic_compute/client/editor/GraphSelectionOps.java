@@ -1,6 +1,8 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import java.util.List;
 
@@ -97,6 +99,19 @@ final class GraphSelectionOps {
         }
     }
 
+    // 自定义参数相对新建初值补发，明确写入的零也可能是一次修改。
+    // A copied custom value can differ from its creation default even when the value is zero.
+    static void copyParams(GraphNode source, net.minecraft.core.BlockPos pos, int owner, int target,
+                           java.util.UUID actor, java.util.function.Consumer<GraphOp> emit) {
+        if (source.params == null) return;
+        var spec = source.type == NodeType.CUSTOM ? CustomNodeRegistry.get(source.customId) : null;
+        for (int i = 0; i < source.params.length; i++) {
+            float initial = spec != null && i < spec.paramCount() ? spec.params().get(i).defaultNumber() : 0;
+            if (source.params[i] != initial)
+                emit.accept(GraphOp.setParam(pos, owner, target, i, source.params[i], actor));
+        }
+    }
+
     /** 服务端 ACK 到达后，发送复制节点的所有数据 op 和连接。
      *  Called after server ACK assigns real IDs to all nodes in a copy batch.
      *  Sends all data ops (params, formula, displayText, comment, image, debug) + connections. */
@@ -105,13 +120,7 @@ final class GraphSelectionOps {
             var dup = entry.getValue();
             int realId = g.tempToReal.get(entry.getKey());
             if (realId < 0) continue;
-            // 参数 / params
-            if (dup.params != null) {
-                for (int pi = 0; pi < dup.params.length; pi++) {
-                    if (dup.params[pi] != 0) ed.sendOp(
-                        io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(g.gpos, g.oid, realId, pi, dup.params[pi], g.uid));
-                }
-            }
+            copyParams(dup, g.gpos, g.oid, realId, g.uid, ed::sendOp);
             // 公式 / formula
             if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.FORMULA && dup.formula != null && !dup.formula.isEmpty())
                 ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setFormula(g.gpos, g.oid, realId, dup.formula, g.uid));
@@ -379,6 +388,9 @@ final class GraphSelectionOps {
             var anOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addNodeRequest(gpos, oid, tempId, dup.type,
                 dup.customId, dup.x, dup.y, uid, dup.channelCopySnapshot());
             ed.sendOp(anOp); ed.recordOp(anOp, 0, 0, 0, null);
+            // 重做不会再触发回执，参数与建点一起重放。 / Redo receives no new ACK. Replay the custom overrides.
+            if (dup.type == NodeType.CUSTOM)
+                copyParams(dup, gpos, oid, tempId, uid, ed.history::recordCopiedChild);
             // 子图操作跟随父节点等回执，先建端口再连接外部连线。重做也按这个顺序回放。
             // Child ops wait for their parent's ACK and create the ports before outer wires, also on redo.
             if (dup.type == NodeType.ENCAPSULATION && dup.subGraph != null) {
