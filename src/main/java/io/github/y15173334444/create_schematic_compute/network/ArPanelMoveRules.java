@@ -236,21 +236,70 @@ public final class ArPanelMoveRules {
          *  silence past this expires the claim. */
         public static final long STALE_MS = 1500;
 
-        /** 一次占用：玩家 + 最近一包时刻。 / One claim: the player plus its last packet time. */
-        public record Claim(UUID player, long lastMs) {}
+        /** 一次占用：玩家 + 最近一包时刻 + 本次拖动是否已实际落位。
+         *  One claim: the player, its last packet time, and whether any legal move landed. */
+        public record Claim(UUID player, long lastMs, boolean moved) {}
+
+        /** 超时或登出清扫出的一条拖动收口记录。 / One drag-claim record swept by timeout or logout. */
+        public record ReleasedClaim(int entityId, UUID player, boolean moved) {}
 
         private final Map<Integer, Claim> owners = new java.util.HashMap<>();
+        /** 维度限定清扫作用域（null = 全局清扫，兼容无头单测；服务端单包处理时限定在当前维度，
+         *  防止 decide/isOwner 静默删掉其他维度面板的过期锁而漏掉重判）。
+         *  Optional per-level sweep scope (null = sweep all for unit tests; scoped to the active
+         *  ServerLevel during packet handling so another level's expired locks are never silently
+         *  dropped without settling). */
+        private java.util.function.IntPredicate sweepScope;
 
-        /** 是否为该面板当前有效的拖动者（顺手清掉刚好失效的那条）。 / Whether the player holds a
-         *  live claim on the panel (a claim expiring right now is dropped on the way). */
+        private boolean inSweepScope(int entityId) {
+            var scope = sweepScope;
+            return scope == null || scope.test(entityId);
+        }
+
+        /** 在给定维度清扫作用域内执行一次裁定（仅清扫属于本维度的过期锁，绝不跨维度静默删除）。
+         *  Run a decision under a level-scoped sweep filter so other levels' expired locks stay
+         *  intact until their own level settles them. */
+        public <T> T runWithSweepScope(java.util.function.IntPredicate scope,
+                                       java.util.function.Supplier<T> action) {
+            var prev = this.sweepScope;
+            this.sweepScope = scope;
+            try {
+                return action.get();
+            } finally {
+                this.sweepScope = prev;
+            }
+        }
+
+        /** 是否为该面板当前有效的拖动者（仅在清扫作用域内顺手清掉刚好失效的那条）。
+         *  Whether the player holds a live claim on the panel (drops it on expiry only within scope). */
         public boolean isOwner(int entityId, UUID player, long nowMs) {
             Claim c = owners.get(entityId);
             if (c == null) return false;
             if (nowMs - c.lastMs() > STALE_MS) {
-                owners.remove(entityId);
+                if (inSweepScope(entityId)) owners.remove(entityId);
                 return false;
             }
             return c.player().equals(player);
+        }
+
+        /** 该面板当前是否处于有效拖动期（批 3：拖动中服务端暂停旧 Sable 锚跟随；不跨维度静默删锁）。
+         *  Whether the panel is currently under an active drag (never silently deletes out-of-scope locks). */
+        public boolean isActivelyDragged(int entityId, long nowMs) {
+            Claim c = owners.get(entityId);
+            if (c == null) return false;
+            if (nowMs - c.lastMs() > STALE_MS) {
+                if (inSweepScope(entityId)) owners.remove(entityId);
+                return false;
+            }
+            return true;
+        }
+
+        /** 当前有效持有人是否已应用过至少一个合法移动（供被拒 END 收口重判读取）。
+         *  Whether the current live holder has applied at least one legal move (for refused-END settle). */
+        public boolean hasMoved(int entityId, UUID player, long nowMs) {
+            Claim c = owners.get(entityId);
+            if (c == null || nowMs - c.lastMs() > STALE_MS) return false;
+            return c.player().equals(player) && c.moved();
         }
 
         /**
@@ -260,13 +309,38 @@ public final class ArPanelMoveRules {
          */
         public boolean tryClaim(int entityId, UUID player, long nowMs) {
             if (!isOwner(entityId, player, nowMs) && owners.containsKey(entityId)) return false;
-            owners.put(entityId, new Claim(player, nowMs));
+            owners.put(entityId, new Claim(player, nowMs, false));
             return true;
         }
 
-        /** 持有者发来一包有效流：续期。 / The holder sent a valid stream packet: renew. */
+        /** 持有者发来一包有效流：续期（保留已移动标记）。 / The holder sent a valid stream packet: renew. */
         public void touch(int entityId, UUID player, long nowMs) {
-            if (isOwner(entityId, player, nowMs)) owners.put(entityId, new Claim(player, nowMs));
+            Claim c = owners.get(entityId);
+            if (c != null && c.player().equals(player) && nowMs - c.lastMs() <= STALE_MS) {
+                owners.put(entityId, new Claim(player, nowMs, c.moved()));
+            }
+        }
+
+        /** 持有者应用了一个合法落位：续期并置已移动标记（批 3 释放 / 超时须重判锚点）。
+         *  Record a legal move applied for the holder (triggers anchor re-evaluation on settle). */
+        public void markMoved(int entityId, UUID player, long nowMs) {
+            Claim c = owners.get(entityId);
+            if (c != null && c.player().equals(player) && nowMs - c.lastMs() <= STALE_MS) {
+                owners.put(entityId, new Claim(player, nowMs, true));
+            }
+        }
+
+        /**
+         * 释放（仅持有者本人生效），返回释放前是否已发生过合法移动。
+         * Release (only the holder's own release counts); returns whether a legal move had landed.
+         */
+        public boolean releaseReturningMoved(int entityId, UUID player) {
+            Claim c = owners.get(entityId);
+            if (c != null && c.player().equals(player)) {
+                owners.remove(entityId);
+                return c.moved();
+            }
+            return false;
         }
 
         /** 释放（仅持有者本人生效）。 / Release (only the holder's own release counts). */
@@ -275,23 +349,72 @@ public final class ArPanelMoveRules {
             if (c != null && c.player().equals(player)) owners.remove(entityId);
         }
 
+        /** 强制撤销某面板的拖动所有权（批 3 重召唤并发保护：旧拖动者后续流包一律被拒）。
+         *  Force-cancel any drag claim on this panel (batch-3 re-summon concurrency guard). */
+        public void cancel(int entityId) {
+            owners.remove(entityId);
+        }
+
         /**
-         * 清扫失效的所有权：断线 / 卡死的拖动者留下的锁不常驻，别的合法编辑者随后可起手。
-         * Sweep expired claims: a lock left by a disconnected or stalled dragger never lingers,
-         * so another legitimate editor can grab afterwards.
+         * 玩家登出时释放该玩家持有的全部面板锁，并把收口记录写入 {@code out}。
+         * Release every claim held by a logging-out player, recording each into {@code out}.
+         */
+        public void releasePlayer(UUID player, java.util.List<ReleasedClaim> out) {
+            if (player == null) return;
+            Iterator<Map.Entry<Integer, Claim>> it = owners.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<Integer, Claim> e = it.next();
+                if (e.getValue().player().equals(player)) {
+                    if (out != null) out.add(new ReleasedClaim(e.getKey(), player, e.getValue().moved()));
+                    it.remove();
+                }
+            }
+        }
+
+        /**
+         * 清扫失效的所有权并将超时记录写入 {@code out}（可为 null）：断线 / 卡死的拖动者留下的锁
+         * 不常驻，面板随后按当前落点重判锚点或恢复旧锚。
+         * Sweep expired claims and optionally collect them into {@code out}.
          *
          * @return 本次清掉的条数 / how many entries were swept
          */
         public int sweep(long nowMs) {
+            return sweep(nowMs, null);
+        }
+
+        /** 带收口收集的过期清扫。 / Sweep expired claims with optional settlement collection. */
+        public int sweep(long nowMs, @org.jetbrains.annotations.Nullable java.util.List<ReleasedClaim> out) {
+            return sweepIf(nowMs, this::inSweepScope, out);
+        }
+
+        /**
+         * 按谓词限定范围清扫过期所有权：每个维度只清扫属于自己的面板，绝不抢先删掉其他维度的锁。
+         * Sweep expired claims matching {@code belongsToLevel} only, so one level never strips
+         * another level's expired claims before that level can settle its panels.
+         */
+        public int sweepIf(long nowMs, java.util.function.IntPredicate belongsToLevel,
+                           @org.jetbrains.annotations.Nullable java.util.List<ReleasedClaim> out) {
             int swept = 0;
             Iterator<Map.Entry<Integer, Claim>> it = owners.entrySet().iterator();
             while (it.hasNext()) {
-                if (nowMs - it.next().getValue().lastMs() > STALE_MS) {
+                Map.Entry<Integer, Claim> e = it.next();
+                if (nowMs - e.getValue().lastMs() > STALE_MS && belongsToLevel.test(e.getKey())) {
+                    if (out != null) {
+                        out.add(new ReleasedClaim(e.getKey(), e.getValue().player(), e.getValue().moved()));
+                    }
                     it.remove();
                     swept++;
                 }
             }
             return swept;
+        }
+
+        /**
+         * 清扫在所有已加载维度都已不存在的超时孤儿锁（全维度 tick 结束后兜底防泄漏）。
+         * Purge expired orphan claims whose panel entity no longer exists in any loaded level.
+         */
+        public int purgeMissing(long nowMs, java.util.function.IntPredicate existsInAnyLevel) {
+            return sweepIf(nowMs, id -> !existsInAnyLevel.test(id), null);
         }
 
         /** 当前占用数（测试观测面）。 / Live claim count (test observation). */

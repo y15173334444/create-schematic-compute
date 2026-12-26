@@ -1,68 +1,304 @@
 package io.github.y15173334444.create_schematic_compute.client.renderer;
 
+import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath;
+import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.WorldPose;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Quaternionf;
+
 /**
- * AR 图面板的显示位姿跟踪器（纯数学，可无头测试）：预测位姿与原版实体位置分开。
- * Display-pose tracker for the AR panel (pure; headless-testable): the prediction is kept
- * apart from the vanilla entity position.
+ * AR 图面板的显示位姿跟踪器（纯数学，可无头测试）：预测位姿、Sable 逻辑位姿插值与原版实体位置分开。
+ * Display-pose tracker for the AR panel (pure; headless-testable): local prediction, Sable
+ * interpolated logical-pose tracking and the vanilla entity position stay separate.
  *
  * <p>原版实体位置只由服务端同步改写（相对位移包以客户端当前实体位置为基准叠加，任何本地改写
- * 都会累积错位），这里绝不 {@code setPos}。显示位是另一份状态：权威位到达时从当前显示位平滑
- * 滑过去；本地拖动预测期间显示位直写、权威位照常落进实体位置；预测结束（松手 / 被拒）后显示位
- * 从预测位滑回最新权威位。渲染与点击命中共读显示位。</p>
- * <p>The vanilla entity position is changed only by server sync (relative move packets stack
- * onto the client's current entity position, so any local write accumulates a permanent offset)
- * — this class never {@code setPos}s. The displayed pose is separate state: when an
- * authoritative position arrives the display glides to it from where it is; during a local drag
- * prediction the display is written directly while authoritative positions keep landing on the
- * entity; when the prediction ends (release / refused) the display glides from the prediction
- * back to the latest authoritative position. Rendering and click hit-testing read the display.</p>
+ * 都会累积错位），这里绝不 {@code setPos}。显示位（位置 + 含滚转朝向四元数）有三路来源：</p>
+ * <ol>
+ *   <li><b>离散权威同步</b>（世界锚定面板 / 结构暂不可用时的原版 {@code lerpTo} 与
+ *       {@code ArPanelPoseSyncPacket}）：保留批 2 的 {@link ArPanelSmoother#STEP} smoothstep
+ *       平滑（位置线性 + 朝向最短弧 nlerp）；</li>
+ *   <li><b>Sable 逻辑位姿帧间插值直出</b>（{@link #followSubLevel}）：调用方已按 {@code partialTick}
+ *       完成 {@code sub.lastPose() → sub.logicalPose()} 的线性 + {@code slerp} 插值，本类直接
+ *       输出该结果，<b>不做二次低通滤波</b>（消除 20/60/240fps 相对船体的帧率相关漂移）；</li>
+ *   <li><b>本地拖动预测</b>（{@link #predict}）：优先于跟随显示，直写位置并保留按下时当前朝向
+ *       （绝不跳回单位朝向）；松手 / 被拒后 {@link #endPrediction} 平滑回到最新权威位或插值目标。</li>
+ * </ol>
+ * <p>The vanilla entity position is changed only by server sync — this class never {@code setPos}s.
+ * Displayed pose has three sources: discrete server sync (batch-2 smoothstep for world-anchored
+ * panels), direct Sable {@code lastPose → logicalPose} frame interpolation (zero secondary
+ * low-pass filtering so panels stay locked to the hull at any FPS), and local drag prediction
+ * (takes precedence over follow and preserves the panel's current orientation on press).</p>
  */
 public final class ArPanelPoseTracker {
 
     private final ArPanelSmoother smoother = new ArPanelSmoother();
+    private final Quaternionf smoothFromQ = new Quaternionf();
+    private final Quaternionf smoothTgtQ = new Quaternionf();
+    private final Quaternionf smoothCurQ = new Quaternionf();
+    private final Quaternionf predQ = new Quaternionf();
+    private final Quaternionf followQ = new Quaternionf();
+
     private boolean predicting;
+    private boolean predOrientExplicit;
     private double px, py, pz;
 
+    private boolean followingSubLevel;
+    private double fx, fy, fz;
+
+    private boolean smoothOrientActive;
+    private float smoothProgress = 1f;
+
+    private double snapX, snapY, snapZ;
+    private boolean hasSnap;
+    private final Quaternionf snapQ = new Quaternionf();
+    private double lastPosX = Double.NaN, lastPosY = Double.NaN, lastPosZ = Double.NaN;
+    private Quaternionf lastPosQ;
+
     /**
-     * 权威位到达（实体位置已更新到 ax, ay, az）。
-     * An authoritative position arrived (the entity position already moved to ax, ay, az).
-     *
-     * @param prevDisplayX,Y,Z 到达前的显示位 / the display position just before it arrived
-     * @param ax,ay,az         最新权威位 / the latest authoritative position
+     * 权威位置到达（批 2 原接口：原版实体位置已更新到 ax, ay, az）。
+     * Authoritative position arrived (batch-2 API: entity pos moved to ax, ay, az).
      */
     public void onAuthority(double prevDisplayX, double prevDisplayY, double prevDisplayZ,
                             double ax, double ay, double az) {
-        if (predicting) return; // 预测期间只记权威位（实体位置本身）/ during prediction the entity pos is the record
+        if (predicting || followingSubLevel) return;
+        hasSnap = false;
+        if (!smoother.active()) {
+            smoothOrientActive = false;
+        }
         smoother.retarget(prevDisplayX, prevDisplayY, prevDisplayZ, ax, ay, az);
     }
 
-    /** 本地拖动预测：显示位直写。 / Local drag prediction: the display is written directly. */
-    public void predict(double x, double y, double z) {
-        predicting = true;
-        px = x;
-        py = y;
-        pz = z;
+    /**
+     * 权威完整位姿到达（含滚转朝向四元数；服务端同步包）。
+     * Authoritative full pose arrived (roll quaternion included; server sync packet).
+     *
+     * @param curFallback 当前回落朝向（用于首次进入平滑时无跳变）/ fallback orientation before this packet
+     * @param snap        true = 立即落位（首次追踪 / 远距重召唤）；false = 平滑逼近
+     *                    / true = snap at once; false = glide
+     */
+    public void onAuthorityPose(double ax, double ay, double az, Quaternionf orient,
+                                Quaternionf curFallback, boolean snap) {
+        Quaternionf q = ArPanelSableMath.isFiniteUnitQuaternion(orient)
+            ? ArPanelSableMath.canonicalize(orient) : new Quaternionf(curFallback);
+        if (snap) {
+            predicting = false;
+            predOrientExplicit = false;
+            followingSubLevel = false;
+            smoother.clear();
+            smoothOrientActive = false;
+            smoothProgress = 1f;
+            snapX = ax; snapY = ay; snapZ = az;
+            hasSnap = true;
+            snapQ.set(q);
+            lastPosX = ax; lastPosY = ay; lastPosZ = az;
+            lastPosQ = new Quaternionf(q);
+            return;
+        }
+        hasSnap = false;
+        if (predicting || followingSubLevel) return;
+        boolean wasActive = smoother.active();
+        double cx = wasActive ? smoother.curX() : (Double.isNaN(lastPosX) ? ax : lastPosX);
+        double cy = wasActive ? smoother.curY() : (Double.isNaN(lastPosY) ? ay : lastPosY);
+        double cz = wasActive ? smoother.curZ() : (Double.isNaN(lastPosZ) ? az : lastPosZ);
+        Quaternionf cq = (wasActive && smoothOrientActive)
+            ? smoothCurQ
+            : (lastPosQ != null ? lastPosQ : (ArPanelSableMath.isFiniteUnitQuaternion(curFallback) ? curFallback : q));
+        smoother.retarget(cx, cy, cz, ax, ay, az);
+        smoothFromQ.set(cq);
+        smoothTgtQ.set(q);
+        smoothCurQ.set(cq);
+        smoothOrientActive = true;
+        smoothProgress = 0f;
     }
 
     /**
-     * 结束预测：显示位从预测位滑向最新权威位。
+     * Sable 逻辑位姿帧间插值直出：直接记录本帧按 {@code partialTick} 插值得到的目标位姿，
+     * 不做二次低通平滑；本地拖动预测期间被压制。
+     * Direct Sable frame-interpolated logical pose: outputs the caller's already-interpolated
+     * {@code lastPose → logicalPose} target directly with zero secondary low-pass filtering;
+     * suppressed during local drag prediction.
+     */
+    public void followSubLevel(WorldPose interpolatedTarget) {
+        if (interpolatedTarget == null || !interpolatedTarget.isValid()) {
+            followingSubLevel = false;
+            return;
+        }
+        hasSnap = false;
+        if (!followingSubLevel) {
+            smoother.clear();
+            smoothOrientActive = false;
+            followingSubLevel = true;
+        }
+        fx = interpolatedTarget.x();
+        fy = interpolatedTarget.y();
+        fz = interpolatedTarget.z();
+        followQ.set(ArPanelSableMath.canonicalize(interpolatedTarget.orientation()));
+    }
+
+    /** 退出 Sable 逻辑位姿跟随（世界锚定 / 结构暂不可用）/ leave Sable logical-pose follow. */
+    public void clearSubLevelFollow() {
+        followingSubLevel = false;
+    }
+
+    /** 是否正按 Sable 逻辑位姿跟随 / whether currently driven by Sable logicalPose. */
+    public boolean followingSubLevel() { return followingSubLevel; }
+
+    /**
+     * 本地拖动预测（无显式朝向）：直写显示位置，并保留按下时当前朝向（{@code orientation(fallback)}
+     * 继续读当前显示朝向，绝不跳回单位朝向）。
+     * Local drag prediction (position only): writes display position directly while preserving
+     * the panel's current orientation (never snaps back to identity).
+     */
+    public void predict(double x, double y, double z) {
+        predict(x, y, z, null);
+    }
+
+    /**
+     * 本地拖动预测（位置 + 可选显式朝向）：直写显示位，压制 Sable 跟随；{@code orient} 为 null 时
+     * 保留当前朝向。
+     * Local drag prediction (position + optional orientation): writes display directly, suppresses
+     * follow, and preserves current orientation when {@code orient} is null.
+     */
+    public void predict(double x, double y, double z, @Nullable Quaternionf orient) {
+        predicting = true;
+        hasSnap = false;
+        smoother.clear();
+        smoothOrientActive = false;
+        px = x;
+        py = y;
+        pz = z;
+        if (ArPanelSableMath.isFiniteUnitQuaternion(orient)) {
+            predQ.set(ArPanelSableMath.canonicalize(orient));
+            predOrientExplicit = true;
+        } else {
+            predOrientExplicit = false;
+        }
+    }
+
+    /**
+     * 结束预测：显示位从预测位滑向最新权威位（批 2 原接口）。
      * End the prediction: the display glides from the prediction to the latest authority.
      */
     public void endPrediction(double ax, double ay, double az) {
+        endPrediction(ax, ay, az, null);
+    }
+
+    /**
+     * 结束预测：世界锚定态从预测位滑回最新权威位；Sable 跟随态从预测位滑向当前插值目标
+     * （或由服务端释放重判后的同步包接管）。
+     * End the prediction: world-anchored panels glide back to authority; Sable-following panels
+     * glide from the prediction toward the current interpolated follow pose.
+     */
+    public void endPrediction(double ax, double ay, double az, @Nullable Quaternionf authorityOrient) {
         if (!predicting) return;
         predicting = false;
-        smoother.retarget(px, py, pz, ax, ay, az);
+        hasSnap = false;
+        Quaternionf fromQ = predOrientExplicit ? predQ : (lastPosQ != null ? lastPosQ : followQ);
+        double tx = followingSubLevel ? fx : ax;
+        double ty = followingSubLevel ? fy : ay;
+        double tz = followingSubLevel ? fz : az;
+        Quaternionf tgtQ = followingSubLevel
+            ? followQ
+            : (ArPanelSableMath.isFiniteUnitQuaternion(authorityOrient)
+                ? ArPanelSableMath.canonicalize(authorityOrient) : new Quaternionf(fromQ));
+        smoother.retarget(px, py, pz, tx, ty, tz);
+        smoothFromQ.set(fromQ);
+        smoothTgtQ.set(tgtQ);
+        smoothCurQ.set(fromQ);
+        smoothOrientActive = true;
+        smoothProgress = 0f;
     }
 
     public boolean predicting() { return predicting; }
 
-    /** 每帧推进一次平滑。 / Advance the glide once per frame. */
-    public void advance() { smoother.advance(); }
+    /**
+     * 每帧推进一次平滑：Sable 跟随态直接输出插值目标（零二次低通）；世界锚定与预测回落走
+     * 批 2 smoothstep 平滑；拖动预测期间保持不动。
+     * Advance once per frame: Sable follow outputs the interpolated target directly (no secondary
+     * low-pass filter); world-anchored and post-prediction glides run batch-2 smoothstep.
+     */
+    public void advance() {
+        // 等下一次位置同步，避免重召唤后闪回旧位。 / Hold the snap until a new pose replaces it.
+        if (predicting || hasSnap) return;
+        if (followingSubLevel) {
+            // 若刚结束预测还在回弹段，跑完回弹后直接紧贴插值目标；否则直接输出本帧插值位姿（零二次低通）
+            // Finish any post-prediction release glide, then output the interpolated pose directly.
+            if (smoother.active()) {
+                advanceDiscreteGlide();
+                return;
+            }
+            lastPosX = fx;
+            lastPosY = fy;
+            lastPosZ = fz;
+            lastPosQ = new Quaternionf(followQ);
+            smoothCurQ.set(followQ);
+            smoothOrientActive = false;
+            smoothProgress = 1f;
+            return;
+        }
+        if (smoother.active()) {
+            advanceDiscreteGlide();
+        } else {
+            lastPosX = Double.NaN;
+            lastPosY = Double.NaN;
+            lastPosZ = Double.NaN;
+            smoothOrientActive = false;
+        }
+    }
 
-    /** 显示位 X（authorityX = 实体当前权威位置）/ displayed X (authorityX = the entity's current position). */
-    public double x(double authorityX) { return predicting ? px : smoother.active() ? smoother.curX() : authorityX; }
+    private void advanceDiscreteGlide() {
+        smoother.advance();
+        if (smoothOrientActive) {
+            float t = smoother.active() ? Math.min(1f, smoothProgress + ArPanelSmoother.STEP) : 1f;
+            float s = t * t * (3f - 2f * t);
+            smoothProgress = smoother.active() ? t : 1f;
+            ArPanelSableMath.nlerpShortestArc(smoothFromQ, smoothTgtQ, s, smoothCurQ);
+            lastPosQ = ArPanelSableMath.canonicalize(smoothCurQ);
+            if (!smoother.active()) {
+                smoothOrientActive = false;
+            }
+        }
+        lastPosX = smoother.curX();
+        lastPosY = smoother.curY();
+        lastPosZ = smoother.curZ();
+    }
 
-    public double y(double authorityY) { return predicting ? py : smoother.active() ? smoother.curY() : authorityY; }
+    /** 显示位 X（authorityX = 实体当前权威位置）/ displayed X (authorityX = entity's current position). */
+    public double x(double authorityX) {
+        if (hasSnap) return snapX;
+        if (predicting) return px;
+        if (smoother.active()) return smoother.curX();
+        if (followingSubLevel) return fx;
+        return authorityX;
+    }
 
-    public double z(double authorityZ) { return predicting ? pz : smoother.active() ? smoother.curZ() : authorityZ; }
+    public double y(double authorityY) {
+        if (hasSnap) return snapY;
+        if (predicting) return py;
+        if (smoother.active()) return smoother.curY();
+        if (followingSubLevel) return fy;
+        return authorityY;
+    }
+
+    public double z(double authorityZ) {
+        if (hasSnap) return snapZ;
+        if (predicting) return pz;
+        if (smoother.active()) return smoother.curZ();
+        if (followingSubLevel) return fz;
+        return authorityZ;
+    }
+
+    /**
+     * 显示朝向四元数（含滚转；拖动预测未显式覆盖朝向时返回 {@code fallback}，绝不跳回单位朝向）。
+     * Displayed orientation quaternion (roll included; preserves {@code fallback} when a drag
+     * prediction has no explicit orientation override).
+     */
+    public Quaternionf orientation(Quaternionf fallback) {
+        Quaternionf base = ArPanelSableMath.isFiniteUnitQuaternion(fallback)
+            ? ArPanelSableMath.canonicalize(fallback) : new Quaternionf();
+        if (hasSnap) return new Quaternionf(snapQ);
+        if (predicting) return predOrientExplicit ? new Quaternionf(predQ) : base;
+        if (smoother.active() && smoothOrientActive) return new Quaternionf(smoothCurQ);
+        if (followingSubLevel) return new Quaternionf(followQ);
+        return base;
+    }
 }

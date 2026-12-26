@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.renderer;
 
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 /**
@@ -48,6 +49,27 @@ public final class ArPanelBasis {
             (float) (-Math.sin(p)),
             (float) (Math.cos(y) * Math.cos(p))).normalize();
         return basisFromNormal(normal);
+    }
+
+    /**
+     * 由完整单位朝向四元数构造面板基（含滚转）：局部基向量 {@code (X, Y, Z)} 经单位四元数旋转，
+     * 因旋转矩阵 det = +1，恒满足右手系 {@code right × up = normal}；非有限 / 退化四元数回退
+     * 单位基。无滚转时与 {@link #fromYawPitchDeg} 完全一致。
+     * Build the panel basis from a full unit orientation quaternion (roll included): rotates
+     * local {@code (X, Y, Z)} by the unit quaternion (det = +1 guarantees right-handed
+     * {@code right × up = normal}); degenerate/non-finite inputs fall back to identity. Matches
+     * {@link #fromYawPitchDeg} when roll is zero.
+     */
+    public static Basis fromQuaternion(Quaternionf q) {
+        Quaternionf n = (q != null
+            && Float.isFinite(q.x) && Float.isFinite(q.y) && Float.isFinite(q.z) && Float.isFinite(q.w)
+            && q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > 1e-12f)
+            ? new Quaternionf(q).normalize()
+            : new Quaternionf();
+        Vector3f right = n.transform(new Vector3f(1f, 0f, 0f)).normalize();
+        Vector3f up = n.transform(new Vector3f(0f, 1f, 0f)).normalize();
+        Vector3f normal = n.transform(new Vector3f(0f, 0f, 1f)).normalize();
+        return new Basis(right, up, normal);
     }
 
     /**
