@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.ArPanelCursor;
 import io.github.y15173334444.create_schematic_compute.client.GeometryConstants;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
@@ -479,9 +480,7 @@ public final class MonitorDisplayEditor {
                 k -> new float[]{sx, sx, sx, sy, sy, sy, 0f});
             advanceCursorLerp(cl, sx, sy);
             float lx = cl[0], ly = cl[3];
-            g.fill((int)lx - 6, (int)ly - 1, (int)lx + 7, (int)ly, color);
-            g.fill((int)lx - 1, (int)ly - 6, (int)lx, (int)ly + 7, color);
-            g.drawString(mc.font, p.playerName(), (int)lx + 8, (int)ly - 4, color);
+            ArPanelCursor.drawPeer(g, lx, ly, p.playerName(), color);
             // 队友正在拖拽**或选中**的元素：彩色描边（软锁视觉）+ 名字标注。
             // 可视化与 isDisplayNodeLocked 的判定保持一致（锁跟随选择）——只画拖拽会让
             // 「选中占锁」在队友屏幕上不可见，看起来像无锁可抢。

@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.ArPanelCursor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 
@@ -297,9 +298,7 @@ final class GraphPresenceTracker {
             if (sx < -20 || sx > sw + 20 || sy < -20 || sy > ed.host.canvasHeight() + 20) continue;
             int h = p.player().hashCode();
             int color = 0xFF000000 | (((h >> 16) & 0xFF) << 16) | (((h >> 8) & 0xFF) << 8) | (h & 0xFF);
-            g.fill((int)sx - 6, (int)sy - 1, (int)sx + 7, (int)sy, color);
-            g.fill((int)sx - 1, (int)sy - 6, (int)sx, (int)sy + 7, color);
-            g.drawString(mc.font, p.playerName(), (int)sx + 8, (int)sy - 4, color);
+            ArPanelCursor.drawPeer(g, sx, sy, p.playerName(), color);
         }
         // Online player list — right side, below toolbar, vertical
         var players = new java.util.ArrayList<String>();

@@ -12,6 +12,18 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 共享箭头的资源及热点。 / Shared arrow asset and hotspot. */
 class ArPanelCursorTest {
     @Test
+    void peerKeepsFractionalTipAndFullSizeWithNameClearOfTheSprite() {
+        var pose = new PoseStack();
+        ArPanelCursor.placeTip(pose, 237.25f, 106.75f);
+        var matrix = pose.last().pose();
+        var tip = matrix.transformPosition(new Vector3f());
+        assertEquals(new Vector3f(237.25f, 106.75f, 0), tip);
+        int height = ArPanelCursor.HEIGHT - 2 * ArPanelCursor.HOTSPOT;
+        assertEquals(14f, matrix.transformDirection(new Vector3f(0, height, 0)).y);
+        assertTrue(ArPanelCursor.PEER_NAME_X > ArPanelCursor.WIDTH - ArPanelCursor.HOTSPOT);
+    }
+
+    @Test
     void operatorScaleKeepsTheTipFixedAndLeavesDepthUnchanged() {
         var pose = new PoseStack();
         ArPanelCursor.placeLocal(pose, 237, 106);
