@@ -40,6 +40,23 @@ class C2SPacketRateGuardTest {
                                                   // burst 3 / refill 1 per second: the
                                                   // easiest arithmetic to assert
     private static final long SEC = 1_000_000_000L;
+
+    @Test
+    void cursorMotionAllowsLockChangesButStillLimitsBursts() {
+        var clock = new FakeClock();
+        var guard = new C2SPacketRateGuard(clock);
+        var policy = C2SPacketRateGuard.PRESENCE;
+        for (int frame = 0; frame < 24 * 60; frame++) {
+            clock.now = frame * SEC / 24;
+            assertEquals(C2SPacketRateGuard.Verdict.ALLOWED, guard.check("p", "graph_presence", policy));
+            if (frame % 6 == 0)
+                assertEquals(C2SPacketRateGuard.Verdict.ALLOWED, guard.check("p", "graph_presence", policy));
+        }
+        for (int i = 0; i < policy.burstTokens(); i++)
+            guard.check("p", "graph_presence", policy);
+        assertEquals(C2SPacketRateGuard.Verdict.REJECTED, guard.check("p", "graph_presence", policy));
+    }
+
     private static final long QUANTUM = C2SPacketRateGuard.STRIKE_QUANTUM_NANOS;
 
     private static C2SPacketRateGuard.Verdict check(C2SPacketRateGuard g, String player, String type) {
@@ -229,9 +246,8 @@ class C2SPacketRateGuardTest {
         // Seat input: legit 20/s sustained → refill must cover 20/s
         assertTrue(C2SPacketRateGuard.SEAT_INPUT.refillPerSecond() >= 20.0,
             "seat input refill must cover the every-tick 20/s cadence");
-        // 临场数据：客户端节流 8.3/s → 回填 ≥ 8.3 / Presence: client-throttled at 8.3/s
-        assertTrue(C2SPacketRateGuard.PRESENCE.refillPerSecond() >= 8.3,
-            "presence refill must cover the 120 ms client throttle");
+        // 临场连续动作与离散事件共享额度。 / Continuous motion shares a budget with discrete events.
+        assertTrue(C2SPacketRateGuard.PRESENCE.refillPerSecond() > GraphPresencePacket.UPDATES_PER_SECOND);
         // 编辑 op：图容量上限 1024 节点 → 突发 ≥ 1024（多选拖拽松手一包一节点）
         // Edit op: the graph caps at 1024 nodes → burst ≥ 1024 (one op per dragged node)
         assertTrue(C2SPacketRateGuard.EDIT_OP.burstTokens() >= 1024,

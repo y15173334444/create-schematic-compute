@@ -7,6 +7,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,13 +15,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 拖动临场流批 1 的协议与预算钉子：codec 往返（两种条目种类 + S→C 包装）、P0-1 先校验后分配
- * （条目数声明超限/负数 → DecoderException 断连接，绝不按声明值分配）、DRAG_STREAM 桶
- * （burst 20 / refill 10 ≥ 客户端 10/s 发送速率 → 合法拖拽者零拒绝；持续超限仍会走到断开）。
+ * （条目数声明超限/负数 → DecoderException 断连接，绝不按声明值分配）、DRAG_STREAM 加权桶
+ * （小包每秒 24 个，满包每秒 10 个，持续超限仍会断开）。
  * Batch-1 pins for the drag presence stream: codec round-trip (both entry kinds + the S2C
  * wrapper), the P0-1 validate-before-allocate clamp (over-limit/negative declared counts →
  * DecoderException drops the connection, never allocated at the declared length), and the
- * DRAG_STREAM bucket (burst 20 / refill 10 ≥ the client's 10/s send rate → zero rejections
- * for a legitimate dragger; sustained over-limit still reaches DISCONNECT).
+ * weighted DRAG_STREAM bucket (24 small or 10 full packets/s, sustained floods still disconnect).
  */
 class GraphDragStreamPacketTest {
 
@@ -99,53 +99,102 @@ class GraphDragStreamPacketTest {
     }
 
     @Test
-    @DisplayName("DRAG_STREAM bucket: burst 20 then reject, refill 10 per second / DRAG_STREAM 桶：突发 20 后拒绝，每秒回填 10")
+    @DisplayName("按每秒 5120 条限速，超大选区按满包计算 / Cap at 5120 entries/s, rotating one full batch per update")
+    void rateTracksSelectionSize() {
+        assertEquals(512, GraphDragStreamPacket.MAX_ENTRIES_PER_PACKET);
+        assertEquals(24, GraphDragStreamPacket.updatesPerSecond(0));
+        assertEquals(24, GraphDragStreamPacket.updatesPerSecond(1));
+        assertEquals(24, GraphDragStreamPacket.updatesPerSecond(213));
+        assertEquals(23, GraphDragStreamPacket.updatesPerSecond(214));
+        assertEquals(20, GraphDragStreamPacket.updatesPerSecond(256));
+        assertEquals(10, GraphDragStreamPacket.updatesPerSecond(512));
+        assertEquals(10, GraphDragStreamPacket.updatesPerSecond(1024));
+        for (int size = 1; size <= 512; size++) {
+            int rate = GraphDragStreamPacket.updatesPerSecond(size);
+            assertTrue(rate * size <= 5120);
+            assertTrue(rate == 24 || (rate + 1) * size > 5120);
+        }
+    }
+
+    private static GraphDragStreamPacket packet(int size) {
+        return new GraphDragStreamPacket(POS, ACTOR, -1, Collections.nCopies(size, Entry.pos(1, 1f, 2f)));
+    }
+
+    private static C2SPacketRateGuard.Verdict check(C2SPacketRateGuard guard, GraphDragStreamPacket packet) {
+        return guard.check("p", "graph_drag_stream", C2SPacketRateGuard.DRAG_STREAM, packet.rateLimitCost());
+    }
+
+    @Test
+    @DisplayName("满包突发 20 后拒绝，每秒回填 10 / Allow a burst of 20 full packets, then 10 per second")
     void dragStreamBucketBurstAndRefill() {
         long[] t = {0L};
         var guard = new C2SPacketRateGuard(() -> t[0]);
-        for (int i = 0; i < C2SPacketRateGuard.DRAG_STREAM.burstTokens(); i++)
-            assertEquals(C2SPacketRateGuard.Verdict.ALLOWED,
-                guard.check("p", "graph_drag_stream", C2SPacketRateGuard.DRAG_STREAM));
-        assertEquals(C2SPacketRateGuard.Verdict.REJECTED,
-            guard.check("p", "graph_drag_stream", C2SPacketRateGuard.DRAG_STREAM));
+        var full = packet(512);
+        for (int i = 0; i < 20; i++)
+            assertEquals(C2SPacketRateGuard.Verdict.ALLOWED, check(guard, full));
+        assertEquals(C2SPacketRateGuard.Verdict.REJECTED, check(guard, full));
+        assertEquals(C2SPacketRateGuard.Verdict.REJECTED, check(guard, packet(1)));
+        assertEquals(C2SPacketRateGuard.Verdict.REJECTED, check(guard, packet(0)));
         // 1 秒后回填 10 个令牌：恰好放行 10 个再拒。 / One second later 10 tokens refilled:
         // exactly 10 more pass, then reject again.
         t[0] += 1_000_000_000L;
         for (int i = 0; i < 10; i++)
-            assertEquals(C2SPacketRateGuard.Verdict.ALLOWED,
-                guard.check("p", "graph_drag_stream", C2SPacketRateGuard.DRAG_STREAM));
-        assertEquals(C2SPacketRateGuard.Verdict.REJECTED,
-            guard.check("p", "graph_drag_stream", C2SPacketRateGuard.DRAG_STREAM));
+            assertEquals(C2SPacketRateGuard.Verdict.ALLOWED, check(guard, full));
+        assertEquals(C2SPacketRateGuard.Verdict.REJECTED, check(guard, full));
     }
 
     @Test
-    @DisplayName("DRAG_STREAM 桶在合法 10/s 拖拽节奏下恒满零拒绝 / bucket stays full at the legitimate 10/s cadence")
+    @DisplayName("小包能用足两秒突发并按秒回填 / Small packets can use the full two-second burst and refill")
+    void fractionalTokenCostsDoNotLoseTheLastPacket() {
+        long[] t = {0L};
+        var guard = new C2SPacketRateGuard(() -> t[0]);
+        var small = packet(1);
+        for (int i = 0; i < 48; i++)
+            assertEquals(C2SPacketRateGuard.Verdict.ALLOWED, check(guard, small));
+        assertEquals(C2SPacketRateGuard.Verdict.REJECTED, check(guard, small));
+        t[0] += 1_000_000_000L;
+        for (int i = 0; i < 24; i++)
+            assertEquals(C2SPacketRateGuard.Verdict.ALLOWED, check(guard, small));
+        assertEquals(C2SPacketRateGuard.Verdict.REJECTED, check(guard, small));
+    }
+
+    @Test
+    @DisplayName("按采样率发送，服务器分批收包不丢帧 / Legitimate drags survive batched delivery at each cadence")
     void legitimateDraggerIsNeverRejected() {
         long[] t = {0L};
         var guard = new C2SPacketRateGuard(() -> t[0]);
-        // 60 秒、每 100ms 一包（= 客户端节流速率）→ 每次都放行。 / 60 s at one packet per
-        // 100 ms (the client throttle rate) → every single packet passes.
-        for (int i = 0; i < 600; i++) {
-            t[0] += 100_000_000L;
-            assertEquals(C2SPacketRateGuard.Verdict.ALLOWED,
-                guard.check("p", "graph_drag_stream", C2SPacketRateGuard.DRAG_STREAM),
-                "a paced dragger must never be rejected (packet #" + i + ")");
+        for (int size : new int[]{1, 213, 214, 256, 512}) {
+            var pkt = packet(size);
+            int rate = GraphDragStreamPacket.updatesPerSecond(size);
+            // 模拟网络抖动，按 250ms 成批交付，每种包持续一分钟。
+            // Simulate jitter by delivering in 250 ms batches for one minute at each size.
+            long start = t[0];
+            for (int i = 0; i < 60 * rate; i++) {
+                t[0] = start + (i * 4 / rate) * 250_000_000L;
+                assertEquals(C2SPacketRateGuard.Verdict.ALLOWED, check(guard, pkt),
+                    "size=" + size + ", frame=" + i);
+            }
+            t[0] = start + 60_000_000_000L;
         }
     }
 
     @Test
-    @DisplayName("持续超限仍会断开（限流器语义不在本批放宽）/ sustained flood still disconnects")
+    @DisplayName("满包冒用小包速率和持续小包洪泛都会断开 / Full packets at 24/s and small packet floods disconnect")
     void sustainedFloodStillDisconnects() {
+        assertFloodDisconnects(512, 24, 4);
+        assertFloodDisconnects(512, 50, 2);
+        assertFloodDisconnects(1, 50, 4);
+        assertFloodDisconnects(0, 50, 4);
+    }
+
+    private static void assertFloodDisconnects(int size, int rate, int seconds) {
         long[] t = {0L};
         var guard = new C2SPacketRateGuard(() -> t[0]);
-        // 50/s 机速灌 2 秒 → strike 累计必须触达 DISCONNECT。 / Machine-rate 50/s for 2 s →
-        // strikes must reach DISCONNECT.
-        boolean disconnected = false;
-        for (int i = 0; i < 100 && !disconnected; i++) {
-            t[0] += 20_000_000L;
-            disconnected = guard.check("p", "graph_drag_stream", C2SPacketRateGuard.DRAG_STREAM)
-                == C2SPacketRateGuard.Verdict.DISCONNECT;
+        var pkt = packet(size);
+        for (int i = 0; i < seconds * rate; i++) {
+            t[0] = i * 1_000_000_000L / rate;
+            if (check(guard, pkt) == C2SPacketRateGuard.Verdict.DISCONNECT) return;
         }
-        assertTrue(disconnected, "a 50/s flooder must reach DISCONNECT within 2 s");
+        fail("No disconnect for size=" + size + ", rate=" + rate);
     }
 }
