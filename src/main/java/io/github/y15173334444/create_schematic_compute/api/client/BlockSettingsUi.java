@@ -1,5 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.api.client;
 
+import net.minecraft.client.gui.components.AbstractWidget;
+
 import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
 
@@ -11,7 +13,7 @@ import java.util.function.DoubleConsumer;
  * 附属自己决定写配置、发自己的网络包或只影响本端视觉。需要服务端权威的参数请在回调里
  * 走附属自己的协议。</p>
  *
- * <p><b>构建时机</b>：页面每次打开/尺寸变化/滚动时重建控件树，{@link BlockSettingsPanel#build}
+ * <p><b>构建时机</b>：页面打开、尺寸变化或 {@link BlockSettingsPanel#revision} 变化时重建控件树，{@link BlockSettingsPanel#build}
  * 会被反复调用；回调闭包应捕获附属自己的状态对象而不是一次性局部值。</p>
  *
  * <p>The control set available inside the sidebar's Block settings pages (the client-side
@@ -20,7 +22,7 @@ import java.util.function.DoubleConsumer;
  * addon: these are <b>client UI</b> — values are never persisted or synced here, and the
  * callback is where the addon writes its config, sends its own packet, or affects local
  * visuals only. Server-authoritative parameters go through the addon's own protocol in
- * the callback. Build timing: the page rebuilds the control tree on open/size change/scroll,
+ * the callback. The page rebuilds the control tree on open, resize or a revision change,
  * so build may run repeatedly — closures should capture the addon's state object, not a
  * one-shot local value.</p>
  */
@@ -62,4 +64,39 @@ public interface BlockSettingsUi {
 
     /** 段间留白（8px）。/ a section gap (8px). */
     void separator();
+
+    /**
+     * 添加一行自绘控件。侧栏负责布局、视口裁剪、滚动和鼠标事件分发。控件收到按下事件后，
+     * 拖动和释放仍交给它。滚轮由页面处理，只有输入框接收键盘输入。
+     * 未实现此扩展的界面会跳过该行。
+     *
+     * <p>Adds a custom widget row. The sidebar handles layout, viewport clipping, scrolling
+     * and mouse events. A widget that accepts a press keeps the drag and release. The page
+     * handles the wheel and routes keys only to text fields. Implementations without custom
+     * row support skip this row.</p>
+     *
+     * @param height 控件高度（像素），非正值跳过该行 / widget height in pixels, skipped if nonpositive
+     * @param factory 按布局尺寸创建控件的工厂 / factory for the allocated bounds
+     */
+    default void widget(int height, WidgetFactory factory) {}
+
+    /** 自绘行控件工厂。/ Factory for a custom widget row. */
+    @FunctionalInterface
+    interface WidgetFactory {
+        /**
+         * 布局可能多次调用工厂来预留滚动条宽度。每次创建新控件，持久状态放在控件外。
+         * 滚动会移动现有控件，绘制与命中时请读取控件的当前坐标。
+         *
+         * <p>Layout may call the factory multiple times to reserve scrollbar space. Return
+         * a fresh widget and keep persistent state outside it. Use the widget's current
+         * coordinates for rendering and hit testing because scrolling moves the widget.</p>
+         *
+         * @param x 左边缘的屏幕坐标 / left edge in screen coordinates
+         * @param y 上边缘的初始屏幕坐标 / initial top edge in screen coordinates
+         * @param width 可用行宽 / available row width
+         * @param height 声明的控件高度 / requested widget height
+         * @return 新控件 / a new widget
+         */
+        AbstractWidget create(int x, int y, int width, int height);
+    }
 }

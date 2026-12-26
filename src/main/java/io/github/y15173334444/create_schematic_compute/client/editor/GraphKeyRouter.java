@@ -179,15 +179,15 @@ void pollGamepadBindings() {
         return false;
     }
 
-    /** 聚焦清焦：终端输入行接管键盘前把全部 EditBox 失焦——顶栏名称框、节点编辑框（含总线
+    /** 终端或侧栏输入行接管键盘前把全部 EditBox 失焦——顶栏名称框、节点编辑框（含总线
      *  名框）与 enterActions 登记框（防双焦点）。焦点释放后，未聚焦跟随权威值的既有逻辑
      *  照常把文本拉回服务端真值。
-     *  Focus clear: before the terminal input row takes the keyboard, unfocus every EditBox —
+     *  Before the terminal or a sidebar field takes the keyboard, unfocus every EditBox —
      *  the top-bar name box, the node edit boxes (incl. bus-name boxes) and every
      *  enterActions box (no double focus). After release, the existing
      *  unfocused-follow-authoritative-value logic keeps pulling the text back to the server's
      *  truth as usual. */
-void clearEditBoxFocusForConsole() {
+    void clearCanvasFieldFocus() {
         if (ed.topBarNameEdit != null) ed.topBarNameEdit.setFocused(false);
         for (var st : ed.nodeEditStatesById.values()) {
             if (st.busBox != null) st.busBox.setFocused(false);

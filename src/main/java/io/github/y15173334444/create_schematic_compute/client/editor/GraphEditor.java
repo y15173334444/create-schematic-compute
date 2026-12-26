@@ -1589,7 +1589,7 @@ public class GraphEditor {
         // console lives in the sidebar terminal panel; the "/" opener is retired.
         this.console = new io.github.y15173334444.create_schematic_compute.client.GraphConsole(
             new io.github.y15173334444.create_schematic_compute.client.GraphConsole.Wiring(
-                keys::clearEditBoxFocusForConsole,
+                keys::clearCanvasFieldFocus,
                 line -> io.github.y15173334444.create_schematic_compute.network.ConsoleQueryPacket.send(
                     host.getBlockPos(), line)));
         // 临时视角恢复（按方块位置，session 内同方块跨编辑器实例恢复）

@@ -1784,13 +1784,11 @@ final class GraphSidebar {
      *  returns to the Block page, Enter commits, everything else (Tab cycling, text fields,
      *  arrow stepping) belongs to the page object. */
     boolean pageKey(int key, int sc, int mod) {
-        // 第三方方块设置页（API）：Esc 回「方块」，Enter 结束输入，其余归页对象。
-        // Third-party Block settings pages (API): Esc returns to Block, Enter ends
-        // editing, everything else belongs to the page.
+        // Esc 返回方块页。其他键仅在侧栏输入框有焦点时拦截，画布仍能退格和提交。
+        // Escape goes back. Keep canvas editing keys available unless a sidebar field owns focus.
         if (open == Section.BLOCK_PANEL) {
             if (key == 256) { backToBlockSection(); return true; }
-            if (blockSettingsPage != null) blockSettingsPage.keyPressed(key, sc, mod);
-            return true;
+            return blockSettingsPage != null && blockSettingsPage.keyPressed(key, sc, mod);
         }
         // 全息显示器「屏幕设置」页：Esc 丢弃草稿，Enter = 应用。
         // The monitor's Screen Settings page: Esc drops the draft, Enter applies.
@@ -2876,9 +2874,13 @@ final class GraphSidebar {
         if (open == Section.BLOCK_PANEL) {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
+                ed.commitFocusedEnterActions();
+                ed.keys.clearCanvasFieldFocus();
                 if (blockSettingsPage != null) blockSettingsPage.mouseClicked(mx, my, btn);
                 return true;
             }
+            // 点回画布时，侧栏不再持有输入焦点。 / Give focus back on canvas clicks.
+            if (blockSettingsPage != null) blockSettingsPage.submit();
         }
         if (open == Section.AMPLIFIER_MONITOR) {
             int[] p = panelRect();
