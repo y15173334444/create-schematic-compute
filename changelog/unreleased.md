@@ -10,6 +10,10 @@
 > batches follow the three review documents; the plan and deferral rationale live in
 > `docs/1.3.0-debt-cleanup-plan.md`.
 
+### 节点教程角色素材 / Node tutorial character assets
+
+- 收录[洛星遥的 Blockbench 模型与 19 段动画](../docs/node-tutorial-progress.md)。角色资产[单独保留所有权利](../assets-src/starry_night/LICENSE)，不随模组打包。教程尚未接入游戏。 / Added [StarryNight’s Blockbench model and 19 clips](../docs/node-tutorial-progress.md) to the repository. The character assets are [All Rights Reserved](../assets-src/starry_night/LICENSE) and excluded from the mod JAR. The in-game tutorial is still pending.
+
 ### 持续集成 / Continuous integration
 
 - PR 测试与六平台原生构建改用支持 Node.js 24 的 GitHub Actions。项目继续使用 Java 21，并保留 PR 上的 Java 编译诊断。 / PR tests and native builds for all six platforms now use GitHub Actions that run on Node.js 24. The project continues to use Java 21 and report Java compiler diagnostics on pull requests.

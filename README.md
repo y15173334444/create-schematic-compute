@@ -10,7 +10,8 @@
 
 <p align="center">
   <a href="https://github.com/y15173334444/create-schematic-compute"><img src="https://img.shields.io/badge/GitHub-y15173334444/create--schematic--compute-blue?style=flat-square&logo=github" alt="GitHub"></a>
-  <a href="https://github.com/y15173334444/create-schematic-compute/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License"></a>
+  <a href="https://github.com/y15173334444/create-schematic-compute/blob/main/LICENSE"><img src="https://img.shields.io/badge/Code-MIT-green?style=flat-square" alt="Code licensed under MIT"></a>
+  <a href="assets-src/starry_night/LICENSE"><img src="https://img.shields.io/badge/StarryNight-ARR-orange?style=flat-square" alt="StarryNight model assets — All Rights Reserved"></a>
   <a href="https://github.com/y15173334444/create-schematic-compute/releases"><img src="https://img.shields.io/badge/Version-1.3.0-blue?style=flat-square" alt="Version"></a>
   <a href="https://neoforged.net/"><img src="https://img.shields.io/badge/NeoForge-21.1.233-orange?style=flat-square" alt="NeoForge"></a>
   <a href="https://modrinth.com/mod/create"><img src="https://img.shields.io/badge/Create-6.0.10-brightgreen?style=flat-square" alt="Create"></a>
@@ -802,7 +803,10 @@ Yes — Private Signal I/O (named channels) or BUS_IN/BUS_OUT (banded). / 可以
 
 - **GitHub**: [github.com/y15173334444/create-schematic-compute](https://github.com/y15173334444/create-schematic-compute)
 - **Modrinth**: [modrinth.com/mod/create-schematic-compute](https://modrinth.com/mod/create-schematic-compute)
-- **License / 许可证**: MIT © 2026 StarryNight_Luo
+- **Code / 项目代码** · [MIT](LICENSE) © 2026 StarryNight_Luo
+- **StarryNight / 洛星遥** · [All Rights Reserved (ARR) / 保留所有权利](assets-src/starry_night/LICENSE)<br>
+  The MIT license excludes the StarryNight model, rig, animations and textures in `assets-src/starry_night/`.<br>
+  `assets-src/starry_night/` 下的洛星遥模型、骨架、动画和贴图单独保留所有权利，不适用 MIT 许可证。
 
 <p align="center">
   <b>⭐ If you enjoy this mod, star us on GitHub! / 喜欢请在GitHub点⭐！</b><br>
