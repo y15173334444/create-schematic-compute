@@ -192,10 +192,18 @@ public class ArGraphScreen extends AbstractGraphScreen {
         return new ArPanelPresentation(display == null ? Kind.GRAPH : Kind.DISPLAY, state);
     }
 
-    private void publishCamera(@Nullable ArPanelEntity panel, boolean closing) {
-        if (panel == null || !cameraRestored || !readyForEditing() || isPerfTestRunning()) return;
+    // 采样时直接读这帧的视角，跑分的临时相机不能成为接管视角。
+    // Read the current frame's camera at sampling time. Keep benchmark motion out of handoff state.
+    @Nullable ArPanelCamera currentCamera() {
+        if (!cameraRestored || !readyForEditing() || isPerfTestRunning()) return null;
         var camera = new ArPanelCamera(editor.ownerNodeId(), editor.camX, editor.camY, editor.zoom);
-        if (camera.valid()) ArPanelStreams.publishCamera(panel, sessionId, camera, closing);
+        return camera.valid() ? camera : null;
+    }
+
+    private void publishCamera(@Nullable ArPanelEntity panel, boolean closing) {
+        if (panel == null) return;
+        var camera = currentCamera();
+        if (camera != null) ArPanelStreams.publishCamera(panel, sessionId, camera, closing);
     }
 
     @Override public void onGraphReplaced() {
@@ -380,7 +388,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     }
 
     /** 追踪 id 可能复用，再核对世界、UUID 和绑定坐标。 / Check world, UUID and binding against entity-id reuse. */
-    private ArPanelEntity panel() {
+    @Nullable ArPanelEntity panel() {
         if (minecraft == null || minecraft.level != panelWorld) return null;
         return panelWorld.getEntity(panelId) instanceof ArPanelEntity p && targets(p) ? p : null;
     }

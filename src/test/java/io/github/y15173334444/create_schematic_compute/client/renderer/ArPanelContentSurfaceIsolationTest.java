@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.renderer;
 
 import io.github.y15173334444.create_schematic_compute.client.editor.EditorPerfSettings;
+import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface.Refresh;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -114,32 +115,69 @@ class ArPanelContentSurfaceIsolationTest {
     }
 
     @Test
-    void spectatorsReuseTheirCopyFor100msWhileEditorsRefreshEveryFrame() {
-        var a = ArPanelContentSurface.surfaceFor(1);
-        var b = ArPanelContentSurface.surfaceFor(2);
+    void activeSpectatorsRedrawEveryLocalFrameAndIdlePanelsStayAtTenFps() {
+        for (int fps : new int[] {30, 60, 75, 120, 144, 240}) {
+            var active = ArPanelContentSurface.surfaceFor(1);
+            var idle = ArPanelContentSurface.surfaceFor(2);
+            int idleCopies = 0;
+            for (int frame = 0; frame < fps; frame++) {
+                long nowNs = frame * 1_000_000_000L / fps;
+                assertTrue(active.needsPaint(NOP, Refresh.ACTIVE, nowNs, 1441, 813, 3));
+                active.painted(NOP, Refresh.ACTIVE, nowNs, 1441, 813, 3);
+                if (idle.needsPaint(NOP, Refresh.IDLE, nowNs, 1441, 813, 3)) {
+                    idle.painted(NOP, Refresh.IDLE, nowNs, 1441, 813, 3);
+                    idleCopies++;
+                }
+            }
+            assertEquals(10, idleCopies, "local FPS " + fps);
+            ArPanelContentSurface.reconcile(Set.of());
+        }
+    }
+
+    @Test
+    void editorsRefreshEveryFrameAndClosingClearsWidgetsImmediately() {
+        var s = ArPanelContentSurface.surfaceFor(1);
         var viewer = newPainter(1);
         var editor = newPainter(1);
-        assertTrue(a.needsPaint(viewer, false, 0, 1441, 813, 3));
-        a.painted(viewer, 0, 1441, 813, 3);
-        assertFalse(a.needsPaint(viewer, false, 99, 1441, 813, 3));
-        assertTrue(a.needsPaint(viewer, false, 100, 1441, 813, 3));
-        assertTrue(b.needsPaint(viewer, false, 1, 1441, 813, 3));
-        assertTrue(a.needsPaint(editor, true, 1, 1441, 813, 3));
-        a.painted(editor, 1, 1441, 813, 3);
-        assertTrue(a.needsPaint(editor, true, 1, 1441, 813, 3));
-        assertTrue(a.needsPaint(viewer, false, 2, 1441, 813, 3), "closing must clear editor widgets immediately");
+        assertTrue(s.needsPaint(viewer, Refresh.IDLE, 0, 1441, 813, 3));
+        s.painted(viewer, Refresh.IDLE, 0, 1441, 813, 3);
+        assertTrue(s.needsPaint(editor, Refresh.EDITOR, 1, 1441, 813, 3));
+        s.painted(editor, Refresh.EDITOR, 1, 1441, 813, 3);
+        assertTrue(s.needsPaint(editor, Refresh.EDITOR, 1, 1441, 813, 3));
+        assertTrue(s.needsPaint(viewer, Refresh.IDLE, 2, 1441, 813, 3));
+    }
+
+    @Test
+    void expiryAndRecoveryImmediatelyReplaceTheCopyAndRestartItsInterval() {
+        var s = ArPanelContentSurface.surfaceFor(1);
+        assertTrue(s.needsPaint(NOP, Refresh.ACTIVE, 0, 1441, 813, 3));
+        s.painted(NOP, Refresh.ACTIVE, 0, 1441, 813, 3);
+        assertTrue(s.needsPaint(NOP, Refresh.ACTIVE, 1, 1441, 813, 3));
+        assertTrue(s.needsPaint(NOP, Refresh.IDLE, 41_000_000, 1441, 813, 3));
+        s.painted(NOP, Refresh.IDLE, 41_000_000, 1441, 813, 3);
+        assertFalse(s.needsPaint(NOP, Refresh.IDLE, 140_999_999, 1441, 813, 3));
+        assertTrue(s.needsPaint(NOP, Refresh.IDLE, 141_000_000, 1441, 813, 3));
+        assertTrue(s.needsPaint(NOP, Refresh.IDLE, 141_500_000, 1441, 813, 3), "retry a failed copy");
+        s.painted(NOP, Refresh.IDLE, 141_500_000, 1441, 813, 3);
+        assertFalse(s.needsPaint(NOP, Refresh.IDLE, 142_000_000, 1441, 813, 3));
+        assertTrue(s.needsPaint(NOP, Refresh.ACTIVE, 142_000_000, 1441, 813, 3));
+        s.painted(NOP, Refresh.ACTIVE, 142_000_000, 1441, 813, 3);
+        assertTrue(s.needsPaint(NOP, Refresh.ACTIVE, 143_000_000, 1441, 813, 3));
     }
 
     @Test
     void resizingChangingGuiScaleAndReplacingAnEntityBypassTheInterval() {
         var s = ArPanelContentSurface.surfaceFor(1);
         var viewer = newPainter(1);
-        s.painted(viewer, 0, 1441, 813, 3);
-        assertTrue(s.needsPaint(viewer, false, 1, 1442, 813, 3));
-        assertTrue(s.needsPaint(viewer, false, 1, 1441, 812, 3));
-        assertTrue(s.needsPaint(viewer, false, 1, 1441, 813, 2));
-        assertTrue(s.needsPaint(newPainter(1), false, 1, 1441, 813, 3));
-        assertFalse(s.needsPaint(viewer, false, 1, 1441, 813, 3));
+        s.painted(viewer, Refresh.IDLE, 0, 1441, 813, 3);
+        assertTrue(s.needsPaint(viewer, Refresh.IDLE, 1, 1442, 813, 3));
+        assertTrue(s.needsPaint(viewer, Refresh.IDLE, 1, 1441, 812, 3));
+        assertTrue(s.needsPaint(viewer, Refresh.IDLE, 1, 1441, 813, 2));
+        assertTrue(s.needsPaint(newPainter(1), Refresh.IDLE, 1, 1441, 813, 3));
+        assertFalse(s.needsPaint(viewer, Refresh.IDLE, 1, 1441, 813, 3));
+        assertTrue(s.needsPaint(viewer, Refresh.IDLE, 40_000_000, 1442, 813, 3));
+        s.painted(viewer, Refresh.IDLE, 40_000_000, 1442, 813, 3);
+        assertFalse(s.needsPaint(viewer, Refresh.IDLE, 42_000_000, 1442, 813, 3));
     }
 
     @Test

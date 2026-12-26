@@ -167,28 +167,81 @@ class ArPanelFeedPacketTest {
         assertEquals(ACCEPT, latest.update(packet(8, (byte) 5), 11));
     }
 
+    private static void assertUploadAllowed(C2SPacketRateGuard guard) {
+        assertEquals(C2SPacketRateGuard.Verdict.ALLOWED,
+            guard.check("operator", "ar_panel_publish", C2SPacketRateGuard.AR_PANEL_PUBLISH));
+    }
+
     @Test
     void sustainedUpdatesLeaveRoomForCameraRefreshAndClosing() {
         var clock = new AtomicLong();
         var guard = new C2SPacketRateGuard(clock::get);
-        Runnable publish = () -> assertEquals(C2SPacketRateGuard.Verdict.ALLOWED,
-            guard.check("operator", "ar_panel_publish", C2SPacketRateGuard.AR_PANEL_PUBLISH));
         for (int i = 0; i < 300; i++) {
-            publish.run();
-            if (i % 3 == 0) publish.run();
+            assertUploadAllowed(guard);
+            if (i % 3 == 0) assertUploadAllowed(guard);
             clock.addAndGet(1_000_000_000L / ArPanelViewPacket.UPDATES_PER_SECOND);
         }
-        publish.run();
+        assertUploadAllowed(guard);
     }
 
     @Test
-    void aggregateTrafficAndUpdateBudgetsResetAtOneSecond() {
+    void everyUpdateSurvivesTwentyTickBatchingAndNetworkJitter() {
+        assertEquals(24, ArPanelViewPacket.UPDATES_PER_SECOND);
+        var clock = new AtomicLong();
+        var guard = new C2SPacketRateGuard(clock::get);
+        var updates = new ArPanelBroadcast.UpdateBudget();
+        int sent = 0;
+        for (int tick = 1; tick <= 60 * 20; tick++) {
+            // 每两秒延迟两个 tick 的包，与下一批同时处理。
+            // Every two seconds, delay two ticks of uploads and process them with the next batch.
+            clock.set((tick + Math.max(0, 2 - tick % 40)) * 50_000_000L);
+            while (sent < tick * 24 / 20) {
+                assertUploadAllowed(guard);
+                assertTrue(updates.allow(clock.get()), "relay at tick " + tick);
+                sent++;
+            }
+            if (tick % 6 == 0) assertUploadAllowed(guard);  // 单独视角 / separate camera
+            if (tick % 20 == 0) assertUploadAllowed(guard); // 补发 / resync
+        }
+        assertEquals(60 * 24, sent);
+        assertUploadAllowed(guard); // 关屏 / closing
+    }
+
+    @Test
+    void aPauseBanksOnlySixUpdatesAndFloodingCannotRaiseTheSustainedRate() {
+        var updates = new ArPanelBroadcast.UpdateBudget();
+        assertTrue(updates.allow(0));
+        long resumed = 60_000_000_000L;
+        for (int i = 0; i < 6; i++) assertTrue(updates.allow(resumed));
+        assertFalse(updates.allow(resumed));
+        int relayed = 0;
+        for (int ms = 1; ms <= 10_000; ms++) {
+            if (updates.allow(resumed + ms * 1_000_000L)) relayed++;
+        }
+        assertEquals(240, relayed);
+    }
+
+    @Test
+    void multiplePanelsAndHeartbeatsShareOneMiBPerViewer() {
+        assertEquals(28 * 1024, ArPanelViewPacket.MAX_BYTES);
         var budget = new ArPanelBroadcast.Budget();
-        int limit = ArPanelViewPacket.UPDATES_PER_SECOND;
-        for (int i = 0; i < limit; i++) assertTrue(budget.allow(2_000_000_000L, 1, limit));
-        assertFalse(budget.allow(2_999_999_999L, 1, limit));
-        assertTrue(budget.allow(3_000_000_000L, 1, limit));
-        assertFalse(budget.allow(3_000_000_000L, limit, limit));
-        assertTrue(budget.allow(3_000_000_000L, limit - 1, limit));
+        var first = packet(1, new byte[ArPanelViewPacket.MAX_BYTES]);
+        var second = new ArPanelViewPacket(16, new UUID(23, 13), 46L, CAMERA, first.view());
+        for (int i = 0; i < 24; i++) assertTrue(budget.allowView(0, first));
+        for (int i = 0; i < 12; i++) assertTrue(budget.allowView(0, second));
+        assertFalse(budget.allowView(0, second));
+        int remaining = 1024 * 1024 - 36 * (ArPanelViewPacket.MAX_BYTES + 80);
+        assertTrue(budget.allowView(0, packet(2, new byte[remaining - 80])));
+        assertFalse(budget.allowView(999_999_999L, packet(2)));
+        assertTrue(budget.allowView(1_000_000_000L, second));
+    }
+
+    @Test
+    void resyncRequestsRemainLimitedToOnePerSecond() {
+        var budget = new ArPanelBroadcast.Budget();
+        assertTrue(budget.allow(2_000_000_000L, 1, 1));
+        assertFalse(budget.allow(2_999_999_999L, 1, 1));
+        assertTrue(budget.allow(3_000_000_000L, 1, 1));
+        assertFalse(budget.allow(3_000_000_000L, 1, 1));
     }
 }

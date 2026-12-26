@@ -6,10 +6,11 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.client.ArGraphScreen;
+import io.github.y15173334444.create_schematic_compute.client.ArPanelCadence;
 import io.github.y15173334444.create_schematic_compute.client.ArPanelSpectatorView;
+import io.github.y15173334444.create_schematic_compute.client.ArPanelStreams;
 import io.github.y15173334444.create_schematic_compute.client.editor.EditorPerfSettings;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -61,10 +62,11 @@ import java.util.Set;
  * this class — the AR boundary.</p>
  *
  * <p>入选的面板依次写入同一张 FBO，每块板保留独立复制纹理供 HUD 逐帧采样。
- * 编辑器每帧更新，{@link ArPanelSpectatorView} 每 100 ms 更新。落选即释放该板的纹理。</p>
+ * 编辑器每帧更新，{@link ArPanelSpectatorView} 在交互期间逐帧采样插值，空闲时降至 10 FPS。
+ * 落选即释放该板的纹理。</p>
  * <p>Selected panels paint into one FBO in turn. Each owns a separate copy for the HUD to
- * sample every frame. Editors refresh every frame, spectators every 100 ms. A panel that
- * leaves the selection releases its texture immediately.</p>
+ * sample every frame. Editors and active spectators redraw every local frame, interpolating
+ * remote motion between packets. Idle panels refresh at 10 FPS. Deselection releases the copy immediately.</p>
  */
 public final class ArPanelContentSurface {
 
@@ -140,7 +142,9 @@ public final class ArPanelContentSurface {
         void paint(GuiGraphics g, Minecraft mc, int width, int height);
     }
 
-    private static final long SPECTATOR_INTERVAL_MS = 100;
+    enum Refresh { EDITOR, ACTIVE, IDLE }
+    private static final int IDLE_HZ = 10;
+
     private static final GlStateBackup HUD_STATE = new GlStateBackup();
     private static TextureTarget target;
 
@@ -152,7 +156,9 @@ public final class ArPanelContentSurface {
         private int physW, physH;
         private double guiScale;
         private ContentPainter lastPainter;
-        private long lastPaintMs;
+        private Refresh lastRefresh;
+        private final ArPanelCadence idleCadence = new ArPanelCadence();
+        private boolean repaintDue;
 
         private Surface(int slot) {
             this.slot = slot;
@@ -174,16 +180,27 @@ public final class ArPanelContentSurface {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
         }
 
-        boolean needsPaint(ContentPainter painter, boolean editing, long now, int w, int h, double scale) {
-            return editing || painter != lastPainter || w != physW || h != physH || scale != guiScale
-                || now - lastPaintMs >= SPECTATOR_INTERVAL_MS;
+        private boolean matches(ContentPainter painter, Refresh refresh, int w, int h, double scale) {
+            return painter == lastPainter && refresh == lastRefresh && w == physW && h == physH && scale == guiScale;
         }
 
-        // 只在复制成功后记账。关屏、重新开屏、实体 id 复用都会换画笔。
-        // Commit only after copying. Closing, reopening or reusing an entity id changes the painter.
-        void painted(ContentPainter painter, long now, int w, int h, double scale) {
+        boolean needsPaint(ContentPainter painter, Refresh refresh, long nowNs, int w, int h, double scale) {
+            if (refresh != Refresh.IDLE || !matches(painter, refresh, w, h, scale)) return true;
+            // due 会推进时间。复制失败时下一帧仍需重试。 / due advances the clock. Retry until the copy succeeds.
+            if (!repaintDue) repaintDue = idleCadence.due(nowNs, IDLE_HZ);
+            return repaintDue;
+        }
+
+        // 进入空闲、更换画笔或调整窗口时重置空闲计时，常规刷新保持原节拍。
+        // Start a new idle interval on entry, painter change or resize. Regular paints retain their phase.
+        void painted(ContentPainter painter, Refresh refresh, long nowNs, int w, int h, double scale) {
+            if (refresh == Refresh.IDLE && !matches(painter, refresh, w, h, scale)) {
+                idleCadence.reset();
+                idleCadence.due(nowNs, IDLE_HZ);
+            }
+            repaintDue = false;
             lastPainter = painter;
-            lastPaintMs = now;
+            lastRefresh = refresh;
             physW = w;
             physH = h;
             guiScale = scale;
@@ -283,7 +300,7 @@ public final class ArPanelContentSurface {
             return;
         }
 
-        final long now = Util.getMillis();
+        final long nowNs = System.nanoTime();
         final int cw = canvasW(), ch = canvasH();
         final double scale = mc.getWindow().getGuiScale();
         // 与 GameRenderer 的 GUI pass 同式的正交投影（未取整逻辑尺寸）
@@ -304,10 +321,11 @@ public final class ArPanelContentSurface {
                 spectators.remove(id);
             boolean editing = mc.screen instanceof ArGraphScreen ar && ar.targets(p);
             ContentPainter painter = painterFor(id, editing, ignored -> new ArPanelSpectatorView(p));
-            if (!s.needsPaint(painter, editing, now, cw, ch, scale)) continue;
+            Refresh refresh = editing ? Refresh.EDITOR : ArPanelStreams.active(p) ? Refresh.ACTIVE : Refresh.IDLE;
+            if (!s.needsPaint(painter, refresh, nowNs, cw, ch, scale)) continue;
             if (s.lastPainter == null) mc.getTextureManager().register(s.location, s);
             paint(mc, s, painter, vw, vh, iw, ih);
-            s.painted(painter, now, cw, ch, scale);
+            s.painted(painter, refresh, nowNs, cw, ch, scale);
         }
     }
 

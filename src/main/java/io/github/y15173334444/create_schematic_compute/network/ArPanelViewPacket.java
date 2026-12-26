@@ -25,7 +25,7 @@ public record ArPanelViewPacket(int panelId, UUID panelUuid, long epoch, ArPanel
 
     public static final int MAX_BYTES = 28 * 1024;
     public static final int MAX_DIMENSION = 8192;
-    public static final int UPDATES_PER_SECOND = 10;
+    public static final int UPDATES_PER_SECOND = 24;
     public static final long STALE_NS = 2_500_000_000L;
     private static final StreamCodec<ByteBuf, byte[]> DATA = ByteBufCodecs.byteArray(MAX_BYTES);
 

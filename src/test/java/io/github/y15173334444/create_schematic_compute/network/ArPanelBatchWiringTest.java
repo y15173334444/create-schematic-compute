@@ -272,6 +272,9 @@ class ArPanelBatchWiringTest {
         int surfaces = setup.indexOf("ArPanelContentSurface.renderAll(mc, ArPanelFrame.contentPanels());");
         int quads = setup.indexOf(".drawAllAtHudStage(mc, ArPanelFrame.panels());");
         assertTrue(surfaces > 0 && quads > surfaces, "content surface first, panel quads second");
+        // 20 TPS 只能作后备，常规采样读取本帧画好的光标和视角。
+        // The 20 Hz tick is a fallback. Normal sampling sees the cursor and camera of the rendered frame.
+        assertTrue(setup.indexOf("ArPanelStreams.afterRender(mc);") > quads, "publish after the HUD panel pass");
         assertTrue(renderer.contains("emitFlatQuad(border, m, c,"), "blank screens keep their background");
         assertTrue(read("client/ArPanelClientState.java").contains("for (var panel : ArPanelFrame.panels())"),
             "all visible screens remain eligible for picking");

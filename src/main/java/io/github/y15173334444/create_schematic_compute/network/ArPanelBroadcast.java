@@ -29,11 +29,38 @@ final class ArPanelBroadcast {
     private static long nextEpoch;
     private static final int VIEWER_BYTES_PER_SECOND = 1024 * 1024;
 
-    // 同一观众同时看多块板时也有独立的总字节上限。
-    // Bound aggregate downlink even for a viewer watching multiple active panels.
+    // 同一服务端 tick 可能收到多次采样。按实际时间回填，最多积攒 1/4 秒，避免卡顿后集中转发。
+    // Several samples can arrive in one server tick. Refill continuously, banking at most 250 ms of updates.
+    static final class UpdateBudget {
+        // 一个令牌按十亿份计，逐纳秒回填以保留不足一帧的余量。
+        // Scale each token by a billion so nanosecond refills retain fractional updates.
+        private static final long UNIT = 1_000_000_000L;
+        private static final long CAPACITY = ArPanelViewPacket.UPDATES_PER_SECOND * UNIT / 4;
+        private long credit = CAPACITY;
+        private long last;
+
+        boolean allow(long now) {
+            long elapsed = Math.clamp(now - last, 0L, UNIT);
+            last = now;
+            credit = Math.min(CAPACITY, credit + elapsed * ArPanelViewPacket.UPDATES_PER_SECOND);
+            if (credit < UNIT) return false;
+            credit -= UNIT;
+            return true;
+        }
+    }
+
+    // 观众总字节数和面板补发请求仍按独立的整秒窗口限流。
+    // Keep independent one-second windows for aggregate viewer bytes and per-panel resync requests.
     static final class Budget {
         private long since;
         private int used;
+
+        // 预留包头，空详情心跳同样计入下行预算。
+        // Include a header allowance so even heartbeats count against the downlink budget.
+        boolean allowView(long now, ArPanelViewPacket packet) {
+            return allow(now, 80 + packet.view().details().length, VIEWER_BYTES_PER_SECOND);
+        }
+
         boolean allow(long now, int amount, int limit) {
             if (used == 0 || now - since >= 1_000_000_000L) {
                 since = now;
@@ -110,7 +137,7 @@ final class ArPanelBroadcast {
         // Zero means no details yet. One viewer hitting their budget cannot affect another.
         final Map<UUID, Integer> viewers = new HashMap<>();
         final Latest latest = new Latest();
-        final Budget updates = new Budget();
+        final UpdateBudget updates = new UpdateBudget();
         final Budget requests = new Budget();
 
         Feed(ArPanelEntity panel, ServerPlayer player, ArPanelSessions.Binding binding) {
@@ -146,9 +173,7 @@ final class ArPanelBroadcast {
                 var owner = player.server.getPlayerList().getPlayer(operator);
                 if (owner == null || !ArPanelSessions.isLive(owner, binding)) return;
             }
-            // 预留包头，空详情心跳同样计入下行预算。
-            // Include a header allowance so even heartbeats count against the downlink budget.
-            if (!interest.bytes.allow(now, 80 + packet.view().details().length, VIEWER_BYTES_PER_SECOND)) return;
+            if (!interest.bytes.allowView(now, packet)) return;
             PacketDistributor.sendToPlayer(player, packet);
             if (packet.view().details().length > 0) viewers.put(id, packet.view().revision());
         }
@@ -229,7 +254,7 @@ final class ArPanelBroadcast {
         }
         if (feed.viewers.isEmpty()) return;
         long now = System.nanoTime();
-        if (!feed.updates.allow(now, 1, ArPanelViewPacket.UPDATES_PER_SECOND)) return;
+        if (!feed.updates.allow(now)) return;
         boolean stale = !feed.latest.fresh(now);
         var result = feed.latest.update(packet, now);
         if (result != Latest.Result.ACCEPT) {

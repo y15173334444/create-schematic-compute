@@ -61,8 +61,11 @@ final class ArPanelViewState {
         return true;
     }
 
+    boolean fresh(long now) {
+        return view != null && now - lastUpdate < ArPanelViewPacket.STALE_NS;
+    }
+
     @Nullable Active active(long epoch, long now) {
-        return view != null && now - lastUpdate < ArPanelViewPacket.STALE_NS
-            ? new Active(epoch, view, state) : null;
+        return fresh(now) ? new Active(epoch, view, state) : null;
     }
 }

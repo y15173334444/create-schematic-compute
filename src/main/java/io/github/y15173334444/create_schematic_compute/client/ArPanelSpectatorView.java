@@ -83,10 +83,10 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
                 width / 2, height / 2 - 4, 0xFF9AA7B8);
             return;
         }
-        var camera = ArPanelStreams.camera(panel);
-        if (camera == null) camera = ArPanelCamera.DEFAULT;
-        var active = ArPanelStreams.presentation(panel);
-        if (active != null && active.view().width() >= 64 && active.view().height() >= 48) {
+        var sample = ArPanelStreams.presentation(panel);
+        if (sample != null && sample.active().view().width() >= 64 && sample.active().view().height() >= 48) {
+            var active = sample.active();
+            var camera = sample.camera();
             var view = active.view();
             if (kind != view.kind() || epoch != active.epoch() || owner != camera.ownerNodeId())
                 reset(view.kind(), active.epoch(), camera.ownerNodeId());
@@ -99,7 +99,8 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
         if (kind != null) reset(null, 0, -1);
         screen.width = width;
         screen.height = height;
-        restore(camera);
+        var camera = ArPanelStreams.camera(panel);
+        restore(camera == null ? ArPanelCamera.DEFAULT : camera);
         editor.renderBg(g, -1000, -1000);
     }
 

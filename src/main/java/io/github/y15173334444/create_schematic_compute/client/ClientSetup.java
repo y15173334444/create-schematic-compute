@@ -227,6 +227,8 @@ public class ClientSetup {
         // 先回收超额纹理，再画全部面板。 / Retire excess textures before drawing every visible panel.
         ArPanelContentSurface.renderAll(mc, ArPanelFrame.contentPanels());
         ArPanelRenderer.drawAllAtHudStage(mc, ArPanelFrame.panels());
+        // 画布提交后，指针与运镜都已更新。 / The canvas pass has updated both pointer and camera.
+        ArPanelStreams.afterRender(mc);
     }
 
     /** 不渲染任何东西的实体渲染器 */

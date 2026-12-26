@@ -31,7 +31,7 @@ import java.util.UUID;
 public final class ArPanelStreams {
     private ArPanelStreams() {}
 
-    private static final long UPDATE_NS = 1_000_000_000L / ArPanelViewPacket.UPDATES_PER_SECOND;
+    private static final long RENDER_TIMEOUT_NS = 100_000_000L;
     private static final Map<Integer, Link> links = new HashMap<>();
     private static final Set<UUID> watching = new HashSet<>();
     private static long lastWatch;
@@ -42,7 +42,9 @@ public final class ArPanelStreams {
         boolean tracked;
         ArPanelCamera camera;
         ArPanelCamera sent;
-        long lastCamera, lastSample;
+        long lastCamera, lastRender = born;
+        final ArPanelCadence cadence = new ArPanelCadence();
+        final ArPanelMotion motion = new ArPanelMotion();
         boolean resubscribe;
         boolean sampleFailed;
         ArPanelViewState state = new ArPanelViewState();
@@ -62,12 +64,14 @@ public final class ArPanelStreams {
         }
 
         void sample(Minecraft mc, ArPanelEntity panel, long now) {
-            if (feed.mode() != Mode.SEND || feed.sessionId() <= 0 || now - lastSample < UPDATE_NS
+            if (feed.mode() != Mode.SEND || feed.sessionId() <= 0
                     || !(mc.screen instanceof ArGraphScreen ar) || !ar.readyForEditing()
-                    || !ar.targets(panel) || ar.openingId() != feed.sessionId()) return;
-            lastSample = now;
-            // 采集在两次绘制之间执行。瞬时失效的控件不能打断操作者的游戏 tick。
-            // A widget may disappear between paints. Never abort the operator's tick on a bad sample.
+                    || !ar.targets(panel) || ar.openingId() != feed.sessionId()
+                    || !cadence.due(now, ArPanelViewPacket.UPDATES_PER_SECOND)) return;
+            var current = ar.currentCamera();
+            if (current != null) camera = current;
+            // 控件在切页时可能失效，采集失败不应打断游戏。
+            // A widget may disappear on a page change. A bad sample must not interrupt gameplay.
             ArPanelPresentation captured;
             try {
                 captured = ar.capturePresentation();
@@ -125,8 +129,10 @@ public final class ArPanelStreams {
         if (link == null || !link.watching() || link.feed.epoch() != packet.epoch()
                 || !link.feed.panelUuid().equals(packet.panelUuid()) || !watching.contains(packet.panelUuid())
                 || packet.view() == null || !packet.camera().valid()) return;
-        if (link.state.receive(packet.view(), System.nanoTime())) {
+        long now = System.nanoTime();
+        if (link.state.receive(packet.view(), now)) {
             link.camera = packet.camera();
+            link.motion.accept(link.state.active(packet.epoch(), now), link.camera, now);
             link.resubscribe = false;
         } else if (packet.view().details().length == 0) {
             // 退订被限流后可能只收到序号。重建一次订阅以补全详情。
@@ -158,10 +164,34 @@ public final class ArPanelStreams {
                 && now - link.lastCamera >= 300_000_000L) link.send(null, now);
     }
 
-    static @Nullable ArPanelViewState.Active presentation(ArPanelEntity panel) {
+    private static @Nullable Link observer(ArPanelEntity panel, long now) {
         var link = lookup(panel);
-        return link != null && link.watching() && watching.contains(panel.getUUID())
-            ? link.state.active(link.feed.epoch(), System.nanoTime()) : null;
+        return link != null && link.watching() && watching.contains(panel.getUUID()) && link.state.fresh(now)
+            ? link : null;
+    }
+
+    /** 仅有效订阅且已收到可用状态的面板需要高频重画。
+     *  Only a subscribed panel with fresh state needs the higher spectator rate. */
+    public static boolean active(ArPanelEntity panel) {
+        return observer(panel, System.nanoTime()) != null;
+    }
+
+    static @Nullable ArPanelMotion.Sample presentation(ArPanelEntity panel) {
+        long now = System.nanoTime();
+        var link = observer(panel, now);
+        return link == null ? null : link.motion.sample(now);
+    }
+
+    // 界面状态随渲染采样，避免受每秒 20 次的逻辑更新限制。采样不读取渲染纹理。
+    // Sample UI fields after rendering, independently of the 20 Hz game tick. No texture readback.
+    static void afterRender(Minecraft mc) {
+        if (links.isEmpty() || !(mc.screen instanceof ArGraphScreen ar)) return;
+        var panel = ar.panel();
+        if (panel == null) return;
+        var link = lookup(panel);
+        if (link == null || link.feed.mode() != Mode.SEND) return;
+        link.lastRender = System.nanoTime();
+        link.sample(mc, panel, link.lastRender);
     }
 
     static void tick(Minecraft mc) {
@@ -181,7 +211,9 @@ public final class ArPanelStreams {
                 continue;
             }
             link.tracked = true;
-            link.sample(mc, panel, now);
+            // 隐藏 HUD 时仍维持共享。两条路径共用节拍，恢复绘制时不会补发积压更新。
+            // Keep sharing if the HUD is hidden. Both paths use one clock, with no backlog on resume.
+            if (now - link.lastRender >= RENDER_TIMEOUT_NS) link.sample(mc, panel, now);
             if (link.resubscribe) visible.remove(panel.getUUID());
         }
         long elapsed = now - lastWatch;
@@ -191,6 +223,7 @@ public final class ArPanelStreams {
                 if (link.watching() && !visible.contains(link.feed.panelUuid())) {
                     ArPanelContentSurface.discardSpectator(link.feed.panelId());
                     link.state.clear();
+                    link.motion.clear();
                     link.resubscribe = false;
                 }
             }
