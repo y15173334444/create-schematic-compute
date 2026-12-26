@@ -22,6 +22,9 @@
 
 ### 多人图编辑 / Collaborative graph editing
 
+- 刚建点就关闭图编辑器时，若还有参数、连线或复制内容等待节点 ID，编辑器会先补发再关闭。等待超过 5 秒会提示，玩家可继续等待或再次关闭放弃未发出的改动。 / When edits or copies still need a new node ID, the editor sends them before closing. After five seconds you can keep waiting or close again to discard unsent changes.
+- 多人编辑中，服务器拒绝移动、参数或自定义文本等修改时，编辑器会短暂提示并校正对应字段，保留之后的新输入。超出节点文本总量的写入不再误报成功。 / The editor briefly reports rejected moves, parameter changes and custom text edits. It restores affected fields without overwriting newer input. Writes above the node text limit no longer report success.
+- 服务端按包类型统计限流拒绝与断开次数，修复首次限流日志可能缺失的问题。 / Servers now count rate-limit rejections and disconnects by packet type and log the first rejection correctly.
 - 普通图编辑器和显示布局中的队友光标改用 AR 面板同款 14 像素圆角箭头，保留彩色姓名。本机系统鼠标不变。 / Teammates in the graph and display layout editors now use the AR panel’s 14-pixel rounded arrow with color-coded names. Your system cursor stays unchanged.
 - 光标、拖线端点、节点、批注和显示组件的拖动预览每秒最多同步 24 次，接收端按本地帧率逐帧插值。大选区自动降频、分批发送，松手位置由服务端确认。 / Pointers, wire tips and drag previews for nodes, comments and display elements sync up to 24 times per second and interpolate at the viewer’s frame rate. Large selections use slower, batched updates. The server confirms final positions on release.
 - 修复队友在显示布局选中组件时，普通图中的同号节点可能被误锁的问题。 / Selecting a display element no longer blocks a graph node with the same ID.

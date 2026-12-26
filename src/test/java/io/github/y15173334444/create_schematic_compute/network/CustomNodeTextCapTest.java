@@ -64,6 +64,8 @@ class CustomNodeTextCapTest {
 
         var legal = textOp(1, 0, "x".repeat(32768));
         assertNull(GraphEditOpPacket.opBoundsViolation(legal), "at the cap = legal");
+        assertNotNull(GraphEditOpPacket.opBoundsViolation(GraphOp.reject(legal, ACTOR)),
+            "clients must not submit private server receipts as edits");
         var over = textOp(1, 0, "x".repeat(32769));
         assertEquals("textParamLength=32769", GraphEditOpPacket.opBoundsViolation(over),
             "one past the cap = refused with REJECT semantics (no silent wire truncation)");
@@ -88,12 +90,16 @@ class CustomNodeTextCapTest {
         int gen0 = g.graphGeneration;
 
         // ctrl a ← 20000 字符：落（20000 ≤ 32768）
-        OpExecutor.apply(g, textOp(nid, 0, "a".repeat(20000)));
+        assertSame(n, OpExecutor.apply(g, textOp(nid, 0, "a".repeat(20000))));
         assertEquals(20000, n.customTextParams.get("a").length(), "first write lands");
         assertTrue(g.graphGeneration != gen0, "a landed write bumps the generation");
 
         // ctrl b ← 15000：20000 + 15000 = 35000 > 32768 → 拒（b 不存在，a 原样）
-        OpExecutor.apply(g, textOp(nid, 1, "b".repeat(15000)));
+        var refused = textOp(nid, 1, "b".repeat(15000));
+        assertNull(GraphEditOpPacket.opBoundsViolation(refused), "the packet alone is legal");
+        int beforeRefusal = g.graphGeneration;
+        assertNull(OpExecutor.apply(g, refused), "the session must receive a refusal for the aggregate overflow");
+        assertEquals(beforeRefusal, g.graphGeneration);
         assertFalse(n.customTextParams.containsKey("b"), "aggregate over the cap never lands");
         assertEquals(20000, n.customTextParams.get("a").length(), "the refused op leaves the other control untouched");
 
@@ -107,10 +113,38 @@ class CustomNodeTextCapTest {
 
         // ctrl a ← 10768：32000−10000+10768 = 32768 → 恰在帽上，落；再 +1 → 拒。
         // ctrl a ← 10768: 32000−10000+10768 = 32768 — exactly at the cap, lands; +1 refuses.
-        OpExecutor.apply(g, textOp(nid, 0, "a".repeat(10768)));
+        assertSame(n, OpExecutor.apply(g, textOp(nid, 0, "a".repeat(10768))));
         assertEquals(10768, n.customTextParams.get("a").length(), "exactly at the aggregate cap lands");
-        OpExecutor.apply(g, textOp(nid, 0, "a".repeat(10769)));
+        assertNull(OpExecutor.apply(g, textOp(nid, 0, "a".repeat(10769))));
         assertEquals(10768, n.customTextParams.get("a").length(), "one past the aggregate cap is refused");
+    }
+
+    @Test
+    @DisplayName("TEXT 无效目标、错误槽位和超长文本都返回拒绝，清空文本成功")
+    void textResultMatchesSchemaAndControlLimit() {
+        var spec = new CustomNodeType(MODID + ":mixed", "Mixed", List.of(), List.of(), List.of(
+            new CustomNodeType.CustomParam("enabled", CustomNodeType.CustomParam.ParamKind.BOOL),
+            new CustomNodeType.CustomParam("note", CustomNodeType.CustomParam.ParamKind.TEXT)));
+        CustomNodeRegistry.register(spec);
+        var g = new NodeGraph();
+        var n = g.addNode(NodeType.CUSTOM, spec.id(), 0f, 0f);
+        var missing = g.addNode(NodeType.CUSTOM, MODID + ":absent", 0f, 0f);
+        var builtin = g.addNode(NodeType.CONST, 0f, 0f);
+        int before = g.graphGeneration;
+
+        assertEquals("note", OpExecutor.customTextKey(n, 1));
+        for (var op : List.of(textOp(n.id, -1, "x"), textOp(n.id, 0, "x"), textOp(n.id, 2, "x"),
+                textOp(missing.id, 1, "x"), textOp(builtin.id, 1, "x"), textOp(Integer.MAX_VALUE, 1, "x"))) {
+            assertNull(OpExecutor.customTextKey(g.findNode(op.targetNodeId()), op.paramIndex()));
+            assertNull(OpExecutor.apply(g, op));
+        }
+        assertNull(OpExecutor.apply(g, textOp(n.id, 1, "x".repeat(CustomNodeType.MAX_TEXT_PARAM_LENGTH + 1))));
+        assertNull(n.customTextParams);
+        assertEquals(before, g.graphGeneration);
+
+        assertSame(n, OpExecutor.apply(g, textOp(n.id, 1, "value")));
+        assertSame(n, OpExecutor.apply(g, textOp(n.id, 1, null)));
+        assertEquals("", n.customTextParams.get("note"));
     }
 
     /** 直接构造 legacy 超帽形态（执行器帽会拦增长写入，超帽总量只能来自旧档/装载面）：
@@ -146,7 +180,7 @@ class CustomNodeTextCapTest {
 
         // ① 增长替换：拒（帽不被逃生门绕过）——newTotal = 45000−30000+31000 = 46000 > 45000。
         // A growing replace: refused (the hatch never bypasses the cap).
-        OpExecutor.apply(g, textOp(grow.id, 0, "x".repeat(31000)));
+        assertNull(OpExecutor.apply(g, textOp(grow.id, 0, "x".repeat(31000))));
         assertEquals(30000, grow.customTextParams.get("a").length(), "a growing write on an over-cap node refuses");
 
         // ② 降总替换：落（锁死解除）——a←25000 → newTotal = 45000−30000+25000 = 40000，
@@ -154,7 +188,7 @@ class CustomNodeTextCapTest {
         // 删门必红）。
         // A reducing replace still over the cap: lands — the hatch-band sample (the old
         // rule refuses here, so removing the hatch turns this segment red).
-        OpExecutor.apply(g, textOp(reduce.id, 0, "x".repeat(25000)));
+        assertSame(reduce, OpExecutor.apply(g, textOp(reduce.id, 0, "x".repeat(25000))));
         assertEquals(25000, reduce.customTextParams.get("a").length(), "a reducing write lands on an over-cap node");
 
         // ③ 等总替换（等长换内容）：落——a←'z'×30000 → newTotal = 45000 == 旧总量 45000，
@@ -162,7 +196,7 @@ class CustomNodeTextCapTest {
         // An equal-total replace (same length, new content): lands — the refusal branch's
         // "> total" is strict, so an equal-total write falls on the landing side (this
         // segment goes red if it tightens to ">=").
-        OpExecutor.apply(g, textOp(equal.id, 0, "z".repeat(30000)));
+        assertSame(equal, OpExecutor.apply(g, textOp(equal.id, 0, "z".repeat(30000))));
         assertEquals(30000, equal.customTextParams.get("a").length(), "the equal-total replace keeps the length");
         assertTrue(equal.customTextParams.get("a").startsWith("z"), "an equal-total replace lands (content swaps)");
     }
@@ -180,7 +214,15 @@ class CustomNodeTextCapTest {
         assertTrue(src.contains("textParamLength="), "the violation description is machine-greppable");
         assertTrue(src.contains("lastTextCapWarnMs") && src.contains("TEXT_CAP_WARN_INTERVAL_MS"),
             "the throttled WARN state exists (logging-only, no behavioural reset owed)");
-        assertTrue(src.contains("GraphOp.reject(pkt.op, sp.getUUID())"),
+        assertTrue(src.contains("EditSessionRegistry.rejectUnapplied(sp, pkt.op())"),
             "over-cap ops ride the existing REJECT path (client rolls back)");
+        String registry = Files.readString(Path.of(
+            "src/main/java/io/github/y15173334444/create_schematic_compute/network/EditSessionRegistry.java"));
+        int apply = registry.indexOf("var affected = OpExecutor.apply(targetGraph, op);");
+        int reject = registry.indexOf("GraphEditCorrection.reject(targetGraph, op,", apply);
+        int stop = registry.indexOf("return;", reject);
+        int accept = registry.indexOf("nextVersion(gk)", apply);
+        assertTrue(apply >= 0 && reject > apply && stop > reject && accept > stop,
+            "a refused TEXT must exit before assigning a version, broadcasting or acknowledging");
     }
 }

@@ -4,8 +4,10 @@ import io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox;
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerButton;
 import io.github.y15173334444.create_schematic_compute.graph.FormulaParser;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.OpType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
@@ -52,6 +54,21 @@ final class NodeEditStateFactory {
             // 空/未完成输入：权威值保持上次已提交数 / empty or partial: keep the last committed number
             return lastCommitted;
         }
+    }
+
+    // 收到校正时，失焦提交、撤销和逐键去重都要使用新基线。部分控件不记录撤销或草稿。
+    // Blur, undo and keystroke deduplication must share the corrected baseline.
+    // Some controls have no undo or draft state.
+    private static void bindParamCorrection(GraphEditor.EditState state, int index, EditBox box,
+                                            float[] lastSent, float[] preEdit, String[] draft) {
+        state.fieldCorrections.put(index, correction -> {
+            if (correction.type() != OpType.SET_PARAM) return;
+            lastSent[0] = correction.paramValue();
+            if (preEdit != null) preEdit[0] = lastSent[0];
+            String text = GraphEditor.ff3Faithful(lastSent[0]);
+            if (draft != null) draft[0] = text;
+            box.setValue(text);
+        });
     }
 
     static GraphEditor.EditState create(GraphEditor ed, GraphNode node) {
@@ -116,6 +133,7 @@ final class NodeEditStateFactory {
                         b.setMaxLength(12);
                         b.setValue(GraphEditor.ff3Faithful(idx < node.params.length ? node.params[idx] : 0f));
                         final float[] lastSent = {idx < node.params.length ? node.params[idx] : 0f};
+                        bindParamCorrection(s, idx, b, lastSent, null, null);
                         b.setResponder(text -> {
                             if (ed.suppressEditBoxResponder) return;
                             float newV = resolveParamDraftValue(text, lastSent[0]);
@@ -138,16 +156,18 @@ final class NodeEditStateFactory {
                         String cur = node.customTextParams != null ? node.customTextParams.getOrDefault(cp.key(), "") : "";
                         b.setValue(cur);
                         final String[] lastSent = {cur};
+                        s.fieldCorrections.put(idx, correction -> {
+                            if (correction.type() != OpType.SET_CUSTOM_TEXT) return;
+                            lastSent[0] = correction.stringValue() != null ? correction.stringValue() : "";
+                            b.setValue(lastSent[0]);
+                        });
                         b.setResponder(text -> {
                             if (ed.suppressEditBoxResponder) return;
                             if (text.equals(lastSent[0])) return;
                             if (node.customTextParams == null) node.customTextParams = new java.util.HashMap<>();
                             node.customTextParams.put(cp.key(), text);
-                            var op = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                                io.github.y15173334444.create_schematic_compute.graph.OpType.SET_CUSTOM_TEXT,
-                                ed.host.getBlockPos(), ed.ownerNodeId(), node.id,
-                                0, null, 0f, 0f, 0, 0, 0, 0, idx, 0f, text,
-                                0, 0, 0, 0, null, 0, 0, 0, null, 0L, ed.host.getPlayerUUID());
+                            var op = GraphOp.setCustomText(ed.host.getBlockPos(), ed.ownerNodeId(), node.id,
+                                idx, text, ed.host.getPlayerUUID());
                             ed.sendOp(op);
                             ed.history.recordOp(op, 0, 0, 0, lastSent[0]); // oldStr = 撤销恢复用 / oldStr for undo restore
                             lastSent[0] = text;
@@ -170,6 +190,7 @@ final class NodeEditStateFactory {
             final float[] preEditParam = {node.params[idx]}; // captured before edit session / 编辑会话开始前捕获
             final float[] lastSentParam = {node.params[idx]};
             final String[] lastSentDraft = {GraphEditor.ff3Faithful(node.params[idx])};
+            bindParamCorrection(s, idx, b, lastSentParam, preEditParam, lastSentDraft);
             b.setResponder(text -> {
                 if (ed.suppressEditBoxResponder) return; // remote SET_PARAM setValue → don't echo back
                 // 空 / 未完成输入：权威值保持上次已提交数，只同步草稿文本——对端必须看到
@@ -420,6 +441,7 @@ final class NodeEditStateFactory {
                 final float[] preEditParam = {initial};
                 final float[] lastSentParam = {initial};
                 final String[] lastSentDraft = {GraphEditor.ff3Faithful(initial)};
+                bindParamCorrection(s, idx, b, lastSentParam, preEditParam, lastSentDraft);
                 b.setResponder(text -> {
                     if (ed.suppressEditBoxResponder) return;
                     if (node.params.length <= idx) return; // 旧存档缺参：无处可写 / legacy save with fewer params
@@ -675,6 +697,7 @@ final class NodeEditStateFactory {
             b.setValue(GraphEditor.ff3Faithful(node.params.length > idx ? node.params[idx] : (1f / 20f)));
             final float[] preEditSpd = {node.params.length > idx ? node.params[idx] : (1f / 20f)};
             final float[] lastSentSpd = {preEditSpd[0]};
+            bindParamCorrection(s, idx, b, lastSentSpd, preEditSpd, null);
             b.setResponder(text -> { try {
                 if (ed.suppressEditBoxResponder) return;
                 float newV = Float.parseFloat(text.trim());
@@ -705,6 +728,7 @@ final class NodeEditStateFactory {
             b.setValue(GraphEditor.ff3Faithful(node.params.length > idx ? node.params[idx] : 1f));
             final float[] preEditAmp = {node.params.length > idx ? node.params[idx] : 1f};
             final float[] lastSentAmp = {preEditAmp[0]};
+            bindParamCorrection(s, idx, b, lastSentAmp, preEditAmp, null);
             b.setResponder(text -> { try {
                 if (ed.suppressEditBoxResponder) return;
                 float newV = Float.parseFloat(text.trim());

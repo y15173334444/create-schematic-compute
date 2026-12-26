@@ -15,24 +15,24 @@
 
 | # | 标题 / Title | 症状一句话 / One-line symptom | 修复建议 / Fix direction | 状态 / Status |
 |---|--------------|------------------------------|--------------------------|---------------|
-| 1 | temp-id 挂起队列随关屏丢弃 | 加点后立刻输入、一个 RTT 内关界面 → 重开回到默认值 | op 日志回放（另立项） | 待立项 |
+| 1 | temp-id 挂起队列随关屏丢弃 | 刚建点就编辑并关屏，尚未取得节点 ID 的操作可能丢失 | 等待依赖的 ID，补发后关屏，5 秒超时提示 | ✅ 已修复，双客户端复测通过（2026-12-26） |
 | 2 | 频道释放依赖快照路径（含别名死守卫） | 删除/改名的频道释放靠重编译快照兜底，旧图 diff 双守卫恒空转 | 消除别名死守卫 + 收窄释放窗口（撤销/重做语义随做） | ✅ 已实施（2026-11-21：释放统一走不别名键集差集 + 注册即快照 + 撤销恢复原 owner 重注册；`lastEvaluatedGraph` 字段退役；ChannelSnapshotDiffTest 5 锚，1379 绿） |
 | 3 | 打字途中面板重建（补全弹窗被吞 · 输入框每击键换血） | 公式脚本框打字时补全候选框闪现即失，每次击键整个输入框被换实例 | 三处一批：指纹剔公式文本 + SET_FORMULA 远端定点刷新 + 草稿策略 | ✅ 已实施（2026-11-21 三处一批：指纹剔公式文本 + SET_FORMULA 定点刷新（草稿策略拍板 = 跳过保草稿）+ 回声抑制；FormulaEchoRefreshTest 4 源码锚先红后绿，1388 绿） |
 | 4 | 功放开盖模型越出方块背面 0.75px | `lit=true` 时盖子最外上角到 Z16.75，紧邻方块背面可见穿模 | 铰链前移 1px / 盖子做矮到 8px / 接受现状 | ✅ 已拍板销账（2026-11-21：接受现状，不动模型） |
 | 5 | NBS 笔划分组漏掉按下格（一次笔划 = 两条撤销） | 一次涂抹/擦除笔划要撤销两次：拖过格并成一条、按下格独立一条 | beginBatch 提到落点之前 + 一条回归测试 | ✅ 已实施（2026-11-20，开组责任下放 roll/lane 的 mouseDown，首格与拖过格同批；NbsStrokeBatchTest 双视图负例锚，1331 绿） |
 | 6 | 像素编辑器配色半收编（static final 捕获 + 硬编码按钮/悬停） | 与 NBS 收编前同款病：panel_bg/panel_border 类加载时捕获、按钮/悬停写死，换主题不跟 | 照 NBS 收编的同款映射一次搬 | ✅ 已实施（2026-10-31，1012 绿；三件套四色映射 insetBg/hover/accent/error + 帧选中/拖拽高亮，画布内容色按口径保持内置，回潮锚 PixelEditorThemeAdoptionTest） |
 | 7 | 频道清理残余豁口（ChannelOwner 无图域 + 客户端旗标/镜像清理） | 主图/子图节点 id 撞号时 owner 门失真；syncBusBands/空表 clearBus 靠旗标或镜像语义门控 | ChannelOwner 加图域全链带上 + 两处清理改 owner 门控 | ✅ 已实施（2026-11-21① ChannelOwner 加 ownerNodeId 图域全链带上；② syncBusBands owner 门控经 P1-9 `registerBandsIfNotForeign` 已在位（登记后落地，本批核实保留）；附带 28.2 停机撤向量值；ChannelOwnerGraphDomainTest 5 锚，1384 绿） |
-| 8 | 时序/逻辑节点在 SeatInput 档宿主静默空转（op 注入/旧档形态） | Sensor/ControlSeat 的 4 参 evaluate() 对七类时序/状态节点无 case，输出逐拍冻结 | 档位合一或档外显式拒绝（行为变更） | 🔶 待办（2026-10-25 更新：eval 分派化已落地 main，怪癖按决策 §三-4 原样保留并收敛到单一事实源；**2026-10-31 拍板：档位合一**，✅ 已实施（2026-10-31 档位合一批 0e9cc29）） |
+| 8 | 时序/逻辑节点在 SeatInput 档宿主静默空转 | 传感器和控制椅旧图中的七类时序、状态节点曾持续输出旧值 | 两种宿主使用完整运行状态，按 tick 推进节点 | ✅ 已解决（2026-10-31，`0e9cc29`） |
 | 9 | 节点准入名单仅客户端把守（改包客户端可任意 ADD_NODE） | 服务端 op 链不校验 `BlockNodeAllowances`，改包客户端可把任意类型塞进任意宿主 | 服务端 op 链按准入名单校验，超名单 REJECT（与 K10 服务端化同批） | ✅ 已实施（2026-10-31 准入服务端化批：`graph.NodeAdmission` 准入门 + 装载普查旧档兼容口径，K10 数量上限同批收口；1027 绿） |
-| 10 | AST 与 RPN 双前端并行（旧表示退役时间点未定） | 同一份公式有两套可执行表示并存于 FORMULA 求值（`script.ast` 空 → 旧扁平 RPN 循环；非空 → 刀3 解释器），维护面翻倍 | 单批删除旧路径 | 🔶 待办（拓扑 P5 拆分已把两前端物理分离，退役不再受阻；**2026-10-31 拍板：1.3.0 内退役**——无控制流脚本统一升格 AST，旧扁平 RPN 前端随批删除，✅ 已实施（2026-10-31 双前端退役批）） |
-| 11 | 反向包边成环（blocks ↔ client.editor / network → blocks） | 包归位把同包互访显形为跨包 import，blocks 与 client.editor 互引成环、network 新增回引 blocks 边，与「blocks 回归世界侧」收口叙事反向 | 依赖倒置解环（Host 查询方法 / markDirty 形参收窄 / 窄接口，E2 `EditAckSink` 手法）或接受现状不立分层规则 | 🔶 待办（2026-10-31 补登记，拓扑批 4 注记⑥ 留痕边清单与根因；**2026-10-31 拍板：解环（依赖倒置）**，✅ 已实施（2026-10-31 解环批）） |
+| 10 | AST 与 RPN 双前端并行 | 单行表达式和带控制流的脚本曾走两套解析与执行路径 | 脚本统一解析为 AST，表达式仍用 RPN | ✅ 已解决（2026-10-31） |
+| 11 | 反向包边成环（`client.editor` 与 `EditSessionRegistry` 回引 `blocks`） | 编辑器和协作会话代码曾直接依赖具体方块或界面类 | 宿主提供能力查询，编辑与同步通过接口访问 | ✅ 已解决（2026-10-31） |
 | 12 | 预算兜底未接线（deadline 兑底承诺未兑现） | `deadlineExhausted()` 全仓零调用点，FormulaCompute javadoc 却写着「deadline 仅作兜底（闭式巨脚本的紧急 shed）」——注释替未实现机制背书 | 接线；设置面板新增选项卡 + 两条指令（指令打开设置面板 / 指令直接调整），调整均需 OP，作用域 = 当前世界设置 | ✅ 已实施（2026-10-31，`e8a5ce4` 接线 + `01fcac3` 交互面，1010 绿；shed 语义=保持+升级冻结经追问拍板；审查修正 = 公平计数每 tick 一次 / 编辑清 streak / 控制台可调预算） |
 | 13 | validate 双份 parseScript（同一脚本解析两遍） | `FormulaValidator.validate` 内部完整重跑 `parseScript`，校验路径重复解析 | 去重复用解析产物，单独立批（行为批口径） | ✅ 已实施（2026-10-31，1044 绿；validate 增复用预解析产物重载，三调用点接线，每次击键两次解析降为一次） |
 | 14 | 显示器/HUD 每帧分配（图像墙 GC 抖动） | 3D 每像素 quad 无缓存、HUD 每不透明像素 `new float[8]`、恒渲染不进视锥剔除——图像墙场景顶点与分配线性叠加（复审 P1-4） | 只修分配（3D 按图代际缓存 mesh + HUD 像素四边形数组复用），**不碰恒渲染语义** | ✅ 已实施（2026-10-31，`d9c745a`，1044 绿；mesh 代际缓存 + 像素版本钩子 + HUD 复用缓冲，恒渲染语义原样） |
 | 15 | 1.3.0 公开 API 暴露面（外部模组高精度联动） | 对外联动只有红石兜底 0–15 与动力网邻接两条精路；进程内总线与一批 public static 设施"恰好可达"但无契约 | **两大件**：自定义节点（完全自定义求值 + 可恢复契约与独立预算池 + 名单制准入）+ 宿主套件；节点直连提供者方块，外部频道层砍掉 | ✅ 已实施（波 1 批 A–E 2026-11-01；波 2 宿主套件 2026-11-21，D9/D10 决策记录见探索稿 §8，API 版本独立 0.2.0） |
-| 17 | 公开 API 批 D 承接：ITEM 编辑 UI 与 SET_CUSTOM_TEXT 文本帽 | ITEM 控件存储/op/K15 全通但无点击设置 UI；TEXT 写入服务端无显式帽（wire 32KB 全局帽在，但 32 控件×32KB 按节点聚合 + 撤销快照携带不受限） | 批 D：ITEM 编辑 UI 走 REDSTONE 槽位同款交互；TEXT 帽比照批 B blob 32KB 纪律（执行器拒收+节流告警） | ✅ 已实施（2026-11-01 批 D：`d42762a`+`cba36bf`，1108 绿） |
-| 18 | TEXT 聚合帽静默无回执 + legacy 多键超帽节点编辑锁死 | 执行器聚合帽拒收无回执（客户端乐观 TEXT 悬至下次代同步才收敛——K15 纵深防御有意形态，但与包层 REJECT 不一致）；旧档节点文本总量已在帽上时任何单键替换都过不了帽（替换记账需先降总）→ TEXT 永久改不动 | 批 E：①「降总也放行」逃生门（新总量 ≤ 旧总量的替换写放行，一行条件）；②回执形态另议（op 层带节点上下文的预检或新回执类型） | 🔶 ① 已实施（`5b97c18` 逃生门）；② 待办（回执形态，发版后按需另批） |
 | 16 | ADD_NODE 快照恢复路径不校验内容（K15 钳制可被绕过） | 撤销恢复的 NBT 快照由客户端手工构造且无对账——改包客户端可借合法类型 + 手工快照绕过 op 级钳制 | 恢复路径补同款钳制 + 快照类型与 op.nodeType 一致（2026-10-31 拍板 = 方向①内容卫生 + 深度预扫描） | ✅ 已实施（2026-10-31，1055 绿；三道门 + 常量同源，11 锚 AddNodeSnapshotSanitizeTest；②opLog 对账经勘察否定，见条目实施记录） |
+| 17 | 公开 API 批 D 承接：ITEM 编辑 UI 与 SET_CUSTOM_TEXT 文本帽 | ITEM 控件存储/op/K15 全通但无点击设置 UI；TEXT 写入服务端无显式帽（wire 32KB 全局帽在，但 32 控件×32KB 按节点聚合 + 撤销快照携带不受限） | 批 D：ITEM 编辑 UI 走 REDSTONE 槽位同款交互；TEXT 帽比照批 B blob 32KB 纪律（执行器拒收+节流告警） | ✅ 已实施（2026-11-01 批 D：`d42762a`+`cba36bf`，1108 绿） |
+| 18 | TEXT 聚合帽静默无回执 + legacy 多键超帽节点编辑锁死 | 文本超限曾返回成功，旧图超限后也无法缩短 | 允许等长或缩短，拒绝增长时返回原字段 | ✅ 已修复，超限边界已通过自动化测试（2026-12-26） |
 | 19 | 观测面 evaluatorView 交出活求值器 + 探针每 tick 装箱 | `GraphBlockEntity.evaluatorView()` 名为只读视图、实返活 `GraphEvaluator`（public 面含 `evaluate()` 重入与端口注入等改写口，仅 `nodeCostNsView()` 不可变）——宿主套件波后第三方将拿到此接口；探针每节点每 tick 向耗时表 `put` 新 `Long` 装箱（条目 14 同族分配纪律，量级小） | 宿主套件波前：① evaluatorView 收敛为真只读视图类型（只暴露耗时快照与节点标识解析的窄接口，不交出求值器本体）；② 耗时表改原始类型存储（id → long 开放寻址表，随求值器存亡语义不变），消除装箱 | ✅ 已实施（2026-11-21① 收敛 `EvaluatorObservationView` 真只读窄口② 原始类型开放寻址表去装箱；NodePerfProbeTest +3，1374 绿） |
 | 20 | 观测面板形态待定（规格「观测面板」现以 `/cscperf` 指令交付） | 探索稿 §9 收尾行写「观测面板（per-node 耗时进 perf/debug 设施）」，批 E 交付的是 OP 指令 `/cscperf`（看向宿主打印 top-20），未做 HUD/面板；耗时数据只在服务端求值器，任何面板形态都要新增服务端→客户端同步包与客户端 UI | 三选一待用户拍板：① 维持指令，§9 措辞收口为「观测面 = /cscperf」；② 设置面板「公式预算」页加本宿主 top-N 列表（编辑器内打开时宿主确定，请求/响应包按需取快照）；③ 编辑器内节点耗时角标（持续同步包 + 渲染 + 开关，回归面最大） | ✅ 已拍板（2026-11-21：独立指令面板形态、后续再合并，实施另批） |
 | 21 | 自定义节点引脚类型化（公开 API 开放设计点） | CustomNodeType 引脚仍只有 FLOAT 域；schema 加 pinTypes 的形态未定（API 未冻结，锁早了返工） | 附属开发阶段 API 定型后：schema 引脚声明携带 PinType（缺省 FLOAT），Eval 按声明读写载荷旁路 | 🔶 开放（API 未冻结，附属开发阶段一起定） |
@@ -41,8 +41,8 @@
 | 24 | 迁移回填不校验连线两端声明类型（混接旧档残留类型非法连线） | V8→V9 迁移按拓扑冻结回填 `bandTypes`（按引脚粒度、任一音频对端→AUDIO）后带段化重写 pinId，但不校验回填后连线两端类型是否严格相等——≤v1.2.6.x 旧档同一频段同时喂音频与浮点消费端时，回填 AUDIO 后留下 `audio:频段`→`float:引脚` 的类型非法连线静默存活 | 迁移尾部（回填+带段化后）对每条连线跑一次端点声明类型严格相等校验，不等按剪线纪律剪除；PinTypeMigrationTest 加混接旧档锚 | ✅ 已实施（2026-11-20，带段化后补端点声明类型严格相等校验，不等按「解析不到即剪」剪除；PinTypeMigrationTest 加混接旧档锚，1328 绿） |
 | 25 | 频段手动声明不跨存档（芯片声明=会话内激活器） | 手动声明不接线可放行下游连接，但存档重载后槽位一律回灰、下游线按类型合法性剪除 | 声明来源标记（NBT 旁路一列 + 随声明表同步）——后随类型片只读化拍板整体退役 | ✅ 已拍板（2026-11-08：类型片改只读指示器、手动声明退役，来源标记不再需要） |
 | 26 | 协作在场层渲染层级（远端光标/拖线预览盖住 chrome） | 远端光标标签与拖线预览画在渲染尾段，多人协作时压住工具条/顶栏/弹窗与加节点菜单 | `renderPresenceOverlay(g)` 从渲染尾段移到画布层（`renderNodes` 之后、chrome 之前） | ✅ 已实施（2026-11-20，调用移到 `renderNodes` 之后、`renderButtons`/顶栏之前，`sendPresenceIfNeeded` 心跳留尾段；PresenceOverlayLayerTest 源码锚，1332 绿） |
-| 27 | C→S 限流批暂缓面（接入守护测试 / 突发丢弃致歧 / 预算未接 Config / 事件未进观测口径） | 限流本体已落地（16 条 C→S 全接、1176 绿），四项随批暂缓，详见条目 | 27.1 源码解析守护测试；27.2 客户端补偿（挂步骤 5 控制台批）；27.3 配置面（对齐「可禁兜底」纪律）；27.4 限流事件计入口径（挂步骤 4 / issue #26） | 🔶 暂缓（2026-11-14 限流批登记） |
-| 28 | 维度前缀批暂缓面（AudioBands 同构串值未修 + 停机不清频段向量值） | SignalBus 键空间已按维度隔离（1176 绿），但音频频段五表仍进程级共享、停机也不清频段向量值，详见条目 | 28.1 AudioBands 隔离需独立拍板（其 javadoc 声明跨维度共享是设计性质）；28.2 并入条目 7『频道清理残余豁口』家族或步骤 4 批顺手收口 | 🔶 半收口（28.2 已随条目 7 收口批实施 2026-11-21：停机 owner 门控撤 BUS 频段向量值；28.1 需独立拍板） |
+| 27 | C→S 限流批暂缓面 | 大选区操作触发限流后，本地参数或位置曾与服务端不一致 | 守护注册、按字段校正、分包统计，保留现有预算 | 🔶 部分解决。双客户端联调通过，预算配置暂缓 |
+| 28 | 维度前缀批暂缓面（音频跨维度共享、停机清理 BUS 向量值） | 同名音频频段仍跨维度共享，BUS 向量值曾在宿主停机后残留 | 音频隔离需单独决定，停机时仅清除所属频道的向量值 | 🔶 部分解决。28.1 待决定，28.2 已解决（2026-11-21） |
 | 29 | 控制台等待提示、滚轮回看、粘贴与 help 本地化 | 等待回复时缺少提示，帮助表中英文混排 | 超时可重试，支持回看和粘贴，按请求者的游戏语言返回帮助 | ✅ 已解决（1.3.0 WIP，2026-12-26） |
 | 30 | 口径 A 采集批暂缓面（闭包面每 Post 现算 / VEC3 未记账 / 全通道布尔门） | 采集本体已落地（1257 绿），三处观测期成本/覆盖项随批暂缓，详见条目 | 30.1 有种子的 Post 每趟现算普查，观测期成本实测后再议缓存；30.2 VEC3 记账按步骤 6 实机需求一行面扩大；30.3 per-channel 过滤按实机日志/内存量加一处面 | 🔶 暂缓（2026-11-14 采集批登记，步骤 6 实机后定夺） |
 | 31 | 控制台 hosts 求值序号、bus 同名频道和停机占用 | 同名的私有频道和停机后仍占用的频道不显示 | 按 BUS、PRIVATE 分行，停机时查实际占用 | 🔶 部分解决（1.3.0 WIP，2026-12-26）。仅音频、向量值展示仍暂缓 |
@@ -51,8 +51,8 @@
 | 34 | 畸形 RPN 过解析与括号诊断重复 | 括号不匹配曾导致每 tick 求值异常，解析预检落地后同一处错误会显示两次 | 解析时拒绝畸形括号，校验时每处只提示一次 | ✅ 已解决（2026-11-20 实施解析预检，1.3.0 WIP，2026-12-25 完成诊断去重） |
 | 35 | native 公式后端无强制禁用开关 | 原生库可用时难以单独验证 Java 解释器 | 启动 JVM 时用 `-Dcsc.disableFormulaNative` 跳过原生库加载 | ✅ 已解决（1.3.0 WIP，2026-12-25） |
 | 36 | PERF-8 提交收敛：试验-实证-回滚 → **批语义取证改判（PERF-8′ 死 flush 清除）** | 1.21.1 运行时反编译实证（§方案 3.8）：Screen 渲染逐图元自动 flush、绘制序=提交序，「fill 全落再 text 全落」两段式不存在——三处 per-node flush 是空 flush（−2.87ms÷2048≈1.4µs/次），q04 z 序破绽来自试验的「文本层后置」发射序改动，flush 时序无罪；文本后置纯负收益永久弃案 | PERF-8′＝删除三处死 flush + 注释归真（零 z 序风险，收益同试验实测）；不做任何批门控重设计 | ✅ 取证改判 + PERF-8′ 已实施（2026-11-21，`f4279271`，1399 绿；实机视觉回归 2026-11-21 已通过） |
-| 37 | 编辑器多次 resize 后的会话级渲染劣化 | 同会话多次窗口 resize 后 1024@0.25 场景 canvas 从约 19.8ms 劣化到约 54.8ms（3× 稳态），干净重启即恢复——会话态累积，非代码回归 | 按 resize → Screen.init → GraphJoinPacket 重发的会话状态累积独立取证；与渲染性能线解耦 | 🔶 暂缓（2026-11-14 渲染性能线登记，原 34.2，独立取证） |
-| 38 | CustomNodeEvalTest 梯子测试的墙钟耦合波动（满载翻车一次） | ① 渐进台面 prev=100/budget=5ms 开着破约快车道，「不熔断」靠 spin 200µs<5ms 墙钟假设，满载撑过即提前熔断（expected 21 got 11）；② AudioMixerShapingPerfTest 计时预算断言同族翻车；③ FormulaDedupRideTest 持续注入模拟负载，400 tick 内未收敛 | ① 台面改 prev=1/budget=0.05ms 关闭快车道 + 墙钟膨胀负例锚（保守方案，不动生产）；② 评估后不动（已自校准，放宽削弱牙口）；③ 只在首轮模拟重负载，随后按实际挂起数分配份额 | 🔶 ① 已实施（2026-11-20，1333 绿）；② 暂缓（2026-11-14 登记，负载敏感波动族非产品缺陷）；③ ✅ 已解决（1.3.0 WIP，2026-12-25） |
+| 37 | 编辑器多次 resize 后的会话级渲染劣化 | 同一会话多次调整窗口后，画布耗时曾从约 19.8 ms 增至 54.8 ms | 固定窗口尺寸、节点数和缩放比例，对比多次调整前后的稳态耗时 | 🔶 待实机复测。重复 JOIN 已修复（2026-11-28） |
+| 38 | 高负载下的测试波动（自定义节点、音频混音、公式去重） | 自定义节点测试曾提前熔断，音频计时偶发超限，公式去重测试曾超时 | 修正两项测试的预算与负载设置，保留音频性能阈值 | 🔶 部分解决。自定义节点和公式去重已解决，音频计时暂缓调整 |
 | 39 | Tok 字节码 16B 布局未收窄（常量池化实测未达门，判定关闭） | Tok 枚举实测 16B，常量池化形态实测未达 +3% 判定门、整体回退，代码零落地 | 同窗抖动分布为唯一可靠判定口径（§五.3）；16B 为当前与可预见形态 | 判定关闭（2026-11-21，csc-rust-perf 线实测；39 号此前漏挂汇总行，本次补记） |
 | 40 | 空公式 NBT 往返丢键（全量同步/存档重载把空公式重置回默认 A+B） | save 把空串/0 值当「默认值」跳键（formula、din）——任何 NBT 往返后空公式弹回 "A+B"、face 弹回 2 | FORMULA 节点恒写 formula 键与 din（含空串与 0） | ✅ 已实施（2026-11-21，`dd2b9deb`；FormulaEmptyRoundTripTest 3 锚，1392 绿） |
 | 41 | 全量同步图实例替换后 stale EditState 绑定（改名回车提交回弹 + 双端输入框不一致） | 同 id 签名恒等 → 旧 EditState 被保留，输入框/响应器/busNode 挂在旧图老节点对象上——编辑落死对象、提交撞 issue #10 守卫回弹；**批 7 补层：#10 dirty 门不追踪权威名挪动，过期草稿跨端提交乒乓**；**批 8 补层：选中表/拖动起点表（身份键）同被替换孤儿化——副本拖不动/点选即丢** | busNode 提交判定按 id 重取活节点（`liveBusNode` 五路 + commitBusBox）；整图替换保持静默；**busBox 草稿基线门（`draftBaseMoved`）**；**替换后选中/拖动态按 id 续命 + 节点拖拽并入替换守卫（`ca869329`）** | ✅ 已实施（2026-11-21 三层 + 2026-12-05 `ca869329` 选中/拖动面；GraphReplacementQuietTest 3 锚；多层实机验证） |
@@ -77,42 +77,13 @@
 
 ## 1. temp-id 挂起队列随关屏丢弃（编辑窗口极端形态）
 
-范围 / Scope：`GraphEditor`（统一 op 出口与挂起队列）、`GraphOpHistory`（ACK 重映射）、`GraphEditAckPacket`（ACK 投递约定）
+**症状**　新建节点后立刻输入参数、连线或复制，在服务端分配正式 ID 前关闭编辑器。旧版会清空本地待发队列，重开后节点可能只剩默认值。
 
-### 症状 / Symptom
+**修复与状态**　✅ 已修复，双客户端复测通过（2026-12-26）。主动关闭前先提交输入框、已生效的拖动和布局改动。仅在还有操作或复制组依赖未分配的 ID 时，才暂缓退出会话。回执按主图或子图重映射，依赖全部发出后自动关闭。单独建点、已经发出的普通编辑都无需等待。
 
-新建节点后**立刻**输入参数/连线，并在一个网络往返（RTT）内关闭图编辑器——下次打开编辑器全量同步后，该节点的参数回到默认值，窗口内输入的编辑全部丢失。
+超过 5 秒仍未发完时，编辑器恢复输入并提示风险。继续等待可以接收迟到的回执并补发，此时保留编辑界面。再次主动关闭才放弃剩余未发内容。设备或面板失效、强制换屏和断线不提供离线重放。独立媒体编辑器复用原编辑器，便携终端继续把回执交给内部图。
 
-### 机制 / Mechanism
-
-背景是 temp-id 窗口守卫：加点 op（`ADD_NODE_REQUEST`）携带客户端本地临时 id，服务端按自己的计数器分配真实 id；两者漂移时，ACK 回来之前发出的编辑 op 引用临时 id，服务端 `findNode` 落空会被静默丢弃。守卫的做法是把引用未 ACK 临时 id 的 op 在统一出口（`GraphEditor.sendOp`）**挂起**，ACK 到达（`remapNodeId`）后改写 id 补发。
-
-遗留的极端窗口在 ACK 的投递约定上：ACK 处理器只对**仍打开**的编辑器做重映射与补发（界面已关则有意丢弃该 ACK，约定下次打开走全量同步）。若编辑器在 ACK 回来之前关闭：
-
-- 挂起队列随编辑器实例一起清空（关屏即丢弃未冲刷的挂起 op）；
-- 迟到的 ACK 没有接收者，重映射与补发窗口彻底关闭；
-- 但 `ADD_NODE_REQUEST` 本身早已到达服务端——节点创建成功，只是它在窗口内的参数/连线 op 永远没有补发机会。
-
-### 触发条件 / Trigger
-
-「加点 → 立刻输入 → 一个 RTT 内关界面」。高延迟服务器、或玩家快速开关界面时概率上升；正常输入速度（编辑动作间隔超过一个 RTT）不受影响。
-
-### 影响面 / Impact
-
-仅极端时序窗口。损失范围 = 该节点在窗口内的全部编辑内容（重开后呈默认值）；节点本体与图结构不丢。
-
-### 修复方向 / Fix direction
-
-彻底解法是 **op 日志回放**，把补发窗口从编辑器实例的生命周期解耦：
-
-- 挂起队列下移到 BE/会话级（或服务端 `EditSessionRegistry` 既有 opLog 按其重连回放设计消费），迟到 ACK 仍能触发补发；或
-- 客户端关屏时把未 ACK 的挂起 op 持久化，重开时**先补发、再全量同步**——顺序不能反，否则全量同步会把补发值再次冲掉。
-
-两条路线都要处理与多人并发、撤销/重做语义的交互，建议另立项。
-
-### 状态 / Status
-
-**待立项。** 当前守卫已覆盖绝大多数窗口（仅「关屏时序」例外）。回归锚点：`EditPanelUploadRoundTripTest` 的「新节点 ACK 未回时输入的参数必须在 ID 重映射后仍到达服务端」（该用例覆盖的是窗口内的正常路径，即 ACK 在编辑器仍打开时到达）。
+**验证**　双客户端联调未发现异常。复测时在主图和封装内建点、输入、连线、复制后立即关屏，重开后与另一端核对参数、位置和连线。`GraphCloseWaitTest` 另覆盖 5 秒超时、迟到回执和再次关闭，相关用例见 `SubGraphNodeAckTest`、`GraphCopyAckTest`、`GraphBandUploadTest` 和 `NbsEditorOutletFunnelTest`。
 
 ---
 
@@ -354,49 +325,25 @@
 
 ---
 
-## 8. 时序/逻辑节点在 SeatInput 档宿主静默空转（op 注入/旧档形态）
+## 8. 时序/逻辑节点在 SeatInput 档宿主静默空转
 
-### 症状 / Symptom
+### 症状与触发条件
 
-Sensor / 控制椅图里若出现 DELAY / LATCH / GATE / T_FLIPFLOP / PULSE_EXTEND / LOOP / FUSE
-节点（菜单之外的形态），该节点每 tick 输出冻结（逐拍写回旧值），图"在跑但那几拍是死的"。
+传感器或控制椅的旧图中若有 `DELAY`、`LATCH`、`GATE`、`T_FLIPFLOP`、`PULSE_EXTEND`、`LOOP`、`FUSE`，早期四参数 `evaluate(..., seat)` 会跳过这些节点的状态更新，持续写回初值或上一拍的输出。当时绕过菜单提交的建点请求也可能触发此问题。服务端现由 `NodeAdmission` 结合宿主名单和装载时已有的类型检查建点请求，详见「节点准入名单仅客户端把守」。
 
-### 机制 / Mechanism
+### 修复与验证
 
-求值路径按宿主分档：全状态档（6 参）走 `evalExt`，七类时序/状态节点各有 case；SeatInput 档
-（4 参 `evaluate()`，Sensor/ControlSeat 在用）直接进 `eval()`，而这七类在 `eval()` 的分派里
-**没有 case**——switch 落空后尾部照常记账（`outputs.put(node.id, o.clone())`），把上一拍/
-初始的 `outputValues` 原样写回。GATE 的状态体也在 `evalExt` 档，此路径同样空转。
-菜单准入（`BlockNodeAllowances`）对 Sensor/ControlSeat 本就排除 SEQUENTIAL_STATE / LOGIC
-类，常规搭建踩不到。
+2026-10-25 的求值分派重构保留了当时的行为，见[分派决策 §三-4](eval-category-dispatch-decision.md)。2026-10-31 的 `0e9cc29` 统一了两条求值路径。
 
-### 触发条件 / Trigger
-
-- 改包客户端经 op 通道 `ADD_NODE` 注入（准入名单仅客户端把守，P2-7 同族进路）；
-- 历史/外部存档携带此类节点。
-
-### 影响面 / Impact
-
-无数据破坏；注入/旧档形态下行为**静默错误**（输出冻结而非拒绝或告警）。与音响 writeOutputs
-"防御性接线"（op 通道不校验准入、旧档也可能携带 → 写出口径与全宿主一致）的处置口径不一致：
-求值侧选择了"静默跳过"。
-
-### 修复方向 / Fix direction
-
-两条路择一，随 eval 档统一 / K23 tick 体收敛拍板：SeatInput 档也接全状态三表（档位合一），
-或对档外节点显式拒绝/告警。eval() 分派化后怪癖收敛到单一事实源（`TimingEval.evalState` 七类
-/ `FormulaEval` 缺 GATE case 的缺省语义），改动面小。见
-[`eval-category-dispatch-decision.md`](eval-category-dispatch-decision.md) §三-4。
+- `GraphEvaluator` 的四参数重载经 `evalExt` 把这七类节点交给 `TimingEval.evalState`。直接调用该重载时，状态表仅在本次调用中有效。
+- `SensorBlockEntity` 和 `ControlSeatBlockEntity` 使用 `GraphHost.EvalVariant.FULL_STATE`，将座位输入和宿主的延迟队列、触发器状态、脉冲计时表一起传入。三张表随 `runtime` 保存，跨 tick 保留状态。编辑器接收触发器状态的差量更新。
+- `SeatTierUnificationTest` 覆盖四参数调用时 LATCH、GATE 的即时响应，以及宿主复用状态表时 DELAY 的跨 tick 演进。
 
 ### 状态 / Status
 
-**✅ 已修（2026-10-31 档位合一批）。** 2026-10-17 随 eval() 分派化决策文档定性登记；**2026-10-25 eval() 按 NodeCategory 分派化已落地 main**（三批：EvalContext 落位 → Formula/Timing/Motion 抽取 → 其余七处理器 + 分派翻转），本怪癖按决策 §三-4 **原样保留**（搬迁纪律 = 行为零变更，不顺手修）——现在怪癖收敛到单一事实源：`TimingEval.evalState` 承接七类（evalExt 档）、`TimingEval.eval` 只实现 ACCUMULATOR/INTEGRATOR（4 参档缺省 = 静默空转）、`FormulaEval` 无 GATE。修法本身（档位合一 vs 档外显式拒绝）是**行为变更**，待拍板后另批实施。
+✅ 已解决（2026-10-31）。
 
 ---
-
-**🎯 2026-10-31 拍板 / Ruling（仅登记，实施待排期）**：档位合一——4 参档与全状态档合一，让七类时序/状态节点在 Sensor/ControlSeat 上真正工作。行为变更，实施须独立批次。/ Unify the 4-arg tier with the full-state tier so the seven timing/state types actually run on Sensor/ControlSeat; behaviour change, own batch.
-
-**✅ 2026-10-31 实施完毕 / Implemented（档位合一批，提交 `0e9cc29`）**：4 参档与全状态档合一——`GraphEvaluator` 的 4 参 `evaluate(..., seat)` 重载收编进全状态路径（随调用弃置三表，无状态循环退役，七类一律经 evalExt 落 `TimingEval.evalState`）；`GraphHost.EvalVariant` 四档并三档（SEAT_STATELESS 常量删除），Sensor/ControlSeat 走 seat + `runtimeState` 三表（七类跨 tick 演进、NBT 随 `runtime` 键持久化，旧档携带此类节点即开始正确工作）；⑬ 触发器差分广播随批补挂（用户拍板随带，编辑区 LATCH/GATE/T_FLIPFLOP 实时状态镜像）。BASIC / EMPTY_TABLE 两档不变。行为锚 `SeatTierUnificationTest` 3 例（LATCH/GATE 4 参即时响应、DELAY 统一调用形态跨 tick 演进）+ 矩阵锚翻转与 SEAT_STATELESS 退役锁，998 绿。/ Implemented: the 4-arg overload now delegates to the full-state path (throwaway tables), EvalVariant collapses to three forms, Sensor/ControlSeat ride seat + runtimeState's three tables with the step-13 diff wired in (user scope call); BASIC/EMPTY_TABLE unchanged, 998 tests green.
 
 ## 9. 节点准入名单仅客户端把守（改包客户端可任意 ADD_NODE）
 
@@ -436,83 +383,37 @@ Sensor / 控制椅图里若出现 DELAY / LATCH / GATE / T_FLIPFLOP / PULSE_EXTE
 
 **🎯 2026-10-31 拍板 / Ruling（已实施）**：运行时服务端化——注意各版本整理的各个方块的节点筛选有差异，直接静态校验可能会导致有些旧版本的图用不了；服务端化以运行时校验形态做，须带旧档兼容口径（用户原话约束）。实施时遗留集机制经追问拍板 = **装载时遗留集**（装载后算一次「在场类型 − 现行名单」，会话内永久放行；否决了 op 时在场判定——那会在删光后撤销时丢节点）。/ Runtime server-side validation with a load-time legacy census (ruled over op-time live presence, which would lose nodes on undo after deleting the last instance).
 
-## 10. AST 与 RPN 双前端并行（旧表示退役时间点未定）
+## 10. AST 与 RPN 双前端并行
 
-范围 / Scope：`FormulaParser`（RPN 旧前端本体与模式路由）、`FormulaAstParser`（AST 前端）、
-`FormulaEval`（FORMULA case 的双路径分派）、`GraphNode.ensureScriptParsed`（唯一真相源缓存）
+### 原因与修复
 
-### 症状 / Symptom
+旧版 `FormulaParser.parseScript` 根据脚本语法选择逐行 RPN 或 AST，`FormulaEval` 也要维护两套执行逻辑。2026-10-25 的 `c1c742b` 拆分了解析器，2026-10-31 删除了旧的单行、逐行 RPN 脚本前端和对应的求值循环。
 
-（非用户可见缺陷，属结构性债。）同一份公式脚本存在两套可执行表示：无控制流/向量语法的脚本
-（含旧档单行表达式）编译为扁平 RPN（assignments + outputRpns 的循环求值）；触发 AST 语法的脚本
-解析为刀3 语句树（`FormulaInterpreter` 逐语句执行 + carrier 机制）。`FormulaEval` 的 FORMULA case
-按 `script.ast != null` 在两套路径间分派，双路径都要随公式语义演进同步维护。
+现行脚本统一经 `FormulaAstParser.parseScriptAst` 构造语句树。表达式和输出仍使用 RPN 栈机。`GraphNode.ensureScriptParsed()` 维护的 `cachedScript` 同时供引脚解析和求值使用。空脚本和解析失败时的 `ast == null` 不会切回旧前端。
 
-### 机制 / Mechanism
+### 旧档兼容与验证
 
-`FormulaParser.parseScript` 的模式检测决定产物形态：AST 触发词（控制流关键字/大括号/swizzle/
-向量函数）走 `FormulaAstParser`，其余走逐行 RPN 前端；AST 模式下语句树的表达式叶子本身也是 RPN
-（共享同一 Value 栈机求值），因此「旧前端」特指 parseScript 的逐行解析 + compile 直连形态及其
-求值循环。拓扑审查 §三 P5（2026-10-25 落地，提交 `c1c742b`）已把两前端物理分家，删除旧路径的
-改动面收窄到 FormulaParser 本体与 FormulaEval 的 else 分支，但删除本身是**行为变更**（存量
-脚本的求值路径切换），须单独立项拍板，不在清理线自主范围。
-
-### 修复方向 / Fix direction
-
-先拍板退役时间点与迁移口径：是否把无控制流脚本统一升格 AST（或保持 legacy 快路径到某版本）、
-旧扁平 RPN 前端保留到哪个版本、`isLegacy` 标记与旧档兼容如何退场；随后单批删除旧路径（物理
-分离后删除面已收窄）。
+- 存档保留公式源码和引脚信息，载入时重新解析，无需迁移编译产物。连线按 `pinId` 绑定，旧版额外数字引脚仍可读取。
+- `FormulaUnifiedFrontendTest` 覆盖单行表达式、多行赋值、默认输出、`@output`、多输出顺序、输入变量识别和空脚本等情形。
+- 旧脚本也接受类型检查。括号错误或嵌套超限时解析器报告错误，输出为零。Java 解释器执行语句时若抛出普通异常，整个节点输出清零。单个输出表达式的普通求值异常仅将该输出置零。
 
 ### 状态 / Status
 
-**🔶 待办。** 2026-10-25 拓扑 P5 拆分落地时按暂缓备忘记补登记：拆分解耦了退役决策（先物理
-分离、决策后删一期即可），本条目只登记决策欠账，不阻塞任何在途批次。
+✅ 已解决（2026-10-31）。
 
-**✅ 2026-10-31 实施完毕 / Implemented（双前端退役批）**：旧扁平 RPN 前端单批删除——`parseScript` 的模式路由/旧单行表达式模式/逐行赋值输出解析全部退役，统一走 `parseScriptAst`（表达式叶子仍是共享 Value 栈机 RPN，`compile`/`evaluateValue` 等栈机入口留守服务叶子与 DEBUG 信号）；`FormulaEval` 的 RPN 求值循环删除（`ast==null` 仅剩深度守卫降级形态 = 输出恒 0 + ERROR 徽章 + 去重照记）；`Assignment`/`assignments`/`isLegacy`/`extractVariables`（连测试）随批退场，`ScriptParseResult` 收缩。**旧档兼容口径设计**：① 持久化只存 formula 源文本 + 引脚计数（无编译产物入档），旧档加载（含 GraphMigration 世界加载）即经统一前端重编译，零存档迁移；② 值与引脚面等价——AST 前端设计即对齐旧规则（默认输出=顶层末行独立表达式、赋值序执行、输出后算、inputVars=引用−赋名，parseScriptAst 内两处「与旧模式一致」注记），`FormulaUnifiedFrontendTest` 7 锚钉住旧单行/多行赋值/@output/多输出形态的逐值等价与 extractVariables 引脚面口径（sin(PI)/裸 PI/E=引脚、(PI)/(E)=字面量）；③ 连线按 pinId 名绑定（v1.2.4），变量顺序差异不改连线语义；④ 旧版额外引脚（dynamicInputCount>inputVars 的数字名引脚）口径不动；⑤ 校验口径变化（设计内接受）：原旧路径脚本现在会过类型感知校验（编辑器徽章面，运行时仍 lenient）；⑥ 逐语句错误隔离随旧前端退役（设计内接受）：旧前端逐行 catch（坏赋值→该变量=0、坏输出→该输出=0、其余照常）不再有——升格后坏叶子 RPN 逃到 eval 分支 catch → 整节点输出清零 + 编辑器 ERROR 徽章（原 AST 控制流脚本本就此语义）；影响面仅旧档里**本来就坏的**非控制流脚本，行为从「局部 0 其余工作」变「整节点 0 + 徽章」——坏脚本本就该修，徽章面反而更醒目。1001 绿（1000+7 新锚−6 退役旧锚）。/ Implemented: the flat-RPN frontends are deleted in one batch; legacy-save compatibility = source-text persistence with zero save migration, value/pin-face equivalence pinned by FormulaUnifiedFrontendTest, name-bound connections, legacy extra-pin shapes untouched; former legacy-path scripts now get type-aware validation (editor badges only, by design), and per-statement error isolation retires with the old frontend (a broken leaf now zeroes the whole node with an ERROR badge instead of zeroing one statement — affects only already-broken legacy scripts, by design).
+## 11. 反向包边成环（`client.editor` 与 `EditSessionRegistry` 回引 `blocks`）
 
-**🎯 2026-10-31 拍板 / Ruling（仅登记，实施待排期）**：1.3.0 内退役——无控制流脚本统一升格 AST，旧扁平 RPN 前端单批删除（P5 物理分离后删除面已收窄）。实施含旧档兼容口径设计。/ Retire within 1.3.0: unify all non-control-flow scripts onto the AST frontend and delete the legacy flat-RPN path in one batch.
+### 原因与修复
 
-## 11. 反向包边成环（blocks ↔ client.editor / network → blocks）
+迁移编辑器和协作会话代码（`e831c94`、`5122149`）后，原有的同包访问变成跨包导入。方块界面依赖编辑器，编辑器又需要识别具体的方块界面，形成循环依赖。`EditSessionRegistry` 也直接引用了方块类。
 
-范围 / Scope：`client.editor/GraphEditor`（三处 `host instanceof BlueprintScreen`、一处 `be instanceof GraphBlockEntity`）、
-`network/EditSessionRegistry`（`markDirty`/`getBlockEntity` 对 `GraphBlockEntity`、一处 `instanceof MonitorBlockEntity`）；
-根因与边清单见拓扑评审 §五批 4 注记⑥（2026-10-31 登记）。
-
-### 症状 / Symptom
-
-（非用户可见缺陷，属结构性债。）拓扑批 4 包归位（`e831c94`/`5122149`）把编辑器家族迁入 `client.editor/`、
-`EditSessionRegistry` 迁入 `network/` 后，包图上出现反向边：`client.editor → blocks`（GraphEditor 回引
-BlueprintScreen/GraphBlockEntity）与既有的 `blocks → client.editor`（宿主屏继承 AbstractGraphScreen、调用编辑器）
-互为镜像，blocks ↔ client.editor **成环**；`network → blocks` 亦为新增边。方向与「blocks 回归世界侧」的收口叙事相反，
-将来若立「client 不得回引 blocks」类分层规则，此环是第一个违规点。
-
-### 机制 / Mechanism
-
-耦合不是搬包新造的，是搬包**显形**的：搬迁前这些全是 blocks 包内裸名互访（零 import、零包边），搬后成为跨包 import。
-四处实义耦合各有语义理由——
-① 编辑器按宿主屏具体类型分叉布局（蓝图机顶栏 326px 与按钮命中区异于常规 250px）；
-② GraphEditor 经 `GraphBlockEntity` 接口读封装子图 flipflop 状态渲染徽标；
-③ `EditSessionRegistry.markDirty` 落盘要 BE——但形参 `GraphBlockEntity` 纯属名义（方法体第一行即上转
-`BlockEntity` 调 `setChanged()`）；④ 显示拖拽流 20Hz op 的限流全量同步要认出 `MonitorBlockEntity`。
-环两侧各自都有留守的正当理由：宿主屏按「不给每个宿主立子包（纵切片同包内聚优先）」必须留 blocks，
-编辑器又必须知道宿主几何与宿主 BE 类型——除非宿主屏一并迁走（撕裂纵切片内聚），否则环在包图层面不可消。
-
-### 修复方向 / Fix direction
-
-依赖倒置（同 E2 `EditAckSink` 的缝-实现分离手法）：① 三处 `instanceof BlueprintScreen` 改为问
-`GraphEditor.Host` 接口查询方法（如 `toolbarWidth()`——该缝现成，宿主屏本就实现 Host）；② `markDirty` 形参
-收窄为 `BlockEntity`（一行事，类型本就多余）；③ `MonitorBlockEntity` 那处收成「请求全量同步」窄接口。
-或接受现状——但「client 不得回引 blocks」类分层规则随之不可立。两条路均为代码/结构变更，
-按红线单独立项，不在清理线自主范围。**待拍板**：解环 vs 接受现状（含是否立分层规则）。
+- `GraphEditor.Host` 提供 `toolbarWidth()` 和 `peekSubStateFlipflops()` 等查询，编辑器通过宿主读取顶栏宽度和子图触发器状态。编辑状态通过 `EditStateView` 访问，显示器编辑器通过 `MonitorBeView` 访问宿主。
+- `EditSessionRegistry` 通过 `EditSessionTarget` 操作图和请求同步，`markDirty(EditSessionTarget)` 调用 `setChanged()`。需要合并全量同步请求时使用 `CoalescedFullSync`。
+- `EditSessionTarget` 和 `MonitorBeView` 的签名包含图类型，接口保留在 `graph` 包，与这些类型一起由 Sable 兼容层加载，避免类加载器约束冲突。相关回归见 `SableDeviceNameCrossLoaderTest`。
 
 ### 状态 / Status
 
-**✅ 已修（2026-10-31 解环批）。** 2026-10-31 批 4 收账时按暂缓备忘记补登记：拓扑批 4 注记⑥已留痕边清单与根因，
-本条目登记决策欠账，不阻塞任何在途批次。
-
-**🎯 2026-10-31 拍板 / Ruling（仅登记，实施待排期）**：解环（依赖倒置）——按 E2 EditAckSink 手法：GraphEditor.Host 查询方法（缝现成）/ markDirty 形参收窄为 BlockEntity / MonitorBlockEntity 窄接口。解环后「client 不得回引 blocks」类分层规则可立。/ Break the cycle via dependency inversion (the E2 EditAckSink playbook).
-
-**✅ 2026-10-31 实施完毕 / Implemented（解环批）**：四缝全量倒置——① `GraphEditor.Host` 增能力查询（`toolbarWidth` 默认 250/蓝图 326、`supportsEncapImportExport`、`peekSubStateFlipflops`），GraphEditor 三处 `instanceof BlueprintScreen` 与子图徽标的 level 查找全部换查询（子图徽标改宿主屏答自其 BE）；② `AbstractGraphScreen.getBE()` 收窄为 `EditStateView` 窄视图、`GraphRemoteApplier` 的 `instanceof` 同换（pending-ops 记账面）；③ Monitor 四面板（DisplayEditor/SettingsPanel/LayerPanel/Canvas）经 `MonitorBeView` 窄视图（几何/图/求值快照/HUD 模式/运行态）；④ `EditSessionRegistry` 经 `EditSessionTarget` 窄口（图访问/applyCurrentState/requestFullSync/setChanged）+ `markDirty` 形参收窄（直调 `setChanged()`）+ `CoalescedFullSync` 窄口（Monitor 限流全量同步，`instanceof` 具体类型退役）。**范围注记**：条目 scope 只点名 GraphEditor/EditSessionRegistry 七处，但环要真消须 client.editor 全线回引归零——`AbstractGraphScreen`/`GraphRemoteApplier`/Monitor 面板的存量边同批倒置（同手法自然延伸），机制段「环在包图层面不可消」的悲观结论由此推翻。**跨类加载器约束发现**：窄口签名含图域类型（NodeGraph/EvalSnapshot）者（`EditSessionTarget`/`MonitorBeView`）须住 `graph/` 复制域——与 `blocks.GraphBlockEntity` 同处 Sable 子优先复制域；住共享包会让共享接口签名跨加载器域引用被复制类型，触发 JVM loader constraint（SableDeviceNameCrossLoaderTest 首爆，修法=窄口随复制域）。`EditStateView`/`CoalescedFullSync` 签名全为共享类型，住消费方包无碍。client/editor 与 EditSessionRegistry 回引 blocks **全归零**，`PackageEdgeDirectionTest` 方向锁钉住；「client.editor 不得回引 blocks」分层规则已立（锁测试即规则）。1000 绿（998+2 锁）。/ Implemented: all four seams inverted via host capability queries, EditStateView/MonitorBeView/EditSessionTarget/CoalescedFullSync narrow ports and the markDirty param narrowing; the scope extended to the four residual editor files so the cycle genuinely breaks; graph-domain ports stay in the Sable duplication domain (loader-constraint finding, surfaced by SableDeviceNameCrossLoaderTest); zero reverse edges with a direction-lock test; 1000 tests green.
+✅ 已解决（2026-10-31）。`PackageEdgeDirectionTest` 检查整个 `client/editor/` 目录和 `network/EditSessionRegistry.java` 不得导入 `blocks` 包。该检查的范围仅限上述位置。
 
 ## 12. 预算兜底未接线（deadline 兑底承诺未兑现）
 
@@ -752,31 +653,11 @@ schema 不用 ITEM）。② TEXT 写入：服务端无显式文本帽——wire 
 
 ## 18. TEXT 聚合帽静默无回执 + legacy 多键超帽节点编辑锁死
 
-范围 / Scope：`graph/OpExecutor`（SET_CUSTOM_TEXT 聚合帽）、`network/GraphEditOpPacket`（回执形态）
+**症状**　单个 TEXT 控件合法，但节点的文本总量超过 32,768 个字符时，执行器忽略写入，协作层仍发送成功回执。旧档里本来就超限的节点还曾无法缩短文本。
 
-### 症状 / Symptom
+**修复与状态**　✅ 两项均已修复，超限边界已通过自动化测试（2026-12-26）。旧档允许等长替换和缩短（`5b97c18`）。本批让执行器明确返回失败，协作层向操作者发送 `REJECT`，不递增版本、不记入已接受的操作日志，也不广播给其他人。回执携带可读取的原值，只校正该控件仍有效的最后一次请求，保留其他控件的草稿。
 
-（非用户可见缺陷，属批 D 审查 (b) 登记的两笔残留。）① 执行器聚合帽
-（`OpExecutor.MAX_TEXT_TOTAL_PER_NODE`）拒收**无回执**——客户端乐观 TEXT 悬至下次代同步
-才收敛（K15 纵深防御的有意形态，但与包层 per-control 帽的 REJECT 回执不一致）。②
-**legacy 锁死**：旧档节点文本总量已在帽上（32KB）时，任何单键替换都要先过「新总量 = 总量
-− 旧值 + 新值 ≤ 帽」——总量已在帽上意味着新值必须 ≤ 旧值才放行，但「换短一点」以外的
-等长/变长编辑全部被拒 → 该节点的 TEXT 永久改不动。
-
-### 修复方向 / Fix direction
-
-批 E 承接：①「降总也放行」逃生门——新总量 ≤ 旧总量的替换写放行（一行条件：替换记账的
-拒收分支加 `&& total - oldLen + next.length() > total`）；②回执形态另议（op 层带节点
-上下文的预检 = 预检需图访问，破坏 opBoundsViolation 的纯函数形态；或新回执类型——协议
-面变更）。逃生门先行，回执后议。
-
-### 状态 / Status
-
-🔶 半收口（2026-11-01 批 E）：**① 逃生门已实施**（`5b97c18`，1109 绿——拒收分支加「且在增总」
-条件：新总量 ≤ 旧总量的替换写一律放行；锚 = CustomNodeTextCapTest.escapeHatchForLegacy
-OverCapNode 三段：增长拒/降总落/等总落（后两段对修复前「超帽即拒」规则红）；CHANGELOG 随批）；**② 回执形态仍待办**（op 层带
-节点上下文的预检会破坏 opBoundsViolation 纯函数形态、新回执类型 = 协议面变更——随发版后
-按需另批，无 game 内可见缺陷）。
+**验证**　见 `CustomNodeTextCapTest`、`GraphEditCorrectionTest`、`EditPanelUploadRoundTripTest`。用总量接近上限的多文本控件旧图测试增长、缩短与等长替换。拒绝后输入框应恢复服务端值，失焦不重发，重新输入同一内容仍可提交。
 
 ## 19. 观测面 evaluatorView 交出活求值器 + 探针每 tick 装箱
 
@@ -955,61 +836,41 @@ only wire-derived slots. Cost: one more persisted and synced column.
 
 ✅ 已实施（2026-11-20）。`GraphEditor.render` 把 `renderPresenceOverlay(g)` 从尾段（`sendPresenceIfNeeded` 之后、顶栏/菜单/框选之后）移到 `renderer.renderNodes` 之后、`renderButtons`/顶栏之前——远端光标可见于节点之上、chrome 之下；数据面心跳 `sendPresenceIfNeeded()` 留尾段不动。GUI 绘制顺序无法 headless 观测，按项目 GUI 源码锚惯例加 `PresenceOverlayLayerTest`：钉住裸调用（区别于方法体内委托）须在 `renderNodes` 之后、`renderTopBar`/`renderAddNodeMenu`/`renderBoxSelectRect` 之前；临时还原旧顺序验证该锚确实红、正确顺序绿（非恒真断言）。全量 1332 绿（headless 离线链路）。
 
-## 27. C→S 限流批暂缓面（接入守护测试 / 突发丢弃致歧 / 预算未接 Config / 事件未进观测口径）
+## 27. C→S 限流批暂缓面
 
-范围 / Scope：`network/AllPackets`、`network/C2SPacketRateGuard`（批 `4a73455b`，合并 `a42d2203`，issue #24）
+**状态**　🔶 部分解决（2026-12-26）。本批沿用现有逐包预算与断开阈值。双客户端联调未发现异常。限流拒绝、过期回执与计数由自动化测试覆盖，预算配置继续暂缓。
 
-限流语义本体已全量落地（16 条 C→S 全接、1176 绿）；以下四项随批暂缓，各自另批：
+### 27.1 接入完整性
 
-### 27.1 接入完整性无 headless 防回归
+✅ 当前 27 项客户端到服务端的注册均接入限流。`ArPanelBatchWiringTest.everyClientToServerRegistrationIsRateLimited` 逐项检查注册处是否使用限流包装器。
 
-- 机制：16 条 C→S 接线靠「`grep -c "rateLimited(" AllPackets.java` = `playToServer` 注册数」纪律 + 评审把守；注册面运行期才可观测（NeoForge NetworkRegistry 依赖游戏引导），headless 反射不了。
-- 修复方向：需要时做一个解析 `AllPackets.java` 源码的守护测试（文本级即可挡漏接）。
-/ The wiring-completeness rule has no headless regression guard: registration is only observable at runtime; a source-parsing guard test would suffice when needed.
+### 27.2 被拒操作的客户端校正
 
-### 27.2 被拒 op 的客户端致歧边界
+🔶 已覆盖常用赋值和原有结构回滚。大选区移动后立即改参数，若触发限流，服务端会向仍有编辑权限的发起者返回被拒字段的当前值。节点位置、数值、自定义文本、批注尺寸和颜色、文字颜色、显示布局及排序均按字段处理。主图和子图的同号节点互不影响。客户端只应用该字段最新请求的回执，短暂提示，不重试。新增节点和连线仍走各自的撤销逻辑。其他复合操作未增加通用回放或整图覆盖。
 
-- 机制：拒绝 = 直接丢弃（不排队不重试）。极端合法形态（1100+ 节点多选拖拽 op 洪峰 + 紧接编辑）在桶回填前被丢 → 服务端图短暂落后于客户端本地视图；既有 `pendingLocalOps` 未 ACK 守卫恰好兜住「整图替换回退」这条边，但无主动重同步。
-- 修复方向：客户端侧补偿（如拒绝后请求全量重同步）——步骤 5 / 控制台批候选。
-/ Rejected ops are dropped: an extreme legitimate burst can briefly leave the server graph behind the client's local view (the pendingLocalOps guard covers the graph-replacement edge, but nothing actively resyncs). Client-side compensation is a step-5/console-batch candidate.
+**复测**　两人打开同一设备，在大选区移动后连续输入并再次移动。若触发限流，确认校正结果与另一端一致。同期修改其他字段和子图同号节点，检查新输入保留、提示不叠加。见 `GraphEditCorrectionTest` 和 `EditPanelUploadRoundTripTest`。
 
-### 27.3 逐包预算硬编码未接 Config
+### 27.3 逐包预算配置
 
-- 机制：全部逐包预算表硬编码在 `C2SPacketRateGuard` 常量。
-- 修复方向：若将来要服主可调，需加配置面——动工前先与「多层 API 兜底层须可禁」纪律对齐。
-/ Budgets are compile-time constants; a config surface (aligned with the disableable-fallback discipline) only if operators ever need to tune.
+⏸ 暂缓。逐包预算仍在 `C2SPacketRateGuard` 常量中，未增加服主配置。
 
-### 27.4 限流事件未进观测口径
+### 27.4 限流事件统计
 
-- 机制：断开留痕只有一条 WARN；拒绝 / 断开计数未进任何统计面。
-- 修复方向：步骤 4 采集批（issue #26）可顺带把限流事件计入口径。
-/ Disconnects leave one WARN; reject/disconnect counters belong in the step-4 collection surface.
+✅ `C2SPacketRateGuard.SERVER.statsSnapshot()` 按包类型汇总本次开服以来的拒绝与断开次数，未超限的类型省略。拒绝的 DEBUG 日志每种包每分钟最多一条，每次断开保留 WARN。停服清空计数与节流时间。见 `C2SPacketRateGuardTest`。
 
-### 状态 / Status
+## 28. 维度前缀批暂缓面（音频跨维度共享、停机清理 BUS 向量值）
 
-🔶 暂缓（2026-11-14 限流批登记；27.4 挂步骤 4、27.2 挂步骤 5，其余择机另批）。
+`network/SignalBus` 已按维度隔离信号键（`15d021d2`，issue #23）。音频路由和宿主停机时的向量清理由不同代码处理。
 
-## 28. 维度前缀批暂缓面（AudioBands 同构串值未修 + 停机不清频段向量值）
+### 28.1 音频频段跨维度共享
 
-范围 / Scope：`graph/AudioBands`、`blocks/GraphHost`（停机路径）（批 `15d021d2`，issue #23）
+🔶 待决定。`network/AudioBands` 仍按进程共享音频频段。BUS 音频键由频道名和频段名组成，私有音频直接使用信号名。`EvalContext.consumerKey` 以宿主坐标和节点 ID 标识发布方或消费者。这些键均不含维度。
 
-SignalBus 键空间已按维度隔离（`<维度id>\u0001<逻辑名>`，1176 绿）；以下两项是本批识别出的同族残留，随批暂缓：
+音源、发布时间、所有者与冲突记录按频段保存。每位消费者还有各自的读取进度和新鲜度记录。跨维度的同名频段可能相互影响。现有设计允许共享，是否改为隔离需另行决定。决定时应考虑跨维度收听、冲突处理和消费去重的行为。
 
-### 28.1 AudioBands 的同构串值未修
+### 28.2 宿主停机时清除 BUS 频段向量值
 
-- 机制：BANDS / STAMPS / CONSUMED / OWNERS / CONFLICTS 五表以 `channel\0band` 为键，同样进程级共享、无维度作用域——但其类 javadoc **明文声明**「跨维度共享是既有信号设计的性质」，且新鲜窗自愈不依赖清理。维度前缀批的授权面只收编 SignalBus 键空间。
-- 修复方向：若要同构隔离，AudioBands 键空间需**独立拍板**（动的是频段定义 / 新鲜窗 / 冲突语义的跨维度行为，不是纯清理）。
-/ AudioBands' five tables share the same process-wide `channel\0band` keys without a dimension scope — but its javadoc declares cross-dimension sharing as a design property of the audio signal system, so scoping it is an independent semantic decision, not a cleanup.
-
-### 28.2 停机不清 BUS 频段向量值
-
-- 机制：宿主停机清 `busInternalMap`（标量）但 `VEC3_VALUES` 下 `channel\0band` 的向量值残留至频道注销——维度前缀批规格只授权私有信号撤值；与条目 7『频道清理残余豁口』家族同源。
-- 修复方向：并入条目 7 的收口批，或步骤 4 采集批顺手收。
-/ A host stop clears the BUS internal map (scalars) but the `channel\0band` vectors in VEC3_VALUES linger until the channel unregisters — the step-2 spec only authorized private-signal withdrawal; same family as entry 7.
-
-### 状态 / Status
-
-🔶 半收口（2026-11-14 维度前缀批登记；**28.2 已随条目 7 收口批实施（2026-11-21）**：宿主停机在 owner 门控下撤 `VEC3_VALUES` 的 `channel\0band` 向量值（`clearBusVec3Values`，冲突者停机不清对端的值）——28.2 关闭；28.1 需独立拍板）。
+✅ 已解决（2026-11-21）。此前停机只清空 `busInternalMap` 中的标量，向量残留至频道注销。现在 `GraphHost.onStopRunning` 在当前维度内调用 `BusChannelHelper.clearBusVec3Values`。只有频道所有者与本节点匹配时才撤销对应的 VEC3 值，冲突节点停机不会清除其他宿主的值。回归见 `ChannelOwnerGraphDomainTest.stopWithdrawsVec3BandValuesOwnerGated`。
 
 ## 29. 控制台等待提示、滚轮回看、粘贴与 help 本地化
 
@@ -1087,9 +948,15 @@ SignalBus 键空间已按维度隔离（`<维度id>\u0001<逻辑名>`，1176 绿
 
 🔶 部分解决（1.3.0 WIP，2026-12-26）。本次同名频道与停机占用的单客户端复测通过。音频、向量值展示仍暂缓。当前用「—」表示没有可展示的浮点值，真实浮点零值仍按零显示。
 
+## 32. 跨 BE 环切边批（§5.3 预案，ring 首跑已报 3 个真实自环）
+
+**症状**　[跨设备实测记录](cross-be-step6-verdict.md) 中，三个宿主都读写了自己的频道。环内求值需要明确哪些读操作沿用前一刻的值。
+
+**修复与状态**　✅ 已实施（2026-11-15，`3f4c99ec`、`f137222f`、`7b95b1b8`）。`HostEvalPass` 按拓扑顺序求值，`CutEdgePlanner` 优先切自环，没有自环时按固定顺序选边。其余验证事项见「全局拓扑/切边批暂缓面」。
+
 ## 33. 全局拓扑/切边批暂缓面（S5 专项锚未加 / 双环实机未排期 / 编辑区行高未目检 / perf 留守）
 
-范围 / Scope：`graph/HostEvalOrder`、`graph/CutEdgePlanner`、`graph/ChannelCuts`、`blocks/HostEvalPass`（批 `3f4c99ec`+`f137222f`，登记册条目 32）
+范围 / Scope：`graph/HostEvalOrder`、`graph/CutEdgePlanner`、`graph/ChannelCuts`、`blocks/HostEvalPass`（批 `3f4c99ec`+`f137222f`，见「跨 BE 环切边批」）
 
 全局拓扑重排 + 环切边本体已全量落地（1308 绿、S1–S6 对账在提交正文）；以下四项随批暂缓：
 
@@ -1185,21 +1052,37 @@ FORMULA 节点静默失效（无 ERROR 锚点）；每 tick 一次受控异常�
 
 ## 37. 编辑器多次 resize 后的会话级渲染劣化
 
-- 机制：同一次会话内多次窗口 resize（MoveWindow/全屏切换路径）后，1024@0.25 场景 canvas 从 ~19.8ms 劣化到 ~54.8ms（3×，稳态、非尖峰；jstack 显示 fill 调用内每次 gui/font 切换都 endBatch）。干净重启即恢复——会话态劣化，非本批代码回归；zoom 还会随 resize 被插值回书签值（测量环境怪癖）。
-- 修复方向：独立缺陷，按 init 重跑（resize → `Screen.init` → `GraphJoinPacket` 重发 → 全量同步/焦点重建）的会话状态累积取证；与渲染性能线解耦。
-/ Session-level render degradation after repeated in-session resizes (3× canvas, steady); clean restart recovers. Independent of the perf line; audit the resize→init→re-join state accumulation.
-- **2026-11-28 关联修复（csc-resize-kick 线）**：机制链里「resize → init → GraphJoinPacket 重发」这一半已修——JOIN 从 `init()` 上移 `added()`（上屏恰好一次，resize 不再重 join、不再重发全量快照），连带堵掉「开编辑器拖窗口边缘调分辨率 → JOIN 灌穿限流桶被踢」；本条的渲染劣化是否随重 join 消失待实机复测后再销案。
-/ Related fix (2026-11-28, csc-resize-kick): the resize→init→re-join half of the mechanism chain is fixed — the JOIN moved up to `added()` (once per display; resize no longer re-joins or re-sends the full snapshot), which also seals the "open editor, drag the window edge → JOIN floods the rate bucket → kicked" path; whether this entry's render degradation itself disappears rides a live re-test before closing.
+### 历史观测
 
-## 38. CustomNodeEvalTest 梯子测试的墙钟耦合波动（满载翻车一次）
+2026-11-14 的记录显示，同一会话内多次调整窗口或切换全屏后，1,024 个节点、0.25 倍缩放场景的画布稳态耗时从约 19.8 ms 增至约 54.8 ms，重启客户端后恢复。线程采样中可见 GUI 与字体绘制切换时调用 `endBatch`。调整窗口还可能让缩放回到书签值，两项现象均不足以确定耗时上升的原因。
 
-- 机制（**2026-11-20 代码核实修正**）：登记初版「豁免窗按真实时间到期、梯子提前冻结」**不成立**——首调豁免是 `if (run.measuredCalls++ == 0) return;`，按调用计数，非墙钟。真因是 `gradualLadderStage` 的台面 `budget=5ms/prev=100` 让**破约快车道开着**（prev≥2 且 elapsed≥budget → 立即熔断），「不熔断」全靠 `spinOverSlice` 忙等 200µs 的墙钟耗时 <5ms 这条假设；满载抢占把 elapsed 撑过 5ms 就提前熔断、调用计数冻结在 11（期望 21）。单跑与两次全量复跑均绿，仅 2026-11-14 深夜满载一次翻车；纯 graph/eval 域，与渲染改动零交集。
-- 修复方向（原登记）：预算/豁免窗去墙钟（注入 Clock 或按 tick 计数），断言与机器负载解耦。**实际采纳保守方案**：只改测试台面，不动生产热路径。
-- **第二实例（2026-11-15）**：`AudioMixerShapingPerfTest` 整形内环成本断言（渲染耗时 ≤35% 实时时长）满载翻车一次（30.9ms/80ms 超限），单跑与全量复跑均绿——同族（计时预算断言 × 客户端同机负载），修复方向同上。
-- 状态：🔶 **① 已实施（2026-11-20，保守方案）；② 暂缓（评估后不动）**。① `gradualLadderStage` 台面从 `budget=5ms/prev=100` 改为 `budget=0.05ms/prev=1`：slice 仍 50µs、渐进阈值 75µs 不变，但 prev≤1 域**无破约快车道**——elapsed 再大也只记渐进超份额、不跳熔断，彻底移除「spin 墙钟 <5ms」假设。破约快车道与首调豁免各有独立锚（本测试不再隐含测它们）。新增 `gradualStageIgnoresWallClockInflation`：第二次调用忙等 6ms 模拟满载抢占，断言不熔断、只记一次渐进超份额；旧台面下该锚红、新台面绿（负例对照）。全量 1333 绿（headless 离线链路）。② `AudioMixerShapingPerfTest` 已是 `Math.max(80×0.35, plain×2.0)` 自校准 + 比值帽 + 三轮交错中位，再放宽会削弱 3× 回归信号牙口（测试自身注释「钉子变空气」警告），评估后不动。
-/ Status: (1) implemented 2026-11-20 (conservative): gradualLadderStage stage moved from budget=5ms/prev=100 to budget=0.05ms/prev=1 — slice stays 50µs / 75µs gradual threshold, but the prev<=1 domain has no breach fast lane, so any elapsed only feeds the gradual streak. The "spin wall clock <5ms" assumption is gone. Fast lane and first-call exemption each keep their own anchors. New gradualStageIgnoresWallClockInflation anchor busy-spins 6ms on the 2nd call to simulate a loaded runner: red on the old stage, green on the new. (2) deferred after review: AudioMixerShapingPerfTest already self-calibrates via max(80*0.35, plain*2.0) + ratio pin + interleaved median; loosening further would blunt the 3x regression teeth.
-- **第三实例（2026-12-05，1.3.0 WIP 于 2026-12-25 修复）**：`FormulaDedupRideTest` 两例在 400 tick 内未收敛，原始 main（`c35e35a4`）上也复现过。复查发现每个 tick 都额外上报 200 次挂起，导致每轮只有约 15µs 的份额。短表达式达不到每次调用 256 个 token 的硬超时检查点。测试现仅在首轮模拟重负载，后续按真实挂起数分配份额。仍检查 10 万次迭代、400 tick 上限、同 tick 完成和输出一致，另断言首轮确有挂起、只有一个节点上报挂起、其余节点全部命中去重缓存。生产预算逻辑不变。
-/ The formula deduplication test now simulates load for the first tick only. It checks that just one node yields, every sibling reuses its result, and all finish together within the original 400 ticks. Production scheduling is unchanged.
+### 已修复的重复加入会话
+
+2026-11-28 起，`AbstractGraphScreen.added()` 在界面打开时调用 `joinSession()`。调整窗口会重跑 `init()`，此时不会再次发送 `GraphJoinPacket`。这消除了重复加入触发的整图同步和 JOIN 超限断开。
+
+### 状态 / Status
+
+🔶 画布性能待实机复测。使用同一张图，分别在刚打开、连续调整窗口后和重启客户端后记录稳态耗时。每次采样前恢复相同的窗口尺寸、视野和 0.25 倍缩放，再判断耗时是否仍持续上升。
+
+## 38. 高负载下的测试波动（自定义节点、音频混音、公式去重）
+
+### 38.1 自定义节点渐进降频测试
+
+✅ 已解决（2026-11-20）。`CustomNodeEvalTest` 原先把总预算设为 5 ms、上一轮计数设为 100。高负载下，原定 200 µs 的忙等可能被抢占到超过 5 ms，触发立即熔断，调用次数停在 11 次，预期为 21 次。首调豁免按调用次数判断，与此无关。
+
+`gradualLadderStage` 改用 0.05 ms 总预算和上一轮计数 1，保留 50 µs 份额及 75 µs 渐进阈值，避开立即熔断条件。`gradualStageIgnoresWallClockInflation` 在第二次调用忙等 6 ms，检查只记录一次超额。生产逻辑未变。
+
+### 38.2 音频混音计时
+
+🔶 暂缓调整。`AudioMixerShapingPerfTest` 在同机满载时曾测得每 80 ms 音频块渲染耗时 30.9 ms，复跑通过。[Sable 兼容性复核](sable-compat-report.md) 也记录了同类波动。
+
+当前测试以 800 个声部交错测量三轮，分别取有整形和无整形的中位耗时。以毫秒计，无整形耗时记作 `plain`，整形耗时记作 `shaped`。两项断言分别为 `shaped ≤ max(28, 2 × plain)` 和 `shaped ≤ 1.75 × plain + 2`。保留现有阈值，以便发现明显的性能回退。高负载下的计时波动仍可能出现。
+
+### 38.3 公式去重测试
+
+✅ 已解决（2026-12-25）。`FormulaDedupRideTest` 原先每 tick 都模拟 200 次挂起，导致后续各轮持续分到极短的执行时间，两个用例曾在 400 tick 内无法收敛。
+
+测试现在仅在首轮模拟重负载，随后根据真实挂起数分配预算。仍检查 10 万次迭代、400 tick 上限、同一 tick 完成及输出一致，并验证首轮确实挂起、只有一个节点上报挂起、其余节点都命中去重缓存。生产调度逻辑未变。
 
 ## 39. Tok 字节码 16B 布局未收窄（常量池化实测未达门,判定关闭）
 
@@ -1254,6 +1137,12 @@ FORMULA 节点静默失效（无 ERROR 锚点）；每 tick 一次受控异常�
 ### 状态 / Status
 
 🔶 暂缓（2026-11-21 波 2 批 E 拍板退场留档）。
+
+## 43. GraphSidebar 深双向耦合治理（功能面拆分线收账登记）
+
+**现状**　`GraphSidebar` 仍直接修改 `GraphEditor.gridSnapEnabled`，还调用 `unfocusNameEdit`、`renderPinnedNodeMenu` 和 `tryAddMenuClick`。新增侧栏页面时，界面状态容易分散在两个类中。
+
+**状态**　🔶 暂缓（2026-12-26 复核）。后续可将页面状态留在侧栏，由宿主提供所需查询和操作入口。本批未调整侧栏职责。
 
 ## 44. 连线直改绕过 invalidateTopo（topoVersion 键缓存盲区：transferWiredPins + 批量段邻域索引）
 
@@ -1534,11 +1423,11 @@ NeoForge 的 `ChunkWatchEvent.Watch` 只表示区块已排队。此时补发快�
 
 **实机复测**：分别用常量 10 和 0，保持设备运行并保存退出，重新进入同一世界。直接打开图，确认探针自行显示 `10.000` 或 `0.000`，无需改值或重连。另测停机时重进世界，再启动设备，确认同值恢复。停机且没有历史时显示「暂无采样」符合预期。历史曲线不跨存档保留。
 
-> **编号说明（2026-12-05 合并对账）**：44/45 = 公式检查线登记、治本批重做线收口；46–48 = 治本批重做线登记（复制冲刷 / 私有读方 / 探针）；49–52 = 设置面板抛光线登记（原 46–49，合并 `csc-remap-redo` 时避让重号改号，提交历史里的旧号按此映射读）。汇总表 43 号「GraphSidebar 深双向耦合治理」是既有形态——只有汇总行、无正文段。
+> **编号说明（2026-12-05 合并对账）**：44/45 = 公式检查线登记、治本批重做线收口；46–48 = 治本批重做线登记（复制冲刷 / 私有读方 / 探针）；49–52 = 设置面板抛光线登记（原 46–49，合并 `csc-remap-redo` 时避让重号改号，提交历史里的旧号按此映射读）。
 > Numbering note (2026-12-05 merge reconciliation): 44/45 are the formula-check line's
 > registrations, closed out by the 治本批 redo line; 46–48 are the redo line's; 49–52 are the
 > settings-polish line's former 46–49, renumbered on this merge to dodge the collision — read
-> historical commits through this mapping. Summary row 43 has no body section (pre-existing).
+> historical commits through this mapping.
 
 ## 49. 系统主题收编残余面（方块界面 / 显示器编辑器 / 写死色家族）
 

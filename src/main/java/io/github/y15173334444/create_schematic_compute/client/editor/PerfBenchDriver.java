@@ -153,11 +153,8 @@ final class PerfBenchDriver {
      *  and OS scheduling and can depress the numbers; logged at the end and shown as the
      *  scorecard's second warning row). */
     private boolean sawFocusLoss;
-    /** 测试期间被图 op 出口拦下的用户 op（开测前 <1 RTT 内在途编辑的 ACK 补发等）：暂存到
-     *  restore 后经统一出口重放，不丢数据、也不在测试期污染服务端权威。
-     *  User ops stopped by the graph-op outlet during a test (late ACK flushes for edits made
-     *  just before starting, etc.): queued and replayed through the unified outlet after
-     *  restore — no data loss and no server-authority pollution during the test. */
+    /** 直接走宿主出口的操作在此兜底。编辑器自身的操作与频段上传按序留在编辑器队列。
+     *  Fallback for calls directly to the host outlet. The editor keeps its own ops and band uploads together. */
     private final java.util.ArrayDeque<GraphOp> refusedOps = new java.util.ArrayDeque<>();
 
     PerfBenchDriver(GraphEditor ed) {
@@ -389,13 +386,16 @@ final class PerfBenchDriver {
      *  screen swap also lands here — with no connection the queue is dropped and logged (vanilla
      *  disconnect ordering should never hit it, but the replay path must not depend on that). */
     private void flushRefusedOps() {
-        if (refusedOps.isEmpty()) return;
+        if (refusedOps.isEmpty() && !ed.hasUnsentEdits()) return;
         if (Minecraft.getInstance().getConnection() == null) {
-            LOGGER.warn("[PerfBench] dropping {} queued graph op(s): the client is no longer "
+            if (!refusedOps.isEmpty()) LOGGER.warn("[PerfBench] dropping {} queued graph op(s): the client is no longer "
                 + "connected", refusedOps.size());
             refusedOps.clear();
             return;
         }
+        // 测试期间已获分配 ID 的改名与频段现在可以按提交顺序补发。
+        // Resume renames and band uploads whose IDs were assigned during the run, in commit order.
+        ed.flushDeferredOps();
         for (GraphOp op : refusedOps) ed.sendOp(op);
         refusedOps.clear();
     }

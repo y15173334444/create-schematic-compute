@@ -1,5 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeType;
+import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -112,6 +114,80 @@ class EditPanelUploadRoundTripTest {
         for (var e : new java.util.ArrayList<>(ed.enterActions.entrySet())) {
             e.getValue().run();
         }
+    }
+
+    private static void correctField(GraphEditor editor, GraphEditor.EditState state, GraphOp correction) {
+        OpExecutor.apply(editor.getGraph(), correction, false);
+        editor.suppressEditBoxResponder = true;
+        try {
+            state.refreshCorrectedField(correction);
+        } finally {
+            editor.suppressEditBoxResponder = false;
+        }
+    }
+
+    @Test
+    @DisplayName("数值校正保留相邻草稿，失焦不重发、不产生撤销，允许重新输入被拒值")
+    void correctedNumberResetsCommitAndDraft() {
+        for (var type : List.of(NodeType.PID, NodeType.IMAGE, NodeType.DEBUG_SIGNAL_GEN)) {
+            var host = new StubHost(new NodeGraph());
+            var editor = new GraphEditor(host, null);
+            var node = host.graph.addNode(type, 0, 0);
+            var state = NodeEditStateFactory.create(editor, node);
+            int slot = type == NodeType.DEBUG_SIGNAL_GEN ? 2 : 0;
+            var box = state.fields.get(0);
+            state.fields.get(1).setValue("2.");
+            box.setFocused(true);
+            box.setValue("7.");
+            host.sent.clear();
+
+            correctField(editor, state, GraphOp.setParam(host.getBlockPos(), -1, node.id,
+                slot, 0.0001f, host.getPlayerUUID()));
+            assertEquals("0.0001", box.getValue());
+            assertTrue(box.isFocused());
+            assertEquals("2.", state.fields.get(1).getValue());
+            editor.enterActions.get(box).run();
+            assertTrue(host.sent.isEmpty(), "correction and blur must stay local");
+            assertEquals(0, editor.history.undoDepth());
+
+            box.setValue("7.");
+            assertEquals(1, host.sent.size());
+            assertEquals(7f, host.sent.getFirst().paramValue());
+        }
+    }
+
+    @Test
+    @DisplayName("CUSTOM 混排按 schema 槽位校正 NUMBER 和 TEXT，允许重输同值")
+    void correctedCustomFieldsUseSchemaSlots() {
+        var spec = new CustomNodeType("editpanel:mixed", "Mixed", List.of(), List.of(), List.of(
+            new CustomNodeType.CustomParam("flag", CustomNodeType.CustomParam.ParamKind.BOOL),
+            new CustomNodeType.CustomParam("number", CustomNodeType.CustomParam.ParamKind.NUMBER),
+            new CustomNodeType.CustomParam("text", CustomNodeType.CustomParam.ParamKind.TEXT)));
+        CustomNodeRegistry.register(spec);
+        var host = new StubHost(new NodeGraph());
+        var editor = new GraphEditor(host, null);
+        var node = host.graph.addNode(NodeType.CUSTOM, spec.id(), 0, 0);
+        var state = NodeEditStateFactory.create(editor, node);
+        var number = state.fields.get(0);
+        var text = state.fields.get(1);
+        number.setValue("7.");
+        text.setValue("retry");
+        host.sent.clear();
+
+        correctField(editor, state, GraphOp.setCustomText(host.getBlockPos(), -1, node.id,
+            2, "server", host.getPlayerUUID()));
+        assertEquals("server", text.getValue());
+        assertEquals("7.", number.getValue());
+        correctField(editor, state, GraphOp.setParam(host.getBlockPos(), -1, node.id,
+            1, 3.5f, host.getPlayerUUID()));
+        assertEquals("3.5", number.getValue());
+        assertTrue(host.sent.isEmpty());
+
+        text.setValue("retry");
+        number.setValue("7.");
+        assertEquals(2, host.sent.size());
+        assertEquals("retry", host.sent.getFirst().stringValue());
+        assertEquals(7f, host.sent.getLast().paramValue());
     }
 
     // ── 用例 / cases ─────────────────────────────────────────────────────

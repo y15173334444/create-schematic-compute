@@ -1,9 +1,11 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.LongSupplier;
 
 /**
@@ -310,6 +312,21 @@ public class C2SPacketRateGuard {
      *  payload); the type key is the TYPE id's path. */
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, Bucket>> players = new ConcurrentHashMap<>();
 
+    /** 每种包的互斥裁决次数，按包计数，不按令牌权重计数。
+     *  Mutually exclusive verdict counts for one packet type, counted by packet regardless of token cost. */
+    public record Stats(long rejected, long disconnects) { }
+
+    private static final class Counters {
+        final LongAdder rejected = new LongAdder();
+        final LongAdder disconnects = new LongAdder();
+
+        Stats snapshot() { return new Stats(rejected.sum(), disconnects.sum()); }
+    }
+
+    // 仅保存有超限记录的注册包类型，独立于玩家桶的回收周期。
+    // Only registered packet types with violations are tracked. Totals survive player bucket sweeps.
+    private final ConcurrentHashMap<String, Counters> countersByType = new ConcurrentHashMap<>();
+
     /** 上次顺路回收的时钟戳（构造时以注入时钟播种——避免与任意起点的 nanoTime 相减
      *  溢出）。 / Clock stamp of the last piggybacked sweep (seeded from the injected clock
      *  at construction — subtraction against an arbitrary-origin nanoTime must not
@@ -345,7 +362,35 @@ public class C2SPacketRateGuard {
         ConcurrentHashMap<String, Bucket> types =
             players.computeIfAbsent(playerKey, k -> new ConcurrentHashMap<>());
         Bucket bucket = types.computeIfAbsent(typeKey, k -> new Bucket(now, policy));
-        return bucket.tryAcquire(now, policy, cost);
+        Verdict verdict = bucket.tryAcquire(now, policy, cost);
+        if (verdict != Verdict.ALLOWED) {
+            Counters counters = countersByType.computeIfAbsent(typeKey, k -> new Counters());
+            if (verdict == Verdict.REJECTED) counters.rejected.increment();
+            else counters.disconnects.increment();
+        }
+        return verdict;
+    }
+
+    /** 本次服务端运行以来的只读超限统计，键为包类型路径，不含玩家信息。
+     *  Immutable over-limit totals for this server run, keyed by packet type path without player data. */
+    public Map<String, Stats> statsSnapshot() {
+        Map<String, Stats> snapshot = new HashMap<>();
+        countersByType.forEach((type, counters) -> snapshot.put(type, counters.snapshot()));
+        return Map.copyOf(snapshot);
+    }
+
+    /** 单类日志只读取对应的计数器。 / Log one type without copying the whole table. */
+    Stats statsFor(String typeKey) {
+        Counters counters = countersByType.get(typeKey);
+        return counters == null ? new Stats(0, 0) : counters.snapshot();
+    }
+
+    /** 停服后同一 JVM 可能再开新存档，令牌桶与统计均从头开始。
+     *  A new world in the same JVM must start with fresh buckets and totals. */
+    void clearServerState() {
+        players.clear();
+        countersByType.clear();
+        lastSweepNanos.set(clockNanos.getAsLong());
     }
 
     /** 测试与运维观测面：当前活桶总数（玩家 × 类型展平）。 / Test/ops view: the total

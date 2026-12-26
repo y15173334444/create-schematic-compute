@@ -455,9 +455,7 @@ final class GraphSelectionOps {
         if (tn != null && tn.type == NodeType.BUS_OUT
             && hc.toPin >= 0 && tn.signalBands != null && hc.toPin < tn.signalBands.size()) {
             ed.bus.syncBusBands(tn);
-            net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                    ed.host.getBlockPos(), tn.signalName, tn.signalBands, tn.id));
+            ed.uploadBusBands(tn);
         }
         // 删除参数引脚连线后刷新编辑区（恢复输入框） (Refresh edit area after removing param pin connection, restoring input box)
         if (tn != null && hc.toPin >= tn.functionalInputs() && ed.expandedNodeIds.contains(hc.toId)) {

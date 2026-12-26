@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -37,6 +38,8 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     protected final BlockPos blockPos;
     /** 节点图编辑器 / node graph editor */
     protected final GraphEditor editor;
+    private final GraphCloseWait closeWait = new GraphCloseWait();
+    private boolean escapeDown;
     private final GraphIdleSession idle = new GraphIdleSession(System.nanoTime());
     private GraphIdleShowcase idleShowcase;
 
@@ -118,38 +121,63 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // BE 失效（方块被破坏 / 被卸载）时自动关闭，与迁移前 containerTick 行为一致
         // auto-close when the BE is gone (block broken / chunk unloaded) — same as pre-migration containerTick
         if (!isBlockEntityValid()) {
-            onClose();
+            closeInvalidated();
             return;
         }
+        // 回执可能又触发子图建点或整组复制，等本次处理全部结束再退出。
+        // A receipt can trigger child adds or a whole duplicate batch. Let the handler finish first.
+        if (closeWait.shouldFinish(editor.hasUnsentEdits(), closeTimeNs())) {
+            // 建点被拒也会结束等待，关屏时将尚未看见的提示交给操作栏。
+            // A rejected add can finish the wait before the notice is drawn. Keep it visible after closing.
+            if (minecraft != null && editor.corrections.showNotice(System.nanoTime()))
+                editor.showActionBarError("gui.create_schematic_compute.editor.edit_rejected");
+            finishClose();
+            return;
+        }
+        if (closeWait.waiting()) return;
         editor.clientTick();
     }
 
     @Override
     public void onClose() {
-        // 关屏前先取消性能测试：否则临时图 / 测试相机会被 preClose / 临时视角书签
-        // 存成用户状态（取消路径会恢复用户图、相机与缩放）。
-        // Cancel a running perf test before closing: otherwise the temporary graph / test
-        // camera would be persisted as user state by preClose / the temp-view bookmark
-        // (cancel restores the user graph, camera and zoom).
-        editor.perfBench.cancel();
-        preClose();                               // 子类钩子：关界面前把 EditBox 输入写回 BE 等 / subclass hook: write EditBox input back to the BE etc.
+        requestClose(isBlockEntityValid());
+    }
+
+    /** 面板或宿主失效时不能再等待回执。 / An invalidated host or panel can no longer wait for replies. */
+    protected final void closeInvalidated() { requestClose(false); }
+
+    protected final boolean waitingToClose() { return closeWait.waiting(); }
+
+    long closeTimeNs() { return System.nanoTime(); }
+
+    private void requestClose(boolean valid) {
+        if (!closeWait.waiting()) {
+            if (!editor.hasUnsentEdits()) closeWait.reset();
+            // 先恢复用户图，再把输入框和布局草稿变成操作。它们可能刚好引用尚未确认的节点。
+            // Restore the user graph first. Field and layout commits may themselves need pending IDs.
+            cancelPerfTestIfRunning();
+            if (valid) {
+                editor.commitPendingDragsForClose();
+                editor.commitPendingEditsForClose();
+            }
+            preClose();
+        }
+        if (!valid || closeWait.request(editor.hasUnsentEdits(), closeTimeNs())) finishClose();
+    }
+
+    /** 会话到此才结束。等待期间保留计数、临时 ID 与回执路由。
+     *  End the session only here. Keep the ledger, temporary IDs and receipt routing alive while waiting. */
+    protected void finishClose() {
+        closeWait.reset();
         var be = getBE();
         if (be != null) be.setPendingLocalOps(0);   // 复位本地编辑 op 守卫（对应 5892caa 的 pendingLocalOps 修复）/ reset pending-op guard
         editor.onClose();                         // 保存临时视角书签 / save temporary view bookmark
         editor.clearRemotePresences();
-        // 离开多人协作编辑会话 / leave collaborative editing session
-        // （像素编辑器转移时跳过：屏幕被独立 PixelEditorScreen 替换，但会话必须保持——
-        //  像素编辑器屏不 join/leave，关闭后重建本屏再正常 join，幂等）
-        // (skipped during pixel-editor transfer: the screen is replaced by the standalone
-        //  PixelEditorScreen but the session must stay alive — the pixel-editor screen never
-        //  joins/leaves; the rebuilt screen re-joins idempotently afterwards)
-        if (!skipLeaveOnClose()) leaveSession();
+        // 独立媒体页切换只触发 removed()。真正关闭时才离开会话。
+        // Media transfers only call removed(). Leave when the original editor actually closes.
+        leaveSession();
         super.onClose();
     }
-
-    /** 关闭时是否跳过离开协作会话（像素编辑器转移用）。默认 false。
-     *  Whether to skip leaving the edit session on close (pixel-editor transfer). Default false. */
-    protected boolean skipLeaveOnClose() { return false; }
 
     @Override
     public void render(GuiGraphics g, int mx, int my, float pt) {
@@ -224,8 +252,28 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // / zoom (restore happens on finish and on cancel alike).
         if (bench) editor.perfBench.afterRender(perfNow, frameDelta, perfCanvasNs);
         drawWakeOverlay(g, bench ? null : wake);
+        if (closeWait.waiting()) drawEditNotice(g, "close_waiting", true);
+        else if (closeWait.timedOut()) drawEditNotice(g, "close_timeout", false);
+        else if (editor.corrections.showNotice(System.nanoTime())) drawEditNotice(g, "edit_rejected", false);
+        else if (editor.showSettingsWait()) drawEditNotice(g, "close_waiting", true);
         // tooltip 由 GraphEditor/NodeRenderer 自行绘制（AbstractContainerScreen.renderTooltip 仅画槽位提示，无槽位界面下为空操作）
         // tooltips are drawn by GraphEditor/NodeRenderer themselves; AbstractContainerScreen.renderTooltip only draws slot tips (no-op without slots)
+    }
+
+    /** 超时提示保留到回执到齐或用户再次关闭。 / Keep the warning until the replies arrive or the player closes again. */
+    private void drawEditNotice(GuiGraphics g, String key, boolean waiting) {
+        int w = canvasWidth(), h = canvasHeight();
+        var message = Component.translatable("gui." + SchematicCompute.MOD_ID + ".editor." + key);
+        var lines = font.split(message, Math.max(1, w - 24));
+        int y = h - 12 - lines.size() * font.lineHeight;
+        g.pose().pushPose();
+        g.pose().translate(0, 0, 500);
+        g.fill(0, y - 4, w, h - 8, 0xE0101010);
+        for (var line : lines) {
+            g.drawCenteredString(font, line, w / 2, y, waiting ? 0xFFFFFFFF : 0xFFFFCB62);
+            y += font.lineHeight;
+        }
+        g.pose().popPose();
     }
 
     /** 唤醒淡出的黑罩：纯黑、无深度测试，phase A 罩演示、phase B 罩编辑器。
@@ -341,7 +389,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // 避免观众/录制者点窗口聚焦时误触而被提前结束。
         // During the cinematic run every click is swallowed (including the hidden sidebar):
         // Esc is the only cancel action, so clicking to focus the window cannot end the run.
-        if (editor.perfBench.isRunning()) return true;
+        if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         // 切换绑定在模组自有键位表（EditorKeys.IDLE_TOGGLE），不占原版键位。
         // The toggle binds in the mod's own key table (EditorKeys.IDLE_TOGGLE), not vanilla's.
         boolean toggle = !isPixelEditorOpen() && allowsIdleMode() && EditorKeys.matchesIdleToggleClick(btn);
@@ -351,21 +399,27 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // 启动测试的按键已被待机时钟记为按下。即使编辑器锁定也要清除这条记录。
         // The idle clock saw the click that started the run. Clear its hold even while input is locked.
         boolean consumed = idle.mouseReleased(btn, System.nanoTime());
-        return editor.perfBench.isRunning() || consumed || handleMouseReleased(mx, my, btn);
+        return closeWait.waiting() || editor.perfBench.isRunning() || consumed || handleMouseReleased(mx, my, btn);
     }
     @Override public final void mouseMoved(double mx, double my) {
-        if (editor.perfBench.isRunning()) return; // 运行中不更新悬停 / no hover tracking while running
+        if (closeWait.waiting() || editor.perfBench.isRunning()) return; // 运行中不更新悬停 / no hover tracking while running
         if (!idle.mouseMoved(System.nanoTime())) handleMouseMoved(mx, my);
     }
     @Override public final boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
-        if (editor.perfBench.isRunning()) return true;
+        if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         return idle.mouseDragged(btn, System.nanoTime()) || handleMouseDragged(mx, my, btn, dx, dy);
     }
     @Override public final boolean mouseScrolled(double mx, double my, double sx, double sy) {
-        if (editor.perfBench.isRunning()) return true;
+        if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         return idle.activity(System.nanoTime()) || handleMouseScrolled(mx, my, sx, sy);
     }
     @Override public final boolean keyPressed(int key, int sc, int mod) {
+        if (key == 256) {
+            // 长按 Esc 的重复事件不能确认放弃。 / Holding Esc across the timeout cannot confirm discard.
+            if (escapeDown && closeWait.timedOut()) return true;
+            escapeDown = true;
+        }
+        if (closeWait.waiting()) return true;
         // 性能测试运行中吞掉全部键盘：Esc（256）只取消测试，不关屏；F9 在测试期间也失效。
         // While a perf test runs every key is swallowed: Esc (256) only cancels the test and
         // never closes the screen; F9 is inert for the duration too.
@@ -377,11 +431,12 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         return idle.keyPressed(key, System.nanoTime(), toggle) || handleKeyPressed(key, sc, mod);
     }
     @Override public final boolean keyReleased(int key, int sc, int mod) {
-        if (editor.perfBench.isRunning()) return true; // 与 keyPressed 同一把输入锁 / same input lock
+        if (key == 256) escapeDown = false;
+        if (closeWait.waiting() || editor.perfBench.isRunning()) return true; // 与 keyPressed 同一把输入锁 / same input lock
         return idle.keyReleased(key, System.nanoTime()) || handleKeyReleased(key, sc, mod);
     }
     @Override public final boolean charTyped(char ch, int mod) {
-        if (editor.perfBench.isRunning()) return true;
+        if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         return idle.charTyped(System.nanoTime()) || handleCharTyped(ch, mod);
     }
 
@@ -441,6 +496,8 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
      *  explicit convergence beats relying on "nobody will save it". */
     @Override
     public void removed() {
+        escapeDown = false;
+        closeWait.reset();
         cancelPerfTestIfRunning();
         super.removed();
     }
@@ -508,7 +565,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         }
         var be = getBE();
         if (be != null) be.setPendingLocalOps(be.getPendingLocalOps() + 1);     // 本地编辑 op 计数（回弹保护）/ count local edit op
-        PacketDistributor.sendToServer(new GraphEditOpPacket(op));
+        PacketDistributor.sendToServer(new GraphEditOpPacket(editor.corrections.track(op)));
     }
     @Override public void onRemoteOp(GraphOp op) { editor.onRemoteOp(op); }
 

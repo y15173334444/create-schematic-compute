@@ -35,18 +35,11 @@ public final class OpExecutor {
      *  index, so one op claiming 2³¹-1 allocated a tens-of-GB array.</p> */
     public static final int HOTBAR_SLOTS = 9;
 
-    /** 单节点全部 TEXT 控件的文本总量帽（批 D，条目 17②）。包层 per-control 帽
-     *  （api.CustomNodeType.MAX_TEXT_PARAM_LENGTH）只限单条；32 控件 × 32KB 按节点
-     *  聚合无界才是条目记录的真实暴露面——比照批 B 状态 blob「32KB/节点」纪律，
-     *  聚合超帽拒收（不写入不 bump；包层预检看不到节点现有文本，聚合裁定只能住
-     *  执行器，客户端超帽表现为静默不生效——与 K15 纵深防御同口径）。
-     *  <p>Per-node total TEXT cap across every TEXT control (batch D, entry 17②). The
-     *  packet layer's per-control cap bounds a single text only; 32 controls × 32KB
-     *  aggregated per node unbounded is the exposure the entry records — mirroring the
-     *  batch-B state-blob "32KB per node" discipline, an aggregate over the cap is
-     *  refused (no write, no bump; the packet pre-check cannot see the node's existing
-     *  texts, so the aggregate ruling can only live in the executor — an over-cap client
-     *  write silently does not land, the K15 defense-in-depth shape).</p> */
+    /** 单节点全部 TEXT 控件的总字符上限。执行器根据当前文本裁定，拒绝时返回 null，
+     *  由服务端回送 REJECT。旧存档已超限时，仍可等长替换或缩短文本。
+     *  Total character limit across a node's TEXT controls. The executor checks the live
+     *  values and returns null on refusal so the server sends REJECT. Legacy nodes above
+     *  the limit still allow replacements that leave the total unchanged or reduce it. */
     public static final int MAX_TEXT_TOTAL_PER_NODE = 32768;
 
     /** IMAGE_SEQUENCE 帧列表扩容上限。K15 上界：帧仅由用户在像素编辑器手动逐帧添加
@@ -540,52 +533,27 @@ public final class OpExecutor {
             }
 
             case SET_CUSTOM_TEXT -> {
-                // 公开 API 波 1 批 C：自定义节点 TEXT 参数写入（paramIndex = schema 序位，
-                // stringValue = 文本）。按 schema 校验 kind==TEXT；非 CUSTOM / 非 TEXT /
-                // 序位越界一律拒收（fail-closed，不写入不 bump）。
-                // Public-API wave 1 batch C: a custom node's TEXT param write (paramIndex =
-                // the schema slot, stringValue = the text). Schema-validated kind==TEXT;
-                // non-CUSTOM / non-TEXT / out-of-range slots are refused (fail-closed — no
-                // write, no bump).
                 var n = graph.findNode(op.targetNodeId());
-                if (n != null && n.type == NodeType.CUSTOM) {
-                    int slot = customParamSlot(n, op.paramIndex(), CustomNodeType.CustomParam.ParamKind.TEXT);
-                    if (slot >= 0) {
-                        String next = op.stringValue() != null ? op.stringValue() : "";
-                        // 纵深防御 ①（K15 同款）：per-control 单条帽——包层预检已按同源常量
-                        // REJECT，此处再拦（直连执行器的路径绕不过线缆帽时兜底）。
-                        // Defense in depth ① (the K15 shape): the per-control cap — the
-                        // packet pre-check already REJECTs on the same-source constant; this
-                        // re-checks (a backstop for callers reaching the executor directly).
-                        String key = CustomNodeRegistry.get(n.customId).params().get(slot).key();
-                        if (next.length() > CustomNodeType.MAX_TEXT_PARAM_LENGTH) yield n;
-                        // 纵深防御 ②：per-node 聚合帽（MAX_TEXT_TOTAL_PER_NODE，替换记账：
-                        // 现有总量 − 旧文本 + 新文本）。超帽拒收：不写入、不 bump。
-                        // Defense in depth ②: the per-node aggregate cap
-                        // (MAX_TEXT_TOTAL_PER_NODE, replace-accounting: existing total −
-                        // old text + new text). Over the cap: refused — no write, no bump.
-                        int total = 0;
-                        if (n.customTextParams != null)
-                            for (var v : n.customTextParams.values()) total += v.length();
-                        int oldLen = n.customTextParams != null && n.customTextParams.containsKey(key)
-                            ? n.customTextParams.get(key).length() : 0;
-                        // 逃生门（条目 18①，批 E）：「降总也放行」——新总量不增（≤ 旧总量）
-                        // 的替换写放行。否则 legacy 多键超帽节点（总量已在帽上）的任何
-                        // 单键编辑都被锁死：新值必须 ≤ 旧值才可能过帽，等长/变长编辑全拒
-                        // → TEXT 永久改不动。增长仍一律拒（帽不被绕过）。
-                        // Escape hatch (entry 18①, batch E): a replace that does not grow
-                        // the total (newTotal ≤ old total) always lands. Without it a
-                        // legacy multi-key over-cap node (total already at the cap) is
-                        // locked: any single-key edit must shrink first, so equal/longer
-                        // edits refuse forever — the node's TEXT becomes permanently
-                        // uneditable. Growing writes are still refused (the cap holds).
-                        int newTotal = total - oldLen + next.length();
-                        if (newTotal > MAX_TEXT_TOTAL_PER_NODE && newTotal > total) yield n;
-                        if (n.customTextParams == null) n.customTextParams = new java.util.HashMap<>();
-                        n.customTextParams.put(key, next);
-                        graph.bumpGeneration();
-                    }
+                String key = customTextKey(n, op.paramIndex());
+                if (key == null) yield null;
+                String next = op.stringValue() != null ? op.stringValue() : "";
+                // 直接调用执行器时也要遵守单控件上限。 / Direct calls also enforce the per-control limit.
+                if (next.length() > CustomNodeType.MAX_TEXT_PARAM_LENGTH) yield null;
+
+                // 替换只计增量。旧档即使已超限，也能逐个缩短或等长改写控件。
+                // Count only the delta so legacy nodes already over the cap can still
+                // shrink one control at a time or replace it with text of equal length.
+                int oldLength = n.customTextParams == null ? 0 : n.customTextParams.getOrDefault(key, "").length();
+                int delta = next.length() - oldLength;
+                if (delta > 0) {
+                    int total = 0;
+                    if (n.customTextParams != null)
+                        for (var value : n.customTextParams.values()) total += value.length();
+                    if (total + delta > MAX_TEXT_TOTAL_PER_NODE) yield null;
                 }
+                if (n.customTextParams == null) n.customTextParams = new java.util.HashMap<>();
+                n.customTextParams.put(key, next);
+                graph.bumpGeneration();
                 yield n;
             }
 
@@ -931,6 +899,15 @@ public final class OpExecutor {
             }
         }
         return false;
+    }
+
+    /** 文本写入与拒绝回执按同一份 schema 定位控件。目标或 TEXT 序位无效时返回 null。
+     *  Writes and rejection receipts resolve controls against the same schema.
+     *  Returns null for an invalid target or TEXT slot. */
+    public static String customTextKey(GraphNode node, int paramIndex) {
+        if (node == null || node.type != NodeType.CUSTOM) return null;
+        int slot = customParamSlot(node, paramIndex, CustomNodeType.CustomParam.ParamKind.TEXT);
+        return slot < 0 ? null : CustomNodeRegistry.get(node.customId).params().get(slot).key();
     }
 
     /**

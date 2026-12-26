@@ -75,10 +75,6 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     // 只在显示布局模式接管画布。 / Take over the canvas only in layout mode.
     private final GraphEditor.CanvasInput displayCanvas = displaySource;
 
-    /** 像素编辑器转移时跳过离开协作会话（委托显示编辑器，消费一次即复位）。
-     *  Skip leaving the collab session during pixel-editor transfer (delegated). */
-    @Override protected boolean skipLeaveOnClose() { return displayEditor.consumeSkipLeave(); }
-
     // ── Double-click tracking ──
     private long lastClickTime = 0;
     private int lastClickNodeId = -1;
@@ -174,13 +170,8 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
 
     // ── Pixel editor (独立 Screen / standalone PixelEditorScreen, v1.2.6+) ──
 
-    /** 双击 IMAGE/IMAGE_SEQUENCE 节点 → 打开独立像素编辑器 Screen（绘画软件式 UI）。
-     *  转移前置位 pixelEditorTransfer：本屏 onClose 跳过离开协作会话（像素编辑器屏
-     *  不 join/leave，会话保持不断开）；关闭像素编辑器后重建本屏时再正常 join（幂等）。
-     *  Double-click an IMAGE/IMAGE_SEQUENCE node → open the standalone pixel editor.
-     *  Sets pixelEditorTransfer so this screen's onClose skips leaving the collab
-     *  session (the pixel-editor screen never joins/leaves; membership must survive);
-     *  the rebuilt MonitorScreen re-joins idempotently. */
+    /** 将原屏或终端包装屏交给像素编辑器，保留临时 ID、挂起编辑和回执路由。
+     *  Keep the original screen or terminal wrapper for pending IDs, edits and replies. */
     @net.neoforged.api.distmarker.OnlyIn(net.neoforged.api.distmarker.Dist.CLIENT)
     private void openPixelEditorImplBody(GraphNode node) {
         if (node.type != NodeType.IMAGE && node.type != NodeType.IMAGE_SEQUENCE) return;
@@ -190,24 +181,9 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
         // frame is showing) — the double-click detection bypasses GraphEditor's hit-rejection
         // path, so the entry must gate itself.
         if (editor.isNodeLockedByOther(node.id, editor.ownerNodeId())) return;
-        displayEditor.markPixelEditorTransfer();
-        Minecraft.getInstance().setScreen(new io.github.y15173334444.create_schematic_compute.client.PixelEditorScreen(
-            blockPos, node, computePixelEditorReturn(), editor.ownerNodeId()));
-    }
-
-    /** 像素编辑器关闭后要恢复的界面：便携终端包装内 → 重建包装（内部换成新 MonitorScreen，
-     *  关闭后仍回到终端）；否则直接回到新 MonitorScreen（重新 join 会话，幂等）。
-     *  The screen to restore after the pixel editor closes: inside the portable-terminal
-     *  wrapper → rebuild the wrapper around a fresh MonitorScreen (still returns to the
-     *  terminal); otherwise a fresh MonitorScreen (re-joins the session, idempotent). */
-    private Screen computePixelEditorReturn() {
         var mc = Minecraft.getInstance();
-        if (mc.screen instanceof io.github.y15173334444.create_schematic_compute.client.PortableTerminalScreen.HostWrapper w
-            && w.getInnerScreen() == this
-            && w.getTerminalScreen() instanceof io.github.y15173334444.create_schematic_compute.client.PortableTerminalScreen pts) {
-            return pts.wrapForEditing(new MonitorScreen(blockPos));
-        }
-        return new MonitorScreen(blockPos);
+        mc.setScreen(new io.github.y15173334444.create_schematic_compute.client.PixelEditorScreen(
+            blockPos, node, mc.screen, editor.ownerNodeId()));
     }
 
     /** 显示区拖拽是否进行中（整图同步守卫用）。 */
@@ -347,9 +323,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
      *  explicit-Apply contract (ESC/× discards). */
     @Override protected void preClose() {
         if (getBE() == null) return;
-        // 图编辑区的未提交输入（聚焦 EditBox、TAB 切焦点遗留文本、busBox、频段改名）
-        // Pending graph-editor inputs (focused EditBox, text left by TAB focus move, busBox, band renames)
-        editor.commitPendingEditsForClose();
+        // 图编辑区输入已由基类统一提交。 / The base screen already committed graph inputs.
         // 显示模式：进行中的拖拽等不到 mouseReleased → 补发最终 op
         // Display mode: an in-progress drag never gets mouseReleased → flush the final op
         if (displayEditor.active()) displayEditor.preClose();

@@ -49,16 +49,18 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
      *  plain JUnit too. The log name is this class's FQCN. */
     private static final Logger LOGGER = LoggerFactory.getLogger(GraphEditOpPacket.class);
 
-    /** TEXT 帽违规告警的墙钟节流戳（条目 17②）：60s 一条 WARN 提示「有人在超帽」——
-     *  P2-11/K21 纪律下逐包日志会刷盘，逐包细节走既有 DEBUG 通路；仅日志语义，
-     *  无行为状态（测试无复位义务）。
-     *  Wall-clock throttle stamp for the TEXT-cap violation warning (entry 17②): one
-     *  WARN per 60s signals "someone is over the cap" — under the P2-11/K21 discipline
-     *  a warn per packet floods the log, while per-attempt detail rides the existing
-     *  DEBUG path. Logging-only, no behavioural state (tests owe no reset). */
-    private static volatile long lastTextCapWarnMs = Long.MIN_VALUE;
-    /** @see #lastTextCapWarnMs / 见 {@link #lastTextCapWarnMs}。 */
+    /** TEXT 超帽首次立即告警，之后每 60s 最多一条 WARN。
+     *  Warn immediately on the first TEXT-cap violation, then at most once per 60s. */
+    private static Long lastTextCapWarnMs;
     private static final long TEXT_CAP_WARN_INTERVAL_MS = 60_000;
+
+    static synchronized boolean shouldWarnTextCap(long nowMs) {
+        if (!AllPackets.logDue(lastTextCapWarnMs, nowMs, TEXT_CAP_WARN_INTERVAL_MS)) return false;
+        lastTextCapWarnMs = nowMs;
+        return true;
+    }
+
+    static synchronized void clearTextCapWarning() { lastTextCapWarnMs = null; }
 
     /**
      * 常规构造（op 类型已知）：未知序号哨兵 = -1。
@@ -66,6 +68,14 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
      * unknown-ordinal sentinel is -1.</p>
      */
     public GraphEditOpPacket(GraphOp op) { this(op, -1); }
+
+    // 旧图的合法文本可能恰好比默认 UTF 字符上限多一位。校正必须能完整传回该值。
+    // A valid stored text can be one character longer than the default UTF limit. Restore it intact.
+    private static int stringLimit(OpType type, int index) {
+        return type == OpType.SET_CUSTOM_TEXT || (type == OpType.REJECT && index == OpType.SET_CUSTOM_TEXT.ordinal())
+            ? io.github.y15173334444.create_schematic_compute.api.CustomNodeType.MAX_TEXT_PARAM_LENGTH
+            : Short.MAX_VALUE;
+    }
 
     /**
      * Packet type identifier registered with NeoForge custom-payload channel.
@@ -129,7 +139,7 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
                 int paramIndex = b.readVarInt();
                 float paramValue = b.readFloat();
                 // stringValue is nullable -- absent for numeric-only params / stringValue 可为空——纯数值参数时不存在
-                String stringValue = b.readBoolean() ? b.readUtf() : null;
+                String stringValue = b.readBoolean() ? b.readUtf(stringLimit(type, paramIndex)) : null;
                 int colorBg = b.readInt();
                 int colorBorder = b.readInt();
                 int colorText = b.readInt();
@@ -165,7 +175,8 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
                     itemStack = ItemStack.OPTIONAL_STREAM_CODEC.decode(
                         (RegistryFriendlyByteBuf) buf);
                 }
-                // editVersion is a monotonically-increasing counter for conflict detection / editVersion 是单调递增计数器，用于冲突检测
+                // 广播携带服务端版本，赋值请求及其校正回执携带客户端请求号。
+                // Broadcasts carry server revisions. Assignments and their corrections carry client request IDs.
                 long editVersion = b.readVarLong();
                 // The UUID of the player who originated this edit / 发起此编辑的玩家的 UUID
                 UUID actor = new UUID(b.readLong(), b.readLong());
@@ -263,7 +274,7 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
                 b.writeFloat(o.paramValue());
                 // Write a boolean sentinel so the decoder knows whether stringValue follows / 写入布尔哨兵值，让解码器知道 stringValue 是否跟随
                 b.writeBoolean(o.stringValue() != null);
-                if (o.stringValue() != null) b.writeUtf(o.stringValue());
+                if (o.stringValue() != null) b.writeUtf(o.stringValue(), stringLimit(o.type(), o.paramIndex()));
                 b.writeInt(o.colorBg());
                 b.writeInt(o.colorBorder());
                 b.writeInt(o.colorText());
@@ -410,19 +421,14 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
                 // Entry 17②: a TEXT-cap violation adds a 60s-throttled WARN above the
                 // DEBUG trail — a normal player cannot type 32KB of text, so reaching this
                 // is an abnormal-traffic signal (throttled so it cannot flood the log).
-                if (boundsViolation.startsWith("textParamLength=")) {
-                    long now = System.currentTimeMillis();
-                    if (now - lastTextCapWarnMs >= TEXT_CAP_WARN_INTERVAL_MS) {
-                        lastTextCapWarnMs = now;
-                        LOGGER.warn("[GraphEditOp] TEXT cap violated ({}) op={} from {}",
-                            boundsViolation, pos, sp.getName().getString());
-                    }
+                if (boundsViolation.startsWith("textParamLength=")
+                        && shouldWarnTextCap(System.currentTimeMillis())) {
+                    LOGGER.warn("[GraphEditOp] TEXT cap violated ({}) op={}", boundsViolation, pos);
                 }
                 LOGGER.debug(
                     "[GraphEditOp] rejected ({}: {}) op={} from {}", boundsViolation, pos,
                     pkt.op.type(), sp.getName().getString());
-                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(sp,
-                    new GraphEditOpSyncPacket(io.github.y15173334444.create_schematic_compute.graph.GraphOp.reject(pkt.op, sp.getUUID())));
+                EditSessionRegistry.rejectUnapplied(sp, pkt.op());
                 return;
             }
             // Security: reject if the player is too far from the edit target / 安全检查：玩家距离编辑目标过远则拒绝
@@ -494,6 +500,7 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
      */
     static String opBoundsViolation(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {
         switch (op.type()) {
+            case REJECT -> { return "server-only receipt"; }
             case SET_HOTBAR_ITEM -> {
                 // itemStack 缺失（编码旗标为假的伪造 op）= 拒绝：落 null 槽会让 GraphNode.save
                 // 的 saveOptional NPE —— 服务端权威路径绝不写入 null 物品。
@@ -520,14 +527,8 @@ public record GraphEditOpPacket(GraphOp op, int unknownWireOrdinal) implements C
                     return "frameIndex=" + op.paramIndex();
             }
             case SET_CUSTOM_TEXT -> {
-                // 条目 17②（批 D）：单条 TEXT 超 per-control 帽 = REJECT（客户端回滚），
-                // 不再任由线缆 readUtf 静默截断出「写进去了但被剪」的错文本。常量同源
-                // api.CustomNodeType.MAX_TEXT_PARAM_LENGTH（执行器纵深防御同值）。
-                // Entry 17② (batch D): a TEXT over the per-control cap is REJECTed (the
-                // client rolls back) instead of relying on the wire readUtf's silent
-                // truncation producing "written but clipped" text. The constant is
-                // api.CustomNodeType.MAX_TEXT_PARAM_LENGTH (the executor's defense in
-                // depth references the same value).
+                // 预检和执行器共用控件上限，节点总量由执行器结合旧值检查。
+                // Preflight and execution share the control cap. Only the executor can check the node total.
                 if (op.stringValue() != null
                     && op.stringValue().length() > io.github.y15173334444.create_schematic_compute.api.CustomNodeType.MAX_TEXT_PARAM_LENGTH)
                     return "textParamLength=" + op.stringValue().length();

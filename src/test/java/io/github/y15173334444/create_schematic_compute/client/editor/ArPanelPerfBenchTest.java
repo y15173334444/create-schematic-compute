@@ -60,9 +60,11 @@ class ArPanelPerfBenchTest {
     void keepTheSessionUntilRestoreAndReleaseTheStartClick() throws IOException {
         String ar = screen();
         before(body(ar, "void tick("), "!isPerfTestRunning()", "joinSession();");
-        for (String signature : new String[]{"void onClose(", "void removed("}) {
-            before(body(ar, signature), "cancelPerfTestIfRunning();", "view.getPendingLocalOps()");
-        }
+        String base = Files.readString(CLIENT.resolve("editor/AbstractGraphScreen.java"));
+        before(body(base, "void requestClose("), "cancelPerfTestIfRunning();", "preClose();");
+        before(body(base, "void requestClose("), "preClose();", "finishClose();");
+        before(body(ar, "void finishClose("), "view.getPendingLocalOps()", "super.finishClose();");
+        before(body(ar, "void removed("), "cancelPerfTestIfRunning();", "view.getPendingLocalOps()");
         String click = body(ar, "boolean handleMouseClicked(");
         before(click, "super.handleMouseClicked(", "canvasButtons.clear();");
         before(click, "canvasButtons.clear();", "canvasButtons.isEmpty()");

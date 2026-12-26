@@ -157,6 +157,20 @@ class NbsEditorOutletFunnelTest {
     }
 
     @Test
+    @DisplayName("终端中的媒体编辑器沿用原图，保存和确认按同一个请求号处理")
+    void wrapperUsesOriginalEditorForBothSaveAndAck() {
+        Fixture f = fixture();
+        var origin = new StubWrapperScreen(new StubOriginScreen(f.ed()));
+        var nbs = new NbsEditorScreen(f.host().getBlockPos(), f.music(), origin, -1);
+        int temp = f.music().id;
+        nbs.sendOp(setSong(f, temp));
+        assertTrue(f.host().sent.isEmpty());
+        nbs.handleAck(new GraphEditAckPacket(f.host().getBlockPos(), temp, 42, 1));
+        assertEquals(42, f.host().sent.getFirst().targetNodeId());
+        assertSame(f.ed(), GraphEditor.editorForReturnScreen(origin));
+    }
+
+    @Test
     @DisplayName("无挂起 temp id：op 经漏斗直通（漏斗不吞普通 op）")
     void opsPassThroughWhenNoTempIdPending() {
         var host = new StubHost();

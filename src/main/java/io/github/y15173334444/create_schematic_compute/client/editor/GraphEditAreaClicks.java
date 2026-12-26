@@ -524,9 +524,7 @@ final class GraphEditAreaClicks {
                 en.bandsDirty = true;
                 ed.bus.syncBusBands(en);
                 // 结构上传不因冲突跳过（服务端按结构/定义两层仲裁）/ server arbitrates
-                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                    new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                        ed.host.getBlockPos(), en.signalName, en.signalBands, en.id));
+                ed.uploadBusBands(en);
                 ed.nodeEditStatesById.put(en.id, ed.createEditState(en));
                 return true;
             }
@@ -556,9 +554,7 @@ final class GraphEditAreaClicks {
                     graph.signalGraphChange();
                     ed.bus.syncBusBands(en);
                     // 结构上传不因冲突跳过（服务端按结构/定义两层仲裁）/ server arbitrates
-                    net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                        new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                            ed.host.getBlockPos(), en.signalName, en.signalBands, en.id));
+                    ed.uploadBusBands(en);
                     ed.nodeEditStatesById.put(en.id, ed.createEditState(en));
                 }
                 return true;

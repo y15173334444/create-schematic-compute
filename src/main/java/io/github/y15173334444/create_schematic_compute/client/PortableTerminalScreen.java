@@ -90,17 +90,6 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
     public interface HostWrapper {
         /** 获取被包装的内部屏幕 / Get the wrapped inner screen. */
         Screen getInnerScreen();
-        /** 获取包装器关闭后要恢复的终端界面（像素编辑器转移重建包装用），无则 null。
-         *  The terminal screen restored when the wrapper closes (used to rebuild the wrapper
-         *  after a pixel-editor transfer), or null when not applicable. */
-        default Screen getTerminalScreen() { return null; }
-    }
-
-    /** 把编辑界面包进终端包装器（像素编辑器关闭后重建包装用）。
-     *  Wrap an editor screen in the terminal wrapper (used to rebuild the wrapper after
-     *  the pixel editor closes). */
-    public Screen wrapForEditing(Screen inner) {
-        return new TerminalWrapper(inner, this);
     }
 
     /** Currently active instance of this screen, used by network packet handlers
@@ -849,6 +838,9 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
             this.terminal = terminal;
             this.minecraft = mc;
         }
+        // 内屏只有上屏时加入一次。窗口 resize 只重跑 init。
+        // Join once on display. A window resize only repeats init.
+        @Override public void added() { super.added(); inner.added(); }
         @Override protected void init() { inner.init(minecraft, width, height); }
         @Override public void tick() { inner.tick(); }
         @Override public void render(GuiGraphics g, int mx, int my, float pt) { inner.render(g, mx, my, pt); }
@@ -885,6 +877,9 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
          */
         @Override public void onClose() {
             inner.onClose();
+            // 等待回执时保持包装屏，内屏真正关闭后由 removed() 恢复终端。
+            // Keep routing receipts to the inner screen. Its eventual close restores the terminal via removed().
+            if (mc.screen == this) return;
             if (activeInstance != null) {
                 needsRescan = true;
                 mc.setScreen(terminal);
@@ -923,8 +918,5 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
         /** Returns the inner screen for GraphEditor unwrapping /
          *  返回内部界面供 GraphEditor 解包 */
         @Override public Screen getInnerScreen() { return inner; }
-        /** Returns the terminal screen restored on close (pixel-editor transfer rebuild) /
-         *  返回关闭时恢复的终端界面（像素编辑器转移重建包装用） */
-        @Override public Screen getTerminalScreen() { return terminal; }
     }
 }

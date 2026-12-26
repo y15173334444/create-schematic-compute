@@ -14,6 +14,7 @@ import io.github.y15173334444.create_schematic_compute.graph.PinId;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.SpatialIndex;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelCamera;
+import io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket;
 import io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
 import net.minecraft.client.Minecraft;
@@ -65,6 +66,14 @@ public class GraphEditor {
             if (inner instanceof Host host) return host;
         }
         return null;
+    }
+
+    /** 独立媒体页与原编辑器共享待发队列，终端内的编辑器也一样。
+     *  Standalone media screens share their source editor's queue, including inside a terminal. */
+    public static GraphEditor editorForReturnScreen(Screen screen) {
+        if (screen instanceof io.github.y15173334444.create_schematic_compute.client.PortableTerminalScreen.HostWrapper wrapped)
+            screen = wrapped.getInnerScreen();
+        return screen instanceof Host host ? host.getEditor() : null;
     }
 
     /**
@@ -128,14 +137,24 @@ public class GraphEditor {
         // ── Multiplayer collaboration (Phase 0+) ──
         /** Emit an edit op to the server. Default no-op for single-player. */
         default void sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {}
+        /** 主图的频段定义仍由专包上传。 / Root-graph channel definitions retain their dedicated packet. */
+        default void uploadBusBands(BusBandUploadPacket packet) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(packet);
+        }
         /** Apply a remote edit op received from the server. */
-        default void onRemoteOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {}
+        default void onRemoteOp(GraphOp op) {
+            // 媒体编辑器仍共享原图的回执账本。 / Media editors share the parent graph's receipt ledger.
+            var ed = getEditor();
+            if (op.type() == OpType.REJECT && ed != null) ed.onRemoteOp(op);
+        }
         /** Handle a server acknowledgment (assigned node ID, edit version). */
         /** Handle server-assigned node ID from ADD_NODE_REQUEST. */
         default void handleAck(io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket ack) {
-            if (ack.tempId() <= 0 || ack.assignedId() <= 0) return;
             var ed = getEditor();
             if (ed == null) return;
+            var state = editState();
+            if (state != null && state.getPendingLocalOps() == 0) ed.corrections.drained();
+            if (ack.tempId() <= 0 || ack.assignedId() <= 0) return;
             ed.remapNodeId(ack);
         }
         /** Get the local player UUID for soft-lock attribution. */
@@ -264,6 +283,7 @@ public class GraphEditor {
     //    through the one-line delegates below）──
     final GraphOpHistory history = new GraphOpHistory(this);
     // ── 远端编辑 op 应用器（onRemoteOp，步骤 6c 拆出 / remote op applier split in step 6c）──
+    final GraphEditReceipts corrections = new GraphEditReceipts();
     final GraphRemoteApplier remoteApplier = new GraphRemoteApplier(this);
 
     /** Record an emitted op for per-player undo. Call AFTER sendOp.
@@ -293,7 +313,7 @@ public class GraphEditor {
             pendingTempIds.remove(ack.tempId());
             if (tid != rid) {
                 history.remapNodeId(scope, tid, rid);
-                deferredOps.replaceAll(op -> remapOpIds(op, tid, rid, scope));
+                deferredOps.replaceAll(edit -> edit.remap(tid, rid, scope));
             }
             flushDeferredOps();
             sel.onNodeAssigned(scope, tid, rid);
@@ -315,14 +335,22 @@ public class GraphEditor {
     // ACKs echo only tempId. Give simultaneous same-ID adds in different graphs distinct request IDs.
     private final Map<Integer, PendingAdd> pendingTempIds = new java.util.HashMap<>();
     private final Map<PendingAdd, GraphEditAckPacket> waitingForId = new java.util.HashMap<>();
-    private final List<GraphOp> deferredOps = new ArrayList<>();
+    // 频段上传和改名共用顺序，保留提交当时的频道名。普通操作的 uploadChannel 为 null。
+    // Order band uploads with renames using the channel at commit time. Ordinary ops have no uploadChannel.
+    private record DeferredOp(GraphOp op, String uploadChannel) {
+        DeferredOp remap(int tid, int rid, int scope) {
+            var mapped = remapOpIds(op, tid, rid, scope);
+            return mapped == op ? this : new DeferredOp(mapped, uploadChannel);
+        }
+    }
+    private final List<DeferredOp> deferredOps = new ArrayList<>();
 
     /** 所有编辑先等引用的节点获得服务端 ID，包括刚建封装内的建点请求。
      *  Wait for server IDs before sending edits, including adds inside a pending encapsulation. */
     public void sendOp(GraphOp op) {
         if (spectatorView) return;
-        if (referencesPendingTempId(op)) {
-            deferredOps.add(op);
+        if (shouldDefer(op)) {
+            deferredOps.add(new DeferredOp(op, null));
             return;
         }
         sendReadyOp(op);
@@ -342,7 +370,10 @@ public class GraphEditor {
         host.sendOp(op);
     }
 
-    private boolean referencesPendingTempId(GraphOp op) {
+    private boolean shouldDefer(GraphOp op) {
+        // 跑分期间 ACK 只重写 ID。改名和频段上传留在同一队列，避免专包抢在改名前到达。
+        // During a benchmark ACKs only remap IDs. Keep renames and band uploads together so uploads cannot overtake renames.
+        if (perfBench.isRunning()) return true;
         for (var pending : pendingTempIds.values())
             if (pending.referencedBy(op)) return true;
         return false;
@@ -353,7 +384,7 @@ public class GraphEditor {
     void onAddNodeRejected(int requestId) {
         var pending = pendingTempIds.remove(requestId);
         if (pending == null) return;
-        deferredOps.removeIf(pending::referencedBy);
+        deferredOps.removeIf(edit -> pending.referencedBy(edit.op()));
         history.discardRejectedAdd(pending::referencedBy);
         var graph = graphForOwner(pending.owner());
         if (graph != null) {
@@ -366,15 +397,18 @@ public class GraphEditor {
         if (waiting != null) remapNodeId(waiting);
     }
 
-    private void flushDeferredOps() {
+    void flushDeferredOps() {
         // 按原顺序登记子节点请求，后续参数和连线仍要等待子节点的 ACK。
         // Register child adds in order so subsequent edits still wait for the child's ACK.
         var it = deferredOps.iterator();
         while (it.hasNext()) {
-            var op = it.next();
-            if (!referencesPendingTempId(op)) {
+            var edit = it.next();
+            var op = edit.op();
+            if (!shouldDefer(op)) {
                 it.remove();
-                sendReadyOp(op);
+                if (edit.uploadChannel() == null) sendReadyOp(op);
+                else host.uploadBusBands(new BusBandUploadPacket(
+                    op.graphPos(), edit.uploadChannel(), op.bands(), op.targetNodeId()));
             }
         }
     }
@@ -430,6 +464,8 @@ public class GraphEditor {
             if (origin != null) origins.put(rid, origin);
         }
         if (wireFromNode == tid) wireFromNode = rid;
+        if (chart.draggingCtrlNode == tid) chart.draggingCtrlNode = rid;
+        if (chart.draggingXMarkerNode == tid) chart.draggingXMarkerNode = rid;
         if (editBoxDragNodeId == tid) editBoxDragNodeId = rid;
         if (customScrollDragNodeId == tid) customScrollDragNodeId = rid;
         if (customWidgetDragNodeId == tid) customWidgetDragNodeId = rid;
@@ -511,11 +547,25 @@ public class GraphEditor {
             // locked a conflicted node's band edits client-side forever, leaving the server
             // copy stale; the moment a rename handed it definition rights, the stale bands
             // broadcast back down — the "edit-panel bands revert" root cause.
-            net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                    host.getBlockPos(), node.signalName, node.signalBands, node.id));
+            uploadBusBands(node);
         }
         return changed;
+    }
+
+    /** 频段专包只能定位主图的已命名频道。首次命名前先按节点 ID 保存频段，改名时服务端会沿用它们。
+     *  The upload packet requires a named channel in the root graph. Save bands by node ID before the first
+     *  rename so the server can carry them over to the new channel. */
+    void uploadBusBands(GraphNode node) {
+        if (spectatorView || node.type != NodeType.BUS_OUT) return;
+        var op = GraphOp.setBands(host.getBlockPos(), ownerNodeId(), node.id,
+            List.copyOf(node.signalBands), host.getPlayerUUID());
+        if (op.ownerNodeId() >= 0 || node.signalName == null || node.signalName.isEmpty()) {
+            sendOp(op);
+        } else if (shouldDefer(op)) {
+            deferredOps.add(new DeferredOp(op, node.signalName));
+        } else {
+            host.uploadBusBands(new BusBandUploadPacket(op.graphPos(), node.signalName, op.bands(), node.id));
+        }
     }
 
     /**
@@ -913,6 +963,15 @@ public class GraphEditor {
         public final java.util.List<net.minecraft.client.gui.components.EditBox> fields = new java.util.ArrayList<>();
         /** 每个 field 对应的参数索引（用于参数引脚映射和渲染） (Param index each field maps to, for param pin mapping and rendering) */
         public final java.util.List<Integer> fieldParamIndices = new java.util.ArrayList<>();
+        // 按参数槽位刷新输入框及其提交基线。CUSTOM 等节点的字段顺序与槽位不一一对应。
+        // Refresh a box and its commit baseline by parameter slot. CUSTOM rows can skip slots.
+        final Map<Integer, Consumer<GraphOp>> fieldCorrections = new java.util.HashMap<>();
+
+        void refreshCorrectedField(GraphOp correction) {
+            var refresh = fieldCorrections.get(correction.paramIndex());
+            if (refresh != null) refresh.accept(correction);
+        }
+
         public String[] paramKeys;
         /** 每个 field 的显示标签（与 {@code fields} 平行；内置 = paramKeys 同序，
          *  CUSTOM = schema 控件 key 的**字段序**子列——字段只含 NUMBER/TEXT，BOOL/ITEM
@@ -1255,6 +1314,8 @@ public class GraphEditor {
         multiDragging = boxSelecting = draggingWire = false;
         wireFromNode = wireFromPin = editBoxDragNodeId = customScrollDragNodeId = -1;
         customWidgetDragNodeId = customWidgetDragIndex = -1;
+        chart.draggingCtrlNode = chart.draggingCtrlIdx = chart.draggingXMarkerNode = -1;
+        chart.ctrlPointsChanged = false;
         multiDragOrigins.clear(); preDragPositions.clear(); preDragSortBs.clear();
         containedDragNodes.clear(); containedOrigins.clear();
         pushedDragNodes.clear(); pushOrigins.clear();
@@ -1875,15 +1936,31 @@ public class GraphEditor {
         }
     }
 
+    /** 只等仍有数据要补发的建点。已发出的普通操作和单独的建点都不阻塞关屏。
+     *  Wait only for data that still needs a server ID. Ordinary in-flight ops and bare adds need no delay. */
+    boolean hasUnsentEdits() {
+        return !deferredOps.isEmpty() || !sel.pendingCopyGroups.isEmpty();
+    }
+
+    private boolean settingsBlocked;
+
+    boolean showSettingsWait() {
+        if (pendingTempIds.isEmpty() && !hasUnsentEdits()) settingsBlocked = false;
+        return settingsBlocked;
+    }
+
     /** 编辑器关闭时调用，按方块位置保存临时视角。 / Called when editor closes, saves temporary view keyed by block position. */
     public void onClose() {
         nodeLibDrag.clear(); // 关屏丢弃拖动/落点动画 / drop drag + spawn animations
         viewBookmarks.saveTempView();
-        // 丢弃未冲刷的 temp-id 挂起队列：下次打开编辑器会从服务端全量同步
-        // Drop unfushed temp-id deferred ops: reopening the editor full-syncs from the server.
+        // 会话失效或玩家确认放弃时也要清空复制组，避免旧请求号串入下次打开。
+        // On invalidation or confirmed discard, clear copy groups too. Request IDs may recur on reopening.
         pendingTempIds.clear();
         waitingForId.clear();
         deferredOps.clear();
+        sel.pendingCopyGroups.clear();
+        corrections.clear();
+        settingsBlocked = false;
     }
 
     /** 首次渲染/代际变化时从图数据恢复展开集合与编辑状态；此后只做增量重建（指纹未变则完全
@@ -2143,7 +2220,7 @@ public class GraphEditor {
         renderBoxSelectRect(g);
         if (!spectatorView) {
             // GAMEPAD_BUTTON binding capture: poll gamepad each frame since gamepad buttons don't fire key events
-            keys.pollGamepadBindings();
+            if (!(host instanceof AbstractGraphScreen screen && screen.waitingToClose())) keys.pollGamepadBindings();
             // ── P2 Presence ──
             sendPresenceIfNeeded(); // periodic keep-alive even without mouse movement
             sampleDragFrame();
@@ -2236,9 +2313,7 @@ public class GraphEditor {
                 // Structure uploads never skip for conflicts (all paths: the server arbitrates)
                 if (nameOnlyChange && n.type == NodeType.BUS_OUT) {
                     bus.syncBusBands(n);
-                    net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                        new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                            host.getBlockPos(), n.signalName, n.signalBands, n.id));
+                    uploadBusBands(n);
                 }
             }
         }
@@ -2290,12 +2365,17 @@ public class GraphEditor {
      *  semantics are documented on EditorSettingsScreen). */
     @net.neoforged.api.distmarker.OnlyIn(net.neoforged.api.distmarker.Dist.CLIENT)
     void openSettingsFromChrome() {
+        // 设置页不接收建点回执，AR 切到设置页还会结束原会话。
+        // Settings cannot receive node IDs and opening them also ends the active AR session.
+        settingsBlocked = !pendingTempIds.isEmpty() || hasUnsentEdits();
+        if (settingsBlocked) return;
         // 收起其下所有浮层；setScreen 只触发本屏 removed()（不发 LeavePacket），编辑会话保持。
         // Collapse every floating panel; setScreen only fires this screen's removed()
         // (no LeavePacket) — the edit session survives.
         showMenu = false;
         colorPicker.close();
-        Minecraft.getInstance().setScreen(new EditorSettingsScreen(host.asScreen()));
+        var mc = Minecraft.getInstance();
+        mc.setScreen(new EditorSettingsScreen(mc.screen));
     }
 
     public boolean mouseClicked(double mx, double my, int btn) {
@@ -2800,6 +2880,25 @@ public class GraphEditor {
             || node.type == NodeType.CUSTOM;
     }
 
+    /** 关屏后可能收不到松手事件。只提交已在图上发生的修改，取消尚未落点的建点与连线。
+     *  Closing can swallow the release. Commit changes already made on the graph and cancel undropped nodes and wires. */
+    void commitPendingDragsForClose() {
+        cancelNodeLibraryDrag();
+        draggingWire = boxSelecting = false;
+        wireFromNode = wireFromPin = -1;
+        if (!finishControlDrags(getGraph()) && !finishMultiDrag(0)) finishNodeDrop(0);
+    }
+
+    /** 普通松手与关屏共用控件和注释缩放的收尾，返回值表示是否完成了注释缩放。
+     *  Share control and resize commits between release and close. Return true if a comment resize ended. */
+    private boolean finishControlDrags(NodeGraph graph) {
+        editBoxDragNodeId = customScrollDragNodeId = -1;
+        finishCustomWidgetDrag(graph);
+        chart.finishCtrlPointDrag(graph);
+        chart.finishXMarkerDrag(graph);
+        return commentOps.finishCommentResize();
+    }
+
     /** 处理鼠标释放——完成拖拽、连线、框选等操作，发送同步 op 并记录撤销。
      *  Handle mouse release — finalize drag, wiring, box-select, send sync ops and record undo.
      *  @param mx 鼠标 X（屏幕坐标）/ mouse X (screen coords)
@@ -2812,19 +2911,7 @@ public class GraphEditor {
         // Node-library drag/click finish (armed on a preview tile; release creates or cancels).
         if (nodeLibDrag.release(mx, my, btn)) return;
         var graph = getGraph();
-        editBoxDragNodeId = -1;
-        // CUSTOM 编辑区滚动条拖拽收尾（纯视口，无 op/无 NBT）。
-        // The CUSTOM edit-area scrollbar drag ends here (pure viewport; no op, no NBT).
-        customScrollDragNodeId = -1;
-        // CUSTOM 滑块/面板拖拽收尾：补齐最后一次 SET_PARAM。
-        // The CUSTOM slider/pad drag ends here: flush the final SET_PARAM.
-        finishCustomWidgetDrag(graph);
-        // 清除 DEBUG_SIGNAL_GEN 控制点拖拽状态 — 若有变更则同步
-        chart.finishCtrlPointDrag(graph);
-        // 清除 DEBUG_SIGNAL_GEN x 标记拖拽状态 — 同步 inputX 参数
-        chart.finishXMarkerDrag(graph);
-        // Comment resize complete
-        if (commentOps.finishCommentResize()) return;
+        if (finishControlDrags(graph)) return;
         // Scrollbar drag release
         if (scrollingMenu) { scrollingMenu = false; return; }
         if (viewBookmarks.handleRelease(my)) return;
@@ -3067,11 +3154,8 @@ public class GraphEditor {
         preDragSortBs.clear();
         markDirty();
         // Sync Z-order to other editors
-        sendOp(new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-            io.github.y15173334444.create_schematic_compute.graph.OpType.SET_ZORDER,
-            host.getBlockPos(), ownerNodeId(), draggingNode.id, 0, null, 0f, 0f,
-            0, 0, 0, 0, 0, 0f, null, 0, 0, 0, draggingNode.sortB, null, 0, 0, 0,
-            net.minecraft.world.item.ItemStack.EMPTY, 0L, host.getPlayerUUID()));
+        sendOp(GraphOp.setZOrder(host.getBlockPos(), ownerNodeId(), draggingNode.id,
+            draggingNode.sortB, host.getPlayerUUID()));
         // Send MOVE op to server (collaboration)
         var moved = draggingNode;
         var moveOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.moveNode(
