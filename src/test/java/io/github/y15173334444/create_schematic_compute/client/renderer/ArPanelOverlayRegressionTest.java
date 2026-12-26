@@ -1,9 +1,16 @@
 package io.github.y15173334444.create_schematic_compute.client.renderer;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import io.github.y15173334444.create_schematic_compute.client.ArPanelStreams;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.util.FormattedCharSequence;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
@@ -11,10 +18,13 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * AR 面板内容 quad 的顶点属性回归：overlay（UV1）必须是 {@link OverlayTexture#NO_OVERLAY}。
@@ -91,6 +101,55 @@ class ArPanelOverlayRegressionTest {
             assertNotEquals(UNWRITTEN, v.lightU, "light U not written");
             assertNotEquals(UNWRITTEN, v.lightV, "light V not written");
             assertEquals(LightTexture.FULL_BRIGHT, v.lightU | v.lightV << 16, "light must be fullbright");
+        }
+    }
+
+    @Test
+    void noticeFadesOnlyAtTheEndOfThreeSeconds() {
+        var notice = new ArPanelStreams.Notice(UUID.randomUUID(), 0, Component.literal("Alice"), 100);
+        assertEquals(255, notice.alpha(100));
+        assertEquals(255, notice.alpha(2_600_000_100L));
+        assertEquals(127, notice.alpha(2_800_000_100L));
+        assertEquals(0, notice.alpha(3_000_000_100L));
+        assertEquals(0, notice.alpha(4_000_000_100L));
+    }
+
+    @Test
+    void wrappedNoticeStaysCenteredAndUprightOnARolledPanel() {
+        var basis = ArPanelBasis.fromQuaternion(new Quaternionf().rotateXYZ(.3f, -.6f, .9f));
+        var capture = new CapturingVertexConsumer();
+        var lines = new ArrayList<Vector3f>();
+        // 模拟长翻译的两行排版，记录实际字形矩阵和背景顶点。
+        // Simulate a long translation and capture the actual glyph transforms and background vertices.
+        var font = new Font(id -> null, false) {
+            @Override public List<FormattedCharSequence> split(FormattedText text, int maxWidth) {
+                return List.of(FormattedCharSequence.EMPTY, FormattedCharSequence.EMPTY);
+            }
+            @Override public int width(FormattedCharSequence line) { return 264; }
+            @Override public int drawInBatch(FormattedCharSequence line, float x, float y, int color,
+                    boolean shadow, Matrix4f pose, MultiBufferSource buffer, DisplayMode mode, int bg, int light) {
+                assertEquals(DisplayMode.NORMAL, mode);
+                assertEquals(LightTexture.FULL_BRIGHT, light);
+                assertEquals(255, color >>> 24);
+                assertTrue(pose.transformDirection(new Vector3f(1, 0, 0)).dot(basis.right()) > 0);
+                lines.add(pose.transformPosition(new Vector3f(x + width(line) / 2f, y, 0)));
+                return 0;
+            }
+        };
+        for (float hh : new float[]{0.5625f, 0.19f}) {
+            capture.vertices.clear();
+            lines.clear();
+            var notice = new ArPanelStreams.Notice(UUID.randomUUID(), 12, Component.literal("Watching"), System.nanoTime());
+            ArPanelRenderer.drawNotice(font, null, capture, new Matrix4f(), basis, 1, hh, notice);
+            assertEquals(2, lines.size());
+            assertTrue(lines.getFirst().dot(basis.up()) > lines.getLast().dot(basis.up()));
+            for (var center : lines) assertEquals(0, center.dot(basis.right()), 1e-5f);
+            assertFalse(capture.vertices.isEmpty());
+            for (var v : capture.vertices) {
+                assertTrue(Math.abs(v.position.dot(basis.right())) < 1);
+                assertTrue(v.position.dot(basis.up()) > 0 && v.position.dot(basis.up()) < hh);
+                assertTrue(v.position.dot(basis.normal()) < lines.getFirst().dot(basis.normal()));
+            }
         }
     }
 

@@ -4,8 +4,11 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexSorting;
+import io.github.y15173334444.create_schematic_compute.client.ArPanelStreams;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -113,6 +116,10 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
                 float[] hdr = ArPanelViewMath.headerRect(hw, hh);
                 emitFlatQuad(border, m, ArPanelBasis.rectCorners(basis, hdr[0], hdr[1], hdr[2], hdr[3]),
                     HR, HG, HB, 0.92f);
+                // 消息随面板绘制，空屏也能显示，既不占内容槽也不写进缓存纹理。
+                // Draw on the panel itself, including blank panels, without using or changing a content texture.
+                var notice = ArPanelStreams.notice(p);
+                if (notice != null) drawNotice(mc.font, buffer, border, m, basis, hw, hh, notice);
             }
             buffer.endBatch();
         } finally {
@@ -120,6 +127,50 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
             RenderSystem.applyModelViewMatrix();
             RenderSystem.setProjectionMatrix(prevProj, prevSort);
         }
+    }
+
+    // 局部 x 向右，字形 y 向下。留出工具栏空间，在超宽窗口中按可用高度缩放。
+    // Local X points right and glyph Y down. Leave the toolbar clear and fit short panel heights.
+    private static Matrix4f noticePose(Matrix4f origin, ArPanelBasis.Basis basis, float hw, float hh, int height) {
+        float scale = Math.min(hw / 160f, hh * 0.6f / (24 + height));
+        return new Matrix4f(origin).rotateTowards(basis.normal(), basis.up())
+            .translate(0, hh - 24 * scale, 0.001f).scale(scale, -scale, -scale);
+    }
+
+    static void drawNotice(Font font, MultiBufferSource buffer, VertexConsumer border, Matrix4f origin,
+                           ArPanelBasis.Basis basis, float hw, float hh, ArPanelStreams.Notice notice) {
+        int alpha = notice.alpha(System.nanoTime());
+        // 原版字体把 0–3 的 alpha 当作不透明。 / Vanilla treats text alpha values 0–3 as opaque.
+        if (alpha < 4) return;
+        var lines = font.split(notice.message(), 264);
+        int width = 0;
+        for (var line : lines) width = Math.max(width, font.width(line));
+        float half = width * 0.5f + 10;
+        int height = lines.size() * (font.lineHeight + 1) + 8;
+        Matrix4f pose = noticePose(origin, basis, hw, hh, height);
+        int bg = (int) (alpha * 0.93f) << 24 | 0x102131;
+        noticeRect(border, pose, -half, 1, half, height - 1, bg);
+        noticeRect(border, pose, 1 - half, 0, half - 1, 1, bg);
+        noticeRect(border, pose, 1 - half, height - 1, half - 1, height, bg);
+        noticeRect(border, pose, -half, 2, 2 - half, height - 2, alpha << 24 | 0x65E4D2);
+
+        // 与面板使用相同的世界深度测试。轻抬字形以避免和底色争深度。
+        // Keep world depth testing and lift glyphs just above the backing to avoid z-fighting.
+        pose.translate(0, 0, -0.15f);
+        int y = 5;
+        for (var line : lines) {
+            font.drawInBatch(line, -font.width(line) * 0.5f, y, alpha << 24 | 0xF0FAFF,
+                false, pose, buffer, Font.DisplayMode.NORMAL, 0, LightTexture.FULL_BRIGHT);
+            y += font.lineHeight + 1;
+        }
+    }
+
+    private static void noticeRect(VertexConsumer buffer, Matrix4f pose, float left, float top,
+                                   float right, float bottom, int color) {
+        buffer.addVertex(pose, left, top, 0).setColor(color);
+        buffer.addVertex(pose, right, top, 0).setColor(color);
+        buffer.addVertex(pose, right, bottom, 0).setColor(color);
+        buffer.addVertex(pose, left, bottom, 0).setColor(color);
     }
 
     /** 头栏带底色（边框色压暗）/ header band colour (the border hue, darkened). */

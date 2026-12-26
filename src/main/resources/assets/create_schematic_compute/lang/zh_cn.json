@@ -216,7 +216,7 @@
   "gui.create_schematic_compute.ar_panel.unbound": "该面板未绑定图设备（请经便携终端 AR 弹出）",
   "gui.create_schematic_compute.ar_panel.graph_unloaded": "图设备未加载",
   "gui.create_schematic_compute.ar_panel.joining": "正在同步图设备…",
-  "gui.create_schematic_compute.ar_panel.sharing": "有人正在观看这块 AR 面板，面板内的输入内容也会显示",
+  "gui.create_schematic_compute.ar_panel.sharing": "有人正在观看，也能看到你在面板中输入的内容",
   "gui.create_schematic_compute.ar_panel.busy": "%s 正在操作这块面板，你可以旁观",
   "gui.create_schematic_compute.ar_panel.grab": "左键抓起 AR 面板",
   "gui.create_schematic_compute.ar_panel.placing": "距离 %s 格   左键放下 · Esc 取消",

@@ -218,7 +218,7 @@
   "gui.create_schematic_compute.ar_panel.unbound": "This panel is not bound to a graph device (use the portable terminal AR pop-up)",
   "gui.create_schematic_compute.ar_panel.graph_unloaded": "Graph device not loaded",
   "gui.create_schematic_compute.ar_panel.joining": "Syncing graph…",
-  "gui.create_schematic_compute.ar_panel.sharing": "Someone is watching this AR panel. Text you type on it is visible too.",
+  "gui.create_schematic_compute.ar_panel.sharing": "Someone is watching. They can see what you type.",
   "gui.create_schematic_compute.ar_panel.busy": "%s is using this panel. You can still watch.",
   "gui.create_schematic_compute.ar_panel.grab": "Left-click to pick up the AR panel",
   "gui.create_schematic_compute.ar_panel.placing": "%s blocks   Left-click to place · Esc to cancel",

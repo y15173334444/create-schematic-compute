@@ -34,7 +34,21 @@ public final class ArPanelStreams {
     private static final long RENDER_TIMEOUT_NS = 100_000_000L;
     private static final Map<Integer, Link> links = new HashMap<>();
     private static final Set<UUID> watching = new HashSet<>();
+    private static final Map<Integer, Notice> notices = new HashMap<>();
     private static long lastWatch;
+
+    /** 仅本机绘制。开屏号为零表示点击占用面板的提示，正数只供当前操作者查看。
+     *  Local only. Zero marks a busy click, positive openings scope the privacy notice to the operator. */
+    public record Notice(UUID panelUuid, int opening, Component message, long shownAtNs) {
+        private static final long LIFETIME_NS = 3_000_000_000L;
+        private static final long FADE_NS = 400_000_000L;
+
+        /** 最后 400 毫秒淡出。 / Fade out over the last 400 ms. */
+        public int alpha(long nowNs) {
+            long remaining = LIFETIME_NS - (nowNs - shownAtNs);
+            return remaining <= 0 ? 0 : remaining >= FADE_NS ? 255 : (int) (remaining * 255 / FADE_NS);
+        }
+    }
 
     private static final class Link {
         final ArPanelFeedPacket feed;
@@ -91,10 +105,10 @@ public final class ArPanelStreams {
         if (mc.level == null || !feed.camera().valid()) return;
         if (feed.mode() == Mode.BUSY) {
             if (ArPanelClientState.refused(feed)) {
-                showBusy(mc, feed.operator());
+                showBusy(feed);
             } else if (mc.screen instanceof ArGraphScreen ar && ar.matchesOpening(feed.panelId(), feed.panelUuid(), feed.sessionId())) {
                 ar.onClose();
-                showBusy(mc, feed.operator());
+                showBusy(feed);
             }
             return;
         }
@@ -105,8 +119,9 @@ public final class ArPanelStreams {
                 && old.feed.epoch() > feed.epoch()) return;
         var next = new Link(feed);
         next.tracked = entity != null;
-        if (old != null && old.feed.epoch() == feed.epoch() && old.feed.sessionId() == feed.sessionId()
-                && old.feed.panelUuid().equals(feed.panelUuid())) {
+        boolean sameOpening = old != null && old.feed.epoch() == feed.epoch()
+            && old.feed.sessionId() == feed.sessionId() && old.feed.panelUuid().equals(feed.panelUuid());
+        if (sameOpening) {
             if (old.feed.occupiedByOther() && next.feed.occupiedByOther()) return;
             if (feed.sessionId() > 0) {
                 next.camera = old.camera;
@@ -116,10 +131,19 @@ public final class ArPanelStreams {
         }
         if (old != null && old.feed.occupiedByOther()) ArPanelContentSurface.discardSpectator(feed.panelId());
         links.put(feed.panelId(), next);
-        if (feed.mode() == Mode.SEND && (old == null || old.feed.mode() != Mode.SEND)
-                && mc.player != null && mc.screen instanceof ArGraphScreen ar
+        // 同一会话补发 SEND 只请求新的旁观数据，不重复打扰操作者。
+        // A repeated SEND requests a fresh presentation, not another privacy notice.
+        if (sameOpening && old.feed.mode() == Mode.SEND && feed.mode() == Mode.SEND) return;
+        // 预约被拒后，首个 LIVE 可能稍晚才到。仍是同一个人时让刚弹出的姓名正常淡出。
+        // A reservation can refuse a click just before LIVE arrives. Keep the same operator's notice.
+        var prior = notices.get(feed.panelId());
+        if (feed.occupiedByOther() && prior != null && prior.panelUuid().equals(feed.panelUuid())
+                && prior.message().equals(busyMessage(feed))) return;
+        notices.remove(feed.panelId());
+        if (feed.mode() == Mode.SEND && mc.screen instanceof ArGraphScreen ar
                 && ar.matchesOpening(feed.panelId(), feed.panelUuid(), feed.sessionId())) {
-            mc.player.displayClientMessage(Component.translatable("gui.create_schematic_compute.ar_panel.sharing"), true);
+            notices.put(feed.panelId(), new Notice(feed.panelUuid(), feed.sessionId(),
+                Component.translatable("gui.create_schematic_compute.ar_panel.sharing"), System.nanoTime()));
         }
     }
 
@@ -151,13 +175,30 @@ public final class ArPanelStreams {
     static boolean showOccupant(ArPanelEntity panel) {
         var link = lookup(panel);
         if (link == null || !link.feed.occupiedByOther()) return false;
-        showBusy(Minecraft.getInstance(), link.feed.operator());
+        showBusy(link.feed);
         return true;
     }
 
-    private static void showBusy(Minecraft mc, String operator) {
-        if (mc.player != null) mc.player.displayClientMessage(
-            Component.translatable("gui.create_schematic_compute.ar_panel.busy", operator), true);
+    private static Component busyMessage(ArPanelFeedPacket feed) {
+        return Component.translatable("gui.create_schematic_compute.ar_panel.busy", feed.operator());
+    }
+
+    private static void showBusy(ArPanelFeedPacket feed) {
+        // BUSY 可能先于首个 LIVE 到达。每块面板只保留一条消息，连点刷新计时。
+        // BUSY may precede the first LIVE feed. Repeated clicks refresh a single notice per panel.
+        notices.put(feed.panelId(), new Notice(feed.panelUuid(), 0, busyMessage(feed), System.nanoTime()));
+    }
+
+    /** 消息不进入图、媒体草稿或旁观同步。 / Notices stay out of graph, media and spectator data. */
+    public static @Nullable Notice notice(ArPanelEntity panel) {
+        var notice = notices.get(panel.getId());
+        if (notice == null || !panel.getUUID().equals(notice.panelUuid()) || notice.alpha(System.nanoTime()) == 0)
+            return null;
+        var mc = Minecraft.getInstance();
+        if (panel.level() != mc.level) return null;
+        if (notice.opening() > 0 && !(mc.screen instanceof ArGraphScreen ar
+                && ar.matchesOpening(panel.getId(), panel.getUUID(), notice.opening()))) return null;
+        return notice;
     }
 
     public static @Nullable ArPanelCamera camera(ArPanelEntity panel) {
@@ -208,6 +249,8 @@ public final class ArPanelStreams {
     }
 
     static void tick(Minecraft mc) {
+        if (!notices.isEmpty()) notices.keySet().removeIf(id ->
+            !(mc.level.getEntity(id) instanceof ArPanelEntity panel) || notice(panel) == null);
         if (links.isEmpty() && watching.isEmpty()) return;
         long now = System.nanoTime();
         var visible = new HashSet<UUID>();
@@ -249,6 +292,7 @@ public final class ArPanelStreams {
 
     static void reset() {
         links.clear();
+        notices.clear();
         watching.clear();
         lastWatch = 0;
     }
