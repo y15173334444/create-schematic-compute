@@ -14,6 +14,7 @@ import io.github.y15173334444.create_schematic_compute.graph.PinId;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.SpatialIndex;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelCamera;
+import io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket;
 import io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
 import net.minecraft.client.Minecraft;
@@ -136,6 +137,10 @@ public class GraphEditor {
         // ── Multiplayer collaboration (Phase 0+) ──
         /** Emit an edit op to the server. Default no-op for single-player. */
         default void sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {}
+        /** 主图的频段定义仍由专包上传。 / Root-graph channel definitions retain their dedicated packet. */
+        default void uploadBusBands(BusBandUploadPacket packet) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(packet);
+        }
         /** Apply a remote edit op received from the server. */
         default void onRemoteOp(GraphOp op) {
             // 媒体编辑器仍共享原图的回执账本。 / Media editors share the parent graph's receipt ledger.
@@ -308,7 +313,7 @@ public class GraphEditor {
             pendingTempIds.remove(ack.tempId());
             if (tid != rid) {
                 history.remapNodeId(scope, tid, rid);
-                deferredOps.replaceAll(op -> remapOpIds(op, tid, rid, scope));
+                deferredOps.replaceAll(edit -> edit.remap(tid, rid, scope));
             }
             flushDeferredOps();
             sel.onNodeAssigned(scope, tid, rid);
@@ -330,14 +335,22 @@ public class GraphEditor {
     // ACKs echo only tempId. Give simultaneous same-ID adds in different graphs distinct request IDs.
     private final Map<Integer, PendingAdd> pendingTempIds = new java.util.HashMap<>();
     private final Map<PendingAdd, GraphEditAckPacket> waitingForId = new java.util.HashMap<>();
-    private final List<GraphOp> deferredOps = new ArrayList<>();
+    // 频段上传和改名共用顺序，保留提交当时的频道名。普通操作的 uploadChannel 为 null。
+    // Order band uploads with renames using the channel at commit time. Ordinary ops have no uploadChannel.
+    private record DeferredOp(GraphOp op, String uploadChannel) {
+        DeferredOp remap(int tid, int rid, int scope) {
+            var mapped = remapOpIds(op, tid, rid, scope);
+            return mapped == op ? this : new DeferredOp(mapped, uploadChannel);
+        }
+    }
+    private final List<DeferredOp> deferredOps = new ArrayList<>();
 
     /** 所有编辑先等引用的节点获得服务端 ID，包括刚建封装内的建点请求。
      *  Wait for server IDs before sending edits, including adds inside a pending encapsulation. */
     public void sendOp(GraphOp op) {
         if (spectatorView) return;
-        if (referencesPendingTempId(op)) {
-            deferredOps.add(op);
+        if (shouldDefer(op)) {
+            deferredOps.add(new DeferredOp(op, null));
             return;
         }
         sendReadyOp(op);
@@ -357,7 +370,10 @@ public class GraphEditor {
         host.sendOp(op);
     }
 
-    private boolean referencesPendingTempId(GraphOp op) {
+    private boolean shouldDefer(GraphOp op) {
+        // 跑分期间 ACK 只重写 ID。改名和频段上传留在同一队列，避免专包抢在改名前到达。
+        // During a benchmark ACKs only remap IDs. Keep renames and band uploads together so uploads cannot overtake renames.
+        if (perfBench.isRunning()) return true;
         for (var pending : pendingTempIds.values())
             if (pending.referencedBy(op)) return true;
         return false;
@@ -368,7 +384,7 @@ public class GraphEditor {
     void onAddNodeRejected(int requestId) {
         var pending = pendingTempIds.remove(requestId);
         if (pending == null) return;
-        deferredOps.removeIf(pending::referencedBy);
+        deferredOps.removeIf(edit -> pending.referencedBy(edit.op()));
         history.discardRejectedAdd(pending::referencedBy);
         var graph = graphForOwner(pending.owner());
         if (graph != null) {
@@ -381,15 +397,18 @@ public class GraphEditor {
         if (waiting != null) remapNodeId(waiting);
     }
 
-    private void flushDeferredOps() {
+    void flushDeferredOps() {
         // 按原顺序登记子节点请求，后续参数和连线仍要等待子节点的 ACK。
         // Register child adds in order so subsequent edits still wait for the child's ACK.
         var it = deferredOps.iterator();
         while (it.hasNext()) {
-            var op = it.next();
-            if (!referencesPendingTempId(op)) {
+            var edit = it.next();
+            var op = edit.op();
+            if (!shouldDefer(op)) {
                 it.remove();
-                sendReadyOp(op);
+                if (edit.uploadChannel() == null) sendReadyOp(op);
+                else host.uploadBusBands(new BusBandUploadPacket(
+                    op.graphPos(), edit.uploadChannel(), op.bands(), op.targetNodeId()));
             }
         }
     }
@@ -526,11 +545,25 @@ public class GraphEditor {
             // locked a conflicted node's band edits client-side forever, leaving the server
             // copy stale; the moment a rename handed it definition rights, the stale bands
             // broadcast back down — the "edit-panel bands revert" root cause.
-            net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                    host.getBlockPos(), node.signalName, node.signalBands, node.id));
+            uploadBusBands(node);
         }
         return changed;
+    }
+
+    /** 频段专包只能定位主图的已命名频道。首次命名前先按节点 ID 保存频段，改名时服务端会沿用它们。
+     *  The upload packet requires a named channel in the root graph. Save bands by node ID before the first
+     *  rename so the server can carry them over to the new channel. */
+    void uploadBusBands(GraphNode node) {
+        if (spectatorView || node.type != NodeType.BUS_OUT) return;
+        var op = GraphOp.setBands(host.getBlockPos(), ownerNodeId(), node.id,
+            List.copyOf(node.signalBands), host.getPlayerUUID());
+        if (op.ownerNodeId() >= 0 || node.signalName == null || node.signalName.isEmpty()) {
+            sendOp(op);
+        } else if (shouldDefer(op)) {
+            deferredOps.add(new DeferredOp(op, node.signalName));
+        } else {
+            host.uploadBusBands(new BusBandUploadPacket(op.graphPos(), node.signalName, op.bands(), node.id));
+        }
     }
 
     /**
@@ -1899,6 +1932,12 @@ public class GraphEditor {
         }
     }
 
+    /** 只等仍有数据要补发的建点。已发出的普通操作和单独的建点都不阻塞关屏。
+     *  Wait only for data that still needs a server ID. Ordinary in-flight ops and bare adds need no delay. */
+    boolean hasUnsentEdits() {
+        return !deferredOps.isEmpty() || !sel.pendingCopyGroups.isEmpty();
+    }
+
     /** 编辑器关闭时调用，按方块位置保存临时视角。 / Called when editor closes, saves temporary view keyed by block position. */
     public void onClose() {
         nodeLibDrag.clear(); // 关屏丢弃拖动/落点动画 / drop drag + spawn animations
@@ -2261,9 +2300,7 @@ public class GraphEditor {
                 // Structure uploads never skip for conflicts (all paths: the server arbitrates)
                 if (nameOnlyChange && n.type == NodeType.BUS_OUT) {
                     bus.syncBusBands(n);
-                    net.neoforged.neoforge.network.PacketDistributor.sendToServer(
-                        new io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket(
-                            host.getBlockPos(), n.signalName, n.signalBands, n.id));
+                    uploadBusBands(n);
                 }
             }
         }
