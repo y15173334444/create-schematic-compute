@@ -91,8 +91,18 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // tier in the rate table (burst 6 / refill 0.5/s) trips the server's sustained
         // rejection disconnect (C2SPacketRateGuard) within about a second, and every re-join
         // also re-sends the whole-graph snapshot server-side via flagFullSync.
-        PacketDistributor.sendToServer(new GraphJoinPacket(blockPos));
+        joinSession();
         idle.reset(System.nanoTime());
+    }
+
+    /** AR 加入需要指定面板，普通屏仍按方块加入。 / AR joins identify a panel. Other screens join by position. */
+    protected void joinSession() {
+        PacketDistributor.sendToServer(new GraphJoinPacket(blockPos));
+    }
+
+    /** 与加入同源的退出。 / Leave through the same channel used to join. */
+    protected void leaveSession() {
+        PacketDistributor.sendToServer(new GraphLeavePacket(blockPos));
     }
 
     @Override
@@ -133,8 +143,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // (skipped during pixel-editor transfer: the screen is replaced by the standalone
         //  PixelEditorScreen but the session must stay alive — the pixel-editor screen never
         //  joins/leaves; the rebuilt screen re-joins idempotently afterwards)
-        if (!skipLeaveOnClose())
-            PacketDistributor.sendToServer(new GraphLeavePacket(blockPos));
+        if (!skipLeaveOnClose()) leaveSession();
         super.onClose();
     }
 
@@ -171,7 +180,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // Idle replaces rendering only; no screen switch or editor camera changes. Display
         // layout stays visible. During a perf run the demo is ineligible — one activity mark
         // per frame keeps the idle clock restarting from the last bench frame afterwards.
-        double idleSeconds = idle.frame(perfNow, getPresenceMode() == 0 && !bench);
+        double idleSeconds = idle.frame(perfNow, allowsIdleMode() && !bench);
         if (idleSeconds >= 0) {
             if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
             idleShowcase.render(g, font, width, height, idleSeconds, perfStatsOn);
@@ -321,6 +330,9 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     // ── 测试锁与唤醒都先于 handle*：宿主只覆盖 handle*，输入不越过这两道守卫。
     // ── Test lock and wake first: hosts override handle*; their input never runs ahead of
     //    either guard.
+    /** 操作期间可禁用待机及其快捷键。 / Let modal gestures suppress idle mode and its shortcuts. */
+    protected boolean allowsIdleMode() { return getPresenceMode() == 0; }
+
     @Override public final boolean mouseClicked(double mx, double my, int btn) {
         // 运镜录制期间**所有点击都吞掉**（含侧栏隐藏后那块区域）：唯一取消入口是 Esc，
         // 避免观众/录制者点窗口聚焦时误触而被提前结束。
@@ -329,12 +341,14 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         if (editor.perfBench.isRunning()) return true;
         // 切换绑定在模组自有键位表（EditorKeys.IDLE_TOGGLE），不占原版键位。
         // The toggle binds in the mod's own key table (EditorKeys.IDLE_TOGGLE), not vanilla's.
-        boolean toggle = getPresenceMode() == 0 && EditorKeys.matchesIdleToggleClick(btn);
+        boolean toggle = !isPixelEditorOpen() && allowsIdleMode() && EditorKeys.matchesIdleToggleClick(btn);
         return idle.mousePressed(btn, System.nanoTime(), toggle) || handleMouseClicked(mx, my, btn);
     }
     @Override public final boolean mouseReleased(double mx, double my, int btn) {
-        if (editor.perfBench.isRunning()) return true;
-        return idle.mouseReleased(btn, System.nanoTime()) || handleMouseReleased(mx, my, btn);
+        // 启动测试的按键已被待机时钟记为按下。即使编辑器锁定也要清除这条记录。
+        // The idle clock saw the click that started the run. Clear its hold even while input is locked.
+        boolean consumed = idle.mouseReleased(btn, System.nanoTime());
+        return editor.perfBench.isRunning() || consumed || handleMouseReleased(mx, my, btn);
     }
     @Override public final void mouseMoved(double mx, double my) {
         if (editor.perfBench.isRunning()) return; // 运行中不更新悬停 / no hover tracking while running
@@ -356,7 +370,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
             if (key == 256) editor.perfBench.cancel(); // GLFW_KEY_ESCAPE
             return true;
         }
-        boolean toggle = getPresenceMode() == 0 && EditorKeys.matchesIdleToggle(key, editorMods());
+        boolean toggle = !isPixelEditorOpen() && allowsIdleMode() && EditorKeys.matchesIdleToggle(key, editorMods());
         return idle.keyPressed(key, System.nanoTime(), toggle) || handleKeyPressed(key, sc, mod);
     }
     @Override public final boolean keyReleased(int key, int sc, int mod) {
@@ -444,6 +458,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     // ── GraphEditor.Host 多人协作 / multiplayer collaboration ──
 
     @Override public BlockPos getBlockPos() { return blockPos; }
+    @Override public EditStateView editState() { return getBE(); }
 
     /** 宿主方块注册名（侧栏第三方设置页按它匹配；客户端未上屏时 null）。
      *  The host block's registry name (sidebar third-party settings pages match on it; null

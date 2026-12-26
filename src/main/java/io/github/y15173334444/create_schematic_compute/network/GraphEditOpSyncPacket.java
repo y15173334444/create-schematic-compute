@@ -2,7 +2,10 @@ package io.github.y15173334444.create_schematic_compute.network;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
-import net.minecraft.network.FriendlyByteBuf;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
+import io.github.y15173334444.create_schematic_compute.graph.OpType;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
@@ -11,7 +14,6 @@ import org.jetbrains.annotations.NotNull;
 
 import io.netty.buffer.ByteBuf;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
-import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity;
 
 /**
  * S→C 同步数据包：服务端将已应用的图编辑操作广播给其他正在编辑的客户端。
@@ -83,56 +85,65 @@ public record GraphEditOpSyncPacket(GraphOp op) implements CustomPacketPayload {
             // restore ItemStacks inside a restored ENCAPSULATION sub-graph; read lazily so a
             // dimension switch picks up the new level). Mirrors the server-side injection in
             // GraphEditOpPacket.handleServer.
-            io.github.y15173334444.create_schematic_compute.graph.OpExecutor.setRegistryAccess(
-                mc.level != null ? mc.level.registryAccess() : null);
+            OpExecutor.setRegistryAccess(mc.level != null ? mc.level.registryAccess() : null);
 
-            // 如果编辑器 UI 处于打开状态，将操作委托给 UI 宿主处理，
-            // 因为宿主拥有完整的 UI 状态感知能力（选中、连线预览等）
-            // If the editor UI is open, delegate to the host for full UI-aware
-            // handling (selection state, wire previews, etc.)
-            var host = io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.getActiveHost();
-            if (host != null && host.getBlockPos().equals(pkt.op().graphPos())) {
+            // 编辑器先走已有 UI 路径。只读面板和设备可能是同一对象，也可能有独立副本。
+            // Apply through the editor first. Panels and tracked devices may share the same graph.
+            var host = GraphEditor.getActiveHost();
+            NodeGraph edited = null;
+            if (host != null && pkt.op().graphPos().equals(host.getBlockPos())) {
                 host.onRemoteOp(pkt.op());
-            } else {
-                // UI 关闭：直接将操作应用到 BlockEntity 的节点图上，
-                // 确保世界中的渲染器（如连线渲染）能立即看到变更
-                // UI closed: apply the op directly to the BlockEntity's
-                // node-graph so the in-world renderer (e.g. wire rendering)
-                // sees the changes immediately
-                var level = mc.level;
-                if (level != null) {
-                    var be = level.getBlockEntity(pkt.op().graphPos());
-                    if (be instanceof io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity gbe) {
-                        var graph = gbe.getNodeGraph();
-                        if (graph == null) return;
-
-                        // 当操作属于某个封装节点内部时，需要先定位到对应的子图
-                        // 再进行应用。ownerNodeId 为 -1 表示操作作用于顶层图。
-                        // Resolve the sub-graph when the op targets an
-                        // encapsulation node's interior. ownerNodeId == -1
-                        // means the op acts on the top-level graph.
-                        if (pkt.op().ownerNodeId() >= 0) {
-                            var encapNode = graph.findNode(pkt.op().ownerNodeId());
-                            if (encapNode == null) return; // 封装节点不存在 / encapsulation node does not exist
-                            // 子图尚未初始化时进行懒创建，
-                            // 保证后续 OpExecutor.apply 不会 NPE
-                            // Lazily create the sub-graph if it doesn't exist yet,
-                            // so that OpExecutor.apply won't NPE on a null reference
-                            if (encapNode.subGraph == null) encapNode.subGraph = new io.github.y15173334444.create_schematic_compute.graph.NodeGraph();
-                            graph = encapNode.subGraph;
-                        }
-
-                        // 应用操作到最终确定的图上（可能是顶层图或封装子图）。
-                        // 最后一个参数为 false 表示此操作来自网络同步而非本地编辑，
-                        // 因此不需要再次向网络广播。
-                        // Apply the op to the resolved graph (top-level or
-                        // encapsulation sub-graph). The last argument is false
-                        // because this op came from the network — it must not
-                        // be re-broadcast, which would cause an infinite loop.
-                        io.github.y15173334444.create_schematic_compute.graph.OpExecutor.apply(graph, pkt.op(), false);
-                    }
+                edited = host.getGraph();
+            }
+            if (pkt.op().type() == OpType.REJECT) return;
+            var level = mc.level;
+            if (level != null) {
+                var lookup = ArPanelLiveSync.graphAt;
+                var panel = lookup == null ? null : lookup.apply(pkt.op().graphPos());
+                if (panel != null || edited == null) {
+                    var gbe = io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities
+                        .resolve(level.getBlockEntity(pkt.op().graphPos()));
+                    applyToCopies(pkt.op(), edited, panel, gbe == null ? null : gbe.getNodeGraph());
                 }
             }
         });
+    }
+
+    /** 每个实例恰好消费一次，切换设备区块追踪不会让 TOGGLE 翻两次。
+     *  Apply once per object, even as chunk tracking changes. A double toggle would cancel itself. */
+    static void applyToCopies(GraphOp op, NodeGraph edited, NodeGraph panel, NodeGraph device) {
+        if (op.type() == OpType.REJECT) return;
+        if (panel != null && panel != edited) applyCopy(panel, op, edited);
+        if (device != null && device != panel && device != edited)
+            applyCopy(device, op, edited != null ? edited : panel);
+    }
+
+    private static NodeGraph scope(NodeGraph root, int owner, boolean create) {
+        if (owner < 0) return root;
+        var parent = root.findNode(owner);
+        if (parent == null || parent.type != NodeType.ENCAPSULATION) return null;
+        if (parent.subGraph == null && create) parent.subGraph = new NodeGraph();
+        return parent.subGraph;
+    }
+
+    private static void applyCopy(NodeGraph root, GraphOp op, NodeGraph applied) {
+        var graph = scope(root, op.ownerNodeId(), true);
+        if (graph == null) return;
+        if (op.type() == OpType.SET_SONG && applied != null) {
+            // Blob 一次性消费。其余副本复制已经解析好的结果，避免再次 poll。
+            // Blobs are single-use. Copy the decoded result instead of polling again.
+            var src = scope(applied, op.ownerNodeId(), false);
+            var node = src == null ? null : src.findNode(op.targetNodeId());
+            var target = graph.findNode(op.targetNodeId());
+            if (node == null || node.type != NodeType.MUSIC) {
+                OpExecutor.apply(graph, op, false);
+            } else if (node.song != null && target != null && target.type == NodeType.MUSIC) {
+                target.song = node.song.copy();
+                graph.bumpGeneration();
+            }
+        } else {
+            OpExecutor.apply(graph, op, false);
+        }
+        if (graph != root) root.invalidateTopo();
     }
 }

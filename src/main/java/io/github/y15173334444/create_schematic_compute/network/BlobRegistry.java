@@ -67,7 +67,9 @@ public final class BlobRegistry {
      * <p>Ownership composite key: (submitter UUID, client-chosen blobId). owner may be null
      * (owner-less entries); record equals/hashCode supports null components as map keys.</p>
      */
-    private record BlobKey(UUID owner, int blobId) {}
+    private record BlobKey(UUID owner, int blobId, UUID panel, int sessionId) {
+        BlobKey(UUID owner, int blobId) { this(owner, blobId, null, 0); }
+    }
 
     private static final ConcurrentHashMap<BlobKey, PendingBlob> PENDING = new ConcurrentHashMap<>();
     /** 已重组完成的 blob（{@code GraphOp.blobRefId} 按引用取用；30 秒过期自清）。
@@ -152,20 +154,43 @@ public final class BlobRegistry {
      * non-positive totals are refused outright, never allocating the reference array (P0-2).</p>
      */
     public static byte[] receive(BlobDataPacket pkt, UUID owner) {
+        return collect(pkt, new BlobKey(owner, pkt.blobId()));
+    }
+
+    /**
+     * 面板快照与编辑上传、普通下行 Blob 使用独立键。拼完即交付，不进可轮询的操作缓存。
+     * Scope snapshots by panel and join. Deliver directly without publishing an op handle.
+     */
+    static byte[] receivePanel(BlobDataPacket pkt, UUID panel, int sessionId) {
+        if (panel == null || sessionId < 0 || pkt.blobType() != BlobType.RAW_BYTES) return null;
+        return collect(pkt, new BlobKey(null, pkt.blobId(), panel, sessionId));
+    }
+
+    /** 离开世界时只清面板分片，保留同进程服务端的上传。 / Drop panel fragments without touching integrated-server uploads. */
+    public static void clearPanelTransfers() {
+        PENDING.keySet().removeIf(key -> key.panel() != null);
+    }
+
+    private static byte[] collect(BlobDataPacket pkt, BlobKey key) {
+        UUID owner = key.owner();
         int total = pkt.totalChunks();
         if (total <= 0 || total > BlobDataPacket.MAX_TOTAL_CHUNKS) {
             LOGGER.debug("BlobRegistry: refused blob {} with totalChunks={}",
                 pkt.blobId(), total);
             return null;
         }
-        BlobKey key = new BlobKey(owner, pkt.blobId());
+        if (pkt.sequenceNum() < 0 || pkt.sequenceNum() >= total || pkt.chunkData() == null
+                || pkt.chunkData().length > BlobDataPacket.MAX_CHUNK_SIZE) return null;
         if (!PENDING.containsKey(key) && PENDING.size() >= MAX_ENTRIES) {
             LOGGER.debug("BlobRegistry: pending entries at cap ({}), refusing blob {}",
                 MAX_ENTRIES, pkt.blobId());
             return null;
         }
         PendingBlob pending = PENDING.computeIfAbsent(key, k -> new PendingBlob(pkt, owner));
-        if (pkt.sequenceNum() < 0 || pkt.sequenceNum() >= pending.chunks.length) return null;
+        // 同一传输不得拼接不同宿主、面板或不同长度的分片。
+        // A transfer must agree on its host, target, payload type and chunk count.
+        if (pending.chunks.length != total || pending.nodeId != pkt.nodeId()
+                || pending.type != pkt.blobType() || !pending.pos.equals(pkt.pos())) return null;
         if (pending.chunks[pkt.sequenceNum()] == null) {
             pending.chunks[pkt.sequenceNum()] = pkt.chunkData();
             pending.received++;
@@ -175,6 +200,7 @@ public final class BlobRegistry {
         if (pending.received == pending.chunks.length) {
             PENDING.remove(key);
             byte[] full = reassemble(pending.chunks);
+            if (key.panel() != null) return full;
             if (COMPLETED.size() >= MAX_ENTRIES && !COMPLETED.containsKey(key)) {
                 LOGGER.debug("BlobRegistry: completed entries at cap ({}), dropping blob {}",
                     MAX_ENTRIES, pkt.blobId());

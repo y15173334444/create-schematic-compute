@@ -2,7 +2,9 @@ package io.github.y15173334444.create_schematic_compute.client;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.client.editor.EditorKeys;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditStateView;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
+import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
 import io.github.y15173334444.create_schematic_compute.blocks.MonitorBlockEntity;
 import io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer;
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerWidget;
@@ -11,6 +13,8 @@ import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
+import io.github.y15173334444.create_schematic_compute.graph.OpType;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditOpPacket;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -19,10 +23,13 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import static io.github.y15173334444.create_schematic_compute.client.PixelEditorToolRail.Tool;
+import static io.github.y15173334444.create_schematic_compute.client.ArPanelMediaView.checked;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -112,10 +119,10 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
 
     // ── 核心状态 / core state ──
     private final BlockPos blockPos;
-    private final GraphNode node;          // BE 图中的活跃引用（守卫防止整图替换）/ live node ref (guarded)
+    private final GraphNode node;          // 编辑会话中的活节点 / live node in the editing session
     private final Screen returnScreen;     // 关闭后恢复的界面 / screen to restore on close
-    /** 来源图的作用域（-1=主图，>0=封装节点 ID）——presence 保活的 ownerNodeId。/ The source
-     *  graph's scope (-1=main, >0=encap node ID) — the presence keep-alive's ownerNodeId. */
+    /** 占用和面板写回共用的作用域（-1=主图，>0=封装节点 ID）。
+     *  Scope for presence and panel writes (-1=main, >0=encapsulation ID). */
     private final int ownerNodeId;
     /** presence 保活节流（120ms，与 GraphEditor 同间隔）。/ keep-alive throttle (120 ms, same interval as GraphEditor). */
     private long lastPresenceSendMs = 0;
@@ -137,6 +144,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     //    tool/brush size/opacity) stays here and is passed in per call.
     private final PixelEditorKernel kernel = new PixelEditorKernel();
     private boolean strokeUndoCaptured = false;
+    private boolean frameDirty;
     /** 左侧工具列视图（同批拆分）：渲染与点击，工具选择经 Host 读写回屏幕。
      *  Left tool-rail view (same batch): render + clicks; tool selection round-trips through its Host. */
     private final PixelEditorToolRail toolRail = new PixelEditorToolRail(this);
@@ -154,6 +162,8 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     //    Frame strip (split out): frame state (index/scroll/drag/+New menu) lives in the
     //    strip; strip geometry, persistence and sync come back through its Host.
     private final PixelEditorFrameStrip frameStrip = new PixelEditorFrameStrip(this, kernel);
+    private boolean spectator;
+    private List<String> panelGuide = List.of();
 
     public PixelEditorScreen(BlockPos pos, GraphNode node, Screen returnScreen, int ownerNodeId) {
         super(Component.translatable("container." + SchematicCompute.MOD_ID + ".monitor"));
@@ -193,6 +203,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
      *  The palette is an embedded always-on right panel: set embedded mode (not a floating popup),
      *  persistent (OK keeps it open) and open it once so it stays visible. */
     @Override protected void init() {
+        if (spectator) return;
         super.init();
         colorPicker.setPersistent(true);
         colorPicker.setScale(PALETTE_SCALE);
@@ -203,12 +214,125 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
             false);  // right-side / 右侧
     }
 
+    // ══════════════ 面板旁观 / panel spectators ══════════════
+
+    CompoundTag panelPalette() { return colorPicker.capturePanel(); }
+
+    void writePanelView(FriendlyByteBuf b) {
+        if (spectator) throw new IllegalArgumentException("Inactive editor");
+        int w = checked(node.imageWidth, 1, GraphNode.IMAGE_MAX_SIZE);
+        int h = checked(node.imageHeight, 1, GraphNode.IMAGE_MAX_SIZE);
+        b.writeByte(w);
+        b.writeByte(h);
+        b.writeBoolean(isSeq());
+        if (isSeq()) {
+            b.writeVarInt(node.id);
+            b.writeByte(checked(node.imageSequenceFrames.size(), 1, OpExecutor.MAX_SEQUENCE_FRAMES));
+            frameStrip.writePanelView(b);
+        }
+        b.writeByte(tool.ordinal());
+        b.writeByte(brushSize);
+        b.writeFloat(brushOpacity);
+        b.writeInt(selectedColor);
+        b.writeBoolean(showGrid);
+        b.writeFloat(zoom);
+        b.writeFloat(panX);
+        b.writeFloat(panY);
+        b.writeBoolean(shapeInProgress);
+        if (shapeInProgress) {
+            b.writeByte(shapeStartX);
+            b.writeByte(shapeStartY);
+            b.writeByte(shapeCurX);
+            b.writeByte(shapeCurY);
+        }
+        b.writeBoolean(sizeDialogOpen);
+        if (sizeDialogOpen) {
+            ArPanelMediaView.writeField(b, sizeWField);
+            ArPanelMediaView.writeField(b, sizeHField);
+        }
+        // 指南上的快捷键按操作者的绑定显示，不读取旁观者的本地配置。
+        // Show the operator's guide bindings without reading spectator configuration.
+        List<String> lines = showGuide ? guideLines() : List.of();
+        b.writeByte(lines.size());
+        for (String line : lines) ArPanelMediaView.text(b, line, 200);
+        // 未松手的笔划也在工作帧上。只传这幅作品的原始 ARGB 单元，不传其余帧或界面。
+        // In-progress strokes already live in the active frame. Only send its ARGB cells.
+        for (int i = 0; i < w * h; i++)
+            b.writeInt(node.imagePixels != null && i < node.imagePixels.length ? node.imagePixels[i] : 0);
+    }
+
+    static PixelEditorScreen readPanelView(FriendlyByteBuf b, CompoundTag palette, NodeGraph graph,
+                                           int width, int height) {
+        int w = checked(b.readUnsignedByte(), 1, GraphNode.IMAGE_MAX_SIZE);
+        int h = checked(b.readUnsignedByte(), 1, GraphNode.IMAGE_MAX_SIZE);
+        boolean seq = b.readBoolean();
+        int id = seq ? checked(b.readVarInt(), 0, Integer.MAX_VALUE) : 0;
+        var node = new GraphNode(id, seq ? NodeType.IMAGE_SEQUENCE : NodeType.IMAGE, 0f, 0f);
+        node.imageWidth = w;
+        node.imageHeight = h;
+        node.imagePixels = new int[w * h];
+        var screen = new PixelEditorScreen(BlockPos.ZERO, node, null, -1);
+        screen.spectator = true;
+        screen.width = width;
+        screen.height = height;
+        screen.font = Minecraft.getInstance().font;
+        screen.colorPicker.applyPanel(palette);
+        if (seq) {
+            int count = checked(b.readUnsignedByte(), 1, OpExecutor.MAX_SEQUENCE_FRAMES);
+            screen.frameStrip.readPanelView(b, count);
+            node.imageSequenceFrames = new ArrayList<>(java.util.Collections.nCopies(count, null));
+            node.imageSequenceFrames.set(screen.frameStrip.frameIndex(), node.imagePixels);
+            if (graph != null) screen.frameStrip.copyThumbnails(graph.findNode(id));
+        }
+        screen.restorePanelView(b);
+        return screen;
+    }
+
+    private void restorePanelView(FriendlyByteBuf b) {
+        Tool[] tools = Tool.values();
+        tool = tools[checked(b.readUnsignedByte(), 0, tools.length - 1)];
+        brushSize = checked(b.readUnsignedByte(), BRUSH_MIN, BRUSH_MAX);
+        brushOpacity = checked(b.readFloat(), 0, 1);
+        selectedColor = b.readInt();
+        showGrid = b.readBoolean();
+        zoom = checked(b.readFloat(), MIN_ZOOM, MAX_ZOOM);
+        panX = checked(b.readFloat(), -1_000_000, 1_000_000);
+        panY = checked(b.readFloat(), -1_000_000, 1_000_000);
+        shapeInProgress = b.readBoolean();
+        if (shapeInProgress) {
+            shapeStartX = checked(b.readUnsignedByte(), 0, node.imageWidth - 1);
+            shapeStartY = checked(b.readUnsignedByte(), 0, node.imageHeight - 1);
+            shapeCurX = checked(b.readUnsignedByte(), 0, node.imageWidth - 1);
+            shapeCurY = checked(b.readUnsignedByte(), 0, node.imageHeight - 1);
+        }
+        sizeDialogOpen = b.readBoolean();
+        if (sizeDialogOpen) {
+            ArPanelMediaView.readField(b, sizeWField, 2);
+            ArPanelMediaView.readField(b, sizeHField, 2);
+        }
+        int lines = checked(b.readUnsignedByte(), 0, 12);
+        showGuide = lines > 0;
+        panelGuide = new ArrayList<>(lines);
+        for (int i = 0; i < lines; i++) panelGuide.add(b.readUtf(200));
+        if (b.readableBytes() != node.imagePixels.length * Integer.BYTES)
+            throw new IllegalArgumentException("Wrong image dimensions");
+        for (int i = 0; i < node.imagePixels.length; i++) node.imagePixels[i] = b.readInt();
+    }
+
     // ══════════════ GraphEditor.Host ══════════════
 
-    @Override public NodeGraph getGraph() { MonitorBlockEntity be = getBE(); return be != null ? be.getNodeGraph() : new NodeGraph(); }
+    @Override public NodeGraph getGraph() {
+        var state = editState();
+        if (state instanceof HostGraphView view) return view.getNodeGraph();
+        return state instanceof MonitorBlockEntity be ? be.getNodeGraph() : new NodeGraph();
+    }
     @Override public void saveGraph() { /* 像素编辑器不做整图保存 / no full-graph save here */ }
     @Override public void toggleRunning(boolean start) { /* no-op */ }
-    @Override public boolean isRunning() { MonitorBlockEntity be = getBE(); return be != null && be.isRunning(); }
+    @Override public boolean isRunning() {
+        var state = editState();
+        return state instanceof HostGraphView view ? view.isRunning()
+            : state instanceof MonitorBlockEntity be && be.isRunning();
+    }
     @Override public Screen asScreen() { return this; }
     @Override public BlockPos getBlockPos() { return blockPos; }
     @Override public UUID getPlayerUUID() {
@@ -229,17 +353,24 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         return returnScreen instanceof GraphEditor.Host h ? h.getEditor() : null;
     }
     @Override public void sendOp(GraphOp op) {
+        if (spectator) return;
+        if (returnScreen instanceof ArGraphScreen && editState() == null) return;
+        if (op.type() == OpType.SET_IMAGE_PIXELS || op.type() == OpType.REMOVE_IMAGE_FRAME) frameDirty = false;
         var ed = getEditor();
         if (ed != null) {
             ed.sendOp(op); // 统一出口：temp-id 挂起守卫 + 来源屏的 pendingLocalOps 计数 / the funnel
             return;
         }
-        var be = getBE();
+        var be = editState();
         if (be != null) be.setPendingLocalOps(be.getPendingLocalOps() + 1);
         PacketDistributor.sendToServer(new GraphEditOpPacket(op));
     }
 
-    private MonitorBlockEntity getBE() {
+    @Override public EditStateView editState() {
+        if (spectator) return null;
+        // 面板只用本次会话的图与回执计数，不回退到同坐标的本地设备。
+        // Keep the panel's graph and pending-op ledger even when a local device exists at the same position.
+        if (returnScreen instanceof ArGraphScreen ar) return ar.mediaView(this, ownerNodeId, node);
         if (minecraft != null && minecraft.level != null
             && minecraft.level.getBlockEntity(blockPos) instanceof MonitorBlockEntity be) return be;
         return null;
@@ -250,6 +381,8 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
 
     @Override public int height() { return height; }
     @Override public GraphNode node() { return node; }
+    // 普通屏从主图打开，面板按当前作用域写回。 / Fullscreen opens root nodes, panels write to the active scope.
+    @Override public int ownerNodeId() { return returnScreen instanceof ArGraphScreen ? ownerNodeId : -1; }
     @Override public BlockPos blockPos() { return blockPos; }
     @Override public UUID playerUUID() { return getPlayerUUID(); }
 
@@ -268,9 +401,15 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
 
     // ══════════════ 生命周期 / lifecycle ══════════════
 
+    private void discard() {
+        if (returnScreen instanceof ArGraphScreen ar) ar.discardMedia(this);
+        else minecraft.setScreen(null);
+    }
+
     @Override public void tick() {
-        if (getBE() == null) {
-            minecraft.setScreen(null);
+        if (spectator) return;
+        if (editState() == null) {
+            discard();
             return;
         }
         // 子编辑器 presence 保活：GraphEditor 的每帧保活不跑（屏幕已转移），占用软锁由本包
@@ -292,22 +431,20 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     }
 
     @Override public void onClose() {
-        var be = getBE();
-        if (be != null) sendFrameSync();
-        closeSizeDialog();      // 丢弃未应用的尺寸 / discard a pending size dialog
-        colorPicker.close();
-        if (minecraft != null) {
-            if (returnScreen != null && getBE() != null) minecraft.setScreen(returnScreen);
-            else minecraft.setScreen(null);
-        }
-        // 不要调用 super.onClose()：Minecraft 默认的 onClose 会 setScreen(null)，会覆盖上面设的返回界面，
-        // 导致关闭像素编辑器后直接回到游戏而不是图编辑器。/ Do NOT call super.onClose(): the default
-        // Screen.onClose() calls setScreen(null), which would override the return screen set above and send
-        // the player to the game instead of back to the graph editor.
+        if (spectator) return;
+        if (editState() == null) { discard(); return; }
+        sendFrameSync();
+        // 内嵌编辑器只归还面板画布，不能切换 Minecraft 的当前屏幕。
+        // Embedded editors hand back the canvas without replacing Minecraft's current screen.
+        if (returnScreen instanceof ArGraphScreen ar) ar.closeMedia(this);
+        else if (minecraft != null) minecraft.setScreen(returnScreen);
     }
 
     @Override public void removed() {
-        // 收尾全部在 onClose() 完成 / all teardown happens in onClose()
+        if (spectator) return;
+        closeSizeDialog();      // 丢弃未应用的尺寸 / discard a pending size dialog
+        colorPicker.close();
+        super.removed();
     }
 
     // ══════════════ 区域几何（瓦片式，互不重叠）/ region geometry (tiled) ══════════════
@@ -465,6 +602,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
      *  brush/eraser/fill/eyedropper/line/rect/hand; the 1..7 rail order and Space pan
      *  stay fixed (not part of the binding system). */
     private List<String> guideLines() {
+        if (spectator) return panelGuide;
         String brush = EditorKeys.seqText(EditorKeys.sequence(EditorKeys.Action.PIXEL_BRUSH));
         String eraser = EditorKeys.seqText(EditorKeys.sequence(EditorKeys.Action.PIXEL_ERASER));
         String fill = EditorKeys.seqText(EditorKeys.sequence(EditorKeys.Action.PIXEL_FILL));
@@ -757,6 +895,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     // ══════════════ 输入 / input ══════════════
 
     @Override public boolean mouseClicked(double mx, double my, int btn) {
+        if (spectator) return false;
         if (showGuide) return handleGuideClick(mx, my, btn);
         if (colorPicker.isVisible() && colorPicker.contains((int)mx, (int)my))
             return colorPicker.mouseClicked(mx, my, btn);
@@ -861,11 +1000,13 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     /** 图代际 +1（绘画 / 帧操作 / 撤销重做后调用；帧条 Host 接缝）。
      *  Bump the graph generation (after painting / frame ops / undo-redo; the frame-strip Host seam). */
     @Override public void bump() {
-        var be = getBE();
-        if (be != null) be.getNodeGraph().bumpGeneration();
+        var state = editState();
+        if (state instanceof HostGraphView) getEditor().getGraph().bumpGeneration();
+        else if (state instanceof MonitorBlockEntity be) be.getNodeGraph().bumpGeneration();
     }
 
     @Override public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+        if (spectator) return false;
         if (showGuide) return true;
         if (colorPicker.isVisible() && colorPicker.contains((int)mx, (int)my))
             return colorPicker.mouseDragged(mx, my, btn, dx, dy);
@@ -907,6 +1048,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     }
 
     @Override public void mouseMoved(double mx, double my) {
+        if (spectator) return;
         if (panning || frameStrip.isDragging()) return;
         if (paintingStroke && (tool == Tool.BRUSH || tool == Tool.ERASER)) {
             int[] c = cellAt(mx, my);
@@ -925,6 +1067,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     }
 
     @Override public boolean mouseReleased(double mx, double my, int btn) {
+        if (spectator) return false;
         if (showGuide) return true;
         if (colorPicker.isVisible() && colorPicker.contains((int)mx, (int)my)) {
             colorPicker.mouseReleased(mx, my, btn);
@@ -951,6 +1094,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     }
 
     @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (spectator) return false;
         if (showGuide) return true;
         if (colorPicker.isVisible() && colorPicker.mouseScrolled(mx, my, sy)) return true;
         // 帧条上滚动帧 / scroll the frame strip
@@ -975,6 +1119,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     }
 
     @Override public boolean keyPressed(int key, int sc, int mod) {
+        if (spectator) return false;
         if (showGuide) { if (key == 256) showGuide = false; return true; }   // 指南打开时 ESC 关闭 / ESC closes the guide
         if (net.minecraft.client.gui.screens.Screen.hasControlDown()) {
             if (key == 90) { performUndo(); return true; }
@@ -1024,11 +1169,13 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     }
 
     @Override public boolean keyReleased(int key, int sc, int mod) {
+        if (spectator) return false;
         if (key == 32) spaceDown = false;
         return super.keyReleased(key, sc, mod);
     }
 
     @Override public boolean charTyped(char ch, int mod) {
+        if (spectator) return false;
         if (sizeDialogOpen && (sizeWField.isFocused() || sizeHField.isFocused()))
             return (sizeWField.isFocused() ? sizeWField : sizeHField).charTyped(ch, mod);
         if (colorPicker.isVisible() && colorPicker.isHexFocused()) return colorPicker.charTyped(ch, mod);
@@ -1051,8 +1198,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     }
 
     private void applyPixelResize(int newW, int newH) {
-        var be = getBE();
-        if (be == null) return;
+        if (editState() == null) return;
         int oldW = node.imageWidth, oldH = node.imageHeight;
         if (newW == oldW && newH == oldH) return;
         kernel.pushResizeUndo(node, oldW, oldH);
@@ -1060,18 +1206,23 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         if (node.type == NodeType.IMAGE_SEQUENCE && node.imageSequenceFrames != null
             && frameStrip.frameIndex() >= 0 && frameStrip.frameIndex() < node.imageSequenceFrames.size())
             node.imagePixels = node.imageSequenceFrames.get(frameStrip.frameIndex());
-        sendOp(GraphOp.setImageSize(blockPos, -1, node.id, newW, newH, getPlayerUUID()));
-        be.getNodeGraph().bumpGeneration();
+        sendOp(GraphOp.setImageSize(blockPos, ownerNodeId(), node.id, newW, newH, getPlayerUUID()));
+        bump();
     }
 
     /** 定向同步当前帧（SET_IMAGE_PIXELS；帧条 Host 接缝）。 / Targeted current-frame sync (frame-strip Host seam). */
     @Override public void sendFrameSync() {
-        var be = getBE();
-        if (be == null) return;
+        if (editState() == null) return;
         int frameIdx = node.type == NodeType.IMAGE_SEQUENCE ? frameStrip.frameIndex() : 0;
         int[] data = node.imagePixels != null ? node.imagePixels.clone()
             : new int[node.imageWidth * node.imageHeight];
-        sendOp(GraphOp.setImagePixels(blockPos, -1, node.id, frameIdx, data, getPlayerUUID()));
+        sendOp(GraphOp.setImagePixels(blockPos, ownerNodeId(), node.id, frameIdx, data, getPlayerUUID()));
+    }
+
+    @Override public void flushFrameEdits() {
+        // 面板图可能是唯一的本地副本，切走后不能靠宿主重新取回这一帧的笔划。
+        // The panel may hold the only local copy. Preserve its strokes before switching away.
+        if (frameDirty && returnScreen instanceof ArGraphScreen) sendFrameSync();
     }
 
     // ══════════════ 撤销/重做 / undo & redo（实现 Host 接口；状态机在 PixelEditorKernel）══════════════
@@ -1080,6 +1231,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
      *  Capture a stroke undo snapshot (full-frame clone, one per stroke; the idempotence flag belongs
      *  to the stroke lifecycle and resets in mouseReleased). */
     private void captureStrokeUndo() {
+        frameDirty = true;
         if (strokeUndoCaptured) return;
         kernel.captureStrokeUndo(node.imagePixels);
         strokeUndoCaptured = true;
@@ -1090,6 +1242,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     @Override public void performUndo() {
         if (!kernel.canUndo()) return;
         frameStrip.setFrameIndex(kernel.performUndo(node, frameStrip.frameIndex()));
+        frameDirty = true;
         bump();
     }
 
@@ -1097,6 +1250,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     @Override public void performRedo() {
         if (!kernel.canRedo()) return;
         frameStrip.setFrameIndex(kernel.performRedo(node, frameStrip.frameIndex()));
+        frameDirty = true;
         bump();
     }
 }

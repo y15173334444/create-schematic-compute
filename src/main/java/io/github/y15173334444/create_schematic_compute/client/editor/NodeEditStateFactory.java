@@ -466,15 +466,7 @@ final class NodeEditStateFactory {
             s.paramKeys = new String[]{"moveX", "moveY", "rotScl"};
         }
         if (node.type == NodeType.COMMENT) {
-            int editW = Math.max(40, Math.round(node.commentWidth) - 28);
-            var mle = new io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox(
-                mc.font, 0, 0, editW, 18);
-            mle.setMaxLength(4096);
-            mle.setValue(node.displayText);
-            mle.setBackgroundColor(0x00000000); // transparent, let comment bg show through
-            mle.setTextColor(node.commentTextColor);
-            mle.setCursorColor(node.commentTextColor);
-            mle.setDrawBorder(false);
+            var mle = createCommentField(mc, node);
             mle.setResponder(t -> { node.displayText = t;
                 ed.sendOp(new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                     io.github.y15173334444.create_schematic_compute.graph.OpType.SET_COMMENT_TEXT,
@@ -828,25 +820,41 @@ final class NodeEditStateFactory {
         }
     }
 
-    /** 只读预览字段：待机演示与节点指南样例共用。字段不接输入、提交或网络操作；无 graph 时
-     *  跳过接线判定。 / Render-only preview fields, shared by the idle showcase and the node-guide
-     *  sample: no input routing, commit actions or network operations; a null graph skips the
-     *  wiring checks. */
+    static MultiLineEditBox createCommentField(Minecraft mc, GraphNode node) {
+        int editW = Math.max(40, Math.round(node.commentWidth) - 28);
+        var mle = new MultiLineEditBox(mc.font, 0, 0, editW, 18);
+        mle.setMaxLength(4096);
+        mle.setValue(node.displayText);
+        mle.setBackgroundColor(0x00000000); // 透出注释底色。 / Show the comment background.
+        mle.setTextColor(node.commentTextColor);
+        mle.setCursorColor(node.commentTextColor);
+        mle.setDrawBorder(false);
+        return mle;
+    }
+
+    /** 待机演示与节点指南样例。 / Idle showcase and node-guide samples. */
     static GraphEditor.EditState createIdlePreview(NodeGraph graph, GraphNode node) {
         var s = new GraphEditor.EditState();
         s.graph = graph;
-        var mc = Minecraft.getInstance();
+        // 仅示例节点需要在此初始化动态引脚。 / Initialize dynamic pins here for sample nodes only.
+        if (node.type == NodeType.FORMULA) node.ensureScriptParsed();
+        addPreviewFields(s, node, Minecraft.getInstance());
+        return s;
+    }
+
+    /** 共用的只读字段，无输入、提交或网络操作。 / Shared preview fields without input, commits or network ops. */
+    static void addPreviewFields(GraphEditor.EditState s, GraphNode node, Minecraft mc) {
         addParameterFields(s, node, mc);
         if (node.type == NodeType.FORMULA) {
             var mle = createFormulaField(mc, node);
             if (!node.formula.isEmpty()) {
-                node.ensureScriptParsed();
+                // 缓存缺失时由校验器局部解析，不改共享节点的动态引脚或收敛态。
+                // Let validation parse cache misses locally, leaving the shared pins and convergence state alone.
                 mle.setHasError(hasErrors(FormulaParser.validate(node.formula, node.cachedScript)));
             }
             s.fields.add(mle);
         }
         for (var field : s.fields) field.setEditable(false);
-        return s;
     }
 
     private static void addParameterFields(GraphEditor.EditState s, GraphNode node, Minecraft mc) {

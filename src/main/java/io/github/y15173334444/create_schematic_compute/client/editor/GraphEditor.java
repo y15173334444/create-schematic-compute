@@ -13,6 +13,7 @@ import io.github.y15173334444.create_schematic_compute.graph.OpType;
 import io.github.y15173334444.create_schematic_compute.graph.PinId;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.SpatialIndex;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelCamera;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -56,7 +57,7 @@ public class GraphEditor {
      */
     public static Host getActiveHost() {
         var mc = Minecraft.getInstance();
-        if (mc.screen instanceof Host host) return host;
+        if (mc.screen instanceof Host host) return host.readyForEditing() ? host : null;
         // Portable terminal wrapper — delegate to inner screen
         if (mc.screen instanceof io.github.y15173334444.create_schematic_compute.client.PortableTerminalScreen.HostWrapper w) {
             var inner = w.getInnerScreen();
@@ -102,15 +103,27 @@ public class GraphEditor {
     /** 宿主屏需要实现的接口 (Interface the host screen must implement) */
     public interface Host {
         NodeGraph getGraph();
+        /** 仅已获准的编辑器接收操作和回执。 / Only confirmed editors receive ops and receipts. */
+        default boolean readyForEditing() { return true; }
+        /** 本地操作计数归属，既可以是 BE 也可以是面板会话。 / Pending-op owner, either a BE or a panel session. */
+        default EditStateView editState() { return null; }
         void saveGraph();
         void toggleRunning(boolean start);
         boolean isRunning();
         Screen asScreen();
+        /** 画布虚拟宽（编辑器坐标空间）；默认 = 真实屏幕宽。AR 面板覆盖为离屏画布尺寸。
+         *  Virtual canvas width (editor coordinate space); defaults to the real screen
+         *  width. The AR panel overrides it with the offscreen canvas size. */
+        default int canvasWidth() { return asScreen().width; }
+        /** 画布虚拟高；默认 = 真实屏幕高。/ Virtual canvas height; defaults to the real screen height. */
+        default int canvasHeight() { return asScreen().height; }
         default void pushUndoSnapshot() {}
         default void performUndo() {}
         default void performRedo() {}
         default Map<Integer, Boolean> getFlipflopStates() { return null; }
         default net.minecraft.core.BlockPos getBlockPos() { return net.minecraft.core.BlockPos.ZERO; }
+        /** 面板按实体共享视角，跳过方块的本地临时书签。 / Per-panel cameras bypass block-local bookmarks. */
+        default boolean usesTempView() { return true; }
         // ── Multiplayer collaboration (Phase 0+) ──
         /** Emit an edit op to the server. Default no-op for single-player. */
         default void sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {}
@@ -136,6 +149,9 @@ public class GraphEditor {
          *  Whether the pixel editor is open (full-sync guard: never replace the local graph
          *  with server data while canvas editing is in progress). */
         default boolean isPixelEditorOpen() { return false; }
+        /** 节点本体通过遮挡、控件和软锁检查后，宿主可在拖动前接管点击。
+         *  Let the host consume a node-body press after occlusion, controls and locks, before drag. */
+        default boolean onNodeBodyClick(GraphNode node) { return false; }
         /** 显示区拖拽是否进行中（整图同步守卫：拖拽中替换本地图会孤儿化 draggedDisplayNode，
          *  实时更新全部落空、松手时才跳变 —— "拖拽不跟手、松手才同步"的根因）。
          *  Whether a display-area drag is in progress (full-sync guard: replacing the local
@@ -303,6 +319,7 @@ public class GraphEditor {
     /** 所有编辑先等引用的节点获得服务端 ID，包括刚建封装内的建点请求。
      *  Wait for server IDs before sending edits, including adds inside a pending encapsulation. */
     public void sendOp(GraphOp op) {
+        if (spectatorView) return;
         if (referencesPendingTempId(op)) {
             deferredOps.add(op);
             return;
@@ -607,6 +624,9 @@ public class GraphEditor {
     // ── 右缘侧边栏（节点库/工具/书签/设置；docs/graph-editor-sidebar-plan.md）──
     // ── Right-edge sidebar (node library / tools / bookmarks / settings) ──
     final GraphSidebar sidebar = new GraphSidebar(this);
+
+    /** 会话更换前释放仍引用旧数据源的侧栏页。 / Drop pages that hold the previous session's data sources. */
+    public void closeSidebar() { sidebar.close(); }
     // ── 侧栏性能测试运行器（构造只存本编辑器引用；生命周期跟随编辑器，状态在
     //    PerfBenchmark 里；docs/graph-editor-render-performance-plan.md §3.6）──
     // ── Sidebar performance-test runner (construction only stores this editor; its
@@ -882,7 +902,7 @@ public class GraphEditor {
     public String cycleWarning=null;
     // ── 导入/导出封装节点对话框 (Import/export encapsulation node dialog) ──
     /** 是否启用网格吸附 / whether grid snap is enabled */
-    public boolean gridSnapEnabled = NodeRenderer.loadGridSnap();
+    public boolean gridSnapEnabled;
     // ── 多节点展开：Set + 每节点独立编辑状态 (Multi-node expand: Set + per-node independent edit states) ──
     /** 当前展开的节点 ID 集合 / set of currently expanded node IDs */
     public final java.util.Set<Integer> expandedNodeIds = new java.util.HashSet<>();
@@ -979,9 +999,9 @@ public class GraphEditor {
     /** TAB 键是否按下（进入框选/多选模式）/ whether TAB is held (box-select/multi-select mode) */
     boolean tabHeld = false;
     /** 是否正在进行框选 / whether box-select is active */
-    private boolean boxSelecting = false;
+    boolean boxSelecting = false;
     /** 框选起止坐标（屏幕空间）/ box-select start and end coords (screen space) */
-    private float boxSX, boxSY, boxEX, boxEY;
+    float boxSX, boxSY, boxEX, boxEY;
     /** 是否正在进行多选拖拽 / whether multi-drag is active */
     boolean multiDragging = false;
     /** 多选拖拽中被点击的节点 / the node clicked during multi-drag */
@@ -1081,7 +1101,7 @@ public class GraphEditor {
 
     /** Send local presence to server (throttled). mouseMoved 与 renderBg 心跳、显示器显示模式
      *  持续调用（实现见 GraphPresenceTracker）。 */
-    public void sendPresenceIfNeeded() { presence.sendPresenceIfNeeded(); }
+    public void sendPresenceIfNeeded() { if (!spectatorView) presence.sendPresenceIfNeeded(); }
 
     /** Render remote cursors and online player list (graph-mode overlay; see GraphPresenceTracker).
      *  渲染远程光标与在线玩家列表（图模式协作叠加层），由 renderBg 调用。 */
@@ -1124,6 +1144,27 @@ public class GraphEditor {
     /** 获取当前正在编辑的封装父节点（null = 编辑主图）。
      *  Get the encapsulation parent node currently being edited (null = editing main graph). */
     public GraphNode getEncapsulationParent() { return encapsulationParent; }
+
+    /** 恢复面板视角。按当前图查找封装节点，同 id 的新对象也要重新进入。
+     *  Restore the panel camera against the live graph, even when a replacement reused the owner id. */
+    public void restorePanelCamera(ArPanelCamera camera) {
+        if (!camera.valid()) camera = ArPanelCamera.DEFAULT;
+        GraphNode owner = null;
+        if (camera.ownerNodeId() >= 0) {
+            owner = host.getGraph().findNode(camera.ownerNodeId());
+            if (owner == null || owner.type != NodeType.ENCAPSULATION) {
+                // 旧子图的偏移不适用于主图。 / A stale child offset makes no sense in the root.
+                camera = ArPanelCamera.DEFAULT;
+                owner = null;
+            }
+        }
+        if (owner != encapsulationParent) {
+            while (!graphStack.isEmpty()) exitSubGraph();
+            if (owner != null) enterSubGraph(owner);
+        }
+        viewBookmarks.restoreCamera(camera.camX(), camera.camY(), camera.zoom());
+    }
+
     /** Get sub-graph flipflop states for the current encapsulation (synced from server). */
     Map<Integer, Boolean> getSubFlipflopStates() {
         if (!isInSubGraph()) return null;
@@ -1172,10 +1213,10 @@ public class GraphEditor {
         if (graphStack.isEmpty()) mainNodeFilter = nodeFilter;
     }
 
-    /** 空封装可省略子图，进入或重绑时在当前父节点上创建。
-     *  Empty encapsulations can omit their graph. Create it on the live parent on entry or rebind. */
+    /** 仅编辑者在进入或重绑时补建空子图。旁观者通过 userGraph() 读取私有空图。
+     *  Only editors create a missing subgraph on entry or rebind. Spectators use a private empty graph via userGraph(). */
     private void bindEncapsulation(GraphNode parent) {
-        if (parent.subGraph == null) parent.subGraph = new NodeGraph();
+        if (parent.subGraph == null && !spectatorView) parent.subGraph = new NodeGraph();
         encapsulationParent = parent;
     }
 
@@ -1195,7 +1236,7 @@ public class GraphEditor {
                 graphStack.set(i, new GraphEditState(live, state.parentFilter(), state.camX(), state.camY(), state.zoom()));
             }
             bindEncapsulation(live);
-            graph = live.subGraph;
+            graph = userGraph();
         }
     }
 
@@ -1235,6 +1276,12 @@ public class GraphEditor {
      *  during a test, and remapping a tempId on it would corrupt the wrong graph (the user
      *  graph's remap is skipped, scratch nodes get renumbered). */
     NodeGraph userGraph() {
+        // 首个子图操作到达前，旁观者不能在共享图里创建子图。
+        // Preview an empty child privately until the first subgraph op creates the real one.
+        if (spectatorView && isInSubGraph() && encapsulationParent.subGraph == null) {
+            if (emptySpectatorSubGraph == null) emptySpectatorSubGraph = new NodeGraph();
+            return emptySpectatorSubGraph;
+        }
         return isInSubGraph() ? encapsulationParent.subGraph : host.getGraph();
     }
 
@@ -1462,9 +1509,15 @@ public class GraphEditor {
      *  Construct an editor instance bound to a host screen; initialize node renderer and temp view.
      *  @param host 实现 Host 接口的宿主屏幕 / the host screen implementing the Host interface
      *  @param screen 当前 Minecraft Screen 实例 / the current Minecraft Screen instance */
-    public GraphEditor(Host host, Screen screen) {
+    public GraphEditor(Host host, Screen screen) { this(host, screen, false); }
+
+    /** 旁观面板使用自己的视图选项，不读写本机的编辑器设置。
+     *  Spectators use panel-local options without loading or saving local editor settings. */
+    public GraphEditor(Host host, Screen screen, boolean spectator) {
         this.host = host;
+        this.gridSnapEnabled = spectator || NodeRenderer.loadGridSnap();
         this.renderer = new NodeRenderer(this::c2sX, this::c2sY, screen);
+        setSpectatorView(spectator);
         // 控制台两根编辑器侧接线：聚焦清焦（防双焦点）/ 查询发送（原始字符串，文法在服务端
         // ——规格 §4.4）。第十二轮起控制台住在侧栏「终端」面板，`/` 开台键已退役。
         // The console's two editor-side wires: focus clear (no double focus) / the query
@@ -1477,7 +1530,7 @@ public class GraphEditor {
                     host.getBlockPos(), line)));
         // 临时视角恢复（按方块位置，session 内同方块跨编辑器实例恢复）
         // temporary view restore (keyed by block position, cross-instance within session)
-        viewBookmarks.restoreTempView();
+        if (!spectator) viewBookmarks.restoreTempView();
         // 侧栏性能测试运行器：构造只存引用（不读图、不建控件），真正状态在 PerfBenchmark。
         // The sidebar perf-test runner: construction only stores the reference (no graph read,
         // no widgets); the actual state lives in PerfBenchmark.
@@ -1733,7 +1786,7 @@ public class GraphEditor {
     /** 当前活动拖拽的临场条目（无拖拽为 null）——实例包装，与四条 mouseMoved 路径读同一份
      *  拖拽状态源。 / Entries of the currently active drag (null when idle) — instance
      *  wrapper reading the same drag-state source as the four mouseMoved paths. */
-    private java.util.List<io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry> buildCurrentDragEntries() {
+    java.util.List<io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry> buildCurrentDragEntries() {
         return buildDragEntries(resizingComment, draggingNode, containedDragNodes, pushedDragNodes,
             multiDragging, selectedNodes);
     }
@@ -1861,6 +1914,21 @@ public class GraphEditor {
         }
     }
 
+    /** 展开/收起和字段改值不一定抬升图代际。每次旁观内容刷新时按当前图对账，复用未变的只读框。
+     *  Expansion and value changes need not bump the graph generation. Reconcile on each spectator
+     *  refresh, retaining unchanged read-only fields. */
+    void syncSpectatorEditStates(NodeGraph graph) {
+        expandedNodeIds.clear();
+        for (var node : graph.nodes) {
+            if (!node.expanded || node.type == NodeType.ENCAPSULATION || !shouldOpenPanel(node)) continue;
+            expandedNodeIds.add(node.id);
+            if (nodeEditStatesById.get(node.id) instanceof SpectatorEditState preview
+                && preview.matches(graph, node)) continue;
+            nodeEditStatesById.put(node.id, new SpectatorEditState(graph, node));
+        }
+        nodeEditStatesById.keySet().retainAll(expandedNodeIds);
+    }
+
     /** 渲染编辑器背景（网格、连线、节点、叠加层/UI 等全部内容）。
      *  Render the editor background — grid, connections, nodes, overlays, UI, everything.
      *  <p>
@@ -1872,16 +1940,21 @@ public class GraphEditor {
      *  @param mx 鼠标 X 坐标（屏幕空间）/ mouse X (screen space)
      *  @param my 鼠标 Y 坐标（屏幕空间）/ mouse Y (screen space) */
     public void renderBg(GuiGraphics g, int mx, int my) {
-        // GZ-2：Win32 手势钩子幂等装挂 + 消化攒下的捏合比例（无手势时近零开销）。
-        // GZ-2: idempotent Win32 gesture-hook install + consume any accumulated pinch
-        // ratio (near-zero cost with no gesture in flight).
-        Win32GestureZoom.ensureInstalled();
-        Win32GestureZoom.drain(this, mx, my);
-        // GZ-5：macOS 捏合同构通道（NSEvent magnify，AppKit 事件层；非 macOS 静默停用）。
-        // GZ-5: the macOS pinch counterpart (NSEvent magnify at the AppKit event layer;
-        // dormant on non-macOS).
-        MacGestureZoom.ensureInstalled();
-        MacGestureZoom.drain(this, mx, my);
+        // 只读旁观视图（AR 面板旁观）：渲染照常，但不消费捏合手势 / 手柄输入、不发 presence 心跳。
+        // Read-only spectator view (the AR panel bystander): renders as usual but consumes no
+        // pinch gesture / gamepad input and emits no presence heartbeat.
+        if (!spectatorView) {
+            // GZ-2：Win32 手势钩子幂等装挂 + 消化攒下的捏合比例（无手势时近零开销）。
+            // GZ-2: idempotent Win32 gesture-hook install + consume any accumulated pinch
+            // ratio (near-zero cost with no gesture in flight).
+            Win32GestureZoom.ensureInstalled();
+            Win32GestureZoom.drain(this, mx, my);
+            // GZ-5：macOS 捏合同构通道（NSEvent magnify，AppKit 事件层；非 macOS 静默停用）。
+            // GZ-5: the macOS pinch counterpart (NSEvent magnify at the AppKit event layer;
+            // dormant on non-macOS).
+            MacGestureZoom.ensureInstalled();
+            MacGestureZoom.drain(this, mx, my);
+        }
         viewBookmarks.advanceCameraTransition(); // 每帧推进视角过渡动画 / advance camera transition per frame
         var graph = getGraph();
         // 代际比较必须**绑定同一个图实例**：多实例（主图/子图/重载后的新实例）各有自己的计数器，
@@ -1912,18 +1985,21 @@ public class GraphEditor {
             editStatesNeedRebuild = true;
         }
         lastInitGeneration = graph.graphGeneration;
-        restoreOrRebuildEditStates();
+        // 旁观者只建无响应器的预览，不走会把旧频段框写回 BUS 的交互状态恢复路径。
+        // Spectators build responder-free previews, bypassing interactive BUS draft write-back.
+        if (!spectatorView) restoreOrRebuildEditStates();
+        else syncSpectatorEditStates(graph);
 
         // Phase 2: update render generation tracking (used by MonitorScreen cache)
         lastRenderedGen = graph.graphGeneration;
         lastRenderedCamX = camX; lastRenderedCamY = camY; lastRenderedZoom = zoom;
-        lastRenderedScreenW = host.asScreen().width; lastRenderedScreenH = host.asScreen().height;
+        lastRenderedScreenW = host.canvasWidth(); lastRenderedScreenH = host.canvasHeight();
 
         // ── A=0: Grid ──
         renderer.renderGrid(g, camX, camY, zoom, lastRenderedScreenW, lastRenderedScreenH);
 
         // Advance remote move lerp (smooth multiplayer drag)
-        advanceRemoteMoveLerp(graph);
+        if (!spectatorView) advanceRemoteMoveLerp(graph);
 
         // Rebuild spatial index once per frame (used by all spatial queries below).
         // 展开编辑区高度必须传**实测**口径（与裁剪/遮挡/hitNode 同源的 expandedEditHeight）——
@@ -1976,13 +2052,17 @@ public class GraphEditor {
             // frame — even overwriting the server's authoritative value. A BUS_IN's bands are now
             // authoritative server data: resolved and pushed as SET_BANDS on rename, and otherwise
             // delivered with the graph (opening the editor pulls the authoritative graph).
-            // BUS_IN/OUT 展开面板刷新：比较 band 数量 + 内容是否与 EditState 一致 (BUS_IN/OUT expand panel refresh: compare band count + content against EditState)
-            refreshBusBandEditStates(graph);
+        // BUS_IN/OUT 展开面板刷新：比较 band 数量 + 内容是否与 EditState 一致 (BUS_IN/OUT expand panel refresh: compare band count + content against EditState)
+        // 旁观者不跑：这条路径可能上传（频段编辑态 → SET_BANDS）。
+        // Spectators skip it: this path can upload (band edit state → SET_BANDS).
+        if (!spectatorView) refreshBusBandEditStates(graph);
             // ── Ensure FORMULA scripts are parsed before connection rendering ──
             //    Pin counts must be up-to-date before A=2 so connections are drawn
             //    at the correct Y positions. / 在连线渲染前确保 FORMULA 脚本已解析，
             //    引脚计数必须在 A=2 之前更新，确保连线画在正确的 Y 位置。
-            for (var n : graph.nodes) n.ensureScriptParsed();
+            // 解析会重置公式运行态，旁观只使用已同步的引脚。
+            // Parsing resets formula runtime state. Spectators use the synchronized pins.
+            if (!spectatorView) for (var n : graph.nodes) n.ensureScriptParsed();
 
             // ── A=2: Connections (bezier curves) ──
             renderer.renderConnections(g, graph, camX, camY, zoom);
@@ -2004,6 +2084,9 @@ public class GraphEditor {
             renderer.spawnPoses = nodeLibDrag.spawnPoses();
             renderer.renderNodes(g, graph, sortedByB, selectedNodes, selectedNode, expandedNodeIds, nodeEditStatesById,
                 camX, camY, zoom, mx, my, flipflopStates, lockedNodes);
+            // 旁观跑分有独立的进度条。跳过本地工具栏，仍在 finally 恢复拖动预览。
+            // Benchmark spectators draw their own progress bar. Skip local chrome, still unwind in finally.
+            if (spectatorView && perfTestGraph != null) return;
             // 条目 26：在场层（远端光标/拖线预览）画在节点之上、chrome 之下——
             // 尾段绘制会压住工具条/顶栏/弹窗/加节点菜单。数据面 keep-alive 仍在尾段。
             // Presence overlay sits above nodes but below chrome; drawing it at the tail
@@ -2015,7 +2098,7 @@ public class GraphEditor {
             // only the top HUD stays in the recording (input is already locked by the screen, so
             // the buttons are inert — hidden purely to keep the recorded frame clean).
             if (!isInSubGraph() && !perfBench.isRunning()) {
-                renderer.renderButtons(g, true, renderer.graphRunning, cycleWarning, saveFeedbackUntil, host.asScreen().width, host.asScreen().height);
+                renderer.renderButtons(g, true, renderer.graphRunning, cycleWarning, saveFeedbackUntil, host.canvasWidth(), host.canvasHeight());
                 // 网格吸附/书签/工具栏位置三键已迁往图标条；封装导入/导出按钮已迁往侧边栏「文件」面板。
                 // Grid snap / bookmarks / toolbar position moved into the rail; the encap
                 // import/export buttons moved into the sidebar Files panel.
@@ -2062,13 +2145,28 @@ public class GraphEditor {
         nodeLibDrag.renderGhost(g);
         // 框选矩形 (Box-select rectangle)
         renderBoxSelectRect(g);
-        // GAMEPAD_BUTTON binding capture: poll gamepad each frame since gamepad buttons don't fire key events
-        keys.pollGamepadBindings();
-        // ── P2 Presence ──
-        sendPresenceIfNeeded(); // periodic keep-alive even without mouse movement
-        // 渲染已在 A=3 节点之后完成（见上）；此处只做数据面心跳。
-        // Rendering happens right after A=3 nodes above; only the data-plane heartbeat remains here.
+        if (!spectatorView) {
+            // GAMEPAD_BUTTON binding capture: poll gamepad each frame since gamepad buttons don't fire key events
+            keys.pollGamepadBindings();
+            // ── P2 Presence ──
+            sendPresenceIfNeeded(); // periodic keep-alive even without mouse movement
+            // 渲染已在 A=3 节点之后完成（见上）；此处只做数据面心跳。
+            // Rendering happens right after A=3 nodes above; only the data-plane heartbeat remains here.
+        }
     }
+
+    /** 只读旁观视图开关：见 {@link #renderBg} 头注。 / Read-only spectator switch: see the
+     *  {@link #renderBg} head note. */
+    private boolean spectatorView;
+    private NodeGraph emptySpectatorSubGraph;
+
+    /** 置为只读旁观视图（AR 面板旁观者）。 / Mark this editor a read-only spectator (an AR panel
+     *  bystander). */
+    public void setSpectatorView(boolean on) {
+        spectatorView = on;
+        renderer.setSpectatorView(on);
+    }
+    boolean spectatorView() { return spectatorView; }
 
     /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
      *  6f second-half extraction: a verbatim inline block of the former renderBg. */
@@ -2283,7 +2381,7 @@ public class GraphEditor {
             // The rebound pan button never acts on chrome: no panning over the toolbar,
             // the sub-graph Back button or the bottom-right corner buttons.
             if (panOnlyClick) {
-                int scrW = host.asScreen().width, scrH = host.asScreen().height;
+                int scrW = host.canvasWidth(), scrH = host.canvasHeight();
                 int toolY = NodeRenderer.toolbarBtnY(scrH);
                 boolean overToolbar = !isInSubGraph() && my >= toolY && my <= toolY + 18 && mx >= 4
                     && mx <= host.toolbarWidth();
@@ -2328,6 +2426,8 @@ public class GraphEditor {
     if(hit!=null && presence.isNodeLockedByOther(hit.id, ownerNodeId())) hit = null; // soft lock (same scope only)
     if(hit!=null){
         // 仅在非 ▶/▼ 区域允许拖拽 (Only allow drag outside the expand indicator area)
+        if (my <= ScreenTransform.nodeY(this::c2sY, hit) + ScreenTransform.px(NodeRenderer.nh(hit) * zoom + 4)
+                && host.onNodeBodyClick(hit)) return true;
         float sy=c2sY(hit.y);
         boolean inHeader = my>=sy && my<=sy+HH*zoom+4;
         if (inHeader) {
@@ -2584,7 +2684,7 @@ public class GraphEditor {
         // Sub-graph Back click lives in the sidebar "Block" section (GraphSidebar.backRect).
         // 工具栏按钮（子图模式下隐藏） (Toolbar buttons, hidden in sub-graph mode)
         if (!isInSubGraph()) {
-            int btnY = NodeRenderer.toolbarBtnY(host.asScreen().height);
+            int btnY = NodeRenderer.toolbarBtnY(host.canvasHeight());
             if(mx>=4&&mx<=22&&my>=btnY&&my<=btnY+18){host.asScreen().onClose();return true;}
             if(mx>=26&&mx<=78&&my>=btnY&&my<=btnY+18){recompile(graph);return true;}
             if(mx>=82&&mx<=130&&my>=btnY&&my<=btnY+18){
@@ -3262,8 +3362,8 @@ public class GraphEditor {
         // The incremental anchor keeps the graph point under the cursor fixed.
         float oz = zoom;
         zoom = ScreenTransform.zoomStep(oz, sy);
-        camX = ScreenTransform.anchorPanX(camX, mx, host.asScreen().width, oz, zoom);
-        camY = ScreenTransform.anchorPanY(camY, my, host.asScreen().height, oz, zoom);
+        camX = ScreenTransform.anchorPanX(camX, mx, host.canvasWidth(), oz, zoom);
+        camY = ScreenTransform.anchorPanY(camY, my, host.canvasHeight(), oz, zoom);
         return true;
     }
 
@@ -3279,8 +3379,8 @@ public class GraphEditor {
         if (perfBench.isRunning()) return;
         float oz = zoom;
         zoom = ScreenTransform.pinchStep(oz, scale);
-        camX = ScreenTransform.anchorPanX(camX, cx, host.asScreen().width, oz, zoom);
-        camY = ScreenTransform.anchorPanY(camY, cy, host.asScreen().height, oz, zoom);
+        camX = ScreenTransform.anchorPanX(camX, cx, host.canvasWidth(), oz, zoom);
+        camY = ScreenTransform.anchorPanY(camY, cy, host.canvasHeight(), oz, zoom);
     }
 
     /** 侧边栏「方块」板块体（原顶栏整条搬入）：主图 = 图名编辑；子图 = 模式标识 + 返回。
@@ -3324,7 +3424,7 @@ public class GraphEditor {
             // Per-keystroke sync (same pattern as the PRIVATE/TEXT boxes):
             // SET_BLOCK_NAME is a visual-only op with none of commitBusBox's heavy
             // side effects, so no debounce.
-            topBarNameEdit.setResponder(text -> {
+            if (!spectatorView) topBarNameEdit.setResponder(text -> {
                 if (!text.equals(getGraph().customName)) {
                     getGraph().customName = text;
                     sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setBlockName(
@@ -3339,12 +3439,12 @@ public class GraphEditor {
         // follow-authoritative-value logic below snaps the text back to the server's truth.
         boolean nameLocked = presence.isGraphNameLocked();
         if (nameLocked && topBarNameEdit.isFocused()) topBarNameEdit.setFocused(false);
-        topBarNameEdit.setEditable(!nameLocked);
+        topBarNameEdit.setEditable(!nameLocked && !spectatorView);
         // 方块名编辑期间 presence 持续流动（键盘输入不触发 mouseMoved；焦点翻转在
         // sendPresenceIfNeeded 内绕过 120ms 节流立即发送）。
         // Keep presence flowing while renaming (keyboard input never fires mouseMoved; a focus
         // flip bypasses the 120 ms throttle inside sendPresenceIfNeeded).
-        presence.sendPresenceIfNeeded();
+        sendPresenceIfNeeded();
         // 图被整体替换（重载/多人同步）后 customName 可能变化 —— 未聚焦时跟随权威值，
         // 聚焦时绝不覆盖（用户正在输入）。
         // After a whole-graph replacement (reload / multiplayer sync) customName may

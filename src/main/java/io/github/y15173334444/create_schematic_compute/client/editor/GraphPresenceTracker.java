@@ -249,7 +249,7 @@ final class GraphPresenceTracker {
         cleanupStalePresences();
         if (remotePresences.isEmpty()) return;
         var mc = Minecraft.getInstance();
-        int sw = ed.host.asScreen().width;
+        int sw = ed.host.canvasWidth();
         // Render remote dragging wires (same scope only)
         for (var e : remotePresences.entrySet()) {
             var p = e.getValue();
@@ -294,7 +294,7 @@ final class GraphPresenceTracker {
                 cl[1] = cl[1] + (cl[3] - cl[1]) * t2 * 0.5f + (cl[3] - cl[1]) * 0.15f;
             }
             float sx = cl[0], sy = cl[1]; // render from lerped position
-            if (sx < -20 || sx > sw + 20 || sy < -20 || sy > ed.host.asScreen().height + 20) continue;
+            if (sx < -20 || sx > sw + 20 || sy < -20 || sy > ed.host.canvasHeight() + 20) continue;
             int h = p.player().hashCode();
             int color = 0xFF000000 | (((h >> 16) & 0xFF) << 16) | (((h >> 8) & 0xFF) << 8) | (h & 0xFF);
             g.fill((int)sx - 6, (int)sy - 1, (int)sx + 7, (int)sy, color);

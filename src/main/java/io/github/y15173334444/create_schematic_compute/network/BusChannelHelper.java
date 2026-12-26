@@ -5,9 +5,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
-import net.neoforged.neoforge.network.PacketDistributor;
 
 import javax.annotation.Nullable;
 import java.util.*;
@@ -51,7 +49,7 @@ public final class BusChannelHelper {
         if (level == null || level.isClientSide() || graph == null) return false;
         String prev = SignalBus.beginDimensionScope(level.dimension().location().toString());
         try {
-            var reg = registerGraphChannels(graph, pos);
+            var reg = registerGraphChannels(graph, pos, -1, level);
             if (level instanceof ServerLevel sl) broadcastBandDefinitions(sl, pos, reg.bandBroadcasts());
             return reg.anyConflictChanged();
         } finally {
@@ -76,6 +74,21 @@ public final class BusChannelHelper {
      *  with the graph domain on the owner key, main/sub id collisions no longer pose as
      *  same-owner re-registrations (register entry "residual channel cleanup gaps", part 1). */
     static ChannelRegistration registerGraphChannels(NodeGraph graph, BlockPos pos, int ownerNodeId) {
+        return registerGraphChannels(graph, pos, ownerNodeId, null);
+    }
+
+    /** 冲突只在权威值改变时下发。无世界的编辑器预览与测试保留原有本地行为。
+     *  Relay only actual authority changes. Worldless editor previews and tests stay local. */
+    private static boolean setConflict(GraphNode node, boolean conflict, BlockPos pos, int ownerNodeId,
+                                       @Nullable Level level) {
+        if (node.busConflict == conflict) return false;
+        node.busConflict = conflict;
+        if (level instanceof ServerLevel sl) ArPanelLiveSync.sendConflict(sl, pos, ownerNodeId, node);
+        return true;
+    }
+
+    private static ChannelRegistration registerGraphChannels(NodeGraph graph, BlockPos pos, int ownerNodeId,
+                                                               @Nullable Level level) {
         boolean anyConflict = false;
         var broadcasts = new java.util.ArrayList<String>();
         for (var n : graph.nodes) {
@@ -90,8 +103,7 @@ public final class BusChannelHelper {
                 // marks conflict, preserving stable first-registrant-wins semantics.
                 // Residual-owner reclamation is handled by recoverConflictedChannels'
                 // chunk-loaded timeout, avoiding stealing a live peer's channel.
-                if (n.busConflict != !ok) anyConflict = true;
-                n.busConflict = !ok;
+                anyConflict |= setConflict(n, !ok, pos, ownerNodeId, level);
                 // EN: Registration succeeded → immediately sync bands to BAND_REGISTRY and broadcast to clients
                 // 注册成功 → 立即同步 bands 到 BAND_REGISTRY 并广播客户端
                 if (ok && n.signalBands != null && !n.signalBands.isEmpty()) {
@@ -122,8 +134,7 @@ public final class BusChannelHelper {
                 // by another owner flags the node — a conflicted node writes nothing and defines
                 // nothing.
                 boolean ok = SignalBus.registerPrivateChannel(n.signalName, new ChannelOwner(pos, ownerNodeId, n.id));
-                if (n.busConflict != !ok) anyConflict = true;
-                n.busConflict = !ok;
+                anyConflict |= setConflict(n, !ok, pos, ownerNodeId, level);
                 // 注册即定义（私有面，与上方 BUS 的 setBandTypes 同款）：声明类型随注册一并
                 // 发布——此前私有定义只挂 BusEval 求值写，重载/编辑期（未求值）读方徽标恒灰。
                 // 冲突节点不算定义（上一行已置旗标）。
@@ -240,7 +251,7 @@ public final class BusChannelHelper {
             // Re-run the graph registration (idempotent): the new-name entry, band definitions and
             // the conflict flag land with the name. "" → new goes through here too (naming a freshly
             // added BUS_OUT loses the channel the same way — same root cause).
-            var reg = registerGraphChannels(graph, pos, ownerNodeId);
+            var reg = registerGraphChannels(graph, pos, ownerNodeId, level);
             renamed.bandsDirty = true; // 评估器下轮重算音频标志 / evaluator recomputes audio flags next tick
             if (level instanceof ServerLevel sl) broadcastBandDefinitions(sl, pos, reg.bandBroadcasts());
             return reg;
@@ -254,13 +265,8 @@ public final class BusChannelHelper {
     private static void broadcastBandDefinitions(ServerLevel sl, BlockPos pos, java.util.List<String> names) {
         for (var name : names) {
             var bands = SignalBus.getBands(name);
-            var types = SignalBus.getBandTypes(name);
-            var codes = new ArrayList<String>();
-            if (bands != null) for (String b : bands)
-                codes.add(types.getOrDefault(b, io.github.y15173334444.create_schematic_compute.graph.PinType.FLOAT).code);
-            PacketDistributor.sendToPlayersTrackingChunk(sl,
-                new ChunkPos(pos),
-                new BusBandSyncPacket(pos, name, bands != null ? bands : Collections.emptyList(), codes));
+            ArPanelLiveSync.broadcast(sl, pos,
+                BusBandSyncPacket.definition(pos, name, bands != null ? bands : Collections.emptyList()));
         }
     }
 
@@ -311,8 +317,7 @@ public final class BusChannelHelper {
                         SignalBus.unregisterPrivateChannel(n.signalName, new ChannelOwner(pos, n.id));
                 }
                 for (var name : names) {
-                    PacketDistributor.sendToPlayersTrackingChunk(sl,
-                        new ChunkPos(pos),
+                    ArPanelLiveSync.broadcast(sl, pos,
                         new BusBandSyncPacket(pos, name, Collections.emptyList()));
                 }
             } finally {
@@ -339,8 +344,7 @@ public final class BusChannelHelper {
                                             BlockPos pos, @Nullable Level level) {
         if (!(level instanceof ServerLevel sl) || deletedBusNames == null || deletedBusNames.isEmpty()) return;
         for (var name : deletedBusNames) {
-            PacketDistributor.sendToPlayersTrackingChunk(sl,
-                new ChunkPos(pos),
+            ArPanelLiveSync.broadcast(sl, pos,
                 new BusBandSyncPacket(pos, name, Collections.emptyList()));
         }
     }
@@ -533,7 +537,7 @@ public final class BusChannelHelper {
                 SignalBus.releaseChannel(busName, new ChannelOwner(pos, target.id));
             }
             if (level instanceof ServerLevel sl) {
-                PacketDistributor.sendToPlayersTrackingChunk(sl, new ChunkPos(pos),
+                ArPanelLiveSync.broadcast(sl, pos,
                     new BusBandSyncPacket(pos, busName, newBands, target.bandTypeCodes()));
             }
             return true;
@@ -721,8 +725,7 @@ public final class BusChannelHelper {
                     lastHashMap.put(n.id, h);
                     var codes = new ArrayList<String>(n.signalBands.size());
                     for (int i = 0; i < n.signalBands.size(); i++) codes.add(n.bandType(i).code);
-                    PacketDistributor.sendToPlayersTrackingChunk(sl,
-                        new ChunkPos(pos),
+                    ArPanelLiveSync.broadcast(sl, pos,
                         new BusBandSyncPacket(pos, n.signalName, n.signalBands, codes));
                 }
             }
@@ -902,8 +905,7 @@ public final class BusChannelHelper {
                 // Note: no stale-owner force-cleanup here either — consistent with
                 // registerChannels, preserving first-registrant-wins. Residual-owner
                 // reclamation is delegated to recoverConflictedChannels.
-                if (n.busConflict != !ok) anyConflict = true;
-                n.busConflict = !ok;
+                anyConflict |= setConflict(n, !ok, pos, -1, level);
                 if (ok && n.signalBands != null && !n.signalBands.isEmpty()) {
                     SignalBus.registerBands(n.signalName, n.signalBands);
                     // 注册即定义（重编译路径，同 registerGraphChannels）：声明类型随定义发布。
@@ -912,8 +914,7 @@ public final class BusChannelHelper {
                     SignalBus.setBandTypes(n.signalName, n.bandTypeMap());
                     n.bandsDirty = false;
                     if (level instanceof ServerLevel sl) {
-                        PacketDistributor.sendToPlayersTrackingChunk(sl,
-                            new ChunkPos(pos),
+                        ArPanelLiveSync.broadcast(sl, pos,
                             new BusBandSyncPacket(pos, n.signalName, n.signalBands, n.bandTypeCodes()));
                     }
                 } else if (ok) {
@@ -924,8 +925,7 @@ public final class BusChannelHelper {
                 // 私有频道占用（BUS 同款）：同 owner 重注册为幂等，被占即标冲突。
                 // Private occupancy (BUS discipline): same-owner re-registration is idempotent.
                 boolean ok = SignalBus.registerPrivateChannel(n.signalName, new ChannelOwner(pos, n.id));
-                if (n.busConflict != !ok) anyConflict = true;
-                n.busConflict = !ok;
+                anyConflict |= setConflict(n, !ok, pos, -1, level);
             }
         }
         return anyConflict;
@@ -976,12 +976,12 @@ public final class BusChannelHelper {
             } else if (n.type == NodeType.PRIVATE_OUT) {
                 var owner = SignalBus.getPrivateOwner(n.signalName);
                 if (owner == null) {
-                    takeoverPrivateChannel(n, pos);
+                    takeoverPrivateChannel(n, pos, level);
                     anyRecovered = true;
                 } else if (level instanceof ServerLevel sl
                     && staleOwnerReclaim(n, owner.pos(), sl)) {
                     SignalBus.unregisterPrivateChannel(n.signalName, owner);
-                    takeoverPrivateChannel(n, pos);
+                    takeoverPrivateChannel(n, pos, level);
                     anyRecovered = true;
                 }
             }
@@ -1016,9 +1016,9 @@ public final class BusChannelHelper {
 
     /** 接管私有频道：注册为 owner、清冲突旗标（值/定义从本节点的求值重新建立）。
      *  Take over a private channel: register as owner and clear the conflict flag. */
-    private static void takeoverPrivateChannel(GraphNode n, BlockPos pos) {
+    private static void takeoverPrivateChannel(GraphNode n, BlockPos pos, Level level) {
         SignalBus.registerPrivateChannel(n.signalName, new ChannelOwner(pos, n.id));
-        n.busConflict = false;
+        setConflict(n, false, pos, -1, level);
         n.busConflictTicks = 0;
     }
 
@@ -1029,7 +1029,7 @@ public final class BusChannelHelper {
         if (n.busInternalMap == null) n.busInternalMap = new java.util.HashMap<>();
         SignalBus.registerChannel(n.signalName, n.busInternalMap,
             new ChannelOwner(pos, n.id));
-        n.busConflict = false;
+        setConflict(n, false, pos, -1, level);
         n.busConflictTicks = 0;
         if (n.signalBands != null && !n.signalBands.isEmpty()) {
             SignalBus.registerBands(n.signalName, n.signalBands);
@@ -1038,8 +1038,7 @@ public final class BusChannelHelper {
             // declared types publish with the definition.
             SignalBus.setBandTypes(n.signalName, n.bandTypeMap());
             if (level instanceof ServerLevel sl) {
-                PacketDistributor.sendToPlayersTrackingChunk(sl,
-                    new ChunkPos(pos),
+                ArPanelLiveSync.broadcast(sl, pos,
                     new BusBandSyncPacket(pos, n.signalName, n.signalBands, n.bandTypeCodes()));
             }
         } else {

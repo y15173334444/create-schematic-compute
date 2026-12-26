@@ -29,6 +29,9 @@ public record RadarVisualSyncPacket(RadarVisualSettingsPacket delta) implements 
         var pos = delta.pos();
         var recipients = new HashSet<UUID>(EditSessionRegistry.getEditors(level, pos));
         recipients.add(source.getUUID());
+        // AR 编辑者经开屏号收设置，仅当也追踪设备时才需要本包更新本地 BE。
+        // AR editors receive session settings. Only device trackers also need this local BE delta.
+        recipients.removeIf(id -> ArPanelSessions.isPanelEditor(level, pos, id));
 
         // Sable 使用自己的子层级追踪列表，不能按 plot 坐标查询原版区块追踪者。
         // Sable has its own sub-level watchers; the plot position is not a vanilla tracking chunk.

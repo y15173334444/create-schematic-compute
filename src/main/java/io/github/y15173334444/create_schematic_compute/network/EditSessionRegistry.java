@@ -431,6 +431,10 @@ public final class EditSessionRegistry {
                 var editorPlayer = level.getServer().getPlayerList().getPlayer(editorId);
                 if (editorPlayer != null) PacketDistributor.sendToPlayer(editorPlayer, syncPkt);
             }
+            // AR 面板旁观中继（批 2）：只读副本给「正在追踪绑定该图面板」的玩家，不进会话。
+            // AR panel spectator relay (batch 2): a read-only copy to the players tracking a
+            // panel bound to this graph; they do not join the session.
+            ArPanelOpRelay.relay(level, pos, editors, syncPkt);
             appendToLog(gk, broadcastOp);
             // addNode 已通知目标图。若改的是子图，父图只需重新定位外部连线（见步骤 9）。
             // addNode already signalled the target graph. Only refresh outer wires for subgraphs (step 9).
@@ -470,27 +474,6 @@ public final class EditSessionRegistry {
         // 子图编辑后补父图的拓扑半边（内含输入缓存重建），使服务端评估器使用正确的
         // ENCAP 引脚→索引映射——不发渲染半边（见步骤 9 的说明）。
         if (targetGraph != graph) graph.invalidateTopo();
-        // 6c. BUS_OUT 改名/首次命名：频道条目与频段定义随名字迁移（用户症状：改名后有时丢频道
-        //     致 BUS_IN 查找不到，重拉权威图名称仍在 —— 名称在节点上，丢的是频道注册）。
-        //     注册只在宿主首 tick 跑一次，不迁移则 CHANNELS 新名无条目；"" → 新名 同样覆盖
-        //     （新建 BUS_OUT 后首次命名是同一根因）。
-        // BUS_OUT rename / first naming: migrate the channel entry and band definitions with the
-        // name (user symptom: the channel is sometimes lost after a rename and BUS_IN cannot find
-        // it, yet re-pulling the authoritative graph shows the name intact — the name lives on the
-        // node; what is lost is the channel registration). Registration runs once per host
-        // lifetime, so without a migration the new name has no CHANNELS entry; "" → new is the
-        // same root cause (naming a freshly added BUS_OUT).
-        if (renameTarget != null && renameTarget.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.BUS_OUT
-            && preRenameName != null && !preRenameName.equals(renameTarget.signalName)) {
-            var reg = io.github.y15173334444.create_schematic_compute.network.BusChannelHelper
-                // ownerNodeId = op 既有图域语义（主图 -1 / 子图 = 承载 ENC 节点 id）——
-                // 迁移的释放与重注册 owner 键带图域（known-open-issues 条目『频道清理残余豁口』①）。
-                // ownerNodeId = the op's existing graph-domain semantics (main graph -1 / a
-                // sub-graph = the hosting ENC node's id) — the migration's release and
-                // re-registration owner keys carry the domain.
-                .applyBusOutRename(targetGraph, pos, renameTarget, preRenameName, op.ownerNodeId(), level);
-            if (reg.anyConflictChanged()) gbe.requestFullSync();
-        }
         // Assign version AFTER applying — the op is already committed to graph
         // state, so the version reflects the definitive order.
         // 在应用之后分配版本号 — 操作已提交到图状态，版本号反映最终顺序。
@@ -524,6 +507,33 @@ public final class EditSessionRegistry {
                     editorPlayer, pos, op.targetNodeId(), op.blobRefId(), songBytes);
             }
             PacketDistributor.sendToPlayer(editorPlayer, syncPkt);
+        }
+        // AR 面板旁观中继（批 2）：同上——MOVE_NODE 等广播 op 的只读副本给面板追踪者。
+        // AR panel spectator relay (batch 2): as above — a read-only copy of the broadcast op
+        // (MOVE_NODE included) for the panel's trackers.
+        ArPanelOpRelay.relay(level, pos, editorsOuter, syncPkt, songBytes);
+
+        // 先发改名操作，再按新名字同步冲突。 / Deliver the rename before conflicts keyed by the new name.
+        // 6c. BUS_OUT 改名/首次命名：频道条目与频段定义随名字迁移（用户症状：改名后有时丢频道
+        //     致 BUS_IN 查找不到，重拉权威图名称仍在 —— 名称在节点上，丢的是频道注册）。
+        //     注册只在宿主首 tick 跑一次，不迁移则 CHANNELS 新名无条目；"" → 新名 同样覆盖
+        //     （新建 BUS_OUT 后首次命名是同一根因）。
+        // BUS_OUT rename / first naming: migrate the channel entry and band definitions with the
+        // name (user symptom: the channel is sometimes lost after a rename and BUS_IN cannot find
+        // it, yet re-pulling the authoritative graph shows the name intact — the name lives on the
+        // node; what is lost is the channel registration). Registration runs once per host
+        // lifetime, so without a migration the new name has no CHANNELS entry; "" → new is the
+        // same root cause (naming a freshly added BUS_OUT).
+        if (renameTarget != null && renameTarget.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.BUS_OUT
+            && preRenameName != null && !preRenameName.equals(renameTarget.signalName)) {
+            var reg = io.github.y15173334444.create_schematic_compute.network.BusChannelHelper
+                // ownerNodeId = op 既有图域语义（主图 -1 / 子图 = 承载 ENC 节点 id）——
+                // 迁移的释放与重注册 owner 键带图域（known-open-issues 条目『频道清理残余豁口』①）。
+                // ownerNodeId = the op's existing graph-domain semantics (main graph -1 / a
+                // sub-graph = the hosting ENC node's id) — the migration's release and
+                // re-registration owner keys carry the domain.
+                .applyBusOutRename(targetGraph, pos, renameTarget, preRenameName, op.ownerNodeId(), level);
+            if (reg.anyConflictChanged()) gbe.requestFullSync();
         }
 
         // 6b. BUS_IN 改名：频段列表由服务端**唯一解析**，并作为一条权威 SET_BANDS 下发给
@@ -584,6 +594,8 @@ public final class EditSessionRegistry {
                         var editorPlayer = level.getServer().getPlayerList().getPlayer(editorId);
                         if (editorPlayer != null) PacketDistributor.sendToPlayer(editorPlayer, bandPkt);
                     }
+                    // 面板旁观者也需要服务端计算的最终频段。 / Panel viewers need the resolved bands too.
+                    ArPanelOpRelay.relay(level, pos, editorsOuter, bandPkt);
                     appendToLog(gk, bandBroadcast);
                 }
                 // 非编辑者的图副本没有 op 通道（改名 op 只在会话内广播）：改名与新频段统一由

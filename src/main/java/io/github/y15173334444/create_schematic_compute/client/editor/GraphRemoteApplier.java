@@ -108,11 +108,8 @@ final class GraphRemoteApplier {
             }
             // A rejected op never receives an ACK — decrement the pending-op counter so the
             // bounce-back guard doesn't stay latched. / 被拒 op 不会收到 ACK —— 递减待 ACK 计数。
-            if (ed.host.getBlockPos() != null
-                && net.minecraft.client.Minecraft.getInstance().level != null
-                && net.minecraft.client.Minecraft.getInstance().level.getBlockEntity(ed.host.getBlockPos()) instanceof EditStateView gbe) {
-                gbe.setPendingLocalOps(Math.max(0, gbe.getPendingLocalOps() - 1));
-            }
+            var state = ed.host.editState();
+            if (state != null) state.setPendingLocalOps(Math.max(0, state.getPendingLocalOps() - 1));
             return;
         }
         // 先按 ownerNodeId 定位目标图（子图 / 主图），EXPAND/COLLAPSE 也要走同一张图——

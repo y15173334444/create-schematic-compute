@@ -1,7 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
-import io.github.y15173334444.create_schematic_compute.blocks.MonitorBlockEntity;
+import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
@@ -9,11 +9,12 @@ import net.minecraft.network.VarInt;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
+import javax.annotation.Nullable;
 import java.util.HashMap;
 import java.util.Map;
-import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity;
 
 /**
  * Server→Client: synchronize Monitor graph evaluation results.
@@ -34,6 +35,12 @@ public record ClientboundGraphEvalPacket(BlockPos pos, Map<Integer, float[]> out
 
     public static final Type<ClientboundGraphEvalPacket> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(SchematicCompute.MOD_ID, "graph_eval"));
+
+    /** 追踪首帧与变化广播共用同一组字段。 / Backfill and live updates carry the same fields. */
+    public static ClientboundGraphEvalPacket of(BlockPos pos, EvalSnapshot snapshot) {
+        return new ClientboundGraphEvalPacket(pos, snapshot.outputs(), snapshot.debugTimes(),
+            snapshot.subOutputs(), snapshot.subDebugTimes(), snapshot.formulaSpreads());
+    }
 
     public static final StreamCodec<ByteBuf, ClientboundGraphEvalPacket> CODEC = new StreamCodec<>() {
         @Override
@@ -170,15 +177,20 @@ public record ClientboundGraphEvalPacket(BlockPos pos, Map<Integer, float[]> out
     public void handle(IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             var level = ctx.player().level();
-            if (level == null) return;
-            var be = level.getBlockEntity(pos);
-            // 面向 GraphBlockEntity 接口写入（支持继承线与组合线两类宿主）
-            // Write through the GraphBlockEntity interface (supports both inheritance-line
-            // and composition-line hosts).
-            var gbe = io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities.resolve(be);
-            if (gbe != null) {
-                gbe.setCachedEvalSnapshot(new EvalSnapshot(outputs, debugTimes, subOutputs, subDebugTimes, formulaSpreads));
-            }
+            if (level != null) dispatch(level.getBlockEntity(pos));
         });
+    }
+
+    /** 远程面板可能没有本地方块实体。 / A remote panel can have no local device. */
+    void dispatch(@Nullable BlockEntity be) {
+        // 面向 GraphBlockEntity 接口写入（支持继承线与组合线两类宿主）
+        // Write through the GraphBlockEntity interface (supports both inheritance-line
+        // and composition-line hosts).
+        var snapshot = new EvalSnapshot(outputs, debugTimes, subOutputs, subDebugTimes, formulaSpreads);
+        var gbe = GraphBlockEntities.resolve(be);
+        if (gbe != null) gbe.setCachedEvalSnapshot(snapshot);
+        // 面板可在设备追踪范围外，独立接收同一快照。 / The panel can outlive tracking of the device.
+        var sink = ArPanelLiveSync.eval;
+        if (sink != null) sink.accept(pos, snapshot);
     }
 }

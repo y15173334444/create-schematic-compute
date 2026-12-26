@@ -63,7 +63,7 @@ public record GraphImportPacket(BlockPos pos, int ownerNodeId, int anchorX, int 
             // 守卫链沿 GraphSaveRequestPacket 口径：可达范围 + 编辑会话成员 + BE 解析。
             // The guard chain mirrors GraphSaveRequestPacket: reach + edit-session
             // membership + BE resolution.
-            if (!SablePacketHelper.isWithinReachableRange(sp, pos, 16384.0)) return;
+            if (!ArPanelSessions.canReach(sp, pos)) return;
             if (!EditSessionRegistry.getEditors(sl, pos).contains(sp.getUUID())) return;
             var gbe = io.github.y15173334444.create_schematic_compute.graph.EditSessionTargets
                 .resolve(sp.level().getBlockEntity(pos));
@@ -72,6 +72,9 @@ public record GraphImportPacket(BlockPos pos, int ownerNodeId, int anchorX, int 
             String err = EditSessionRegistry.applyGraphImport(sl, pos, sp, gbe,
                 ownerNodeId, anchorX, anchorY, blobId);
             if (err == null) {
+                // 导入没有逐节点 op，面板副本需要同步落图结果。
+                // Import emits no node ops, so refresh panel copies from the committed graph.
+                ArPanelGraphPacket.refresh(sl, pos);
                 sp.displayClientMessage(net.minecraft.network.chat.Component.translatable(
                     "gui.create_schematic_compute.files_imported").withStyle(
                     net.minecraft.ChatFormatting.GREEN), true);

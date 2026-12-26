@@ -213,7 +213,12 @@ class MonitorSidebarWiringTest {
         assertTrue(editor.contains("default CanvasInput canvasInput() { return null; }"), "接管默认关闭");
         assertTrue(screen.contains("return displayEditor.active() ? displayCanvas : null;"), "显示器只在显示模式下接管");
         assertTrue(screen.contains("public boolean canStartPerfTest() { return !displayEditor.active(); }"), "显示模式下禁用性能测试");
-        assertEquals(2, sidebarCount("ed.host.canStartPerfTest()"), "性能面板的绘制与点击都要过这道门");
+        String sidebar = read(SIDEBAR);
+        assertTrue(sidebar.contains("if (ed.host.canStartPerfTest() && inRect(perfActionRect("), "性能测试点击仍受宿主限制");
+        assertTrue(sidebar.contains("panel == null ? ed.host.canStartPerfTest() : panel.getBoolean(\"canRun\")"),
+            "绘制性能测试按钮时，旁观端沿用操作者的可用状态");
+        assertTrue(sidebar.contains("t.putBoolean(\"canRun\", ed.host.canStartPerfTest());"),
+            "操作者采集性能面板时保留宿主限制");
     }
 
     @Test
@@ -312,10 +317,6 @@ class MonitorSidebarWiringTest {
             assertFalse(monitorKeys(read(LANG + "zh_cn.json")).contains(key), "zh_cn 仍留有 " + key);
             assertFalse(monitorKeys(read(LANG + "en_us.json")).contains(key), "en_us 仍留有 " + key);
         }
-    }
-
-    private static int sidebarCount(String needle) throws Exception {
-        return read(SIDEBAR).split(java.util.regex.Pattern.quote(needle), -1).length - 1;
     }
 
     private static Set<String> monitorKeys(String json) {

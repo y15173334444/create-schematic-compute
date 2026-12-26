@@ -57,17 +57,17 @@ public class AllPackets {
      * 发回发起者。限流拒绝与 handler 级拒绝语义同构（op 未被应用），因此复用同一条 REJECT
      * 契约线——回滚乐观态 / 归还 pendingLocalOps / 终止 temp-id 挂起——客户端零新增状态面，
      * 也不需要新协议包（批 2，docs/packet-flood-rate-limit-plan.md §四的实现取型：以 REJECT
-     * 同款回执代替专用丢弃包 + 序号登记表，少一个协议面且路径完全收口）。仅编辑 op opt-in
-     * （其余 C→S 类型没有客户端挂起状态）；DISCONNECT 不回执（连接即将终止）。
+     * 同款回执代替专用丢弃包 + 序号登记表，少一个协议面且路径完全收口）。AR 面板 JOIN
+     * 另用空回执结束本次等待。DISCONNECT 不回执（连接即将终止）。
      * <p>Variant with a drop receipt: when the bucket rejects and the type carries a refused-op
      * extractor, a <b>REJECT-contract receipt</b> goes back to the sender. A rate-limit drop is
      * semantically identical to a handler-level rejection (the op was not applied), so the same
      * REJECT contract line is reused — optimistic rollback / pendingLocalOps return / temp-id
      * wait termination — with zero new client state and no new protocol packet (batch 2, the
      * plan §4 implementation shape: a REJECT-shaped receipt instead of a dedicated drop packet
-     * plus a sequence registry, one fewer protocol face and a fully closed path). Only edit ops
-     * opt in (other C→S types track no client pending state); DISCONNECT sends no receipt (the
-     * connection is terminating anyway).</p>
+     * plus a sequence registry, one fewer protocol face and a fully closed path). AR panel JOIN
+     * uses an empty reply to end the pending opening. DISCONNECT sends no receipt because the
+     * connection is terminating.</p>
      */
     private static <T extends CustomPacketPayload> IPayloadHandler<T> rateLimited(
             CustomPacketPayload.Type<T> type, C2SPacketRateGuard.Policy policy, IPayloadHandler<T> inner,
@@ -100,6 +100,29 @@ public class AllPackets {
                             sp, new GraphEditOpSyncPacket(
                                 io.github.y15173334444.create_schematic_compute.graph.GraphOp.reject(
                                     refused, sp.getUUID())));
+                    }
+                    // 丢弃开关屏包也要释放对应操作权，避免面板长期占用。
+                    // Rejected lifecycle packets must not strand an operator on the panel.
+                    if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                        if (payload instanceof ArPanelJoinPacket join) {
+                            ctx.enqueueWork(() -> {
+                                ArPanelSessions.rejectJoin(sp, join);
+                                // 只拒绝本次开屏，不生成快照。0 号空包会使旁观图失效。
+                                // Reject only this opening without a snapshot. Session zero invalidates the spectator copy.
+                                if (join.sessionId() > 0) {
+                                    ArPanelGraphPacket.unavailable(sp, join.pos(), join.panelId(),
+                                        join.panelUuid(), join.sessionId());
+                                }
+                            });
+                        }
+                        if (payload instanceof ArPanelLeavePacket leave)
+                            ctx.enqueueWork(() -> ArPanelSessions.rejectLeave(sp, leave));
+                    }
+                    // 雷达直控采用乐观预览。拒绝时只标记待校正，不逐包回发。
+                    // Mark optimistic radar toggles for correction without replying to each rejected packet.
+                    if (payload instanceof ArPanelDevicePacket packet && packet.settings() instanceof RadarSettingsPacket
+                            && ctx.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                        ctx.enqueueWork(() -> ArPanelSessions.rejectRadarScan(sp, packet));
                     }
                 }
                 case DISCONNECT -> {
@@ -210,12 +233,43 @@ public class AllPackets {
         registrar.playToServer(ScanSablePacket.TYPE, ScanSablePacket.CODEC,
                 rateLimited(ScanSablePacket.TYPE, C2SPacketRateGuard.SCAN_SABLE, ScanSablePacket::handle));
         registrar.playToClient(ScanSableResponsePacket.TYPE, ScanSableResponsePacket.CODEC, ScanSableResponsePacket::handle);
+        // AR 图面板：终端「AR 弹出」召唤（C→S）与召唤完成开屏（S→C）
+        // AR graph panel: the terminal's "AR pop-up" summon (C→S) and the summon-done
+        // open-screen reply (S→C).
+        registrar.playToServer(ArPanelSummonPacket.TYPE, ArPanelSummonPacket.CODEC,
+                rateLimited(ArPanelSummonPacket.TYPE, C2SPacketRateGuard.AR_PANEL_SUMMON, ArPanelSummonPacket::handle));
+        registrar.playToClient(ArPanelOpenPacket.TYPE, ArPanelOpenPacket.CODEC, ArPanelOpenPacket::handle);
+        // AR 图面板权威完整位姿同步（批 3，S→C：含滚转四元数；支持后来者与解锚 / 释放落位）
+        // AR panel authoritative full-pose sync (batch 3, S→C: roll included; late joiners / settle / detach).
+        registrar.playToClient(ArPanelPoseSyncPacket.TYPE, ArPanelPoseSyncPacket.CODEC, ArPanelPoseSyncPacket::handle);
+        // AR 图面板移动（批 2）：拖动流 + 最终落点，服务端权威（校验与所有权见 ArPanelMovePacket）
+        // AR panel move (batch 2): the drag stream plus the final target, server-authoritative
+        // (validation and ownership in ArPanelMovePacket).
+        registrar.playToServer(ArPanelMovePacket.TYPE, ArPanelMovePacket.CODEC,
+                rateLimited(ArPanelMovePacket.TYPE, C2SPacketRateGuard.AR_PANEL_MOVE, ArPanelMovePacket::handle));
+        // 面板会话沿用图编辑限流。完整图只在开始追踪、加入和显式刷新时单发。
+        // Reuse the graph session limits. Send snapshots only on tracking, join or explicit refresh.
+        registrar.playToServer(ArPanelJoinPacket.TYPE, ArPanelJoinPacket.CODEC,
+                rateLimited(ArPanelJoinPacket.TYPE, C2SPacketRateGuard.JOIN, ArPanelJoinPacket::handle));
+        registrar.playToServer(ArPanelLeavePacket.TYPE, ArPanelLeavePacket.CODEC,
+                rateLimited(ArPanelLeavePacket.TYPE, C2SPacketRateGuard.LEAVE, ArPanelLeavePacket::handle));
+        registrar.playToClient(ArPanelFeedPacket.TYPE, ArPanelFeedPacket.CODEC, ArPanelFeedPacket::handle);
+        registrar.playToClient(ArPanelViewPacket.TYPE, ArPanelViewPacket.CODEC, ArPanelViewPacket::handle);
+        registrar.playToServer(ArPanelWatchPacket.TYPE, ArPanelWatchPacket.CODEC,
+                rateLimited(ArPanelWatchPacket.TYPE, C2SPacketRateGuard.AR_PANEL_WATCH, ArPanelWatchPacket::handle));
+        registrar.playToServer(ArPanelPublishPacket.TYPE, ArPanelPublishPacket.CODEC,
+                rateLimited(ArPanelPublishPacket.TYPE, C2SPacketRateGuard.AR_PANEL_PUBLISH, ArPanelPublishPacket::handle));
+        registrar.playToClient(ArPanelGraphPacket.TYPE, ArPanelGraphPacket.CODEC, ArPanelGraphPacket::handle);
+        registrar.playToClient(ArPanelStatePacket.TYPE, ArPanelStatePacket.CODEC, ArPanelStatePacket::handle);
+        registrar.playToServer(ArPanelDevicePacket.TYPE, ArPanelDevicePacket.CODEC,
+                rateLimited(ArPanelDevicePacket.TYPE, C2SPacketRateGuard.AR_PANEL_DEVICE, ArPanelDevicePacket::handle));
+        registrar.playToClient(ArPanelDeviceSyncPacket.TYPE, ArPanelDeviceSyncPacket.CODEC, ArPanelDeviceSyncPacket::handle);
         // v1.2.4+: Multiplayer collaboration
         // 批 2：编辑 op opt-in 丢弃回执——限流拒绝以 REJECT 契约回执发回（堵 pendingLocalOps
-        // 静默泄漏），其余类型无客户端挂起状态、保持静默。
+        // 静默泄漏）。AR 雷达扫描在下个 tick 校正预览。
         // Batch 2: edit ops opt in to the drop receipt — a rate-limit rejection answers with a
-        // REJECT-contract receipt (sealing the silent pendingLocalOps leak); other types track
-        // no client pending state and stay silent.
+        // REJECT-contract receipt (sealing the silent pendingLocalOps leak). AR radar scan
+        // previews are corrected at the next tick.
         registrar.playToServer(GraphEditOpPacket.TYPE, GraphEditOpPacket.CODEC,
                 rateLimited(GraphEditOpPacket.TYPE, C2SPacketRateGuard.EDIT_OP, GraphEditOpPacket::handleServer,
                         pkt -> pkt.op()));

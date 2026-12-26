@@ -105,6 +105,55 @@ public final class SchematicComputeCommands {
                     ctx.getSource().sendSuccess(() -> Component.literal(line), false);
                 return 1;
             }));
+        // 批 0 渲染管脚刀尖的临时召唤口（批 1 起日常入口是终端「AR 弹出」；批 2 起测试图案退役，
+        // 面板内容 = 绑定宿主的真实图）。
+        // Batch-0 render-spike summoner (the everyday entry is the terminal's "AR pop-up" since
+        // batch 1; the test pattern retired in batch 2 — the panel shows the bound host's real
+        // graph).
+        dispatcher.register(Commands.literal("cscarspike")
+            .requires(src -> src.hasPermission(2))
+            .executes(ctx -> {
+                ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                // 面板中心放在视线前方 3 格（眼高出发）；实体朝向 = 背对玩家（内容面朝玩家）
+                // Panel centre 3 blocks along the view (from eye height); the entity faces
+                // the player (content side toward them).
+                var look = sp.getLookAngle();
+                var eye = sp.getEyePosition();
+                var panel = new io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity(
+                    SchematicCompute.AR_PANEL_ENTITY.get(), sp.level());
+                double px = eye.x + look.x * 3.0, py = eye.y + look.y * 3.0, pz = eye.z + look.z * 3.0;
+                if (sp.level() instanceof net.minecraft.server.level.ServerLevel sw) {
+                    var orient = io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath
+                        .fromYawPitchDeg(sp.getYRot() + 180f, -sp.getXRot());
+                    panel.arApplyWorldPoseAndReanchor(sw,
+                        new io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.WorldPose(
+                            px, py, pz, orient),
+                        false, null);
+                } else {
+                    panel.setPos(px, py, pz);
+                    panel.setYRot(sp.getYRot() + 180f);
+                    panel.setXRot(-sp.getXRot());
+                }
+                // 绑定准星下的图宿主（6 格内）——让 spike 面板可直接右键开编辑器测；
+                // 没看图宿主则维持 ZERO（右键会提示未绑定）。
+                // Bind the graph host under the crosshair (within 6 blocks) so the spike
+                // panel can be right-clicked straight into the editor; otherwise stays
+                // ZERO (right-click hints "unbound").
+                var hit = sp.pick(6.0, 1.0f, false);
+                net.minecraft.core.BlockPos bind = net.minecraft.core.BlockPos.ZERO;
+                if (hit instanceof net.minecraft.world.phys.BlockHitResult bhr2
+                    && hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK
+                    && io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities
+                        .resolve(sp.level().getBlockEntity(bhr2.getBlockPos())) != null) {
+                    bind = bhr2.getBlockPos();
+                }
+                panel.setGraphPos(bind);
+                sp.level().addFreshEntity(panel);
+                ctx.getSource().sendSuccess(() -> Component.translatable(
+                    "commands.create_schematic_compute.cscarspike.spawned",
+                    panel.blockPosition().toShortString()), true);
+                return 1;
+            }));
     }
 
     /** /cscperf 汇总格式化（纯函数，headless 可锚）：per-node EMA 降序 top-N，行式

@@ -106,6 +106,7 @@ public final class BlockSettingsControls {
         }
 
         public int selected() { return min + (int) Math.round(value * (max - min)); }
+        float fraction() { return (float) value; }
 
         /** 外部同步（输入框打字 / 预览刷新）不回发 consumer。 / External sync never fires the consumer. */
         public void reflect(int tick) {

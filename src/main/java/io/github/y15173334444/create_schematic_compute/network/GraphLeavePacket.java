@@ -1,14 +1,17 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
-import io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import org.jetbrains.annotations.NotNull;
+
+import java.util.UUID;
 
 /**
  * Client→Server: player closed the edit UI for a graph.
@@ -67,37 +70,26 @@ public record GraphLeavePacket(BlockPos pos) implements CustomPacketPayload {
      */
     public static void handle(GraphLeavePacket pkt, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
-            // Only process on the server side / 仅在服务端处理
-            if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
-                var level = sp.serverLevel();
-
-                // Snapshot current editor set BEFORE removal, so we know who to broadcast to.
-                // 在移除前先获取当前编辑者集合的快照，以确定需要向谁广播。
-                var editors = io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.getEditors(level, pkt.pos);
-
-                // Remove self from the co-editing session / 从协同编辑会话中移除自己
-                EditSessionRegistry.leave(level, pkt.pos, sp.getUUID());
-
-                // Build a "left" presence packet — all fields zeroed/empty to signal departure.
-                // The -1 cursor values are the sentinel that tells the client this user has left.
-                // 构建"离开"的在线状态数据包 — 所有字段归零/置空以表示离开。
-                // -1 的光标值是通知客户端该用户已离开的特殊标记。
-                var leftPkt = new GraphPresencePacket(pkt.pos, sp.getUUID(), "", 0, 0f, 0f, -1, -1, -1, 0, 0f, 0f, new int[0], (byte)0, -1, false);
-
-                // Broadcast "left" notification to remaining editors so they remove this player immediately.
-                // 向其余编辑者广播"离开"通知，使其立即移除该玩家。
-                for (var editorId : editors) {
-                    // Skip self — we already left the session above / 跳过自身 — 已在上述步骤离开会话
-                    if (editorId.equals(sp.getUUID())) continue;
-
-                    var ep = level.getServer().getPlayerList().getPlayer(editorId);
-                    if (ep != null)
-                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(ep,
-                            // Wrap in a sync packet so all presence updates arrive in a consistent bundle.
-                            // 包装为同步数据包，确保所有在线状态更新以一致的批次到达。
-                            new GraphPresenceSyncPacket(leftPkt));
-                }
+            if (ctx.player() instanceof ServerPlayer sp && !ArPanelSessions.isPanelEditor(sp, pkt.pos)) {
+                leave(sp.serverLevel(), pkt.pos, sp.getUUID());
             }
         });
+    }
+
+    /** 全屏与 AR 共用退会通知。 / Common leave notification for normal and AR editors. */
+    static void leave(ServerLevel level, BlockPos pos, UUID player) {
+        var editors = EditSessionRegistry.getEditors(level, pos);
+        if (!editors.contains(player)) return;
+        EditSessionRegistry.leave(level, pos, player);
+        if (editors.isEmpty()) return;
+
+        // -1 光标表示离开。 / Sentinel cursor values signal departure.
+        var left = new GraphPresenceSyncPacket(new GraphPresencePacket(pos, player, "", 0, 0f, 0f,
+            -1, -1, -1, 0, 0f, 0f, new int[0], (byte) 0, -1, false));
+        for (var editorId : editors) {
+            var ep = level.getServer().getPlayerList().getPlayer(editorId);
+            if (ep != null && ep.serverLevel() == level)
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(ep, left);
+        }
     }
 }

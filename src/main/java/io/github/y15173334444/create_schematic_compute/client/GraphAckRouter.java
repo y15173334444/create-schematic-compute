@@ -1,6 +1,5 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
-import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity;
 import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
@@ -32,12 +31,14 @@ public final class GraphAckRouter implements GraphEditAckPacket.EditAckSink {
         //    Decrement the pending-ACK counter on the target BE regardless of screen state
         //    (the ack may arrive after the editor closed). Rejected ops are decremented in
         //    GraphEditor.onRemoteOp instead (they never arrive here as an ACK).
-        var gbe = mc.level == null
-            ? null
-            : GraphBlockEntities.resolve(mc.level.getBlockEntity(pkt.pos()));
-        if (gbe != null) {
-            gbe.setPendingLocalOps(Math.max(0, gbe.getPendingLocalOps() - 1));
-        }
+        var host = GraphEditor.getActiveHost();
+        boolean matches = host != null && pkt.pos().equals(host.getBlockPos());
+        // AR 的记账随会话走，宿主区块中途载入也不能把回执还给另一个计数器。
+        // An AR session owns its ledger even if the host chunk loaded while the op was in flight.
+        var state = matches ? host.editState() : null;
+        if (state == null && mc.level != null)
+            state = GraphBlockEntities.resolve(mc.level.getBlockEntity(pkt.pos()));
+        if (state != null) state.setPendingLocalOps(Math.max(0, state.getPendingLocalOps() - 1));
         // 2) 只有同坐标的编辑器屏仍打开时才应用。走 getActiveHost() 而非裸 instanceof——
         //    它会向内解一层便携终端包装（与 sendOp/getEditor 的漏斗收口同一入口），
         //    终端内编辑的 ACK 不再被误丢。坐标不匹配则有意丢弃——下次打开编辑器会整图全同步。
@@ -46,9 +47,6 @@ public final class GraphAckRouter implements GraphEditAckPacket.EditAckSink {
         //    terminal wrapper one level (the same entry as the sendOp/getEditor funnel fix),
         //    so ACKs for editing inside the terminal are no longer mis-dropped. A position
         //    mismatch is intentionally dropped — the next editor open does a full sync.
-        var host = GraphEditor.getActiveHost();
-        if (host != null && host.getBlockPos() != null && host.getBlockPos().equals(pkt.pos())) {
-            host.handleAck(pkt);
-        }
+        if (matches) host.handleAck(pkt);
     }
 }

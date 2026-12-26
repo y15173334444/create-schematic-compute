@@ -57,6 +57,9 @@ public interface GraphBlockEntity
     /** 暴露节点图供 packet handler 使用 / Expose the node graph for packet handlers. */
     default NodeGraph getNodeGraph() { return null; }
 
+    /** 仅客户端：共享已校验的面板整图快照。 / Client only: share a verified panel snapshot. */
+    default void adoptPanelGraph(NodeGraph graph) {}
+
     /** 观测面（批 E /cscperf）：求值器观测的**真只读视图**（条目『观测面 evaluatorView
      *  交出活求值器 + 探针每 tick 装箱』①收敛——原返回活 {@code GraphEvaluator}，其
      *  public 面含 evaluate() 重入与端口注入改写口；现只交出耗时快照与节点标识解析，
@@ -225,6 +228,14 @@ public interface GraphBlockEntity
         // 编辑器打开且有未 ACK 的本地改动 → 保住本地编辑
         // Editor open with un-ACKed local edits → protect them.
         if (pendingLocalOps > 0) return true;
+        // 面板会话跨区块追踪持有自己的计数器。 / The panel ledger survives changes in chunk tracking.
+        var state = host.editState();
+        if (state != null && state != this) {
+            // 重进追踪的新设备要能装入首帧，不会覆盖独立的面板图。
+            // A newly tracked device can take its first snapshot without touching the detached panel.
+            if (host.getGraph() != getNodeGraph()) return false;
+            if (state.getPendingLocalOps() > 0) return true;
+        }
         // 这三项不逐笔发 op，pendingLocalOps 覆盖不到，需要独立的实时查询；节点拖拽与
         // 显示区拖拽同款「替换孤儿化拖拽对象 → 不跟手」（实机：含 BUS_IN 的多选复制后
         // 副本拖不动）。
@@ -245,7 +256,8 @@ public interface GraphBlockEntity
         var lvl = getLevel();
         if (lvl == null || !lvl.isClientSide()) return;
         var mc = net.minecraft.client.Minecraft.getInstance();
-        if (mc.screen instanceof GraphEditor.Host host && host.getBlockPos().equals(getBlockPos()))
+        if (mc.screen instanceof GraphEditor.Host host && host.readyForEditing()
+            && host.getBlockPos().equals(getBlockPos()))
             host.onGraphReplaced();
     }
 }

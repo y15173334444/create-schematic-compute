@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
+import io.github.y15173334444.create_schematic_compute.graph.FormulaParser;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeConnection;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -149,13 +150,19 @@ public class NodeRenderer {
     }
 
     /** 工具栏位置持久化 */
-    private static boolean toolbarBottom = false;
-    static { toolbarBottom = loadToolbarBottom(); }
-    public static boolean isToolbarBottom() { return toolbarBottom; }
+    private static Boolean toolbarBottom;
+    public static boolean isToolbarBottom() {
+        if (toolbarBottom == null) toolbarBottom = loadToolbarBottom();
+        return toolbarBottom;
+    }
+    // 旁观时按该面板的工具栏位置排版，静态偏好只供本机交互屏使用。
+    // The panel has its own toolbar placement. Never change the local preference during replay.
+    Boolean panelToolbarBottom;
+    boolean toolbarAtBottom() { return panelToolbarBottom != null ? panelToolbarBottom : isToolbarBottom(); }
     /** 工具栏按钮行 Y（渲染与命中单源）。/ Toolbar button-row Y (single source for render + hit). */
-    public static int toolbarBtnY(int height) { return toolbarBottom ? height - 22 : 2; }
+    public static int toolbarBtnY(int height) { return isToolbarBottom() ? height - 22 : 2; }
 
-    public static void toggleToolbarBottom() { toolbarBottom = !toolbarBottom; saveToolbarBottom(); }
+    public static void toggleToolbarBottom() { toolbarBottom = !isToolbarBottom(); saveToolbarBottom(); }
 
     static void saveToolbarBottom() {
         try {
@@ -228,7 +235,7 @@ public class NodeRenderer {
 
     /** 添加节点菜单（已拆至 NodeAddMenu，docs/gui-decomposition-plan.md 步骤 5；本类保留门面）。
      *  Add-node menu (extracted to NodeAddMenu, roadmap step 5; this class keeps the facade). */
-    private final NodeAddMenu addMenu;
+    final NodeAddMenu addMenu;
 
     /** 门面：本帧添加菜单悬停的自定义节点 id（CUSTOM 哨兵选中时非 null）。
      *  Facade: this frame's add-menu hovered custom node id (non-null when the CUSTOM
@@ -243,6 +250,12 @@ public class NodeRenderer {
     private final NodeCommentRenderer commentRenderer;
     /** 连线渲染器（已拆至 NodeWireRenderer，同批第三刀）。 / Wire renderer (extracted, third cut). */
     private final NodeWireRenderer wireRenderer;
+    private boolean spectator;
+
+    void setSpectatorView(boolean on) {
+        spectator = addMenu.spectator = commentRenderer.spectator = on;
+        panelToolbarBottom = on ? Boolean.FALSE : null;
+    }
 
     public NodeRenderer(CoordMapper c2sX, CoordMapper c2sY, net.minecraft.client.gui.screens.Screen screen) {
         this.c2sX = c2sX; this.c2sY = c2sY;
@@ -419,12 +432,19 @@ public class NodeRenderer {
     static void renderPreviewNodes(GuiGraphics g, CoordMapper c2sX, CoordMapper c2sY, float zoom,
                                    List<GraphNode> nodes, GraphNode selected,
                                    Map<Integer, io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor.EditState> editStates) {
+        renderPreviewNodes(g, c2sX, c2sY, zoom, nodes, selected, editStates, false);
+    }
+
+    static void renderPreviewNodes(GuiGraphics g, CoordMapper c2sX, CoordMapper c2sY, float zoom,
+                                   List<GraphNode> nodes, GraphNode selected,
+                                   Map<Integer, GraphEditor.EditState> editStates, boolean spectator) {
         // 只调用 drawNode 与注释门面；屏幕尺寸及交互组件仅属于常规编辑器入口。COMMENT 在
         // drawNode 里整体早退（编辑器走 A=1 的 renderCommentNodes），预览必须走同一门面才画得出来。
         // Call only drawNode and the comment facade; screen dimensions and interactive components
         // belong to the editor entry points. COMMENT returns early from drawNode (the editor draws
         // it at A=1 via renderCommentNodes), so previews must ride the same facade to show at all.
         var renderer = new NodeRenderer(c2sX, c2sY, null);
+        renderer.setSpectatorView(spectator);
         renderer.nodeEditStatesById = editStates != null ? editStates : Map.of();
         for (var node : nodes) {
             if (node.type == NodeType.COMMENT) {
@@ -511,7 +531,7 @@ public class NodeRenderer {
     private void paintCustomBand(GuiGraphics g, GraphNode n, io.github.y15173334444.create_schematic_compute.graph.NodeGraph graph,
                                  int nodeW, int sx, int sy, float zoom,
                                  boolean detail) {
-        if (!EditorPerfSettings.customPainters()) return;
+        if (!spectator && !EditorPerfSettings.customPainters()) return;
         var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(n.customId);
         if (spec == null) return;
         int bandH = spec.ui().body().extraHeight();
@@ -519,6 +539,9 @@ public class NodeRenderer {
         int base = HH + PH * (n.functionalInputs() + n.outputs());
         int bx0 = 2, by0 = base, bx1 = nodeW - 2, by1 = base + bandH;
         g.fill(bx0, by0, bx1, by1, PINS());
+        // 旁观方保留画带背景，不执行第三方绘制回调（含菜单缩略图和拖动预览）。
+        // Leave the band neutral and skip addon callbacks, including menu thumbnails and drags.
+        if (spectator) return;
         var painter = CustomNodePainterRegistry.painter(n.customId);
         if (painter == null) return;
         // 屏幕矩形（scissor 用）：低缩放退化为零面积时不付裁剪/调用成本。
@@ -548,6 +571,23 @@ public class NodeRenderer {
         } finally {
             g.disableScissor();
         }
+    }
+
+    // 图刚同步时可能没有脚本缓存。旁观端只缓存当前文本的显示名和错误，不重置共享图的运行态。
+    // A fresh graph may lack parsed scripts. Cache labels and diagnostics without resetting the graph runtime.
+    private Map<GraphNode, PanelFormula> panelFormulas;
+    record PanelFormula(String source, List<String> inputs, List<String> outputs, List<FormulaParser.FormulaIssue> issues) {}
+
+    PanelFormula panelFormula(GraphNode node) {
+        if (panelFormulas == null) panelFormulas = new java.util.WeakHashMap<>();
+        var previous = panelFormulas.get(node);
+        if (previous != null && previous.source.equals(node.formula)) return previous;
+        var script = node.cachedScript;
+        if (script == null || !script.sourceFormula.equals(node.formula)) script = FormulaParser.parseScript(node.formula);
+        var result = new PanelFormula(node.formula, script.inputVars, script.outputLabels,
+            FormulaParser.validate(node.formula, script));
+        panelFormulas.put(node, result);
+        return result;
     }
 
     private void drawNode(GuiGraphics g, GraphNode n, NodeGraph graph, boolean selected, boolean isPrimary, boolean editing,
@@ -662,9 +702,11 @@ public class NodeRenderer {
         // first frame after NBT reload (when formulaIssues is null).
         // FORMULA 错误徽章：标题栏红色 ⚠。优先使用编辑面板 responder 设置的
         // 缓存问题列表；仅在 NBT 重载后首帧（formulaIssues 为 null 时）重新校验。
-        java.util.List<io.github.y15173334444.create_schematic_compute.graph.FormulaParser.FormulaIssue> formulaIssuesLive = null;
+        List<FormulaParser.FormulaIssue> formulaIssuesLive = null;
+        PanelFormula panelFormula = null;
         if (n.type == NodeType.FORMULA && !n.formula.isEmpty()) {
-            formulaIssuesLive = n.formulaIssues;
+            if (spectator) panelFormula = panelFormula(n);
+            formulaIssuesLive = spectator ? panelFormula.issues : n.formulaIssues;
             if (formulaIssuesLive == null) {
                 // §13 去重：节点缓存里的解析产物同文本时直接喂给校验，省一次完整解析。
                 // §13 dedup: when the node's cached parse matches the text, feed it to the
@@ -673,7 +715,7 @@ public class NodeRenderer {
                 formulaIssuesLive = cached != null && cached.sourceFormula.equals(n.formula)
                     ? io.github.y15173334444.create_schematic_compute.graph.FormulaParser.validate(n.formula, cached)
                     : io.github.y15173334444.create_schematic_compute.graph.FormulaParser.validate(n.formula);
-                n.formulaIssues = formulaIssuesLive; // cache until next NBT reload or edit
+                if (!spectator) n.formulaIssues = formulaIssuesLive; // cache until next NBT reload or edit
             }
         }
         boolean formulaHasIssues = formulaIssuesLive != null && !formulaIssuesLive.isEmpty();
@@ -821,7 +863,8 @@ public class NodeRenderer {
             // included — the I18n lookup and privateBandPinLabel allocation go with it);
             // the pin circle itself always draws.
             if (detailText) {
-                String inlbl = n.inputLabel(i);
+                String inlbl = panelFormula != null && i < panelFormula.inputs.size()
+                    ? panelFormula.inputs.get(i) : n.inputLabel(i);
                 // 私有信号输出：输入引脚文本随声明类型切换（判定与上方着色同源 inType）——
                 // 音频显「音频」、向量显「向量」、浮点维持「值」。BUS_OUT 不经此（其文本 = 频段名）。
                 // Private signal output: the input pin text switches with the declared type
@@ -862,7 +905,8 @@ public class NodeRenderer {
             // 测量一并省掉。/ Pin labels are secondary text (PERF-1): skipped below the
             // zoom threshold — the output side also skips its font.width right-align measure.
             if (detailText) {
-                String rawOutLbl = n.outputLabel(i);
+                String rawOutLbl = panelFormula != null && i < panelFormula.outputs.size() && !panelFormula.outputs.get(i).isEmpty()
+                    ? panelFormula.outputs.get(i) : n.outputLabel(i);
                 // 私有信号输入：引脚文本随声明类型切换（判定与上方着色同源）——音频显「音频」、
                 // 向量显「向量」、浮点维持「值」。BUS_IN 不经此（其文本 = 频段名，有信息量）。
                 // Private signal input: the pin text switches with the declared type (same
@@ -1085,7 +1129,7 @@ public class NodeRenderer {
         // 工具栏位置：顶部(默认，贴左上角)或底部。顶栏退役后三键直接贴 y=2。
         // Toolbar position: top (default, hugging the corner) or bottom. The top bar is
         // retired, so the three buttons sit at y=2 directly.
-        int btnY = toolbarBtnY(height);
+        int btnY = toolbarAtBottom() ? height - 22 : 2;
         // 关闭按钮（最左）
         int cX = 4, cW = 18;
         g.fill(cX, btnY, cX+cW, btnY+btnH, 0xFF4A3028);
@@ -1109,7 +1153,7 @@ public class NodeRenderer {
         // (docs/graph-editor-sidebar-plan.md).
 
         // 环警告
-        int warnY = toolbarBottom ? btnY - 24 : btnY + btnH + 6;
+        int warnY = toolbarAtBottom() ? btnY - 24 : btnY + btnH + 6;
         if(cycleWarning != null) {
             int ww = Minecraft.getInstance().font.width(cycleWarning)+20;
             int cx = width/2;

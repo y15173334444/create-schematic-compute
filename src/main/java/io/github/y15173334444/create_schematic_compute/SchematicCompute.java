@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute;
 
 import io.github.y15173334444.create_schematic_compute.blocks.*;
+import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.github.y15173334444.create_schematic_compute.entity.ControlSeatEntity;
 import io.github.y15173334444.create_schematic_compute.items.PortableTerminalItem;
 import com.simibubi.create.api.schematic.nbt.SafeNbtWriterRegistry;
@@ -26,7 +27,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
-import io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelSessions;
 
 @Mod(SchematicCompute.MOD_ID)
 public class SchematicCompute {
@@ -94,6 +95,14 @@ public class SchematicCompute {
     public static final DeferredHolder<EntityType<?>, EntityType<ControlSeatEntity>> CONTROL_SEAT_ENTITY =
             ENTITIES.register("control_seat", () -> EntityType.Builder.of(ControlSeatEntity::new, MobCategory.MISC)
                     .sized(0.001f, 0.001f).noSummon().noSave().build("control_seat"));
+
+    // AR 图面板（世界悬浮图编辑窗口，单人操作、多人观看；持久化，见 ArPanelEntity）
+    // The AR graph panel (floating graph editor, one operator with multiple viewers; persistent,
+    // see ArPanelEntity).
+    public static final DeferredHolder<EntityType<?>, EntityType<ArPanelEntity>> AR_PANEL_ENTITY =
+            ENTITIES.register("ar_panel", () -> EntityType.Builder.of(ArPanelEntity::new, MobCategory.MISC)
+                    .sized(ArPanelEntity.PANEL_WIDTH, ArPanelEntity.PANEL_HEIGHT)
+                    .noSummon().clientTrackingRange(128).updateInterval(2).build("ar_panel"));
 
     // 显示器
     public static final DeferredHolder<Block, MonitorBlock> MONITOR_BLOCK =
@@ -253,6 +262,9 @@ public class SchematicCompute {
                 io.github.y15173334444.create_schematic_compute.network.SignalBus.clear();
                 io.github.y15173334444.create_schematic_compute.network.AudioBands.clear();
                 io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.clearAll();
+                ArPanelSessions.clear();
+                io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket.clearServerState();
+                io.github.y15173334444.create_schematic_compute.compat.ArPanelSableBridge.clearServerState();
                 io.github.y15173334444.create_schematic_compute.graph.FormulaCompute.clearAll();
                 // R3 native 会话（§4.7-4）：世界级生命周期在停服撤柄——native 会话与程序
                 // 缓存随世界回收，跨世界零残留（下次使用方懒建新会话）。
@@ -273,12 +285,47 @@ public class SchematicCompute {
                 io.github.y15173334444.create_schematic_compute.graph.TopoStats.clearCollection();
                 LOGGER.info("{} cleared static state for server shutdown", MOD_ID);
             });
-        // 玩家断开时清理其残留输入和协作会话（防止下次重连时泄漏/幽灵编辑者）
+        // 玩家断开时清理其残留输入、协作会话与进行中的面板拖动锁（防止下次重连时泄漏/幽灵编辑者）
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
             net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class, event -> {
                 var uuid = event.getEntity().getUUID();
                 ControlSeatBlockEntity.clearPlayerInput(uuid);
+                if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    ArPanelSessions.disconnect(sp, null);
+                    io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket
+                        .onPlayerLoggedOut(uuid, sp.server.getAllLevels());
+                }
                 io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.leaveAll(uuid);
+            });
+        // 清掉旧维度的面板授权和追踪索引。 / Drop panel grants and tracker entries in the previous dimension.
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+            net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent.class, event -> {
+                if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    ArPanelSessions.disconnect(sp, event.getFrom());
+                }
+            });
+        // AR 图面板批 3：新玩家开始追踪面板实体（后来者 / 重进世界）时立即同步权威完整位姿（含滚转）
+        // AR panel batch 3: send the authoritative full pose (roll included) when a player starts
+        // tracking a panel (late joiners / world reload).
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+            net.neoforged.neoforge.event.entity.player.PlayerEvent.StartTracking.class, event -> {
+                if (event.getTarget() instanceof ArPanelEntity panel
+                    && event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    var q = panel.arWorldOrientation();
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(sp,
+                        io.github.y15173334444.create_schematic_compute.network.ArPanelPoseSyncPacket.of(
+                            panel.getId(), true, panel.arAnchorSubLevelUuid() != null,
+                            panel.getX(), panel.getY(), panel.getZ(), q));
+                    ArPanelSessions.startTracking(sp, panel);
+                }
+            });
+        // 不再追踪时撤销本面板的订阅和编辑授权。 / Untracking ends this panel's view and edit grant.
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+            net.neoforged.neoforge.event.entity.player.PlayerEvent.StopTracking.class, event -> {
+                if (event.getTarget() instanceof ArPanelEntity panel
+                    && event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    ArPanelSessions.stopTracking(sp, panel);
+                }
             });
         // K6 交互面:模组指令注册(RegisterCommandsEvent 是游戏总线裸 Event)。
         // The K6 interaction surface: command registration (RegisterCommandsEvent is a plain game-bus event).
@@ -330,6 +377,18 @@ public class SchematicCompute {
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
             net.neoforged.neoforge.event.tick.ServerTickEvent.Pre.class, event -> {
                 io.github.y15173334444.create_schematic_compute.network.BusTrace.tick();
+                // AR 图面板批 3：每 tick 按结构 logicalPose 跟随锚定面板（O(面板数) UUID 查表，不扫全场），
+                // 遍历完全部维度后兜底清理已不存在于任何维度的超时孤儿锁。
+                // AR panel batch 3: follow Sable-anchored panels each tick via O(1) UUID lookup,
+                // then purge expired orphan locks whose entity no longer exists in any level.
+                for (var sw : event.getServer().getAllLevels()) {
+                    ArPanelEntity.tickServerSableFollow(sw);
+                }
+                // 以跟随后的面板世界坐标校验。 / Validate against the panel's updated world position.
+                ArPanelSessions.tick(event.getServer());
+                long nowMs = System.currentTimeMillis();
+                io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket.purgeOrphanedDrags(
+                    id -> panelExistsInAnyLevel(event.getServer(), id), nowMs);
                 // 口径 A 采集的时间轴（issue #26）：tick 戳推进（门控关 = 一次布尔读）。
                 // The criterion-A collection's time axis (issue #26): the tick stamp advance
                 // (one boolean read while gated off).
@@ -378,6 +437,13 @@ public class SchematicCompute {
             });
 
         LOGGER.info("{} loaded!", MOD_ID);
+    }
+
+    private static boolean panelExistsInAnyLevel(net.minecraft.server.MinecraftServer server, int entityId) {
+        for (var sw : server.getAllLevels()) {
+            if (sw.getEntity(entityId) instanceof ArPanelEntity) return true;
+        }
+        return false;
     }
 
     /** 注册 SafeNbtWriter — 让 Create 蓝图系统能保存我们的方块实体 NBT */

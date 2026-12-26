@@ -50,19 +50,25 @@ public record RadarVisualSettingsPacket(BlockPos pos, @Nullable Integer displayS
             | (displayX != null ? X : 0) | (displayY != null ? Y : 0) | (displayZ != null ? Z : 0);
     }
 
+    boolean complete() { return mask() == (STYLE | SCALE | X | Y | Z); }
+
     @Override public Type<RadarVisualSettingsPacket> type() { return TYPE; }
 
     public void handle(IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer player) || mask() == 0) return;
             var radar = RadarSettingsPacket.editableRadar(player, pos);
-            if (radar == null) return;
-            var delta = changesAgainst(radar.displayStyle, radar.displayScale, radar.displayX, radar.displayY, radar.displayZ);
-            if (delta.mask() == 0) return;
-            delta.apply(radar);
-            radar.setChanged();
-            new RadarVisualSyncPacket(delta).sendToWatchers(player);
+            if (radar != null) applyTo(radar, player);
         });
+    }
+
+    /** 两种入口的视觉改动都要同步给设备追踪者。 / Both edit paths update device trackers. */
+    void applyTo(RadarBlockEntity radar, ServerPlayer player) {
+        var delta = changesAgainst(radar.displayStyle, radar.displayScale, radar.displayX, radar.displayY, radar.displayZ);
+        if (delta.mask() == 0) return;
+        delta.apply(radar);
+        radar.setChanged();
+        new RadarVisualSyncPacket(delta).sendToWatchers(player);
     }
 
     /** 校验客户端输入，只保留服务端实际变化。 / Validate client input and retain only actual server-side changes. */

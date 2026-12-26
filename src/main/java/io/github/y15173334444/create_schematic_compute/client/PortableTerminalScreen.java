@@ -703,6 +703,13 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
     @Override public int scanRange() { return scanRange; }
     @Override public Font font() { return mc.font; }
     @Override public void open(DeviceEntry dev) { requestEdit(dev); }
+    /** AR 弹出：服务端召唤/找回面板后回 {@code ArPanelOpenPacket} 开交互屏（方案 D2）。
+     *  AR pop-up: the server summons or re-finds the panel, then {@code ArPanelOpenPacket}
+     *  opens the interaction screen (plan D2). */
+    @Override public void openAr(DeviceEntry dev) {
+        net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+            new io.github.y15173334444.create_schematic_compute.network.ArPanelSummonPacket(dev.pos));
+    }
 
 
     // ── Native UI ──

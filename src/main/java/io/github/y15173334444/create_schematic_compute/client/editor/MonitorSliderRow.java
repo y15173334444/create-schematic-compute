@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import net.minecraft.client.gui.Font;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 
 /**
@@ -86,6 +87,14 @@ final class MonitorSliderRow {
 
     /** 外部设值：滑块与输入框同步，不发回调（节点被别人改掉后的回显）。
      *  External set: slider and field follow, no callback (echo after another player changed it). */
+    void reflectPanel(CompoundTag draft) {
+        // 复用解析与滑块映射，不触发图层预览回写。
+        // Keep parsing and slider echo, suppress any layer write-back.
+        reflecting = true;
+        try { ArGraphPresentation.reflect(field, draft, 24); }
+        finally { reflecting = false; }
+    }
+
     void reflect(float next) {
         if (!Float.isFinite(next)) return;
         value = row.normalize(next);

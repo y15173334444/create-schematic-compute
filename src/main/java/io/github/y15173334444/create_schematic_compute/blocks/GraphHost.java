@@ -9,6 +9,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.RuntimeState;
 import io.github.y15173334444.create_schematic_compute.graph.TopoStats;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelLiveSync;
 import io.github.y15173334444.create_schematic_compute.network.BusBandSyncPacket;
 import io.github.y15173334444.create_schematic_compute.network.BusChannelHelper;
 import io.github.y15173334444.create_schematic_compute.network.ChannelOwner;
@@ -21,11 +22,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
-import net.neoforged.neoforge.network.PacketDistributor;
 
 import javax.annotation.Nullable;
 import java.util.HashMap;
@@ -592,8 +591,10 @@ public class GraphHost {
             if (!changedChannels.isEmpty()) {
                 markDirty();   // 收敛结果要落盘 / persist the converged lists
                 for (var e : changedChannels.entrySet()) {
-                    PacketDistributor.sendToPlayersTrackingChunk(sl, new ChunkPos(pos()),
-                        new BusBandSyncPacket(pos(), e.getKey(), e.getValue()));
+                    // 这次收敛已含声明类型，同一版无需再推。 / Convergence already ships this type revision.
+                    ArPanelLiveSync.broadcast(sl, pos(),
+                        BusBandSyncPacket.definition(pos(), e.getKey(), e.getValue()));
+                    pushedTypeStamps.put("B:" + e.getKey(), SignalBus.bandTypeStamp(e.getKey()));
                 }
             }
             // 私有读方收敛（convergeBusInBands 的私有面）：读方槽随频道定义，改型按
@@ -635,19 +636,14 @@ public class GraphHost {
             if (sent != null && sent == stamp) continue;
             var bands = io.github.y15173334444.create_schematic_compute.network.SignalBus.getBands(busName);
             if (bands == null || bands.isEmpty()) { pushedTypeStamps.put("B:" + busName, stamp); continue; }
-            var types = io.github.y15173334444.create_schematic_compute.network.SignalBus.getBandTypes(busName);
-            var codes = new java.util.ArrayList<String>(bands.size());
-            for (String band : bands) codes.add(types
-                .getOrDefault(band, io.github.y15173334444.create_schematic_compute.graph.PinType.FLOAT).code);
-            PacketDistributor.sendToPlayersTrackingChunk(sl, new ChunkPos(pos()),
-                new BusBandSyncPacket(pos(), busName, bands, codes));
+            ArPanelLiveSync.broadcast(sl, pos(), BusBandSyncPacket.definition(pos(), busName, bands));
             pushedTypeStamps.put("B:" + busName, stamp);
         }
         for (String name : privateNames) {
             int stamp = io.github.y15173334444.create_schematic_compute.network.SignalBus.privateTypeStamp(name);
             Integer sent = pushedTypeStamps.get("P:" + name);
             if (sent != null && sent == stamp) continue;
-            PacketDistributor.sendToPlayersTrackingChunk(sl, new ChunkPos(pos()),
+            ArPanelLiveSync.broadcast(sl, pos(),
                 new PrivateChannelTypePacket(name,
                     io.github.y15173334444.create_schematic_compute.network.SignalBus.privateType(name).code));
             pushedTypeStamps.put("P:" + name, stamp);
@@ -962,9 +958,7 @@ public class GraphHost {
             evaluator.saveDebugTimes(runtimeState);
             var snapshot = evaluator.captureSnapshot();
             if (!cacheForBroadcast(snapshot)) return;
-            PacketDistributor.sendToPlayersTrackingChunk(sl, new ChunkPos(pos()),
-                new ClientboundGraphEvalPacket(pos(), snapshot.outputs(), snapshot.debugTimes(),
-                    snapshot.subOutputs(), snapshot.subDebugTimes(), snapshot.formulaSpreads()));
+            ArPanelLiveSync.broadcast(sl, pos(), ClientboundGraphEvalPacket.of(pos(), snapshot));
         }
     }
 
@@ -1113,46 +1107,16 @@ public class GraphHost {
 
     // ── flipflop 差分广播 / flipflop diff broadcast ──
 
-    /** 已同步的主图触发器基线（差分避免每 tick 广播）。/ Last-synced main flipflop baseline. */
-    private Map<Integer, Boolean> lastSyncedFlipflopStates = null;
-    /** 已同步的子图触发器基线（encapNodeId → sub-node flipflop）。/ Last-synced sub-graph baseline. */
-    private Map<Integer, Map<Integer, Boolean>> lastSyncedSubFlipflopStates = null;
+    /** 上次下发的触发器状态（主图与子图同一基线）。 / Last sent main and subgraph flipflop snapshot. */
+    private RuntimeStateSyncPacket lastSentFlipflops;
 
-    /**
-     * 服务端 tick 调用：主图与子图触发器状态相对基线做差分，有变化才广播
-     * RuntimeStateSyncPacket（子图按自己的基线差分，而不是"存在即变更"，
-     * 避免每 tick 刷包）。
-     * Call from the server tick: diff main- and sub-graph flipflop states against the
-     * baselines and broadcast RuntimeStateSyncPacket only on change (sub-graphs diff
-     * against their own baseline instead of treating presence as change — prevents
-     * per-tick packet spam). */
+    /** 只在主图或子图触发器变化时广播。 / Broadcast only when a main or subgraph flipflop changes. */
     public void broadcastFlipflopDiff() {
-        var l = lvl();
-        if (!(l instanceof ServerLevel sl)) return;
-        var currentFf = runtimeState.flipflopStates;
-        boolean changed = !currentFf.equals(lastSyncedFlipflopStates);
-        java.util.Map<Integer, Map<Integer, Boolean>> subFf = java.util.Collections.emptyMap();
-        if (!runtimeState.subStates.isEmpty()) {
-            var curSub = new HashMap<Integer, Map<Integer, Boolean>>();
-            for (var se : runtimeState.subStates.entrySet()) {
-                if (!se.getValue().flipflopStates.isEmpty())
-                    curSub.put(se.getKey(), new HashMap<>(se.getValue().flipflopStates));
-            }
-            if (!curSub.equals(lastSyncedSubFlipflopStates)) {
-                changed = true;
-                subFf = curSub;
-            }
-        } else if (lastSyncedSubFlipflopStates != null && !lastSyncedSubFlipflopStates.isEmpty()) {
-            // 子图全部消失（封装被删除等）也视为变更，通知客户端清空
-            // All sub-states disappeared (e.g. encap removed) — also a change.
-            changed = true;
-        }
-        if (changed) {
-            lastSyncedFlipflopStates = new HashMap<>(currentFf);
-            lastSyncedSubFlipflopStates = subFf.isEmpty() ? null : subFf;
-            PacketDistributor.sendToPlayersTrackingChunk(sl, new ChunkPos(pos()),
-                new RuntimeStateSyncPacket(pos(), lastSyncedFlipflopStates, subFf));
-        }
+        if (!(lvl() instanceof ServerLevel sl)) return;
+        var packet = RuntimeStateSyncPacket.changed(pos(), runtimeState, lastSentFlipflops);
+        if (packet == null) return;
+        lastSentFlipflops = packet;
+        ArPanelLiveSync.broadcast(sl, pos(), packet);
     }
 
     // ── NBT / NBT ──
@@ -1185,6 +1149,17 @@ public class GraphHost {
      *  The hostGraphGen (graph content fingerprint) of the last successful load;
      *  MIN_VALUE = nothing loaded yet. */
     private int lastLoadedGraphGen = Integer.MIN_VALUE;
+
+    /** 客户端面板初始/显式整图同步与已追踪的 BE 共享对象，避免同一 op 执行两次。
+     *  A tracked client BE shares the panel's initial or explicit snapshot so ops apply once. */
+    public void adoptPanelGraph(NodeGraph snapshot) {
+        var level = lvl();
+        if (level == null || !level.isClientSide() || snapshot == null
+                || pendingLocalOps > 0 || owner.isGraphReplaceBlocked(pendingLocalOps)) return;
+        graph = snapshot;
+        graphReady = true;
+        lastLoadedGraphGen = Integer.MIN_VALUE;
+    }
 
     /** 装载时图树类型普查（P2-7 旧档兼容口径）：每次图替换点重算一次，本会话内不随节点
      *  增删变化——服务端准入门（`graph.NodeAdmission`）据此放行旧档已携带的类型。volatile：
@@ -1281,7 +1256,13 @@ public class GraphHost {
     public boolean isRunning() { return running; }
 
     /** @see GraphBlockEntity#setRunning */
-    public void setRunning(boolean r) { updateRunningState(r); markDirty(); }
+    public void setRunning(boolean r) {
+        boolean changed = running != r;
+        updateRunningState(r);
+        markDirty();
+        if (changed && lvl() instanceof ServerLevel sl)
+            ArPanelLiveSync.sendRunning(sl, pos(), r);
+    }
 
     private void updateRunningState(boolean next) {
         // 停机期间加入的玩家没有收到旧快照。重新启动时使服务端旧快照失效，首刻即使同值也要发。

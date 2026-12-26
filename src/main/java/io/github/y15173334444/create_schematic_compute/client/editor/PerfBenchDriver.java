@@ -281,7 +281,7 @@ final class PerfBenchDriver {
         float p = bench.cameraProgress(nowNs);
         float z = PerfCameraPath.zoomAt(cur, p);
         float[] pan = PerfCameraPath.panAt(cur, p);
-        int w = ed.host.asScreen().width, h = ed.host.asScreen().height;
+        int w = ed.host.canvasWidth(), h = ed.host.canvasHeight();
         // 归一化平移 → 屏幕像素偏移（横向占屏宽 32%、纵向占屏高 22%），再经 zoom 换算成世界
         // 位移；相机取「−场景中心 + 偏移」让场景中心落在屏幕中央 + 偏移处（c2s 的同一套换算）。
         // Normalised pan → screen-pixel offset (32% of the width, 22% of the height), then

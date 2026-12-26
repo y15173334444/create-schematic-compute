@@ -462,7 +462,7 @@ public class EditPanel {
         }
         } // else 块结束
         // Color swatch for TEXT/DATA nodes (replaces old hex EditBox)
-        if ((node.type == NodeType.TEXT || node.type == NodeType.DATA) && st.colorButton != null) {
+        if (node.type == NodeType.TEXT || node.type == NodeType.DATA) {
             String label = node.type == NodeType.TEXT
                 ? I18n.get("param.create_schematic_compute.color") + ":"
                 : I18n.get("param.create_schematic_compute.color") + ":";
@@ -476,8 +476,8 @@ public class EditPanel {
             g.fill(swatchX, swatchY, swatchX + 16, swatchY + 16, color);
             boolean hover = mx >= swatchX && mx <= swatchX + 16 && my >= swatchY && my <= swatchY + 16;
             g.renderOutline(swatchX, swatchY, 16, 16, hover ? NodeRenderer.ACC() : NodeRenderer.CMN());
-            // Store position for mouse click detection (via EditState.colorButton)
-            st.colorButton.setPosition(swatchX, swatchY);
+            // 只读预览只画色块，没有点击控件。 / Read-only previews have a swatch but no click target.
+            if (st.colorButton != null) st.colorButton.setPosition(swatchX, swatchY);
             row++;
         }
         if (node.type == NodeType.BOOL && node.params.length > 0) {

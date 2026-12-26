@@ -634,6 +634,7 @@ public class ProgrammableTransmissionBlockEntity extends KineticBlockEntity
     // ── GraphBlockEntity 桥接 / interface bridges ──
 
     @Override public NodeGraph getNodeGraph() { return host.graph; }
+    @Override public void adoptPanelGraph(NodeGraph graph) { host.adoptPanelGraph(graph); }
 
     @Override public boolean isRunning() { return host.isRunning(); }
 

@@ -129,6 +129,7 @@ public abstract class SyncedGraphBlockEntity extends BlockEntity
 
     /** @return the node graph hosted by this BE / 此 BE 托管的节点图 */
     @Override public NodeGraph getNodeGraph() { return host.graph; }
+    @Override public void adoptPanelGraph(NodeGraph graph) { host.adoptPanelGraph(graph); }
 
     /** @see io.github.y15173334444.create_schematic_compute.graph.EditSessionTarget#loadTimeNodeTypes */
     @Override public java.util.Set<NodeType> loadTimeNodeTypes() { return host.loadTimeNodeTypes(); }

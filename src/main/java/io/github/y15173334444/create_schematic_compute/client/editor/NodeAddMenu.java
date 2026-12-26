@@ -39,6 +39,7 @@ import java.util.function.Predicate;
  * and the drop animation at exactly the preview size.</p>
  */
 final class NodeAddMenu {
+    boolean spectator;
 
     private final Screen screen;
 
@@ -346,7 +347,7 @@ final class NodeAddMenu {
         GraphNode preview = previewNode(pe.type(), pe.customId());
         float zoom = pe.previewZoom();
         NodeRenderer.renderPreviewNodes(g,
-            v -> px + v * zoom, v -> py + v * zoom, zoom, List.of(preview), null);
+            v -> px + v * zoom, v -> py + v * zoom, zoom, List.of(preview), null, Map.of(), spectator);
         // 名称标签（磁贴内缩小字可能读不清，底部全尺寸标签是阅读面）。
         // Name label (the node's own title shrinks with the preview; this is the reading face).
         String label = font.plainSubstrByWidth(pe.label(), Math.max(1, (int)pe.w() - 8));
@@ -626,6 +627,29 @@ final class NodeAddMenu {
             && mx >= rx && mx <= rx + rw
             && my >= ry && my <= ry + rh;
     }
+    // 浮动与固定菜单共用同一份搜索、折叠与滚动态。
+    // Both menu placements share search, category expansion and scroll state.
+    void capturePanel(net.minecraft.nbt.CompoundTag tag) {
+        tag.putString("query", ArGraphPresentation.limit(menuSearchText, 128));
+        tag.putBoolean("focus", menuSearchFocused);
+        tag.putBoolean("columns", menuTwoColumns);
+        tag.putInt("scroll", menuScrollOff());
+        tag.putInt("width", menuWidth());
+        tag.putIntArray("categories", catExpanded.keySet().stream()
+            .filter(catExpanded::get).mapToInt(Integer::intValue).sorted().toArray());
+    }
+
+    void applyPanel(net.minecraft.nbt.CompoundTag tag) {
+        menuSearchText = ArGraphPresentation.limit(tag.getString("query"), 128);
+        menuSearchFocused = tag.getBoolean("focus");
+        menuTwoColumns = tag.getBoolean("columns");
+        menuScrollOff = Math.max(0, tag.getInt("scroll"));
+        menuW = Math.clamp(tag.getInt("width"), 0, 1024);
+        catExpanded.clear();
+        for (int index : tag.getIntArray("categories"))
+            if (index >= 0 && index < CATEGORIES.length) catExpanded.put(index, true);
+    }
+
     void appendMenuSearch(char c) { menuSearchText += c; }
     void menuSearchBackspace() {
         if (!menuSearchText.isEmpty()) menuSearchText = menuSearchText.substring(0, menuSearchText.length() - 1);

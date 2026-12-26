@@ -238,6 +238,7 @@ public final class HostGraphAdapter implements GraphBlockEntity, GraphHost.TickH
     // ── GraphBlockEntity 契约桥（组合线同款转发）/ contract bridges ─────────────
 
     @Override public NodeGraph getNodeGraph() { return host.graph; }
+    @Override public void adoptPanelGraph(NodeGraph graph) { host.adoptPanelGraph(graph); }
 
     @Override public NodeAllowance nodeAllowance() { return allowance; }
 

@@ -534,6 +534,42 @@ public class SablePacketHelper {
     }
 
     /**
+     * 图宿主方块在<b>世界（父维度）坐标</b>里的中心点。Sable 子级宿主的 BlockPos 是绘图网格的
+     * 本地坐标，与面板实体的世界坐标不在同一坐标系——经子级逻辑位姿交给 Sable 位姿库换算
+     * （{@link #toWorld}，含 scale，不手抄公式）；普通方块原样返回。Sable 未加载时只有普通方块，
+     * 照常返回；子级宿主而位姿不可用时返回 null（调用方退化为可达性校验）。每次调用现读位姿，
+     * 不做持续跟随（批 3 的范围）。
+     * The graph host block's centre in <b>world (parent-level) coordinates</b>. A Sable
+     * sub-level host's BlockPos is plot-grid local — not the panel entity's coordinate frame —
+     * so it goes through the sub-level's logical pose via the Sable pose library
+     * ({@link #toWorld}, scale included, no hand-copied formula); a normal block returns as is.
+     * Without Sable only normal blocks exist and resolve as usual; a sub-level host whose pose
+     * is unavailable yields null (the caller falls back to its reachability check). Reads the
+     * live pose on every call — no ongoing follow (batch 3).
+     *
+     * @param level 宿主所在的父维度 / the host's parent level
+     * @param pos   宿主方块坐标（可能是网格本地）/ the host block position (possibly plot-local)
+     * @param out   复用的输出向量 / reused output vector
+     * @return 世界坐标中心，或 null / the world-space centre, or null
+     */
+    public static @org.jetbrains.annotations.Nullable Vector3d hostWorldCenter(
+            Level level, BlockPos pos, Vector3d out) {
+        if (level == null || pos == null || out == null) return null;
+        double cx = pos.getX() + 0.5, cy = pos.getY() + 0.5, cz = pos.getZ() + 0.5;
+        if (!sableAvailable()) return out.set(cx, cy, cz);
+        try {
+            SubLevel sub = SablePoseHelper.resolveSubLevel(level, pos);
+            if (sub == null) return out.set(cx, cy, cz);
+            Pose3dc pose = livePose(sub);
+            if (pose == null) return null;
+            return toWorld(completedPose(pose), cx, cy, cz, out);
+        } catch (Throwable t) {
+            LOGGER.warn("SablePacketHelper.hostWorldCenter failed: {}", t.toString());
+            return null;
+        }
+    }
+
+    /**
      * 交给位姿库之前补齐缺失分量：旋转中心缺失按 {0,0,0}、缩放缺失按 {1,1,1}（与
      * {@link #extractPoseTransform} 的回退口径一致）——库的 {@code transformPosition} 遇到 null
      * 分量会直接 NPE，而那会被扫描的外层兜底捕获、连带丢掉整轮所有子关卡的结果。

@@ -139,5 +139,74 @@ class SableAbsenceTest {
                 net.minecraft.server.level.ServerPlayer.class, net.minecraft.core.BlockPos.class, double.class)
             .invoke(null, (Object) null, (Object) null, 0.0);
         assertEquals(Boolean.FALSE, reach, "无 Sable 时 isWithinReachableRange(null,null,0) 应返回 false");
+
+        // 批 2 面板移动的宿主世界坐标换算入口同款：空参在 ModList 查询前短路
+        // The batch-2 panel-move entry (the host's world-space centre) follows the same rule:
+        // null args short-circuit before the ModList query.
+        Object centre = helper.getMethod("hostWorldCenter",
+                net.minecraft.world.level.Level.class, net.minecraft.core.BlockPos.class, org.joml.Vector3d.class)
+            .invoke(null, (Object) null, (Object) null, (Object) null);
+        assertNull(centre, "无 Sable 时 hostWorldCenter(null,null,null) 应返回 null");
+    }
+
+    @Test
+    void arPanelSableBridgeAndPureMathLoadAndFailSoftWithoutSable() throws Exception {
+        // 批 3 AR 图面板 Sable 桥与纯数学 / 状态机在屏蔽 dev.ryanhcode.* 的类加载器下必须可加载、
+        // 可初始化，且所有守卫入口安全短路（绝不触发内部 SableImpl 类加载或抛 NoClassDefFoundError）。
+        // Batch-3 AR panel Sable bridge + pure math + state machine must load & initialize under
+        // the Sable-less classloader and fail soft on every guarded entry without NoClassDefFoundError.
+        ClassLoader cl = noSableLoader();
+
+        Class<?> math = Class.forName(
+            "io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath", true, cl);
+        assertNotNull(math);
+        Object q0 = math.getMethod("fromYawPitchDeg", float.class, float.class).invoke(null, 0f, 0f);
+        assertNotNull(q0);
+
+        Class<?> sm = Class.forName(
+            "io.github.y15173334444.create_schematic_compute.compat.ArPanelAnchorStateMachine", true, cl);
+        Object smInst = sm.getConstructor(boolean.class).newInstance(true);
+        assertEquals("HOLD_WORLD_POSE",
+            sm.getMethod("onServerTick", boolean.class, boolean.class, boolean.class)
+                .invoke(smInst, true, false, false).toString());
+
+        Class<?> bridge = Class.forName(
+            "io.github.y15173334444.create_schematic_compute.compat.ArPanelSableBridge", true, cl);
+        assertNotNull(bridge);
+        Class<?> worldPoseCls = Class.forName(
+            "io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath$WorldPose", true, cl);
+        Class<?> localAnchorCls = Class.forName(
+            "io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath$LocalAnchor", true, cl);
+
+        // 全部公共入口传 null 短路，绝不触碰内部 SableImpl / 全部 public entries short-circuit on null
+        bridge.getMethod("ensureObserverRegistered", net.minecraft.server.level.ServerLevel.class)
+            .invoke(null, (Object) null);
+        Object anchorOpt = bridge.getMethod("anchorAtWorldPoint",
+                net.minecraft.world.level.Level.class, worldPoseCls)
+            .invoke(null, (Object) null, (Object) null);
+        assertEquals(java.util.Optional.empty(), anchorOpt, "无 Sable 时 anchorAtWorldPoint 应返回 empty");
+
+        Object poseOpt = bridge.getMethod("resolveLogicalWorldPose",
+                net.minecraft.world.level.Level.class, localAnchorCls)
+            .invoke(null, (Object) null, (Object) null);
+        assertEquals(java.util.Optional.empty(), poseOpt, "无 Sable 时 resolveLogicalWorldPose 应返回 empty");
+
+        Object interpOpt = bridge.getMethod("resolveInterpolatedLogicalWorldPose",
+                net.minecraft.world.level.Level.class, localAnchorCls, float.class)
+            .invoke(null, (Object) null, (Object) null, 0.5f);
+        assertEquals(java.util.Optional.empty(), interpOpt, "无 Sable 时 resolveInterpolatedLogicalWorldPose 应返回 empty");
+
+        Class<?> codec = Class.forName(
+            "io.github.y15173334444.create_schematic_compute.compat.ArPanelAnchorCodec", true, cl);
+        Object emptyAnchor = codec.getMethod("readAnchorFromSaveTag", net.minecraft.nbt.CompoundTag.class)
+            .invoke(null, new net.minecraft.nbt.CompoundTag());
+        assertNull(emptyAnchor, "无 Sable 时 ArPanelAnchorCodec 读取旧存档应安全返回 null");
+
+        Object status = bridge.getMethod("probeSubLevelStatus",
+                net.minecraft.server.level.ServerLevel.class, java.util.UUID.class)
+            .invoke(null, (Object) null, (Object) null);
+        assertEquals("MISSING", status.toString(), "无 Sable 时 probeSubLevelStatus(null,null) 应返回 MISSING");
+
+        bridge.getMethod("clearServerState").invoke(null);
     }
 }

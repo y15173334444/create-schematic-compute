@@ -153,6 +153,17 @@ public class C2SPacketRateGuard {
      *  capping leave-broadcast spam. */
     public static final Policy LEAVE = new Policy(6, 0.5);
 
+    /** AR 图面板召唤（终端「AR 弹出」）：合法节奏与开编辑器同款（一分钟几次）；突发 3、
+     *  回填 0.5/s——每次召唤都可能新建实体 + 回开屏包，不能当高频输入。 / AR panel summon
+     *  (the terminal's "AR pop-up"): the same legitimate pace as opening an editor (a few
+     *  per minute); burst 3, refill 0.5/s — each summon may spawn an entity and reply with
+     *  an open-screen packet, so it is not a high-frequency input. */
+    public static final Policy AR_PANEL_SUMMON = new Policy(3, 0.5);
+
+    /** AR 设备设置共用一个桶，容纳雷达扫描与显示两组各自的快捷操作。
+     *  AR uses one bucket for both the radar scan and visual settings shortcuts. */
+    public static final Policy AR_PANEL_DEVICE = new Policy(20, 2.0);
+
     /** 保存/编译请求：服务端环检测 + 落盘 + 全量同步（O(图大小)，且同步发给全部编辑者——
      *  放大）。合法节奏 = 保存-检查-微调循环，约每 4-10 秒一次；突发 5 容纳一次迭代里的
      *  连续保存，回填 0.25/s（每 4 秒 1 次）覆盖密集保存循环。 / Save/compile request: the
@@ -256,6 +267,20 @@ public class C2SPacketRateGuard {
      *  jitter. The server relays without applying (forwarded per other editor — the same
      *  amplification tier as presence). */
     public static final Policy DRAG_STREAM = new Policy(20, 10.0);
+
+    /** AR 图面板移动（批 2）：拖动中客户端 100ms 一包（10/s 持续）+ 起手 / 收口各一包；回填 12/s
+     *  ≥ 发送速率 → 桶恒满，合法玩家零拒绝；突发 20 吸收鼠标事件抖动与收口包。服务端每包至多
+     *  一次实体落位，由原版实体追踪（100ms 同步窗）带给观察者，无逐包广播放大。
+     *  AR panel move (batch 2): the client streams one packet per 100 ms (10/s sustained) plus
+     *  one each for grab and release; refill 12/s ≥ the send rate keeps the bucket full (zero
+     *  rejections for a legitimate dragger); burst 20 absorbs mouse-event jitter and the closing
+     *  packet. Each accepted packet moves the entity at most once, carried to observers by vanilla
+     *  entity tracking (a 100 ms sync window) — no per-packet broadcast amplification. */
+    public static final Policy AR_PANEL_MOVE = new Policy(20, 12.0);
+    // 入口为每秒 24 次界面更新外加 8 个视角、补发或关屏包留余量。面板转发另行限速。
+    // Admit 24 UI updates/s plus eight camera, resync or closing packets. Relay limits apply separately.
+    public static final Policy AR_PANEL_PUBLISH = new Policy(20, 32.0);
+    public static final Policy AR_PANEL_WATCH = new Policy(8, 6.0);
 
     /** 单 (player × type) 桶的预算：突发容量 + 令牌回填速率。 / Budget for one
      *  (player × type) bucket: burst capacity + token refill rate. */

@@ -33,7 +33,8 @@ final class AmplifierMonitorPanel {
     private final AmplifierMonitorSource source;
     private final BlockSettingsControls.Action backButton;
 
-    private int x, y, w, h, viewH, scroll;
+    private int x, y, w, h, viewH;
+    int scroll;
     private boolean sbDrag;
     private double sbStartY;
     private int sbStartOff;

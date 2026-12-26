@@ -1,6 +1,6 @@
 # 代码结构文档 / Code Architecture
 
-> 更新日期 / Last Updated：2026-11-07
+> 更新日期 / Last Updated：2026-12-26
 > 版本 / Version：1.3.0（WIP）
 
 ---
@@ -14,12 +14,12 @@ io.github.y15173334444.create_schematic_compute/
 ├── api/            (5 files)      ← 公开 API 门面（1.3.0 波 1：自定义节点注册/行为/上下文/结果值类型；签名零图域类型，实现委托 graph）/ Public API facade (1.3.0 wave 1: custom-node registration/behavior/context/result value types; zero graph-domain types in signatures, implementation delegated to graph)
 ├── graph/          (65 files)     ← 节点图核心引擎 + 音频纯类（零非平台依赖，平台能力经端口注入）/ Node graph core engine + audio pure classes (zero non-platform dependencies; platform capabilities arrive via injected ports)
 ├── blocks/         (44 files)     ← 方块·BE·宿主 Screen·图引擎 / Blocks, BEs, host Screens, graph engine
-├── network/        (41 files)     ← 网络包·BUS 总线·音频频段表·编辑会话注册表 / Packets, BUS, audio bands, edit-session registry
-├── client/         (71 files)     ← 客户端渲染·编辑器家族·NBS/像素编辑器·音频引擎 / Rendering, editor family, NBS/pixel editors, audio engine
-│   ├── (29 根目录 / root)  ├── editor/ (25)  ├── colorpicker/ (4)  ├── renderer/ (9)  └── audio/ (6)
-├── compat/          (7 files)     ← Sable 物理引擎兼容层 / Sable physics compat layer
+├── network/        (79 files)     ← 网络包·BUS 总线·音频频段表·编辑会话注册表 / Packets, BUS, audio bands, edit-session registry
+├── client/         (165 files)    ← 客户端渲染·编辑器家族·NBS/像素编辑器·音频引擎 / Rendering, editor family, NBS/pixel editors, audio engine
+│   ├── (46 根目录 / root)  ├── editor/ (89)  ├── colorpicker/ (4)  ├── renderer/ (20)  └── audio/ (6)
+├── compat/         (11 files)     ← Sable 物理引擎兼容层（含 AR 图面板锚定桥、编解码与状态机）/ Sable physics compat layer (incl. AR panel anchor bridge, codec & state machine)
 ├── radar/           (1 file)      ← 雷达目标管理 / Radar target management
-├── entity/          (1 file)      ← 控制座椅隐形实体 / Control seat invisible entity
+├── entity/          (2 files)     ← 控制座椅实体 + AR 图面板实体 / Control seat + AR graph panel entities
 ├── items/           (1 file)      ← 便携终端物品 / Portable terminal item
 └── mixin/           (13 files + duck/ ×2) ← Mixin 注入 / Mixin injection
 ```
@@ -455,7 +455,7 @@ joiners have no pending ops and always load the authoritative graph.
 
 ### 网络包分类 / Packet Catalog
 
-**注册中枢 / Registration hub**：`AllPackets`（`@EventBusSubscriber`）注册 **20 个 C→S + 19 个 S→C = 39 个**包。
+**注册中枢 / Registration hub** — `AllPackets` 注册 24 个 C→S 和 23 个 S→C 包，其中 AR 面板每个方向各 4 个。 / `AllPackets` registers 24 serverbound and 23 clientbound packets, including four AR panel packets in each direction.
 
 | 方向 / Dir | 包 / Packet | 用途 / Purpose |
 |------|-----|------|
@@ -486,11 +486,21 @@ joiners have no pending ops and always load the authoritative graph.
 | C→S | `BudgetSetPacket` | 公式预算调整请求（K6；服务端裁定 OP、钳 0.5–20、写当前世界 SERVER 配置并广播）/ Formula-budget adjust request (K6; the server rules on OP, clamps 0.5–20, writes this world's SERVER config and broadcasts) |
 | S→C | `BudgetSyncPacket` | 公式预算权威值 + 该玩家调整权限（登录同步 + 运行期广播；落点 `BudgetClientState`）/ Authoritative formula budget + the player's can-adjust ruling (login sync + runtime broadcast; lands in `BudgetClientState`) |
 | S→C | `OpenSettingsPacket` | `/cscsettings` 的空载荷——所有玩家均可使用（无需 OP），无编辑器上下文打开设置的首个 tab「界面颜色」，关闭后回到游戏 / Empty payload for `/cscsettings`: any player can run it without OP; it opens Settings on the first tab (Colors) without an editor parent, and closing returns to the game |
+| C→S | `ArPanelSummonPacket` / `ArPanelMovePacket` | 召唤或找回面板。服务端校验抓取、位姿更新和放置。取消时仅从持有者的原位姿快照恢复。 / Summon or recall panels. The server validates grabs, pose updates and drops. Cancellation restores only the holder’s server-side snapshot. |
+| S→C | `ArPanelOpenPacket` / `ArPanelPoseSyncPacket` | AR 图面板召唤开屏与权威完整位姿同步（含滚转四元数；`StartTracking` 补发支持后来者/重进世界；批 3）/ AR panel open reply and authoritative full-pose sync (roll included; sent on `StartTracking` for late joiners / reload; batch 3) |
+| C→S | `ArPanelJoinPacket` / `ArPanelLeavePacket` | 核对图坐标、面板 ID、UUID 与开屏序号。限流拒绝仅回给对应申请人，保留旁观缓存。 / Bind an opening to the host position, panel ID, UUID and session number. Rate-limit rejections target only that request and preserve the spectator cache. |
+| S→C | `ArPanelGraphPacket` / `ArPanelStatePacket` | 直发分片快照或失效通知。运行开关和频道冲突按需单发。 / Send a chunked snapshot or invalidate the view. Running and channel conflict flags travel as deltas. |
+| C→S | `ArPanelDevicePacket` | 校验当前开屏、16 格距离与原设备实例，只允许雷达、显示器和功放设置。 / Validate the active opening, 16-block range and original device instance before applying radar, monitor or amplifier settings. |
+| S→C | `ArPanelDeviceSyncPacket` | 将变更的设置组与预览朝向发给面板编辑者。 / Send changed settings groups and preview facing to the panel editor. |
 
 **辅助类型 / Helper types**：`BlobPacketHandler`（Blob 收发）、`BlobType`（IMAGE_PIXELS/ITEMSTACK_NBT/RAW_BYTES/SONG_BYTES）、`ChannelEntry`（CHANNELS 值类型，含 refCount）、`ChannelOwner`（`BlockPos+nodeId` 所有者标识）、`AudioBands`（音频频段表，见下）、`SongSync`（曲目上传编排：NBS 字节分片 + `SET_SONG` 引用 op，分片先转发其他编辑者再广播 op）
 
-**安全校验 / Security**：双重验证（距离 + 编辑会话成员）**仅适用于编辑类包**（`GraphEditOpPacket`、`BlobDataPacket`）。
-/ Dual validation (distance + editor-membership) applies only to edit-type packets.
+**安全校验 / Security** — `GraphEditOpPacket`、`BlobDataPacket` 和 `ArPanelMovePacket` 均校验距离与编辑会话成员资格。
+/ Graph edits, blob uploads and AR panel moves require both proximity and an active editor session.
+- `ArPanelMoveRules` 在服务端检查拖动所有权和落点。`ArPanelOpRelay` 将图操作转给追踪面板的旁观者，排除已收到会话广播的编辑者。 / The server checks drag ownership and drop positions. Observers receive incremental edits once, excluding editors already served by the session.
+- `ArPanelSessions` 按维度与图坐标维护追踪者。普通编辑须靠近设备，远程编辑须打开同图的具体面板且距离 ≤16 格。服务端只用已加载的设备，卸载即撤权，重载后恢复旁观。 / The server tracks viewers per dimension and graph position. Remote edits require an open, matching panel within 16 blocks. Host unload revokes editing without forcing chunks. Reload restores spectator access.
+- `ArPanelSessions` 按面板互斥，图编辑会话仍允许多人协作。`ArPanelBroadcast` 按面板和当前开屏核验订阅、限制流量。 / One operator per panel, with graph collaboration intact. `ArPanelBroadcast` validates the opening, viewer tracking and traffic budgets.
+- `ArPanelGraphSnapshot` 仅在追踪、加入或整图变化时发送。`ArPanelLiveSync` 将实时增量送达设备和面板的追踪者，每人一份。 / Send graph snapshots on tracking, join and full replacements. Live updates reach each device or panel watcher once.
 - `ControlSeatInputPacket` / `RadarLockPacket` — 仅距离检查 / distance only
 - `ScanSablePacket` — 无距离/成员校验 / no validation before scan
 - `GraphJoinPacket` — 距离 + 目标为 GraphBlockEntity / distance + block-type check
@@ -547,8 +557,8 @@ Sable 子层级兼容工具 / Sable sub-level compat utilities.
 
 - `findSubLevel(overworld, pos)` — 查找包含 pos 的子层级 / Find sub-level containing pos
 - `scanDevices(overworld, playerPos, range)` — 扫描 Sable 结构上的可编程方块；每条带世界坐标，经 Sable 位姿库 `toWorld` 换算（含旋转中心与缩放），距离过滤与落点同源 / Scan for graph blocks on Sable structures; every entry carries its world position through the Sable pose library (`toWorld`, rotation point and scale included) — the range test and the terminal plane's marker share that one computation
-- `isWithinReachableRange(sp, pos, maxDistSq)` — Sable 感知距离检查（含变换缓存）/ Sable-aware distance check with cached transforms
-- `getOrComputeSubTransform(subLevel)` — 子层级变换缓存 / Sub-level transform cache (`ConcurrentHashMap`)
+- `isWithinReachableRange(sp, pos, maxDistSq)` — 按设备世界坐标检查距离 / Check reach in world coordinates
+- `hostWorldCenter(level, pos, out)` — 将设备中心从 Sable 局部坐标转换到世界坐标，供面板拖动时校验落点距离。 / Convert the host center to world coordinates to validate panel drag distances.
 
 ### BlobRegistry
 分片数据重组器。接收 `BlobDataPacket` 分片（≤30KB/片），重组后供 `GraphOp.blobRefId` 引用。30 秒超时，每 20 tick 清理一次。
@@ -576,6 +586,22 @@ Sable 子层级兼容工具 / Sable sub-level compat utilities.
 | 类 / Class | 功能 / Function |
 |----|------|
 | `ClientSetup.java` | 客户端初始化 / Client init |
+| `ArPanelClientState` / `ArGraphScreen` / `ArPanelDrag` / `ArPanelCarry` | 右键已占用的面板时继续旁观。其他右键申请合并去重，收到匹配的图快照后开屏。点击头栏后按准星逐帧定位，支持行走、调距、相对旋转和撤销。 / Keep watching occupied panels. Coalesce repeated clicks and open only after a matching graph snapshot arrives. Clicking the header starts crosshair placement with movement, distance, relative rotation and cancellation controls. |
+| `ArPanelGraph` | 同一世界内同图面板共享一份视图，允许客户端卸载设备区块。 / Panels for the same graph share a view independent of client host chunk tracking. |
+| `ArPanelDevices` / `MonitorDisplayTools` | 每次开屏独立接收设备设置。全屏与 AR 共用显示布局工具，图层操作走图编辑协议。 / Each opening gets its own settings. Full-screen and AR editors share layout tools and the graph protocol for layer edits. |
+| `ArPanelCursor` | 操作者在窗口坐标系中以点击位置为原点，将箭头等比缩至 12 个界面像素高。旁观者在适配后的面板画布上按原高 14 个界面像素绘制同一贴图。只有操作者临时隐藏系统指针，抓取时交还鼠标。 / Operators scale the arrow about its tip to a height of 12 GUI pixels in window coordinates. Spectators draw the same sprite at its original height of 14 GUI pixels on the fitted canvas. Only the operator hides the system cursor and releases it before carrying the panel. |
+| `ArPanelMedia` / `ArGraphScreen` | 同一节点双击后，把投影输入与画布交给 NBS 或像素编辑器，保留面板会话、回执和视角。写回前核对作用域与节点实例。 / On a double-click, the panel routes projected input and drawing to the NBS or pixel editor while retaining its session, acknowledgments and camera. Writes check scope and node identity. |
+| `SpectatorEditState` | 旁观刷新时读取展开状态和字段值，复用未变化的只读控件，避免触发 BUS 回写。 / Each spectator refresh reconciles expansion and field values, reusing unchanged read-only controls without writing to the bus. |
+| `ArGraphScreen.paintEditorToSurface` | 离屏渲染驱动运镜、采样与报告。关闭或取消时恢复原图和视角。 / The offscreen pass drives benchmark scenes, sampling and reports. Closing or cancelling restores the graph and camera. |
+| `ArPanelStreams` / `ArPanelViewState` | 有观众时发布界面状态，移动光标、调整视角和心跳只引用详情版本。退订或交接时丢弃草稿。 / Publish UI state on demand. Cursor, camera and heartbeat updates reuse a revision. Discard drafts on unsubscribe or handoff. |
+| `ArPanelViewPacket` / `ArPanelPresentation` | 持续转发时每秒最多 24 次，每次详情最多 28 KiB。新观众补齐完整状态。2.5 秒无更新回到实时图。 / Relay up to 24 updates per second on average with up to 28 KiB of details each. New viewers receive complete state. Fall back to the live graph after 2.5 seconds of silence. |
+| `ArGraphPresentation` / `ArPanelMediaView` / `ArPanelBenchmarkView` | 旁观端根据图副本、可见字段、音符和当前作品帧进行只读重绘。设备布局和测试场景使用本地画布，不传屏幕像素。 / Redraw read-only views from the local graph, visible fields, notes and current artwork. Layout and benchmark views use the local canvas. No screen pixels are transmitted. |
+| `ArPanelCadence` / `ArPanelMotion` | 在面板渲染后采样，游戏逻辑更新提供后备。旁观端用一个采样周期平滑光标、视角和拖动，离散操作立即呈现。 / Sample after panel rendering with a tick fallback. Spectators interpolate cursor, camera and drags over one sample period and apply discrete changes immediately. |
+| `ArPanelFrame` | 所有入镜面板参与绘制和拾取。只给编辑板和最近的旁观板分配图纹理，超出上限的面板保留空屏、头栏和边框。 / Draw and pick all visible panels. Allocate textures to the editor first, then the nearest spectators. Extra panels keep their blank screen, header and border. |
+| `ArPanelContentSurface` / `ArPanelSpectatorView` | 共用离屏目标，独立纹理按需回收。编辑和活动旁观画布逐帧重绘，旁观端在两次收包之间按本地帧率插值。空闲图按 10 FPS 刷新，位姿逐帧跟随。 / One shared render target feeds separate textures. Refresh the editor and all poses every frame. Spectators interpolate between packets and redraw active panels every local frame. Idle panels refresh at 10 FPS. |
+| `ArPanelDepth` / `ArPanelHit` | 保存世界深度用于逐像素遮挡，保留 HUD 深度。指针按方块视觉形状检测到面板交点的视线。 / A copy of scene depth clips the panel without changing HUD depth. Picking tests block visual shapes up to the panel hit. |
+| `ArPanelRenderer` / `ArPanelBasis` / `ArPanelViewMath` | HUD 绘制与点击共用面板坐标系。裁剪和鼠标映射使用 GUI 逻辑尺寸。观看和占用消息按面板在本机绘制，共享世界深度，独立于内容纹理和旁观数据。 / HUD drawing and picking share one panel basis. Clipping and pointer mapping use logical GUI dimensions. Local viewing and occupancy notices use world depth and stay separate from content textures and shared state. |
+| `ArPanelPoseTracker` / `ArPanelSmoother` | 抓取时逐帧预测，放置后最多等 500 ms 确认。结构跟随直接使用帧间插值，世界坐标修正单独平滑。 / Predict locally while carrying and wait up to 500 ms for placement confirmation. Interpolate structure motion directly and smooth world-space corrections separately. |
 | `ControlSeatInputHandler.java` | 座椅 GLFW 原始输入；原始→归一化摇杆缩放常量（JOYSTICK_SCALE/ABS_SCALE）随快照类型住 `graph.SeatInputState`（预备者与消费者的契约） / Raw GLFW input bypassing MC keybindings; the raw→normalized stick scaling constants (JOYSTICK_SCALE/ABS_SCALE) live on the snapshot type `graph.SeatInputState` — the preparer↔consumer contract |
 | `CreativeTabBanner.java` | 创造栏横幅（机制对齐 Create: Aeronautics 的 creative_tab_sections，简化到单 section）：自家 tab 物品列表顶部垫一整行空格作地皮（`ItemPickerMenu.scrollTo` 前垫 9 × `ItemStack.EMPTY`，首格已空=垫过，幂等），创造屏渲染尾部把 GUI 图集动画 sprite（`banner.png` 图标+节点连线合成：用户像素字标题图居中、两侧同色系节点/连线/脉冲，12 帧，源图/合成脚本在 assets-src/creative_tab_banner/）blit 进空行、跟滚动行号对齐；悬停在横幅上才播放帧动画（Ticker duck + frame 写入门控）；标题画进贴图本体（drawAuraText 标签已退役）；不注册假物品，非自家 tab（含搜索态）零介入 / The creative tab banner (mechanism follows Create: Aeronautics' creative_tab_sections, reduced to a single section): pads one full empty row on top of our tab's item list as ground (9 × `ItemStack.EMPTY` before `ItemPickerMenu.scrollTo`, first-slot-empty = already padded, idempotent); at the creative screen's render tail the animated GUI-atlas sprite (`banner.png`, a title-art-plus-node-wires composite: the user's pixel-letter title art centered with same-palette nodes/wires/pulses on both sides, 12 frames; source + compose script under assets-src/creative_tab_banner/) is blitted into the row, aligned with the scrolled row; frames play only while hovered (ticker duck + a frame-write gate); the title lives in the art itself (the drawAuraText label retired); no fake items registered, other tabs (search included) untouched |
 | `FormulaCompletion.java` | FORMULA 编辑器自动补全候选构建 / Autocomplete candidate builder |
@@ -682,7 +708,7 @@ v1.2.5.1 将原有三个 tab 从 `EditorSettingsScreen` 拆出（[GUI 拆分计�
 - `EditorSettingsKeysTab` — 按作用域分段（节点图 12 / 像素 10 / NBS 21，一次只看一个作用域，冲突只在同作用域内判）；行 = 动作名 + 一行说明（43 句双语）+ 键帽样式现值 + 「已改默认」标记。屏幕虚拟键盘保留；**物理按键录入是额外路径**（单击行即监听，修饰键先挂起随主键入列、左右不分，按住只算一步，Esc 取消、Enter 确定绑定，F 行与 Esc 不可绑，鼠标点击不录入，录入期间页面快捷键暂停）。冲突提示点名占用者（`EditorKeys.validate` 与 `defaultSequence` 已公开；`setSequence` 的判定与行为不变）。 / Scope segments (graph 12 / pixel 10 / NBS 21 — one scope at a time; clashes are judged per scope); rows are action name + one-line description (43 bilingual lines) + keycap-styled current value + a "changed from default" dot. The on-screen keyboard stays; **physical key recording is an extra path** (click a row to listen — modifiers hang first and ride in with the main key, left/right ignored, a held key counts once, Esc cancels, Enter binds, F-rows and Esc cannot be bound, mouse clicks are not recorded, page shortcuts pause while recording). Clash hints name the holder (`EditorKeys.validate` and `defaultSequence` are public; `setSequence`'s judgement is unchanged).
 - `EditorSettingsGuideIndex` / `EditorSettingsGuideTab` — 按 `NodeCategory` 分组（组头可折叠、带数量；落不进分类的进「其他」）+ 搜索（名称 / 枚举名 / 说明，多词全命中，边输边筛；有搜索词时全展开、空组隐藏）。详情面板顶部是可折叠的节点样例（`renderPreviewNodes`，默认参数；样例与文字共用一个滚动区，高样例不挤文字；COMMENT 走注释门面渲染；样例节点自带 ▶/▼ 按钮展开/收起编辑区（只读 EditState 经 `NodeEditStateFactory.createIdlePreview` 构造，不接输入/提交/网络），下面保留名称、枚举名、入 / 出 / 参数、说明。不做「添加到编辑器」。 / Grouped by `NodeCategory` (collapsible headers with counts; unclassified types land in Other) with search (name / enum / description, all terms must hit, filtering as you type; a search expands all and hides empty groups). The details pane tops out with a real node sample via `renderPreviewNodes` (default parameters; unrenderable types fall back to plain text), then name, enum name, pins / params and description. No "add to editor".
 - `EditorSettingsBudgetTab` / `EditorSettingsSlider` — 当前值大字读数（有待应用值时并排显示）；滑杆（0.5–20，40 档，带默认值刻度）与输入框双向同步，拖动 / 点击 / 长按步进 / 输入框聚焦 ↑/↓ 都只是暂存，「应用」或 Enter 才提交；非 OP 只读。 / The current value in a large readout (pending value beside it); a slider (0.5–20, 40 detents, default tick) two-way synced with the input box — drag / click / long-press / arrows while focused only stage, Apply or Enter commits; read-only for non-OPs.
-- `EditorSettingsPerfTab` — 文字 LOD、世界剔除、第一人称显示剔除三项客户端开关（放大 + 滑块缓动）；点击即通过 `EditorPerfSettings` 生效并落盘。 / Three client toggles (text LOD, world culling, first-person display culling) enlarged with eased sliders; clicking applies and persists through `EditorPerfSettings`.
+- `EditorSettingsPerfTab` 控制文字 LOD、世界剔除、第一人称显示剔除、自定义节点画笔及 AR 面板内容上限（1–16 块，默认 4 块）。`EditorPerfSettings` 将上限即时保存至本机的 `perf.ar_panel_content_limit`。AR 编辑时保留世界和 HUD。 / The performance tab controls text LOD, world and first-person culling, custom painters and the AR panel content limit (1–16, default 4). `EditorPerfSettings` immediately saves the limit to `perf.ar_panel_content_limit` on this client. AR editing keeps world and HUD rendering active.
 
 ### 雷达设置与预览 / Radar settings and previews
 
@@ -717,17 +743,27 @@ v1.2.5.1 将原有三个 tab 从 `EditorSettingsScreen` 拆出（[GUI 拆分计�
 
 ## 5. `compat/` — Sable 兼容层 / Sable Compat Layer
 
-v1.2.4.1 起访问机制为**编译期桥 + 反射混合**：入口 `SubLevelContainer` 经编译期桥（专用服务器安全），仅部分深层类型（`SubLevel.logicalPose/getLevel`、`Pose3dc`/`Vector3dc`/`Quaterniondc`、`Plot`/`PlotChunkHolder`、包围盒）保留反射。无 Sable 时优雅降级。
-/ Since v1.2.4.1: a mix of compile-time bridge (dedicated-server safe) + reflection for deep internals. Graceful degradation without Sable.
+P2-19 起 `SableReflection` 已退役，全仓统一为**编译期直连 + `ModList` / 延迟加载隔离**（只解析 `SubLevelContainer.getContainer(Level)` 重载，专用服务器安全；无 Sable 时 fail-soft，由 `SableAbsenceTest` 锁定）。
+/ Since P2-19 `SableReflection` is retired; all Sable access uses compile-time direct calls behind `ModList` / lazy-holder guards (resolving only `SubLevelContainer.getContainer(Level)` for dedicated-server safety; fail-soft without Sable, pinned by `SableAbsenceTest`).
 
 | 类 / Class | 功能 / Function |
 |----|------|
-| `SableAccess.java` | **编译期桥** — `SubLevelContainer.getContainer(level)` / `getAllSubLevels` / `getSubLevelLevel`（`isClientSide` + `ModList.isLoaded("sable")` 守卫）/ Compile-time bridge entry point |
-| `SableReflection.java` | 反射助手 — SubLevel/Pose3dc/Plot/包围盒；`SubLevelContainer` 访问委托给 `SableAccess` / Reflection helper for deep internals |
-| `SablePoseHelper.java` | 从 SubLevel 提取欧拉角；`isWithinReachableRange` 直接用编译期 API（无反射）/ Extract Euler angles; direct compile-time API |
+| `SableAccess.java` | **编译期桥** — `SubLevelContainer.getContainer(Level)` / `getAllSubLevels`（`isClientSide` + `ModList.isLoaded("sable")` 守卫）/ Compile-time bridge entry point |
+| `SablePoseHelper.java` | 子世界欧拉角提取、BE 查找与 Sable 感知可达性检测 / Sub-level Euler extraction, BE lookup and Sable-aware reachability |
+| `SensorAttitudeMath.java` | 计算传感器的俯仰角与滚转角 / Compute sensor pitch and roll |
+| `ArPanelSableMath.java` | AR 图面板 Sable 跟随纯数学内核（含旋转中心与 `scale` 的正逆变换、含滚转四元数、局部三轴 `[min, max+1]` 判定与重叠确定性择一，零 MC/Sable 依赖）/ Pure-math core for AR panel Sable following (pivot/scale transforms, roll quaternion, `[min, max+1]` local test, deterministic overlap) |
+| `ArPanelAnchorCodec.java` | AR 图面板局部锚点与完整朝向的纯 NBT 双精度编解码器（零 MC `Entity` 依赖，防 ±20M plotgrid float32 漂移）/ Pure double-precision NBT codec for AR panel anchors and orientations (no MC `Entity` dependency) |
+| `ArPanelAnchorStateMachine.java` | AR 图面板锚定生命周期纯状态机（拖动暂停、加载宽限、`UNLOADED`/holding 休眠保留与 `REMOVED`/缺席回落）/ Pure anchor lifecycle state machine (drag pause, load grace, unload/holding sleep, removal/absence fallback) |
+| `ArPanelSableBridge.java` | AR 图面板 Sable 1.2.2 / companion 1.6.0 延迟加载桥（小世界盒 `getAllIntersecting` 初筛 + 共用 `BOUND_EPS` 局部三轴 `[min, max+1]` 闭区间、UUID O(1) 查表、服务端 `logicalPose()` 跟随、客户端 `lastPose() → logicalPose()` `lerp`+`slerp` 插值且禁 `renderPose`、`SubLevelObserver` 区分 `REMOVED`/`UNLOADED`；外层零 Sable 引用）/ Lazily loaded Sable 1.2.2 / companion 1.6.0 bridge for AR panels |
 | `ControlSeatBlockEntitySable.java` | 座椅实体 yaw 追踪子世界旋转（`BlockEntitySubLevelActor`）/ Seat entity yaw tracks sub-level rotation |
 | `RadarBlockEntitySable.java` | 雷达子层级扫描 / Radar sub-level scanning |
 | `SensorBlockEntitySable.java` | 姿态传感器读取 logicalPose 四元数 / Read logicalPose quaternion |
+| `MonitorBlockEntitySable.java` | 全息显示器子世界适配 / Holographic monitor sub-level adapter |
+
+### `entity/` — 实体 / Entities
+
+- `ControlSeatEntity` — 控制座椅隐形乘客实体（`noSave`）。
+- `ArPanelEntity` — AR 图面板世界实体（持久化，图身份 `(level, graphPos)`）：支持世界锚定与 Sable 结构锚定（UUID + 双精度局部坐标 + 含滚转局部/世界四元数 NBT & `SynchedEntityData`），服务端每 tick 经 `ArPanelSableBridge` O(1) 跟随，客户端经 `ArPanelPoseTracker` 按本地 `logicalPose()` 平滑，渲染与点击/头栏/拖动共用 `arDisplayBasis()` 与 `arDisplayX/Y/Z()`。
 
 ---
 
