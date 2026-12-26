@@ -216,6 +216,9 @@ public class AllPackets {
         registrar.playToServer(ArPanelSummonPacket.TYPE, ArPanelSummonPacket.CODEC,
                 rateLimited(ArPanelSummonPacket.TYPE, C2SPacketRateGuard.AR_PANEL_SUMMON, ArPanelSummonPacket::handle));
         registrar.playToClient(ArPanelOpenPacket.TYPE, ArPanelOpenPacket.CODEC, ArPanelOpenPacket::handle);
+        // AR 图面板权威完整位姿同步（批 3，S→C：含滚转四元数；支持后来者与解锚 / 释放落位）
+        // AR panel authoritative full-pose sync (batch 3, S→C: roll included; late joiners / settle / detach).
+        registrar.playToClient(ArPanelPoseSyncPacket.TYPE, ArPanelPoseSyncPacket.CODEC, ArPanelPoseSyncPacket::handle);
         // AR 图面板移动（批 2）：拖动流 + 最终落点，服务端权威（校验与所有权见 ArPanelMovePacket）
         // AR panel move (batch 2): the drag stream plus the final target, server-authoritative
         // (validation and ownership in ArPanelMovePacket).

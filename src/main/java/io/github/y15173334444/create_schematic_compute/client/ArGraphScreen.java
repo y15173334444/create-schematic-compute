@@ -401,15 +401,16 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     // ── 头栏拖动 / header drag ──
 
-    /** 抓取：冻结相机平面（抓点深度）、记抓取偏移，申请服务端所有权。 / Grab: freeze the camera
-     *  plane (at the grab point's depth), record the grab offset, claim server-side ownership. */
+    /** 抓取：冻结相机平面（抓点深度）、记抓取偏移并锁定按下时的面板完整朝向，申请服务端所有权。
+     *  Grab: freeze the camera plane (at grab depth), record grab offset and lock the panel's
+     *  current full orientation on press, and claim server-side ownership. */
     private void beginPanelDrag(PanelHit hit) {
         ArPanelEntity p = panel();
         if (p == null || !hasLastRay) return;
         Vector3f center = displayCenter(p);
         Vector3f hitWorld = new Vector3f(lastDir).mul(hit.t).add(lastEye);
         if (!panelDrag.begin(lastEye, camLook, center, hitWorld, System.currentTimeMillis())) return;
-        p.arPredict(center.x, center.y, center.z);
+        p.arPredict(center.x, center.y, center.z, p.arDisplayOrientation());
         PacketDistributor.sendToServer(ArPanelMovePacket.begin(panelId));
     }
 
@@ -420,13 +421,13 @@ public class ArGraphScreen extends AbstractGraphScreen {
         applyDragTarget();
     }
 
-    /** 把当前目标写进显示位（本地预测；实体位置不动），到节流点才发包。
-     *  Write the current target into the display (the local prediction; the entity position is
-     *  untouched); a packet goes out only at the pacing point. */
+    /** 把当前目标写进显示位（本地预测，保留按下时的完整朝向；实体位置不动），到节流点才发包。
+     *  Write the current target into the display (local prediction, preserving the orientation
+     *  captured on press; entity pos untouched); packet only at the pacing point. */
     private void applyDragTarget() {
         ArPanelEntity p = panel();
         if (p == null) return;
-        p.arPredict(panelDrag.x(), panelDrag.y(), panelDrag.z());
+        p.arPredict(panelDrag.x(), panelDrag.y(), panelDrag.z(), p.arDisplayOrientation());
         if (panelDrag.pollStream(System.currentTimeMillis())) sendMove();
     }
 
@@ -435,17 +436,17 @@ public class ArGraphScreen extends AbstractGraphScreen {
             ArPanelMovePacket.move(panelId, panelDrag.x(), panelDrag.y(), panelDrag.z()));
     }
 
-    /** 收口：最终落点必发（不经节流），结束本地预测——显示位滑回最新权威位、继续跟随原版同步。
+    /** 收口：最终落点必发（不经节流），结束本地预测——显示位滑回最新权威位、继续跟随同步。
      *  Wrap up: the final target always goes (never throttled) and the local prediction ends —
-     *  the display glides back to the latest authoritative position and keeps following the
-     *  vanilla sync. */
+     *  the display glides back to the latest authoritative pose and keeps following sync. */
     private void finishPanelDrag() {
         if (!panelDrag.active()) return;
         ArPanelEntity p = panel();
         if (p != null) {
+            var orient = p.arDisplayOrientation();
             PacketDistributor.sendToServer(
                 ArPanelMovePacket.end(panelId, panelDrag.x(), panelDrag.y(), panelDrag.z()));
-            p.arEndPrediction();
+            p.arEndPrediction(orient);
         }
         panelDrag.end();
     }
@@ -521,7 +522,9 @@ public class ArGraphScreen extends AbstractGraphScreen {
         Vector3f dir = pointerRay(mx, my);
         if (dir == null) return null;
 
-        ArPanelBasis.Basis basis = ArPanelBasis.fromYawPitchDeg(p.getYRot(), p.getXRot());
+        // 完整显示基（含滚转，与 ArPanelRenderer 同源）
+        // Full display basis (roll included; the same source ArPanelRenderer draws).
+        ArPanelBasis.Basis basis = p.arDisplayBasis();
         Vector3f c = displayCenter(p);
         Vector3f localOrigin = new Vector3f(
             (float) (lastEye.x - c.x), (float) (lastEye.y - c.y), (float) (lastEye.z - c.z));

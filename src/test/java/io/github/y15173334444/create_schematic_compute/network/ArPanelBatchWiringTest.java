@@ -262,6 +262,7 @@ class ArPanelBatchWiringTest {
         int surfaces = setup.indexOf("ArPanelContentSurface" + eol(setup) + "            .renderAll(mc, panels);");
         int quads = setup.indexOf(".drawAllAtHudStage(mc, panels);");
         assertTrue(surfaces > 0 && quads > surfaces, "content surface first, panel quads second");
-        assertTrue(setup.contains("p.arAdvanceSmoothing();"), "the smoothing advance runs once per frame before both");
+        assertTrue(setup.contains("p.arAdvanceSmoothing(partialTick);"),
+            "the smoothing / logical-pose interpolation advance runs once per frame with partialTick before both");
     }
 }

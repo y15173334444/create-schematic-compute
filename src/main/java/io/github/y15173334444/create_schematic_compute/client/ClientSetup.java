@@ -76,6 +76,16 @@ public class ClientSetup {
                 panel -> Minecraft.getInstance().setScreen(new ArGraphScreen(panel));
             io.github.y15173334444.create_schematic_compute.network.ArPanelOpenPacket.clientHandler =
                 ArPanelClientState::requestOpen;
+            // AR 图面板批 3：服务端权威完整位姿同步汇点（含滚转；支持后来者 / 拖放回落 / 解锚）
+            // AR panel batch 3: authoritative full-pose sync sink (roll included).
+            io.github.y15173334444.create_schematic_compute.network.ArPanelPoseSyncPacket.clientHandler =
+                pkt -> {
+                    Minecraft m = Minecraft.getInstance();
+                    if (m.level != null
+                        && m.level.getEntity(pkt.entityId()) instanceof io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity panel) {
+                        panel.arOnAuthorityPose(pkt.x(), pkt.y(), pkt.z(), pkt.orientation(), pkt.snap(), pkt.anchored());
+                    }
+                };
             // 宿主套件（波 2）：把泛用屏开启实现注册进 api 门面的 client-only 钩子
             // （专用服务器上钩子恒空，openEditor 在服务端抛 ISE）——api 包不 import
             // client 类件的纪律由这条委托边维持。
@@ -168,12 +178,15 @@ public class ClientSetup {
             renderGuiHookSeen = true;
             SchematicCompute.LOGGER.info("[ardiag] RenderGuiEvent.Pre hook fired (once)");
         }
-        // 本客户端追踪到的面板：平滑推进每帧一次，渲染与点击命中（帧间）读同一份位姿。
-        // The panels this client tracks: the smoothing advance runs once per frame, so
-        // rendering and the between-frame click hit test read the same pose.
+        // 本客户端追踪到的面板：每帧按 RenderGuiEvent.Pre 的 partialTick 推进显示位（Sable 锚定直出
+        // lastPose→logicalPose 插值、无二次低通；世界锚定保留批 2 平滑），渲染与点击命中共用同一基和位置。
+        // Tracked panels: advance display pose with RenderGuiEvent.Pre's partialTick (direct
+        // lastPose→logicalPose interpolation for Sable-anchored panels; batch-2 smoothstep for
+        // world-anchored panels), shared by rendering and hit-testing.
+        float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var panels = io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelRenderer
             .trackedPanels(mc);
-        for (var p : panels) p.arAdvanceSmoothing();
+        for (var p : panels) p.arAdvanceSmoothing(partialTick);
         io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface
             .renderAll(mc, panels);
         // 顺序：先写离屏内容面，再在 HUD 阶段画面板四边形（ArPanelRenderer.drawAllAtHudStage）。

@@ -121,9 +121,19 @@ public final class SchematicComputeCommands {
                 var eye = sp.getEyePosition();
                 var panel = new io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity(
                     SchematicCompute.AR_PANEL_ENTITY.get(), sp.level());
-                panel.setPos(eye.x + look.x * 3.0, eye.y + look.y * 3.0, eye.z + look.z * 3.0);
-                panel.setYRot(sp.getYRot() + 180f);
-                panel.setXRot(-sp.getXRot());
+                double px = eye.x + look.x * 3.0, py = eye.y + look.y * 3.0, pz = eye.z + look.z * 3.0;
+                if (sp.level() instanceof net.minecraft.server.level.ServerLevel sw) {
+                    var orient = io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath
+                        .fromYawPitchDeg(sp.getYRot() + 180f, -sp.getXRot());
+                    panel.arApplyWorldPoseAndReanchor(sw,
+                        new io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.WorldPose(
+                            px, py, pz, orient),
+                        false, null);
+                } else {
+                    panel.setPos(px, py, pz);
+                    panel.setYRot(sp.getYRot() + 180f);
+                    panel.setXRot(-sp.getXRot());
+                }
                 // 绑定准星下的图宿主（6 格内）——让 spike 面板可直接右键开编辑器测；
                 // 没看图宿主则维持 ZERO（右键会提示未绑定）。
                 // Bind the graph host under the crosshair (within 6 blocks) so the spike

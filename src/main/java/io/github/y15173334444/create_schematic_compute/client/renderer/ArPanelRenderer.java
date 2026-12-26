@@ -116,7 +116,9 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
             // same ratio.
             float hh = hw * ArPanelContentSurface.aspect();
             for (ArPanelEntity p : panels) {
-                ArPanelBasis.Basis basis = ArPanelBasis.fromYawPitchDeg(p.getYRot(), p.getXRot());
+                // 完整显示基（含滚转，与位置、点击命中、头栏与拖动同源）
+                // Full display basis (roll included; shared with position, click hit, header & drag).
+                ArPanelBasis.Basis basis = p.arDisplayBasis();
                 ArPanelBasis.assertRightHanded(basis);
                 // 显示位（平滑 / 本地预测），与交互屏的点击命中同源
                 // The display pose (smoothed / locally predicted), the same source as the

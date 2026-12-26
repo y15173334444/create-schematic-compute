@@ -263,6 +263,7 @@ public class SchematicCompute {
                 io.github.y15173334444.create_schematic_compute.network.AudioBands.clear();
                 io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.clearAll();
                 io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket.clearServerState();
+                io.github.y15173334444.create_schematic_compute.compat.ArPanelSableBridge.clearServerState();
                 io.github.y15173334444.create_schematic_compute.graph.FormulaCompute.clearAll();
                 // R3 native 会话（§4.7-4）：世界级生命周期在停服撤柄——native 会话与程序
                 // 缓存随世界回收，跨世界零残留（下次使用方懒建新会话）。
@@ -283,12 +284,30 @@ public class SchematicCompute {
                 io.github.y15173334444.create_schematic_compute.graph.TopoStats.clearCollection();
                 LOGGER.info("{} cleared static state for server shutdown", MOD_ID);
             });
-        // 玩家断开时清理其残留输入和协作会话（防止下次重连时泄漏/幽灵编辑者）
+        // 玩家断开时清理其残留输入、协作会话与进行中的面板拖动锁（防止下次重连时泄漏/幽灵编辑者）
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
             net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent.class, event -> {
                 var uuid = event.getEntity().getUUID();
                 ControlSeatBlockEntity.clearPlayerInput(uuid);
                 io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.leaveAll(uuid);
+                if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket
+                        .onPlayerLoggedOut(uuid, sp.server.getAllLevels());
+                }
+            });
+        // AR 图面板批 3：新玩家开始追踪面板实体（后来者 / 重进世界）时立即同步权威完整位姿（含滚转）
+        // AR panel batch 3: send the authoritative full pose (roll included) when a player starts
+        // tracking a panel (late joiners / world reload).
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+            net.neoforged.neoforge.event.entity.player.PlayerEvent.StartTracking.class, event -> {
+                if (event.getTarget() instanceof ArPanelEntity panel
+                    && event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    var q = panel.arWorldOrientation();
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(sp,
+                        io.github.y15173334444.create_schematic_compute.network.ArPanelPoseSyncPacket.of(
+                            panel.getId(), true, panel.arAnchorSubLevelUuid() != null,
+                            panel.getX(), panel.getY(), panel.getZ(), q));
+                }
             });
         // K6 交互面:模组指令注册(RegisterCommandsEvent 是游戏总线裸 Event)。
         // The K6 interaction surface: command registration (RegisterCommandsEvent is a plain game-bus event).
@@ -343,6 +362,16 @@ public class SchematicCompute {
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
             net.neoforged.neoforge.event.tick.ServerTickEvent.Pre.class, event -> {
                 io.github.y15173334444.create_schematic_compute.network.BusTrace.tick();
+                // AR 图面板批 3：每 tick 按结构 logicalPose 跟随锚定面板（O(面板数) UUID 查表，不扫全场），
+                // 遍历完全部维度后兜底清理已不存在于任何维度的超时孤儿锁。
+                // AR panel batch 3: follow Sable-anchored panels each tick via O(1) UUID lookup,
+                // then purge expired orphan locks whose entity no longer exists in any level.
+                for (var sw : event.getServer().getAllLevels()) {
+                    ArPanelEntity.tickServerSableFollow(sw);
+                }
+                long nowMs = System.currentTimeMillis();
+                io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket.purgeOrphanedDrags(
+                    id -> panelExistsInAnyLevel(event.getServer(), id), nowMs);
                 // 口径 A 采集的时间轴（issue #26）：tick 戳推进（门控关 = 一次布尔读）。
                 // The criterion-A collection's time axis (issue #26): the tick stamp advance
                 // (one boolean read while gated off).
@@ -391,6 +420,13 @@ public class SchematicCompute {
             });
 
         LOGGER.info("{} loaded!", MOD_ID);
+    }
+
+    private static boolean panelExistsInAnyLevel(net.minecraft.server.MinecraftServer server, int entityId) {
+        for (var sw : server.getAllLevels()) {
+            if (sw.getEntity(entityId) instanceof ArPanelEntity) return true;
+        }
+        return false;
     }
 
     /** 注册 SafeNbtWriter — 让 Create 蓝图系统能保存我们的方块实体 NBT */
