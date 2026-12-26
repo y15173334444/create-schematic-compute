@@ -11,7 +11,6 @@ import org.jetbrains.annotations.NotNull;
 
 import io.netty.buffer.ByteBuf;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
-import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity;
 
 /**
  * S→C 同步数据包：服务端将已应用的图编辑操作广播给其他正在编辑的客户端。
@@ -101,8 +100,14 @@ public record GraphEditOpSyncPacket(GraphOp op) implements CustomPacketPayload {
                 // sees the changes immediately
                 var level = mc.level;
                 if (level != null) {
-                    var be = level.getBlockEntity(pkt.op().graphPos());
-                    if (be instanceof io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity gbe) {
+                    // BE 解析接 GraphBlockEntities.resolve 适配器（全设备类，含组合式宿主）——AR 面板
+                    // 旁观者与非编辑者的图副本都走这条分支，不能再只认 GraphBlockEntity 实例。
+                    // Resolve the BE through the GraphBlockEntities adapter (every device class,
+                    // composition hosts included) — AR panel spectators and every non-editor copy
+                    // take this branch, so it can no longer accept only GraphBlockEntity instances.
+                    var gbe = io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities
+                        .resolve(level.getBlockEntity(pkt.op().graphPos()));
+                    if (gbe != null) {
                         var graph = gbe.getNodeGraph();
                         if (graph == null) return;
 

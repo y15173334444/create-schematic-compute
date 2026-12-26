@@ -429,6 +429,10 @@ public final class EditSessionRegistry {
                 var editorPlayer = level.getServer().getPlayerList().getPlayer(editorId);
                 if (editorPlayer != null) PacketDistributor.sendToPlayer(editorPlayer, syncPkt);
             }
+            // AR 面板旁观中继（批 2）：只读副本给「正在追踪绑定该图面板」的玩家，不进会话。
+            // AR panel spectator relay (batch 2): a read-only copy to the players tracking a
+            // panel bound to this graph; they do not join the session.
+            ArPanelOpRelay.relay(level, pos, editors, syncPkt);
             appendToLog(gk, broadcastOp);
             gbe.getNodeGraph().bumpGeneration();
             markDirty(gbe);
@@ -523,6 +527,10 @@ public final class EditSessionRegistry {
             }
             PacketDistributor.sendToPlayer(editorPlayer, syncPkt);
         }
+        // AR 面板旁观中继（批 2）：同上——MOVE_NODE 等广播 op 的只读副本给面板追踪者。
+        // AR panel spectator relay (batch 2): as above — a read-only copy of the broadcast op
+        // (MOVE_NODE included) for the panel's trackers.
+        ArPanelOpRelay.relay(level, pos, editorsOuter, syncPkt);
 
         // 6b. BUS_IN 改名：频段列表由服务端**唯一解析**，并作为一条权威 SET_BANDS 下发给
         //     **全部编辑者（含发起者）**。各端于是只应用同一个值，不再各自查本地频段注册表

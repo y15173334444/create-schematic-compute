@@ -1817,16 +1817,21 @@ public class GraphEditor {
      *  @param mx 鼠标 X 坐标（屏幕空间）/ mouse X (screen space)
      *  @param my 鼠标 Y 坐标（屏幕空间）/ mouse Y (screen space) */
     public void renderBg(GuiGraphics g, int mx, int my) {
-        // GZ-2：Win32 手势钩子幂等装挂 + 消化攒下的捏合比例（无手势时近零开销）。
-        // GZ-2: idempotent Win32 gesture-hook install + consume any accumulated pinch
-        // ratio (near-zero cost with no gesture in flight).
-        Win32GestureZoom.ensureInstalled();
-        Win32GestureZoom.drain(this, mx, my);
-        // GZ-5：macOS 捏合同构通道（NSEvent magnify，AppKit 事件层；非 macOS 静默停用）。
-        // GZ-5: the macOS pinch counterpart (NSEvent magnify at the AppKit event layer;
-        // dormant on non-macOS).
-        MacGestureZoom.ensureInstalled();
-        MacGestureZoom.drain(this, mx, my);
+        // 只读旁观视图（AR 面板旁观）：渲染照常，但不消费捏合手势 / 手柄输入、不发 presence 心跳。
+        // Read-only spectator view (the AR panel bystander): renders as usual but consumes no
+        // pinch gesture / gamepad input and emits no presence heartbeat.
+        if (!spectatorView) {
+            // GZ-2：Win32 手势钩子幂等装挂 + 消化攒下的捏合比例（无手势时近零开销）。
+            // GZ-2: idempotent Win32 gesture-hook install + consume any accumulated pinch
+            // ratio (near-zero cost with no gesture in flight).
+            Win32GestureZoom.ensureInstalled();
+            Win32GestureZoom.drain(this, mx, my);
+            // GZ-5：macOS 捏合同构通道（NSEvent magnify，AppKit 事件层；非 macOS 静默停用）。
+            // GZ-5: the macOS pinch counterpart (NSEvent magnify at the AppKit event layer;
+            // dormant on non-macOS).
+            MacGestureZoom.ensureInstalled();
+            MacGestureZoom.drain(this, mx, my);
+        }
         viewBookmarks.advanceCameraTransition(); // 每帧推进视角过渡动画 / advance camera transition per frame
         var graph = getGraph();
         // 代际比较必须**绑定同一个图实例**：多实例（主图/子图/重载后的新实例）各有自己的计数器，
@@ -1857,7 +1862,10 @@ public class GraphEditor {
             editStatesNeedRebuild = true;
         }
         lastInitGeneration = graph.graphGeneration;
-        restoreOrRebuildEditStates();
+        // 只读旁观视图不建编辑区状态：NodeEditStateFactory 的旧输入框回写 BUS 的那条路对旁观者关闭。
+        // The read-only spectator view builds no edit-state: the path where NodeEditStateFactory's
+        // stale edit boxes write back into BUS nodes stays closed to spectators.
+        if (!spectatorView) restoreOrRebuildEditStates();
 
         // Phase 2: update render generation tracking (used by MonitorScreen cache)
         lastRenderedGen = graph.graphGeneration;
@@ -1921,8 +1929,10 @@ public class GraphEditor {
             // frame — even overwriting the server's authoritative value. A BUS_IN's bands are now
             // authoritative server data: resolved and pushed as SET_BANDS on rename, and otherwise
             // delivered with the graph (opening the editor pulls the authoritative graph).
-            // BUS_IN/OUT 展开面板刷新：比较 band 数量 + 内容是否与 EditState 一致 (BUS_IN/OUT expand panel refresh: compare band count + content against EditState)
-            refreshBusBandEditStates(graph);
+        // BUS_IN/OUT 展开面板刷新：比较 band 数量 + 内容是否与 EditState 一致 (BUS_IN/OUT expand panel refresh: compare band count + content against EditState)
+        // 旁观者不跑：这条路径可能上传（频段编辑态 → SET_BANDS）。
+        // Spectators skip it: this path can upload (band edit state → SET_BANDS).
+        if (!spectatorView) refreshBusBandEditStates(graph);
             // ── Ensure FORMULA scripts are parsed before connection rendering ──
             //    Pin counts must be up-to-date before A=2 so connections are drawn
             //    at the correct Y positions. / 在连线渲染前确保 FORMULA 脚本已解析，
@@ -2006,13 +2016,23 @@ public class GraphEditor {
         nodeLibDrag.renderGhost(g);
         // 框选矩形 (Box-select rectangle)
         renderBoxSelectRect(g);
-        // GAMEPAD_BUTTON binding capture: poll gamepad each frame since gamepad buttons don't fire key events
-        keys.pollGamepadBindings();
-        // ── P2 Presence ──
-        sendPresenceIfNeeded(); // periodic keep-alive even without mouse movement
-        // 渲染已在 A=3 节点之后完成（见上）；此处只做数据面心跳。
-        // Rendering happens right after A=3 nodes above; only the data-plane heartbeat remains here.
+        if (!spectatorView) {
+            // GAMEPAD_BUTTON binding capture: poll gamepad each frame since gamepad buttons don't fire key events
+            keys.pollGamepadBindings();
+            // ── P2 Presence ──
+            sendPresenceIfNeeded(); // periodic keep-alive even without mouse movement
+            // 渲染已在 A=3 节点之后完成（见上）；此处只做数据面心跳。
+            // Rendering happens right after A=3 nodes above; only the data-plane heartbeat remains here.
+        }
     }
+
+    /** 只读旁观视图开关：见 {@link #renderBg} 头注。 / Read-only spectator switch: see the
+     *  {@link #renderBg} head note. */
+    private boolean spectatorView;
+
+    /** 置为只读旁观视图（AR 面板旁观者）。 / Mark this editor a read-only spectator (an AR panel
+     *  bystander). */
+    public void setSpectatorView(boolean on) { spectatorView = on; }
 
     /** 6f 后半拆出：原 renderBg 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
      *  6f second-half extraction: a verbatim inline block of the former renderBg. */
