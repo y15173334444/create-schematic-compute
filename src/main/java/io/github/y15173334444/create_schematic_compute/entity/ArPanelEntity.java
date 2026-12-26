@@ -235,20 +235,29 @@ public class ArPanelEntity extends Entity {
      */
     public void arApplyWorldPoseAndReanchor(ServerLevel sw, WorldPose target,
                                             boolean broadcastSync, @Nullable ServerPlayer alsoSelf) {
+        WorldPose canonical = applyServerWorldPose(target);
+        ArPanelSableBridge.anchorAtWorldPoint(sw, canonical)
+            .ifPresentOrElse(this::installServerAnchor, this::clearServerAnchor);
+        if (broadcastSync) {
+            ArPanelPoseSyncPacket.broadcastTracking(this, false, alsoSelf);
+        }
+    }
+
+    private WorldPose applyServerWorldPose(WorldPose target) {
         WorldPose canonical = target.canonical();
         float[] yp = ArPanelSableMath.toYawPitchDeg(canonical.orientation());
         moveTo(canonical.x(), canonical.y(), canonical.z(), yp[0], yp[1]);
         setServerWorldOrient(canonical.orientation());
+        return canonical;
+    }
 
-        Optional<LocalAnchor> hit = ArPanelSableBridge.anchorAtWorldPoint(sw, canonical);
-        if (hit.isPresent()) {
-            installServerAnchor(hit.get());
-        } else {
-            clearServerAnchor();
-        }
-        if (broadcastSync) {
-            ArPanelPoseSyncPacket.broadcastTracking(this, false, alsoSelf);
-        }
+    /** 撤销时恢复原锚，避免在重叠区域绑定到另一结构。
+     *  Restore the original anchor on cancel so overlapping structures cannot steal it. */
+    public void arRestoreDrag(WorldPose target, @Nullable LocalAnchor anchor) {
+        applyServerWorldPose(target);
+        if (anchor != null) installServerAnchor(anchor);
+        else clearServerAnchor();
+        ArPanelPoseSyncPacket.broadcastTracking(this, true, null);
     }
 
     /**
@@ -261,10 +270,7 @@ public class ArPanelEntity extends Entity {
      * snapped back on release.
      */
     public void arMoveToWorldPose(WorldPose target) {
-        WorldPose canonical = target.canonical();
-        float[] yp = ArPanelSableMath.toYawPitchDeg(canonical.orientation());
-        moveTo(canonical.x(), canonical.y(), canonical.z(), yp[0], yp[1]);
-        setServerWorldOrient(canonical.orientation());
+        applyServerWorldPose(target);
         if (serverAnchor != null) {
             clearServerAnchor();
             anchorState.onDragDetachedOldAnchor();
@@ -282,15 +288,18 @@ public class ArPanelEntity extends Entity {
      * the Sable anchor at the last legal world drop point and broadcast; otherwise leave anchor as is.
      */
     public void arSettleDrag(ServerLevel sw, boolean hadValidMove) {
-        if (!anchorState.onDragFinished(hadValidMove)) return;
-        WorldPose current = new WorldPose(getX(), getY(), getZ(), arWorldOrientation()).canonical();
-        Optional<LocalAnchor> hit = ArPanelSableBridge.anchorAtWorldPoint(sw, current);
-        if (hit.isPresent()) {
-            installServerAnchor(hit.get());
-        } else {
-            clearServerAnchor();
-        }
-        ArPanelPoseSyncPacket.broadcastTracking(this, false, null);
+        arSettleDrag(sw, hadValidMove, false);
+    }
+
+    /** 无法撤销时直接同步最后合法位姿，即使从未落位也纠正客户端预测。
+     *  When undo is blocked, snap to the last legal pose even if no move landed. */
+    public void arSettleDrag(ServerLevel sw, boolean hadValidMove, boolean snap) {
+        if (anchorState.onDragFinished(hadValidMove)) {
+            WorldPose current = new WorldPose(getX(), getY(), getZ(), arWorldOrientation()).canonical();
+            ArPanelSableBridge.anchorAtWorldPoint(sw, current)
+                .ifPresentOrElse(this::installServerAnchor, this::clearServerAnchor);
+        } else if (!snap) return;
+        ArPanelPoseSyncPacket.broadcastTracking(this, snap, null);
     }
 
     /** 服务端应用每 tick 跟随位姿（只更新世界位置与完整朝向，不动锚点）。
@@ -337,12 +346,13 @@ public class ArPanelEntity extends Entity {
     // ── 客户端显示位姿（批 2 + 批 3 完整朝向与 Sable logicalPose 平滑）──
     //    原版实体位置只由服务端同步改写；显示位（位置 + 四元数朝向）独立存在：
     //    Sable 锚定时按本地 ClientSubLevel.logicalPose() 连续平滑，世界锚定时按服务端同步
-    //    smoothstep 逼近，拖动预测期间直写、松手 / 被拒后滑回最新权威位。
+    //    smoothstep 逼近，拖动预测期间直写、放置后短暂等待权威位姿。
     //    Vanilla entity position is changed only by server sync; displayed pose (position + full
     //    quaternion) lives separately: Sable-anchored panels smooth against local
     //    ClientSubLevel.logicalPose(), world-anchored panels glide to server sync, and local drag
-    //    prediction writes directly then glides back on release / refusal.
+    //    prediction holds the placement briefly until confirmed.
     private final ArPanelPoseTracker pose = new ArPanelPoseTracker();
+    private @Nullable LocalAnchor anchorAtPlacement;
 
     @Override
     public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
@@ -355,6 +365,7 @@ public class ArPanelEntity extends Entity {
             if (ArPanelSableMath.isFiniteUnitQuaternion(q)) {
                 syncedWorldOrient.set(ArPanelSableMath.canonicalize(q));
                 syncedWorldOrientExplicit = true;
+                pose.onAuthorityOrientation(syncedWorldOrient);
             }
         }
     }
@@ -411,7 +422,13 @@ public class ArPanelEntity extends Entity {
      * precedence; world-anchored panels keep batch-2 smoothstep.
      */
     public void arAdvanceSmoothing(float partialTick) {
-        // 预测期间保留上一帧跟随状态，避免快速松手后旧锚清除回滑。 / Keep the prior follow state across short drags.
+        // 完整位姿可能早于局部锚数据。等待期间跳过旧锚，新的同步锚可立即跟随。
+        // A full pose can precede anchor data. Skip the old anchor during the wait and follow a fresh one immediately.
+        if (pose.awaitingPlacement()
+            && pose.holdPlacement(System.nanoTime(), getX(), getY(), getZ(),
+                syncedWorldOrientExplicit ? syncedWorldOrient : null)
+            && clientAnchor != null && clientAnchor == anchorAtPlacement) return;
+        anchorAtPlacement = null;
         if (pose.predicting()) return;
         if (level() != null && level().isClientSide && clientAnchor != null) {
             Optional<WorldPose> logical =
@@ -458,6 +475,12 @@ public class ArPanelEntity extends Entity {
      *  Local drag prediction with explicit locked orientation (display only, never entity pos). */
     public void arPredict(double x, double y, double z, @Nullable Quaternionf orient) {
         pose.predict(x, y, z, orient);
+    }
+
+    /** 已发送放置请求，保留最终预测位姿等待确认。 / Keep the predicted pose after sending the placement. */
+    public void arAwaitPlacement() {
+        anchorAtPlacement = clientAnchor;
+        pose.awaitPlacement(System.nanoTime());
     }
 
     /** 结束本地预测：显示位从预测位滑回最新权威位，继续跟随原版同步。

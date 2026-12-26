@@ -1,13 +1,20 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
+import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.LocalAnchor;
+import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.WorldPose;
+import org.jetbrains.annotations.Nullable;
+
 import java.util.Iterator;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
- * AR 图面板移动的服务端校验规则、拖动所有权与逐包裁定（纯 JDK，可无头测试）。
+ * AR 图面板移动的服务端校验规则、拖动所有权与逐包裁定（无 MC 依赖，可无头测试）。
  * Server-side validation rules, drag ownership and the per-packet ruling for AR panel moves
- * (pure JDK; headless-testable).
+ * (no MC dependencies; headless-testable).
  *
  * <p>面板位置<b>服务端权威</b>：客户端发来的落点只是请求。每一包（起手 / 流 / 收口）都先过同一道
  * 门——发送者是<b>这块面板的操作者</b>且在图编辑会话中、图可达、<b>玩家眼睛到面板当前位置的三维距离不超过
@@ -32,6 +39,28 @@ import java.util.UUID;
 public final class ArPanelMoveRules {
 
     private ArPanelMoveRules() {}
+
+    /** 服务端抓取快照。复制四元数，避免跟随后改写原朝向。 / Server grab snapshot with independent quaternions. */
+    record DragPose(WorldPose world, @Nullable LocalAnchor anchor) {
+        DragPose {
+            world = world.canonical();
+            if (anchor != null) anchor = anchor.canonical();
+        }
+
+        /**
+         * 原结构仍在时回到其当前位姿，无法解析时回退起手世界位。取消只恢复服务端记录，
+         * 不受单包位移和目标距离限制，仍须满足世界边界、区块与碰撞校验。
+         * Follow the original structure if available, otherwise use the saved world pose. Only a
+         * server snapshot may bypass step and target reach limits. World and collision checks still apply.
+         */
+        @Nullable DragPose restore(Function<LocalAnchor, Optional<WorldPose>> resolve, Predicate<WorldPose> legal) {
+            var attached = anchor == null ? Optional.<WorldPose>empty() : resolve.apply(anchor);
+            WorldPose target = attached.orElse(world);
+            if (!target.isValid() || !MoveRules.inWorld(target.x(), target.y(), target.z())
+                    || !legal.test(target)) return null;
+            return new DragPose(target, attached.isPresent() ? anchor : null);
+        }
+    }
 
     /** 落点校验与逐包裁定。 / Target validation and the per-packet ruling. */
     public static final class MoveRules {
@@ -175,6 +204,13 @@ public final class ArPanelMoveRules {
         public static Decision decide(Phase phase, boolean sessionMember, boolean graphReachable,
                                       double eyeToPanelSq, Verdict target,
                                       DragOwners owners, int entityId, UUID sender, long nowMs) {
+            return decide(phase, sessionMember, graphReachable, eyeToPanelSq, target,
+                owners, entityId, sender, nowMs, null);
+        }
+
+        static Decision decide(Phase phase, boolean sessionMember, boolean graphReachable,
+                               double eyeToPanelSq, Verdict target, DragOwners owners,
+                               int entityId, UUID sender, long nowMs, @Nullable DragPose start) {
             owners.sweep(nowMs);
             if (phase == Phase.END) {
                 // 收口：持有者的所有权先释放——后面的门不过也不留锁；非持有者无事可释。
@@ -192,7 +228,7 @@ public final class ArPanelMoveRules {
             switch (phase) {
                 case BEGIN:
                     // 只有起手能取得所有权 / only a grab can acquire the claim
-                    return owners.tryClaim(entityId, sender, nowMs)
+                    return owners.tryClaim(entityId, sender, nowMs, start)
                         ? Decision.GRABBED : Decision.DROPPED_NOT_HOLDER;
                 case MOVE:
                     // 只许当前合法持有人续租；无起手 / 被拒过 / 已失效 / 已被接管 → 丢弃，不抢占
@@ -217,9 +253,8 @@ public final class ArPanelMoveRules {
          *  silence past this expires the claim. */
         public static final long STALE_MS = 1500;
 
-        /** 一次占用：玩家 + 最近一包时刻 + 本次拖动是否已实际落位。
-         *  One claim: the player, its last packet time, and whether any legal move landed. */
-        public record Claim(UUID player, long lastMs, boolean moved) {}
+        /** 起手快照与锁一同失效。 / The grab snapshot expires with its claim. */
+        public record Claim(UUID player, long lastMs, boolean moved, @Nullable DragPose start) {}
 
         /** 超时或登出清扫出的一条拖动收口记录。 / One drag-claim record swept by timeout or logout. */
         public record ReleasedClaim(int entityId, UUID player, boolean moved) {}
@@ -289,16 +324,30 @@ public final class ArPanelMoveRules {
          * does); fails while another player holds a live claim.
          */
         public boolean tryClaim(int entityId, UUID player, long nowMs) {
-            if (!isOwner(entityId, player, nowMs) && owners.containsKey(entityId)) return false;
-            owners.put(entityId, new Claim(player, nowMs, false));
+            return tryClaim(entityId, player, nowMs, null);
+        }
+
+        private boolean tryClaim(int entityId, UUID player, long nowMs, @Nullable DragPose start) {
+            // 重复 BEGIN 只能续租，不能覆盖原始位姿或已移动标志。
+            // A duplicate BEGIN only renews the claim, preserving the original pose and moved flag.
+            if (isOwner(entityId, player, nowMs)) {
+                touch(entityId, player, nowMs);
+                return true;
+            }
+            if (owners.containsKey(entityId)) return false;
+            owners.put(entityId, new Claim(player, nowMs, false, start));
             return true;
+        }
+
+        @Nullable Claim liveClaim(int entityId, UUID player, long nowMs) {
+            return isOwner(entityId, player, nowMs) ? owners.get(entityId) : null;
         }
 
         /** 持有者发来一包有效流：续期（保留已移动标记）。 / The holder sent a valid stream packet: renew. */
         public void touch(int entityId, UUID player, long nowMs) {
             Claim c = owners.get(entityId);
             if (c != null && c.player().equals(player) && nowMs - c.lastMs() <= STALE_MS) {
-                owners.put(entityId, new Claim(player, nowMs, c.moved()));
+                owners.put(entityId, new Claim(player, nowMs, c.moved(), c.start()));
             }
         }
 
@@ -307,7 +356,7 @@ public final class ArPanelMoveRules {
         public void markMoved(int entityId, UUID player, long nowMs) {
             Claim c = owners.get(entityId);
             if (c != null && c.player().equals(player) && nowMs - c.lastMs() <= STALE_MS) {
-                owners.put(entityId, new Claim(player, nowMs, true));
+                owners.put(entityId, new Claim(player, nowMs, true, c.start()));
             }
         }
 

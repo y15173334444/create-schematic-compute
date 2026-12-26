@@ -180,7 +180,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // Idle replaces rendering only; no screen switch or editor camera changes. Display
         // layout stays visible. During a perf run the demo is ineligible — one activity mark
         // per frame keeps the idle clock restarting from the last bench frame afterwards.
-        double idleSeconds = idle.frame(perfNow, getPresenceMode() == 0 && !bench);
+        double idleSeconds = idle.frame(perfNow, allowsIdleMode() && !bench);
         if (idleSeconds >= 0) {
             if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
             idleShowcase.render(g, font, width, height, idleSeconds, perfStatsOn);
@@ -330,6 +330,9 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     // ── 测试锁与唤醒都先于 handle*：宿主只覆盖 handle*，输入不越过这两道守卫。
     // ── Test lock and wake first: hosts override handle*; their input never runs ahead of
     //    either guard.
+    /** 操作期间可禁用待机及其快捷键。 / Let modal gestures suppress idle mode and its shortcuts. */
+    protected boolean allowsIdleMode() { return getPresenceMode() == 0; }
+
     @Override public final boolean mouseClicked(double mx, double my, int btn) {
         // 运镜录制期间**所有点击都吞掉**（含侧栏隐藏后那块区域）：唯一取消入口是 Esc，
         // 避免观众/录制者点窗口聚焦时误触而被提前结束。
@@ -338,7 +341,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         if (editor.perfBench.isRunning()) return true;
         // 切换绑定在模组自有键位表（EditorKeys.IDLE_TOGGLE），不占原版键位。
         // The toggle binds in the mod's own key table (EditorKeys.IDLE_TOGGLE), not vanilla's.
-        boolean toggle = !isPixelEditorOpen() && getPresenceMode() == 0 && EditorKeys.matchesIdleToggleClick(btn);
+        boolean toggle = !isPixelEditorOpen() && allowsIdleMode() && EditorKeys.matchesIdleToggleClick(btn);
         return idle.mousePressed(btn, System.nanoTime(), toggle) || handleMouseClicked(mx, my, btn);
     }
     @Override public final boolean mouseReleased(double mx, double my, int btn) {
@@ -367,7 +370,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
             if (key == 256) editor.perfBench.cancel(); // GLFW_KEY_ESCAPE
             return true;
         }
-        boolean toggle = !isPixelEditorOpen() && getPresenceMode() == 0 && EditorKeys.matchesIdleToggle(key, editorMods());
+        boolean toggle = !isPixelEditorOpen() && allowsIdleMode() && EditorKeys.matchesIdleToggle(key, editorMods());
         return idle.keyPressed(key, System.nanoTime(), toggle) || handleKeyPressed(key, sc, mod);
     }
     @Override public final boolean keyReleased(int key, int sc, int mod) {

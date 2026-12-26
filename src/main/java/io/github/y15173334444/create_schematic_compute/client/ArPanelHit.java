@@ -3,11 +3,14 @@ package io.github.y15173334444.create_schematic_compute.client;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelBasis;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame.Ray;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelViewMath;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules.MoveRules;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 import java.util.function.DoublePredicate;
@@ -56,5 +59,52 @@ record ArPanelHit(Ray ray, float distance, boolean onHeader, double cx, double c
         var hit = mc.level.clip(new ClipContext(ray.origin(), end,
             ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, mc.player));
         return hit.getType() == HitResult.Type.MISS;
+    }
+
+    /** 准星射线与玩家可达球的远交点。第三人称和视角摇晃时相机不在眼位。
+     *  Far intersection with the player's reach sphere. The camera may be offset by third person or bobbing. */
+    static double reach(Ray ray, Vec3 eyes) {
+        Vec3 offset = ray.origin().subtract(eyes);
+        Vector3f d = ray.direction();
+        double b = offset.x * d.x + offset.y * d.y + offset.z * d.z;
+        double a = (double) d.x * d.x + (double) d.y * d.y + (double) d.z * d.z;
+        double disc = b * b + a * (MoveRules.MAX_REACH * MoveRules.MAX_REACH - offset.lengthSqr());
+        if (!(disc >= 0 && a > 0)) return 0;
+        return Math.max(0, (Math.sqrt(disc) - b) / a - 1e-6);
+    }
+
+    /** 推拉时在第一道墙前留少许余量，避免面板中心落在实体方块内。
+     *  Keep the centre just in front of the first wall, outside solid blocks. */
+    static double placementLimit(Minecraft mc, Ray ray) {
+        if (mc.player == null || mc.level == null) return 0;
+        double limit = Math.min(ArPanelDrag.MAX_DEPTH, reach(ray, mc.player.getEyePosition()));
+        if (!(limit >= ArPanelDrag.MIN_DEPTH)) return 0;
+        var hit = mc.level.clip(new ClipContext(ray.origin(), point(ray, limit),
+            ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, mc.player));
+        if (hit.getType() == HitResult.Type.MISS) return limit;
+        double at = ray.origin().distanceTo(hit.getLocation());
+        // Sable 可能返回局部命中点。此时只用遮挡结果，在世界射线上二分。
+        // Sable can return a local hit. In that case bisect the world ray using visibility alone.
+        if (!(at <= limit && point(ray, at).distanceToSqr(hit.getLocation()) < 1e-6)) {
+            double near = 0;
+            for (int i = 0; i < 10; i++) {
+                double mid = (near + limit) * .5;
+                if (clear(mc, ray, mid)) near = mid;
+                else limit = mid;
+            }
+            at = near;
+        }
+        return Math.max(0, at - .025);
+    }
+
+    /** 与服务端一致，中心不能在未加载区块或有碰撞体的方块内。
+     *  Match the server's loaded-chunk and centre-block collision checks. */
+    static boolean canPlace(Minecraft mc, Vector3d target) {
+        if (mc.player == null || mc.level == null || !MoveRules.inWorld(target.x, target.y, target.z)) return false;
+        Vec3 eye = mc.player.getEyePosition();
+        if (!MoveRules.withinPlayerReach(eye.x, eye.y, eye.z, target.x, target.y, target.z)) return false;
+        BlockPos pos = BlockPos.containing(target.x, target.y, target.z);
+        return mc.level.hasChunkAt(pos) && mc.level.getWorldBorder().isWithinBounds(pos)
+            && mc.level.getBlockState(pos).getCollisionShape(mc.level, pos).isEmpty();
     }
 }

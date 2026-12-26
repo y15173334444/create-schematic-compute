@@ -1,5 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.renderer;
 
+import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.WorldPose;
+import org.joml.Quaternionf;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -7,10 +9,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * AR 图面板显示位姿跟踪器：预测位姿与原版实体位置分开，权威位置始终保留，释放 / 被拒时滑回。
+ * AR 图面板显示位姿跟踪器：预测位姿与原版实体位置分开，放置等确认，被拒后滑回。
  * The AR panel's display-pose tracker: the prediction stays apart from the vanilla entity
- * position, the authoritative position is always kept, and the display glides back on release
- * or refusal.
+ * position, holds until confirmed and glides back on refusal.
  */
 class ArPanelPoseTrackerTest {
 
@@ -93,5 +94,124 @@ class ArPanelPoseTrackerTest {
         t.endPrediction(1, 2, 3);
         assertFalse(t.predicting());
         assertEquals(1, t.x(1), EPS);
+    }
+
+    @Test
+    void placementWaitsForBothPositionAndRotationAndSurvivesLateVanillaSync() {
+        var t = new ArPanelPoseTracker();
+        var original = new Quaternionf();
+        var rolled = new Quaternionf().rotateZ(0.65f);
+        t.predict(8, 70, -2, rolled);
+        t.awaitPlacement(0);
+
+        // 松手后到达的 MOVE 和旧解锚包都不能把面板拉回。 / Ignore delayed MOVE and detach updates.
+        t.onAuthority(8, 70, -2, 6, 69, -1);
+        t.onAuthorityPose(6, 69, -1, rolled, original, false);
+        t.onAuthorityPose(8, 70, -2, original, original, false);
+        assertTrue(t.predicting());
+        for (int i = 0; i < 100; i++) t.advance();
+        assertEquals(8, t.x(6), EPS);
+        assertEquals(70, t.y(69), EPS);
+        assertEquals(-2, t.z(-1), EPS);
+        assertTrue(Math.abs(t.orientation(original).dot(rolled)) > .999999f);
+
+        // 完整确认先到，原版坐标可能要到下一次实体同步才更新。 / Confirmation can beat vanilla tracking.
+        var opposite = new Quaternionf(-rolled.x, -rolled.y, -rolled.z, -rolled.w);
+        t.onAuthorityPose(8, 70, -2, opposite, original, false);
+        assertFalse(t.predicting());
+        assertFalse(t.holdPlacement(ArPanelPoseTracker.PLACEMENT_WAIT_NS, 6, 69, -1, original));
+        for (int i = 0; i < 100; i++) t.advance();
+        assertEquals(8, t.x(6), EPS);
+        assertEquals(70, t.y(69), EPS);
+        assertEquals(-2, t.z(-1), EPS);
+        assertTrue(Math.abs(t.orientation(original).dot(rolled)) > .999999f);
+        t.onAuthority(8, 70, -2, 8, 70, -2);
+        t.advance();
+        assertEquals(8, t.x(8), EPS);
+    }
+
+    @Test
+    void laggingVanillaMovementCannotDisplaceAConfirmedPoseDuringHandoff() {
+        var t = new ArPanelPoseTracker();
+        var q = new Quaternionf();
+        t.predict(8, 70, -2, q);
+        t.awaitPlacement(0);
+        t.onAuthorityPose(8, 70, -2, q, q, false);
+        t.onAuthority(8, 70, -2, 6, 69, -1);
+        for (int i = 0; i < 20; i++) t.advance();
+        assertEquals(8, t.x(6), EPS);
+        t.onAuthority(8, 70, -2, 8, 70, -2);
+        for (int i = 0; i < 20; i++) t.advance();
+        assertEquals(8, t.x(8), EPS);
+        t.onAuthority(8, 70, -2, 9, 70, -2);
+        t.advance();
+        assertTrue(t.x(9) > 8);
+    }
+
+    @Test
+    void unconfirmedPlacementTimesOutOnceAndGlidesToLatestPose() {
+        var t = new ArPanelPoseTracker();
+        var original = new Quaternionf();
+        var rolled = new Quaternionf().rotateZ(1.2f);
+        t.predict(9, 64, 0, rolled);
+        t.awaitPlacement(100);
+        long deadline = 100 + ArPanelPoseTracker.PLACEMENT_WAIT_NS;
+        assertTrue(t.holdPlacement(deadline - 1, 5, 64, 0, original));
+        assertEquals(9, t.x(5), EPS);
+        assertFalse(t.holdPlacement(deadline, 6, 64, 0, original));
+        assertFalse(t.predicting());
+        t.advance();
+        assertTrue(t.x(6) < 9 && t.x(6) > 6);
+        float angle = t.orientation(original).angle();
+        assertTrue(angle > 0 && angle < rolled.angle());
+        for (int i = 0; i < 10; i++) t.advance();
+        assertEquals(6, t.x(6), EPS);
+        assertEquals(0, t.orientation(original).angle(), EPS);
+    }
+
+    @Test
+    void regrabCancelAndResummonOverrideThePendingPlacement() {
+        var t = new ArPanelPoseTracker();
+        var q = new Quaternionf().rotateZ(.7f);
+        t.predict(8, 64, 0, q);
+        t.awaitPlacement(0);
+        t.predict(9, 64, 0, q);
+        t.onAuthorityPose(8, 64, 0, q, q, false);
+        assertFalse(t.holdPlacement(ArPanelPoseTracker.PLACEMENT_WAIT_NS, 8, 64, 0, q));
+        assertTrue(t.predicting());
+        assertEquals(9, t.x(8), EPS);
+        t.awaitPlacement(200);
+        t.endPrediction(8, 64, 0, q);
+        assertFalse(t.awaitingPlacement());
+        assertFalse(t.predicting());
+
+        t.predict(10, 64, 0, q);
+        t.awaitPlacement(300);
+        t.onAuthorityPose(-50, 67, 0, new Quaternionf(), q, true);
+        assertFalse(t.awaitingPlacement());
+        assertFalse(t.predicting());
+        assertEquals(-50, t.x(8), EPS);
+        // 原地转动不会触发 lerpTo，朝向更新仍须接手。 / A turn in place need not trigger lerpTo.
+        t.onAuthorityOrientation(q);
+        t.advance();
+        assertEquals(-50, t.x(8), EPS);
+        assertTrue(Math.abs(t.orientation(new Quaternionf()).dot(q)) > .999999f);
+    }
+
+    @Test
+    void freshAnchorTakesOverFromConfirmedPlacementWithoutFollowingTheOldOne() {
+        var t = new ArPanelPoseTracker();
+        var q = new Quaternionf().rotateZ(1.2f);
+        t.followSubLevel(new WorldPose(2, 64, 0, q));
+        t.advance();
+        t.predict(8, 64, 0, q);
+        t.awaitPlacement(0);
+        t.onAuthorityPose(8, 64, 0, q, q, false);
+        assertFalse(t.followingSubLevel());
+        assertEquals(8, t.x(2), EPS);
+        t.followSubLevel(new WorldPose(8.25, 64, 0, q));
+        t.advance();
+        assertFalse(t.awaitingPlacement());
+        assertEquals(8.25, t.x(2), EPS);
     }
 }

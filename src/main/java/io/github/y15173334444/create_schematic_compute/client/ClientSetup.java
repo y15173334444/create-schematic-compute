@@ -71,6 +71,11 @@ public class ClientSetup {
             NeoForge.EVENT_BUS.addListener(RenderLevelStageEvent.class, ClientSetup::onLevelStage);
             NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre.class,
                 ClientSetup::onRenderGuiPre);
+            NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.MovementInputUpdateEvent.class, movement -> {
+                var mc = Minecraft.getInstance();
+                if (mc.screen instanceof ArGraphScreen ar && movement.getEntity() == mc.player)
+                    ar.applyMovement(movement.getInput());
+            });
             NeoForge.EVENT_BUS.addListener(ArPanelClientState::onUseItem);
             NeoForge.EVENT_BUS.addListener(LevelEvent.Unload.class, unload -> {
                 if (unload.getLevel().isClientSide() && unload.getLevel() == Minecraft.getInstance().level)
@@ -219,6 +224,7 @@ public class ClientSetup {
         float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         for (var p : tracked) p.arAdvanceSmoothing(partialTick);
         ArPanelFrame.capture(mc, event, tracked);
+        if (mc.screen instanceof ArGraphScreen ar) ar.updatePanelDrag(0);
     }
 
     public static void onRenderGuiPre(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre event) {
@@ -227,6 +233,7 @@ public class ClientSetup {
         // 先回收超额纹理，再画全部面板。 / Retire excess textures before drawing every visible panel.
         ArPanelContentSurface.renderAll(mc, ArPanelFrame.contentPanels());
         ArPanelRenderer.drawAllAtHudStage(mc, ArPanelFrame.panels());
+        if (mc.screen instanceof ArGraphScreen ar) ar.drawPlacement(event.getGuiGraphics());
         // 画布提交后，指针与运镜都已更新。 / The canvas pass has updated both pointer and camera.
         ArPanelStreams.afterRender(mc);
     }

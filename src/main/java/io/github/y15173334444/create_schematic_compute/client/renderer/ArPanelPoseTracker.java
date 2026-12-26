@@ -19,16 +19,20 @@ import org.joml.Quaternionf;
  *   <li><b>Sable 逻辑位姿帧间插值直出</b>（{@link #followSubLevel}）：调用方已按 {@code partialTick}
  *       完成 {@code sub.lastPose() → sub.logicalPose()} 的线性 + {@code slerp} 插值，本类直接
  *       输出该结果，<b>不做二次低通滤波</b>（消除 20/60/240fps 相对船体的帧率相关漂移）；</li>
- *   <li><b>本地拖动预测</b>（{@link #predict}）：优先于跟随显示，直写位置并保留按下时当前朝向
- *       （绝不跳回单位朝向）；松手 / 被拒后 {@link #endPrediction} 平滑回到最新权威位或插值目标。</li>
+ *   <li><b>本地拖动预测</b>（{@link #predict}）：优先显示抓取位姿，放置后等服务端确认。
+ *       超时或取消时由 {@link #endPrediction} 平滑回到权威位姿。</li>
  * </ol>
  * <p>The vanilla entity position is changed only by server sync — this class never {@code setPos}s.
  * Displayed pose has three sources: discrete server sync (batch-2 smoothstep for world-anchored
  * panels), direct Sable {@code lastPose → logicalPose} frame interpolation (zero secondary
  * low-pass filtering so panels stay locked to the hull at any FPS), and local drag prediction
- * (takes precedence over follow and preserves the panel's current orientation on press).</p>
+ * (takes precedence until placement is confirmed, cancelled or times out).</p>
  */
 public final class ArPanelPoseTracker {
+
+    // 允许最终同步晚于拖动流到达。拒绝或限流可能没有回包，等待必须有界。
+    // Let the final pose catch up with the drag stream. Refused or throttled requests may go unanswered.
+    static final long PLACEMENT_WAIT_NS = 500_000_000L;
 
     private final ArPanelSmoother smoother = new ArPanelSmoother();
     private final Quaternionf smoothFromQ = new Quaternionf();
@@ -38,6 +42,8 @@ public final class ArPanelPoseTracker {
     private final Quaternionf followQ = new Quaternionf();
 
     private boolean predicting;
+    private boolean awaitingPlacement;
+    private long placementStartNs;
     private boolean predOrientExplicit;
     private double px, py, pz;
 
@@ -60,11 +66,22 @@ public final class ArPanelPoseTracker {
     public void onAuthority(double prevDisplayX, double prevDisplayY, double prevDisplayZ,
                             double ax, double ay, double az) {
         if (predicting || followingSubLevel) return;
-        hasSnap = false;
+        // 原版相对位置有 1/4096 格量化。落位确认后若仍收到旧坐标，暂存平滑目标直到追上或超时。
+        // Relative positions use 1/4096 block units. Defer a lagging vanilla target until catch-up or timeout.
+        double unit = 1.0 / 4096;
+        hasSnap = hasSnap && awaitingPlacement
+            && (Math.abs(ax - snapX) > unit || Math.abs(ay - snapY) > unit || Math.abs(az - snapZ) > unit);
         if (!smoother.active()) {
             smoothOrientActive = false;
         }
         smoother.retarget(prevDisplayX, prevDisplayY, prevDisplayZ, ax, ay, az);
+    }
+
+    /** 原地旋转可仅收到 WORLD_ORIENT，保留已确认的位置。 / An in-place turn can sync only WORLD_ORIENT. */
+    public void onAuthorityOrientation(Quaternionf orient) {
+        if (!hasSnap) return;
+        snapQ.set(orient);
+        lastPosQ.set(orient);
     }
 
     /**
@@ -79,9 +96,13 @@ public final class ArPanelPoseTracker {
                                 Quaternionf curFallback, boolean snap) {
         Quaternionf q = ArPanelSableMath.isFiniteUnitQuaternion(orient)
             ? ArPanelSableMath.canonicalize(orient) : new Quaternionf(curFallback);
-        if (snap) {
+        // 首次 MOVE 解锚也会发完整包。只有最终位置和朝向都吻合才交接，原版位置可能还没跟上。
+        // The first MOVE also sends a detach pose. Match both position and rotation and hold until vanilla catches up.
+        boolean placed = awaitingPlacement && ax == px && ay == py && az == pz
+            && (!predOrientExplicit || Math.abs(predQ.dot(q)) >= 0.999999f);
+        if (snap || placed) {
+            if (snap) awaitingPlacement = false;
             predicting = false;
-            predOrientExplicit = false;
             followingSubLevel = false;
             smoother.clear();
             smoothOrientActive = false;
@@ -93,8 +114,9 @@ public final class ArPanelPoseTracker {
             lastPosQ = new Quaternionf(q);
             return;
         }
-        hasSnap = false;
         if (predicting || followingSubLevel) return;
+        awaitingPlacement = false;
+        hasSnap = false;
         boolean wasActive = smoother.active();
         double cx = wasActive ? smoother.curX() : (Double.isNaN(lastPosX) ? ax : lastPosX);
         double cy = wasActive ? smoother.curY() : (Double.isNaN(lastPosY) ? ay : lastPosY);
@@ -122,6 +144,7 @@ public final class ArPanelPoseTracker {
             followingSubLevel = false;
             return;
         }
+        if (!predicting) awaitingPlacement = false;
         hasSnap = false;
         if (!followingSubLevel) {
             smoother.clear();
@@ -160,6 +183,7 @@ public final class ArPanelPoseTracker {
      */
     public void predict(double x, double y, double z, @Nullable Quaternionf orient) {
         predicting = true;
+        awaitingPlacement = false;
         hasSnap = false;
         smoother.clear();
         smoothOrientActive = false;
@@ -172,6 +196,27 @@ public final class ArPanelPoseTracker {
         } else {
             predOrientExplicit = false;
         }
+    }
+
+    /** 放置后短暂保留预测位姿，计时归实体所有，关屏不影响。 / The entity owns this wait even after closing the screen. */
+    public void awaitPlacement(long nowNs) {
+        if (!predicting || awaitingPlacement) return;
+        awaitingPlacement = true;
+        placementStartNs = nowNs;
+    }
+
+    public boolean awaitingPlacement() { return awaitingPlacement; }
+
+    /** 等待确认或新局部锚点。超时仅回退尚未确认的预测。
+     *  Wait for confirmation or fresh local anchor data. Only an unconfirmed prediction rolls back on timeout. */
+    public boolean holdPlacement(long nowNs, double ax, double ay, double az, @Nullable Quaternionf orient) {
+        if (!awaitingPlacement) return false;
+        if (nowNs - placementStartNs < PLACEMENT_WAIT_NS) return true;
+        awaitingPlacement = false;
+        // 超时后允许较新的原版位置接手。 / Release any deferred vanilla movement after the grace period.
+        if (smoother.active()) hasSnap = false;
+        endPrediction(ax, ay, az, orient);
+        return false;
     }
 
     /**
@@ -191,6 +236,7 @@ public final class ArPanelPoseTracker {
     public void endPrediction(double ax, double ay, double az, @Nullable Quaternionf authorityOrient) {
         if (!predicting) return;
         predicting = false;
+        awaitingPlacement = false;
         hasSnap = false;
         Quaternionf fromQ = predOrientExplicit ? predQ : (lastPosQ != null ? lastPosQ : followQ);
         double tx = followingSubLevel ? fx : ax;

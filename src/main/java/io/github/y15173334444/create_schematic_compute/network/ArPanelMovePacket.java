@@ -1,9 +1,11 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
+import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableBridge;
 import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.WorldPose;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules.DragOwners;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules.DragPose;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules.MoveRules;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules.MoveRules.Decision;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules.MoveRules.Phase;
@@ -16,8 +18,11 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Quaternionf;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,13 +30,13 @@ import java.util.UUID;
 
 /**
  * Client→Server：AR 图面板移动（批 2 + 批 3 Sable 拖动暂停/释放重判）。拖动开始 {@link #PHASE_BEGIN}、
- * 拖动中约 100ms 一包的 {@link #PHASE_MOVE}（按住不动时 500ms 续租）、松手/取消的最终落点
- * {@link #PHASE_END}。
+ * 抓取期间约 100ms 一包的 {@link #PHASE_MOVE_POSE}（静止时 500ms 续租）、再次点击的最终落点
+ * {@link #PHASE_END_POSE}，或由 {@link #PHASE_CANCEL} 请求撤销本次移动。
  * Client→Server: AR panel moves (batch 2 + batch-3 Sable drag pause / release re-anchor) —
- * {@link #PHASE_BEGIN} on grab, throttled {@link #PHASE_MOVE} packets (~100 ms; 500 ms lease
- * renewal when held still) and final {@link #PHASE_END} on release or cancel.
+ * {@link #PHASE_BEGIN} on grab, throttled {@link #PHASE_MOVE_POSE} packets (~100 ms; 500 ms lease
+ * renewal when held still) and final {@link #PHASE_END_POSE} on drop or {@link #PHASE_CANCEL} to undo.
  *
- * <p><b>服务端权威</b>，裁定逻辑在 {@link MoveRules#decide}（纯逻辑，单测覆盖）：三种包先过同一道门
+ * <p><b>服务端权威</b>，裁定逻辑在 {@link MoveRules#decide}（纯逻辑，单测覆盖）：所有阶段先过同一道门
  * ——真实面板、发送者是<b>本面板操作者</b>、图和宿主仍有效、<b>玩家眼睛到面板当前位置
  * 的三维距离不超过 16 格</b>。所有权只由成功的起手取得；流包只许当前合法持有人续租，绝不自行
  * 抢占空闲锁。拖动进行期间暂停旧 Sable 锚跟随；松手（或超时 / 登出）收口后若拖动中发生过移动，
@@ -43,9 +48,16 @@ import java.util.UUID;
  *
  * @param entityId 面板实体 id / the panel entity id
  * @param phase   阶段 / the phase
- * @param x,y,z   请求落点（BEGIN 不读）/ the requested target (unread on BEGIN)
+ * @param x 落点横坐标 / target world X
+ * @param y 落点高度 / target world Y
+ * @param z 落点纵坐标 / target world Z
+ * @param qx 世界朝向四元数 X / world orientation quaternion X
+ * @param qy 世界朝向四元数 Y / world orientation quaternion Y
+ * @param qz 世界朝向四元数 Z / world orientation quaternion Z
+ * @param qw 世界朝向四元数 W / world orientation quaternion W
  */
-public record ArPanelMovePacket(int entityId, byte phase, double x, double y, double z)
+public record ArPanelMovePacket(int entityId, byte phase, double x, double y, double z,
+                                float qx, float qy, float qz, float qw)
     implements CustomPacketPayload {
 
     public static final Type<ArPanelMovePacket> TYPE =
@@ -55,8 +67,18 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
     public static final byte PHASE_BEGIN = 0;
     /** 拖动中的流包 / a mid-drag stream packet. */
     public static final byte PHASE_MOVE = 1;
-    /** 最终落点（松手 / 取消）/ the final target (release / cancel). */
+    /** 最终落点（松手）/ the final target on release. */
     public static final byte PHASE_END = 2;
+    // 完整位姿使用独立阶段码，旧位置包及 BEGIN 的字节布局保持不变。
+    // Distinct tags for full poses keep the legacy position packets and BEGIN byte-for-byte unchanged.
+    private static final byte PHASE_MOVE_POSE = 3;
+    private static final byte PHASE_END_POSE = 4;
+    /** 取消只传面板编号和阶段。 / Cancel carries only the panel id and phase. */
+    private static final byte PHASE_CANCEL = 5;
+
+    public ArPanelMovePacket(int entityId, byte phase, double x, double y, double z) {
+        this(entityId, phase, x, y, z, 0, 0, 0, 0);
+    }
 
     public static ArPanelMovePacket begin(int entityId) {
         return new ArPanelMovePacket(entityId, PHASE_BEGIN, 0, 0, 0);
@@ -66,8 +88,33 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
         return new ArPanelMovePacket(entityId, PHASE_MOVE, x, y, z);
     }
 
+    public static ArPanelMovePacket move(int entityId, double x, double y, double z, Quaternionf orient) {
+        return new ArPanelMovePacket(entityId, PHASE_MOVE_POSE, x, y, z, orient.x, orient.y, orient.z, orient.w);
+    }
+
     public static ArPanelMovePacket end(int entityId, double x, double y, double z) {
         return new ArPanelMovePacket(entityId, PHASE_END, x, y, z);
+    }
+
+    public static ArPanelMovePacket end(int entityId, double x, double y, double z, Quaternionf orient) {
+        return new ArPanelMovePacket(entityId, PHASE_END_POSE, x, y, z, orient.x, orient.y, orient.z, orient.w);
+    }
+
+    public static ArPanelMovePacket cancel(int entityId) {
+        return new ArPanelMovePacket(entityId, PHASE_CANCEL, 0, 0, 0);
+    }
+
+    private static boolean carriesOrientation(byte phase) {
+        return phase == PHASE_MOVE_POSE || phase == PHASE_END_POSE;
+    }
+
+    @Nullable Phase kind() {
+        return switch (phase) {
+            case PHASE_BEGIN -> Phase.BEGIN;
+            case PHASE_MOVE, PHASE_MOVE_POSE -> Phase.MOVE;
+            case PHASE_END, PHASE_END_POSE, PHASE_CANCEL -> Phase.END;
+            default -> null;
+        };
     }
 
     public static final StreamCodec<ByteBuf, ArPanelMovePacket> CODEC = new StreamCodec<>() {
@@ -75,16 +122,28 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
             var b = new FriendlyByteBuf(buf);
             int id = b.readVarInt();
             byte phase = b.readByte();
+            if (phase == PHASE_CANCEL) return cancel(id);
             double x = b.readDouble(), y = b.readDouble(), z = b.readDouble();
+            if (carriesOrientation(phase)) {
+                return new ArPanelMovePacket(id, phase, x, y, z,
+                    b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat());
+            }
             return new ArPanelMovePacket(id, phase, x, y, z);
         }
         @Override public void encode(ByteBuf buf, ArPanelMovePacket p) {
             var b = new FriendlyByteBuf(buf);
             b.writeVarInt(p.entityId);
             b.writeByte(p.phase);
+            if (p.phase == PHASE_CANCEL) return;
             b.writeDouble(p.x);
             b.writeDouble(p.y);
             b.writeDouble(p.z);
+            if (carriesOrientation(p.phase)) {
+                b.writeFloat(p.qx);
+                b.writeFloat(p.qy);
+                b.writeFloat(p.qz);
+                b.writeFloat(p.qw);
+            }
         }
     };
 
@@ -159,19 +218,29 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
 
     @Override public @NotNull Type<? extends CustomPacketPayload> type() { return TYPE; }
 
+    /** 非法位姿也交给 decide，确保 END 释放持有者的锁。 / Let decide release the holder even on a bad END. */
+    Verdict checkTarget(double curX, double curY, double curZ, Vec3 eye) {
+        if (phase == PHASE_BEGIN || phase == PHASE_CANCEL) return Verdict.OK;
+        if (carriesOrientation(phase)) {
+            // 只接受单位四元数的舍入误差，正向比较也排除 NaN 和平方溢出。
+            // Allow only unit-quaternion roundoff. The positive check excludes NaN and overflow too.
+            float normSq = qx * qx + qy * qy + qz * qz + qw * qw;
+            if (!(Math.abs(normSq - 1f) <= 1e-4f)) return Verdict.BAD_COORDS;
+        }
+        return MoveRules.check(curX, curY, curZ, x, y, z, eye.x, eye.y, eye.z, null);
+    }
+
+    /** 旧包保留服务端朝向。实体应用时统一归一化。 / Legacy packets keep server orientation. The entity normalizes on apply. */
+    WorldPose targetPose(Quaternionf current) {
+        return new WorldPose(x, y, z, carriesOrientation(phase) ? new Quaternionf(qx, qy, qz, qw) : current);
+    }
+
     public void handle(IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer sp)) return;
             if (!(sp.level() instanceof ServerLevel sw)) return;
-            Phase kind = switch (phase) {
-                case PHASE_BEGIN -> Phase.BEGIN;
-                case PHASE_MOVE -> Phase.MOVE;
-                case PHASE_END -> Phase.END;
-                default -> null;
-            };
+            Phase kind = kind();
             if (kind == null) return;                                    // 未知阶段 / unknown phase
-            // 无效输入：非有限坐标 / invalid input: non-finite coordinates
-            if (kind != Phase.BEGIN && !MoveRules.finite(x, y, z)) return;
             if (!(sw.getEntity(entityId) instanceof ArPanelEntity panel)) return; // 真实面板 / a real panel
 
             BlockPos host = panel.getGraphPos();
@@ -182,14 +251,12 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
             // Settle any expired drags in this level first so decide's sweep never skips re-anchoring.
             tickExpiredDrags(sw, nowMs);
 
-            boolean wasHolderBefore = kind == Phase.END && OWNERS.isOwner(entityId, who, nowMs);
-            boolean movedBefore = wasHolderBefore && OWNERS.hasMoved(entityId, who, nowMs);
+            // END 裁定会销毁锁，先留住本人的有效快照。 / END consumes the claim, so retain the holder's snapshot.
+            var closing = kind == Phase.END ? OWNERS.liveClaim(entityId, who, nowMs) : null;
             // 仅能移动本人打开的面板，普通全屏编辑者与同图别的面板操作者都无权拖动。
             // Neither fullscreen editors nor operators of other panels of the same graph may move this panel.
             boolean bound = ArPanelSessions.sessionId(sp, panel) > 0;
-            Verdict target = kind == Phase.BEGIN ? Verdict.OK
-                : MoveRules.check(panel.getX(), panel.getY(), panel.getZ(), x, y, z,
-                    eye.x, eye.y, eye.z, null);
+            Verdict target = checkTarget(panel.getX(), panel.getY(), panel.getZ(), eye);
 
             // 在当前维度清扫作用域内跑 decide：绝不静默删掉其他维度面板的过期锁
             // Scope sweep inside decide to sw so other levels' expired locks are never silently dropped.
@@ -198,10 +265,24 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
                     EditSessionRegistry.getEditors(sw, host).contains(who),
                     bound && ArPanelSessions.canReach(sp, host),
                     MoveRules.distSq(panel.getX(), panel.getY(), panel.getZ(), eye.x, eye.y, eye.z),
-                    target, OWNERS, entityId, who, nowMs));
+                    target, OWNERS, entityId, who, nowMs, kind == Phase.BEGIN
+                        ? new DragPose(new WorldPose(panel.getX(), panel.getY(), panel.getZ(),
+                            panel.arWorldOrientation()), panel.arAnchor()) : null));
             if (d == Decision.GRABBED) return;                            // 起手不落位 / a grab moves nothing
-            if ((d == Decision.MOVED || d == Decision.SETTLED) && legalTarget(sw)) {
-                WorldPose next = new WorldPose(x, y, z, panel.arWorldOrientation());
+            if (phase == PHASE_CANCEL) {
+                if (closing == null) return;
+                // 取消与松手共用所有权和当前会话门，所有候选位姿都来自服务端。
+                // Cancel shares release's ownership and session gates. Every candidate is server-owned.
+                var restore = d == Decision.SETTLED && closing.start() != null
+                    ? closing.start().restore(anchor -> ArPanelSableBridge.resolveLogicalWorldPose(sw, anchor),
+                        pose -> legalTarget(sw, pose.x(), pose.y(), pose.z()))
+                    : null;
+                if (restore != null) panel.arRestoreDrag(restore.world(), restore.anchor());
+                else panel.arSettleDrag(sw, closing.moved(), true);
+                return;
+            }
+            if ((d == Decision.MOVED || d == Decision.SETTLED) && legalTarget(sw, x, y, z)) {
+                WorldPose next = targetPose(panel.arWorldOrientation());
                 if (d == Decision.MOVED) {
                     OWNERS.markMoved(entityId, who, nowMs);
                     panel.arMoveToWorldPose(next);
@@ -216,15 +297,15 @@ public record ArPanelMovePacket(int entityId, byte phase, double x, double y, do
             // 若拖动中移动过面板，就地重判锚定；若从未移动过则恢复旧锚。
             // Closing packet was refused after decide released the lock: re-anchor if the panel
             // moved mid-drag, otherwise leave the intact old anchor alone.
-            if (wasHolderBefore) {
-                panel.arSettleDrag(sw, movedBefore);
+            if (closing != null) {
+                panel.arSettleDrag(sw, closing.moved());
             }
         });
     }
 
     /** 落点合法性：区块已加载、世界边界内、中心不在实心方块里。
      *  Target legality: chunk loaded, inside the world border, centre not inside a solid block. */
-    private boolean legalTarget(ServerLevel sw) {
+    private static boolean legalTarget(ServerLevel sw, double x, double y, double z) {
         BlockPos bp = BlockPos.containing(x, y, z);
         if (!sw.isLoaded(bp) || !sw.getWorldBorder().isWithinBounds(bp)) return false;
         return sw.getBlockState(bp).getCollisionShape(sw, bp).isEmpty();

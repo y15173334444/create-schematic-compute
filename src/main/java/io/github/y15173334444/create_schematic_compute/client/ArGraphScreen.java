@@ -40,6 +40,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.HashSet;
 import java.util.Map;
@@ -59,14 +60,11 @@ import java.util.UUID;
  * graph survives host chunk untracking and exposes the standard editor op, receipt and
  * allowance interfaces. Hold Alt and drag to turn the camera.</p>
  *
- * <p><b>输入分流（批 2）</b>：内容 quad 上的事件交给编辑器（画布控件 / 节点 / 连线 / 缩放）；
- * 内容 quad 正上方的头栏带左键拖动 = 移动面板（相机平面内，抓取偏移不变），拖动中滚轮调深度；
- * Alt 拖动转视角。三条路径互斥：面板拖动期间吞掉其余事件、Alt 不起作用。</p>
- * <p><b>Input routing (batch 2)</b>: events on the content quad go to the editor (canvas
- * widgets / nodes / wires / zoom); a left-drag on the header band directly above the content
- * quad moves the panel (in the camera plane, grab offset preserved) and the wheel during that
- * drag changes the depth; Alt-drag turns the camera. The three are mutually exclusive: a panel
- * drag swallows everything else and Alt stays inert.</p>
+ * <p>左键点头栏抓起整块面板，再点左键放下。抓取时准星控制位置，右键调整朝向，滚轮调节距离。
+ * 面板内的编辑手势和 Alt 转视角仅在自由光标模式下生效。</p>
+ * <p>Click the header to carry the panel at the crosshair and click again to place it.
+ * Right-drag to orient and scroll to change depth. Editing and Alt look-around are
+ * available only while the cursor is free.</p>
  */
 public class ArGraphScreen extends AbstractGraphScreen {
 
@@ -98,8 +96,10 @@ public class ArGraphScreen extends AbstractGraphScreen {
     /** 转视角灵敏度（度/像素，实机可调）/ look sensitivity (degrees per pixel, tune in-game). */
     private static final double LOOK_SENS = 0.15;
 
-    // ── 头栏拖动（批 2）/ header drag (batch 2) ──
     private final ArPanelDrag panelDrag = new ArPanelDrag();
+    private final ArPanelCarry carry = new ArPanelCarry();
+    private boolean validPlacement;
+    private boolean onHeader;
     /** 最近一次投影到内容画布的坐标：拖动增量 = 相邻投影差。
      *  The latest projection onto the content canvas: a drag delta = consecutive projected positions. */
     private double lastCanvasX, lastCanvasY;
@@ -440,13 +440,10 @@ public class ArGraphScreen extends AbstractGraphScreen {
             joinSession();
             return;
         }
-        // 续租：按住不动也每 500ms 报一次当前目标（服务端拖动所有权 1.5s 失效）
-        // Lease renewal: report the current target every 500 ms even when held still (the
-        // server-side drag claim expires after 1.5 s).
-        if (panelDrag.active() && panelDrag.leaseDue(System.currentTimeMillis())) {
-            PacketDistributor.sendToServer(
-                ArPanelMovePacket.move(panelId, panelDrag.x(), panelDrag.y(), panelDrag.z()));
-        }
+        // 失焦即归还鼠标，避免切换窗口后仍在行走或旋转。
+        // Return the cursor on focus loss so walking or turning cannot stick across windows.
+        if (panelDrag.active() && !minecraft.isWindowActive()) cancelPanelDrag();
+        if (panelDrag.active() && panelDrag.leaseDue(System.currentTimeMillis())) sendMove();
         if (mediaEditor != null) mediaEditor.tick();
         else super.tick();
     }
@@ -511,6 +508,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         var hit = isPerfTestRunning() || looking || panelDrag.active() ? null : panelHit(
             mc.mouseHandler.xpos() * ArPanelContentSurface.layoutW() / Math.max(1, window.getScreenWidth()),
             mc.mouseHandler.ypos() * ArPanelContentSurface.layoutH() / Math.max(1, window.getScreenHeight()));
+        onHeader = hit != null && hit.onHeader() && canvasButtons.isEmpty();
         if (hit == null || !hit.onContent()) clearHover();
         else {
             hoverX = hit.cx();
@@ -542,8 +540,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     public void handleMouseMoved(double mx, double my) {
         if (!readyForEditing() || isPerfTestRunning()) return;
         if (panelDrag.active()) {
-            // 面板拖动期间画布输入隔离：只清 hover / canvas input stays isolated during a panel
-            // drag: only the hover is cleared.
+            carry.move(minecraft, panelDrag);
             clearHover();
             return;
         }
@@ -580,7 +577,11 @@ public class ArGraphScreen extends AbstractGraphScreen {
     public boolean handleMouseClicked(double mx, double my, int btn) {
         mediaClick.beginPress();
         if (!readyForEditing() || isPerfTestRunning()) return true;
-        if (panelDrag.active()) return true; // 面板拖动期间的点击一律吞掉 / clicks stay swallowed during a panel drag
+        if (panelDrag.active()) {
+            if (btn == 0) finishPanelDrag();
+            else if (btn == 1) carry.rightDown();
+            return true;
+        }
         if (looking) return true; // 转视角期间吞点击 / swallow clicks while looking
         ArPanelHit hit = panelHit(mx, my);
         if (hit == null) return false;
@@ -597,10 +598,9 @@ public class ArGraphScreen extends AbstractGraphScreen {
             }
             return handled;
         }
-        // 头栏带左键 = 抓面板（不进编辑器）/ left button on the header band = grab the panel
-        // (never reaches the editor)
+        // 左键点头栏抓起面板。 / Click the header to start carrying the panel.
         if (btn == 0 && hit.onHeader() && canvasButtons.isEmpty()) {
-            beginPanelDrag(hit);
+            beginPanelDrag();
             return true;
         }
         return false;
@@ -610,8 +610,12 @@ public class ArGraphScreen extends AbstractGraphScreen {
     public boolean handleMouseReleased(double mx, double my, int btn) {
         if (!readyForEditing() || isPerfTestRunning()) return true;
         if (panelDrag.active()) {
-            // 出界释放同样收口 / a release outside the panel wraps the drag up all the same
-            if (btn == 0) finishPanelDrag();
+            // 第一次松开左键保持抓取。 / Releasing the first click keeps the panel attached.
+            if (btn == 1) {
+                carry.move(minecraft, panelDrag);
+                carry.rightUp(panelDrag);
+                updatePanelDrag(0);
+            }
             return true;
         }
         // 释放不被 Alt 转视角吞掉：进行中的编辑拖动必须收到松手（否则闩死在拖动态）。
@@ -636,10 +640,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
     @Override
     public boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (!readyForEditing() || isPerfTestRunning()) return true;
-        if (panelDrag.active()) {
-            if (btn == 0) dragPanel(mx, my, 0);
-            return true; // 面板拖动期间吞掉其余按键的拖动 / other buttons stay swallowed
-        }
+        // mouseMoved 已经消费本次相对位移。 / mouseMoved already consumed this delta.
+        if (panelDrag.active()) return true;
         if (looking) {
             applyLook(mx, my);
             return true;
@@ -665,10 +667,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     public boolean handleMouseScrolled(double mx, double my, double sx, double sy) {
         if (!readyForEditing() || isPerfTestRunning()) return true;
         if (panelDrag.active()) {
-            // 拖动中滚轮 = 调深度（上滚拉近），沿本次滚轮的指针射线重算落点
-            // Wheel during the drag = depth (scroll up pulls closer), re-seated along the ray
-            // under this scroll event.
-            dragPanel(mx, my, sy);
+            updatePanelDrag(sy);
             return true;
         }
         if (looking) return true;
@@ -687,17 +686,18 @@ public class ArGraphScreen extends AbstractGraphScreen {
             return true;
         }
         if (isPerfTestRunning()) return true;
+        if (panelDrag.active()) {
+            if (key == GLFW.GLFW_KEY_ESCAPE) cancelPanelDrag();
+            else carry.key(minecraft.options, key, sc, true);
+            return true;
+        }
         // 保留子编辑器的 Alt 手势，例如 NBS 网格缩放。
         // Preserve child shortcuts, including Alt gestures on the NBS grid.
         if (mediaEditor != null) return mediaEditor.keyPressed(key, sc, mod);
-        // Alt 按下 = 转视角开始；其余键盘（含字符进 EditBox）走默认路由。面板拖动中 Alt 不起作用。
-        // Alt down = start look-around; other keys (chars into EditBoxes included) route
-        // as usual. Alt stays inert while a panel drag is in progress.
+        // 自由光标模式下 Alt 转视角。 / Alt turns the camera in free-cursor mode.
         if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_ALT || key == org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_ALT) {
-            if (!panelDrag.active()) {
-                looking = true;
-                hasLastMouse = false;
-            }
+            looking = true;
+            hasLastMouse = false;
             return true;
         }
         return super.handleKeyPressed(key, sc, mod);
@@ -706,6 +706,10 @@ public class ArGraphScreen extends AbstractGraphScreen {
     @Override
     public boolean handleKeyReleased(int key, int sc, int mod) {
         if (!readyForEditing() || isPerfTestRunning()) return true;
+        if (panelDrag.active()) {
+            carry.key(minecraft.options, key, sc, false);
+            return true;
+        }
         if (mediaEditor != null) return mediaEditor.keyReleased(key, sc, mod);
         if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_ALT || key == org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_ALT) {
             looking = false;
@@ -715,6 +719,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     }
 
     @Override protected boolean handleCharTyped(char ch, int mod) {
+        if (panelDrag.active()) return true;
         if (mediaEditor != null) return mediaEditor.charTyped(ch, mod);
         return !readyForEditing() || super.handleCharTyped(ch, mod);
     }
@@ -730,68 +735,83 @@ public class ArGraphScreen extends AbstractGraphScreen {
         hasLastMouse = true;
     }
 
-    // ── 头栏拖动 / header drag ──
+    // ── 准星放置 / Crosshair placement ──
 
-    /** 抓取：冻结相机平面（抓点深度）、记抓取偏移并锁定按下时的面板完整朝向，申请服务端所有权。
-     *  Grab: freeze the camera plane (at grab depth), record grab offset and lock the panel's
-     *  current full orientation on press, and claim server-side ownership. */
-    private void beginPanelDrag(ArPanelHit hit) {
-        ArPanelEntity p = panel();
-        var forward = crosshair();
-        if (p == null || forward == null) return;
-        Vec3 center = displayCenter(p);
-        Vec3 grab = ArPanelHit.point(hit.ray(), hit.distance());
-        if (!panelDrag.begin(vector(hit.ray().origin()), forward.direction(), vector(center),
-                vector(grab), System.currentTimeMillis())) return;
-        p.arPredict(center.x, center.y, center.z, p.arDisplayOrientation());
+    @Override protected boolean allowsIdleMode() {
+        return !panelDrag.active() && super.allowsIdleMode();
+    }
+
+    private void beginPanelDrag() {
+        var p = panel();
+        var ray = crosshair();
+        if (p == null || ray == null || !minecraft.isWindowActive()) return;
+        if (!panelDrag.begin(vector(ray.origin()), ray.direction(), vector(displayCenter(p)),
+                p.arDisplayOrientation(), System.currentTimeMillis())) return;
+        onHeader = false;
+        clearHover();
+        carry.capture(minecraft);
         PacketDistributor.sendToServer(ArPanelMovePacket.begin(panelId));
+        updatePanelDrag(0);
     }
 
     private static Vector3d vector(Vec3 v) {
         return new Vector3d(v.x, v.y, v.z);
     }
 
-    /** 平移和滚轮共享同一条抓点射线，近平行时只查玩家可达的线段。
-     *  Translation and wheel depth share a grab ray bounded by reach even at grazing angles. */
-    private void dragPanel(double mx, double my, double scroll) {
-        ArPanelEntity p = panel();
-        if (p == null || !ArPanelFrame.visible(p) || minecraft.player == null) return;
-        Ray ray = ArPanelFrame.pointer(mx, my);
-        if (ray == null) return;
-        double max = ArPanelMoveRules.MoveRules.MAX_REACH + panelDrag.grabRadius()
-            + ray.origin().distanceTo(minecraft.player.getEyePosition());
-        if (panelDrag.update(vector(ray.origin()), ray.direction(), scroll,
-                t -> t <= max && ArPanelHit.clear(minecraft, ray, t))) applyDragTarget();
+    void applyMovement(net.minecraft.client.player.Input input) {
+        if (panelDrag.active() && readyForEditing()) carry.movement(minecraft, input);
     }
 
-    /** 把当前目标写进显示位（本地预测，保留按下时的完整朝向；实体位置不动），到节流点才发包。
-     *  Write the current target into the display (local prediction, preserving the orientation
-     *  captured on press; entity pos untouched); packet only at the pacing point. */
-    private void applyDragTarget() {
-        ArPanelEntity p = panel();
-        if (p == null) return;
-        p.arPredict(panelDrag.x(), panelDrag.y(), panelDrag.z(), p.arDisplayOrientation());
+    void drawPlacement(GuiGraphics g) {
+        if (!readyForEditing()) return;
+        if (panelDrag.active()) ArPanelCarry.draw(g, minecraft, panelDrag, validPlacement);
+        else if (onHeader) g.drawCenteredString(minecraft.font, Component.translatable(
+            "gui." + SchematicCompute.MOD_ID + ".ar_panel.grab"), g.guiWidth() / 2, 9, 0xFFB9FFF4);
+    }
+
+    // 与渲染共用本帧的反投影。玩家走动、乘船时，即使不动鼠标也要更新位置。
+    // Unproject with the current render frame. Walking or riding moves the panel even with a still mouse.
+    void updatePanelDrag(double scroll) {
+        if (!panelDrag.active() || !readyForEditing()) return;
+        var p = panel();
+        var ray = crosshair();
+        validPlacement = p != null && ray != null && ArPanelFrame.visible(p)
+            && panelDrag.update(vector(ray.origin()), ray.direction(), scroll, Screen.hasShiftDown(),
+                ArPanelHit.placementLimit(minecraft, ray), target -> ArPanelHit.canPlace(minecraft, target));
+        if (!validPlacement) return;
+        p.arPredict(panelDrag.x(), panelDrag.y(), panelDrag.z(), panelDrag.orientation());
         if (panelDrag.pollStream(System.currentTimeMillis())) sendMove();
     }
 
     private void sendMove() {
-        PacketDistributor.sendToServer(
-            ArPanelMovePacket.move(panelId, panelDrag.x(), panelDrag.y(), panelDrag.z()));
+        PacketDistributor.sendToServer(ArPanelMovePacket.move(panelId,
+            panelDrag.x(), panelDrag.y(), panelDrag.z(), panelDrag.orientation()));
     }
 
-    /** 收口：最终落点必发（不经节流），结束本地预测——显示位滑回最新权威位、继续跟随同步。
-     *  Wrap up: the final target always goes (never throttled) and the local prediction ends —
-     *  the display glides back to the latest authoritative pose and keeps following sync. */
     private void finishPanelDrag() {
+        endPanelDrag(false);
+    }
+
+    private void cancelPanelDrag() {
+        endPanelDrag(true);
+    }
+
+    // 正常落点不经节流。取消只提交意图，由服务端恢复原位，光标在两条路径上都立即释放。
+    // Bypass throttling on drop. The server owns the rollback pose. Both paths release the cursor immediately.
+    private void endPanelDrag(boolean cancel) {
         if (!panelDrag.active()) return;
-        ArPanelEntity p = panel();
-        if (p != null) {
-            var orient = p.arDisplayOrientation();
-            PacketDistributor.sendToServer(
-                ArPanelMovePacket.end(panelId, panelDrag.x(), panelDrag.y(), panelDrag.z()));
-            p.arEndPrediction(orient);
-        }
         panelDrag.end();
+        carry.release(minecraft);
+        var p = panel();
+        if (p == null || minecraft.getConnection() == null || minecraft.level != panelWorld) return;
+        if (cancel) {
+            PacketDistributor.sendToServer(ArPanelMovePacket.cancel(panelId));
+            p.arEndPrediction();
+        } else {
+            PacketDistributor.sendToServer(ArPanelMovePacket.end(panelId,
+                panelDrag.x(), panelDrag.y(), panelDrag.z(), panelDrag.orientation()));
+            p.arAwaitPlacement();
+        }
     }
 
     // ── 指针射线与面板命中 / pointer ray and panel hit ──

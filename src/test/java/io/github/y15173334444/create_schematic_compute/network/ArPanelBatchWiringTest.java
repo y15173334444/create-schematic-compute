@@ -231,11 +231,13 @@ class ArPanelBatchWiringTest {
         assertTrue(rel > 0 && relEnd > rel);
         assertFalse(screen.substring(rel, relEnd).contains("looking"), "the release path ignores look mode");
 
-        // 面板拖动隔离画布输入：拖动期间的点击一律吞掉；释放（含出界）+ onClose + removed 都收口
-        // A panel drag isolates canvas input: clicks stay swallowed while it runs; release
-        // (off-panel included) + onClose + removed all wrap it up.
-        assertEquals(1, count(screen, "if (panelDrag.active()) return true;"), "clicks are swallowed during a panel drag");
-        assertEquals(3, count(screen, "finishPanelDrag();"), "release, close and removal all wrap the panel drag up");
+        // 点击头栏后松开仍抓取，下一次点击放下。 / Keep carrying after release and place on the next click.
+        String press = screen.substring(clicked, rel);
+        assertTrue(press.contains("if (btn == 0) finishPanelDrag();"));
+        assertFalse(screen.substring(rel, relEnd).contains("finishPanelDrag();"));
+        assertTrue(screen.contains("ArPanelMovePacket.cancel(panelId)"));
+        assertTrue(screen.contains("p.arAwaitPlacement()"));
+        assertEquals(3, count(screen, "finishPanelDrag();"), "second click, close and removal settle the panel");
         assertTrue(screen.contains("ArPanelMovePacket.end(panelId"), "the final target is sent unthrottled");
         assertTrue(screen.contains("ArPanelMovePacket.begin(panelId)"), "the grab claims ownership first");
         assertTrue(screen.contains("panelDrag.leaseDue(System.currentTimeMillis())"), "lease renewed while held still");

@@ -56,6 +56,19 @@ class ArPanelHitTest {
     }
 
     @Test
+    void placementLimitUsesPlayerReachEvenWhenTheCameraIsOffset() {
+        var dir = new Vector3f(0, 0, -1);
+        assertEquals(16, ArPanelHit.reach(new Ray(EYE, dir), EYE), 1e-5);
+        assertEquals(12, ArPanelHit.reach(new Ray(EYE.add(0, 0, -4), dir), EYE), 1e-5);
+        var offset = new Ray(EYE.add(4, 0, 0), dir);
+        double limit = ArPanelHit.reach(offset, EYE);
+        assertEquals(Math.sqrt(16 * 16 - 4 * 4), limit, 1e-5);
+        assertTrue(ArPanelHit.point(offset, limit).distanceTo(EYE) <= 16);
+        assertEquals(0, ArPanelHit.reach(new Ray(EYE.add(17, 0, 0), dir), EYE));
+        assertEquals(0, ArPanelHit.reach(new Ray(EYE, new Vector3f()), EYE));
+    }
+
+    @Test
     void missedRaysNeverQueryWorldVisibility() {
         for (Ray ray : new Ray[] {toward(1.1f, 0), toward(0, .61f), toward(0, .8f),
                 new Ray(EYE, new Vector3f(0, 0, 1)), new Ray(EYE, new Vector3f(1, 0, 0))}) {
@@ -65,23 +78,36 @@ class ArPanelHitTest {
     }
 
     @Test
-    void blockedWheelAndTranslationLeaveDepthAndReleaseAtLastVisibleGrab() {
+    void distantHeaderGrabFollowsTheCrosshairAndKeepsTheLastSafePose() {
         var drag = new ArPanelDrag();
         var eye = new Vector3d(EYE.x, EYE.y, EYE.z);
         var center = new Vector3d(CENTER.x, CENTER.y, CENTER.z);
-        var grab = new Vector3d(center).add(.25, .68, 0);
-        assertTrue(drag.begin(eye, new Vector3f(0, 0, -1), center, grab, 0));
-        assertTrue(drag.update(eye, toward(.5f, .68f).direction(), 0, t -> t < 3.2));
-        assertEquals(center.x + .25, drag.x(), 1e-6);
-        assertFalse(drag.update(eye, toward(-.5f, .68f).direction(), 0, t -> false));
-        assertFalse(drag.update(eye, toward(.5f, .68f).direction(), -1, t -> t < 3.2));
-        assertEquals(3, drag.depth(), 1e-6);
+        var forward = new Vector3f(0, 0, -1);
+        assertTrue(behindHalfWall(.5f, .68f).onHeader());
+        assertTrue(drag.begin(eye, forward, center, new Quaternionf(), 0));
+
+        // 准星遇墙时中心停在墙前，远坐标仍保留小数部分。 / Stop short of the wall without losing sub-block precision.
+        assertTrue(drag.update(eye, forward, 0, false, 1.875, point -> point.z > center.z));
+        assertEquals(eye.x, drag.x(), 1e-8);
+        assertEquals(eye.y, drag.y(), 1e-8);
+        assertEquals(eye.z - 1.875, drag.z(), 1e-8);
+        var accepted = drag.orientation();
+
+        // 不足一格或落点被拒时，续租和放下都沿用最后合法位姿。 / Keep the last safe pose for renewal and drop.
+        var side = new Vector3f(1, 0, 0);
+        drag.rotate(10, 5);
+        assertFalse(drag.update(eye, side, 1, false, .99, point -> fail("no room to place")));
+        assertFalse(drag.update(eye, side, -1, false, 16, point -> false));
         assertTrue(drag.leaseDue(500));
-        assertEquals(center.x + .25, drag.x(), 1e-6);
-        assertEquals(center.y, drag.y(), 1e-6);
-        assertEquals(center.z, drag.z(), 1e-6);
-        assertTrue(drag.update(eye, toward(.5f, .68f).direction(), 1, t -> t < 3.2));
-        assertEquals(2.5, drag.depth(), 1e-6);
-        assertEquals(center.z + .5, drag.z(), 1e-6);
+        assertEquals(1.875, drag.depth(), 1e-8);
+        assertEquals(eye.x, drag.x(), 1e-8);
+        assertEquals(eye.z - 1.875, drag.z(), 1e-8);
+        assertEquals(accepted, drag.orientation());
+
+        // 被拒的滚轮没有改掉原距离。 / Rejected wheel adjustments leave the requested distance intact.
+        assertTrue(drag.update(eye, side, 0, false, 16, point -> true));
+        assertEquals(3, drag.depth(), 1e-8);
+        assertEquals(eye.x + 3, drag.x(), 1e-8);
+        assertEquals(eye.z, drag.z(), 1e-8);
     }
 }
