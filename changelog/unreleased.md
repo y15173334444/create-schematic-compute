@@ -14,6 +14,12 @@
 
 - PR 测试与六平台原生构建改用支持 Node.js 24 的 GitHub Actions。项目继续使用 Java 21，并保留 PR 上的 Java 编译诊断。 / PR tests and native builds for all six platforms now use GitHub Actions that run on Node.js 24. The project continues to use Java 21 and report Java compiler diagnostics on pull requests.
 
+### 多人图编辑 / Collaborative graph editing
+
+- 普通图编辑器和显示布局中的队友光标改用 AR 面板同款 14 像素圆角箭头，保留彩色姓名。本机系统鼠标不变。 / Teammates in the graph and display layout editors now use the AR panel’s 14-pixel rounded arrow with color-coded names. Your system cursor stays unchanged.
+- 光标、拖线端点、节点、批注和显示组件的拖动预览每秒最多同步 24 次，接收端按本地帧率逐帧插值。大选区自动降频、分批发送，松手位置由服务端确认。 / Pointers, wire tips and drag previews for nodes, comments and display elements sync up to 24 times per second and interpolate at the viewer’s frame rate. Large selections use slower, batched updates. The server confirms final positions on release.
+- 修复队友在显示布局选中组件时，普通图中的同号节点可能被误锁的问题。 / Selecting a display element no longer blocks a graph node with the same ID.
+
 ### 图编辑器侧栏终端 / Graph editor terminal
 
 - 终端输入行支持 Ctrl+V（macOS 为 ⌘V）。粘贴只插入第一行，按回车才发送。 / Paste with Ctrl+V (⌘V on macOS). Only the first line is inserted. Press Enter to send it.
