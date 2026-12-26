@@ -46,7 +46,14 @@ class ArPanelPerfBenchTest {
         assertEquals(paint.indexOf("super.render("), paint.lastIndexOf("super.render("));
         assertFalse(paint.contains("renderGraphCanvas("), "no extra unmeasured pass");
         assertTrue(body(ar, "void renderBackground(").isEmpty(), "world blur would rebind the main target");
-        assertTrue(body(ar, "void render(").isEmpty(), "the transparent screen must not advance another frame");
+        // 透明屏只画本机光标，编辑和跑分仍由离屏画笔独占。
+        // Only the local cursor draws on the transparent screen. The surface owns all editor and benchmark frames.
+        String foreground = body(ar, "void render(");
+        assertTrue(foreground.contains("cursor.drawLocal("));
+        assertFalse(foreground.contains(".render(") || foreground.contains("paintEditorToSurface(")
+            || foreground.contains("renderGraphCanvas(") || foreground.contains("editorPainter"),
+            "the transparent screen must not advance another frame");
+        assertFalse(paint.contains("cursor.drawLocal("), "the local arrow must not be projected a second time");
     }
 
     @Test

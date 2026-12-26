@@ -99,6 +99,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     private final ArPanelDrag panelDrag = new ArPanelDrag();
     private final ArPanelCarry carry = new ArPanelCarry();
+    private final ArPanelCursor cursor = new ArPanelCursor();
     private boolean validPlacement;
     private boolean onHeader;
     /** 最近一次投影到内容画布的坐标：拖动增量 = 相邻投影差。
@@ -428,6 +429,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public void tick() {
+        // 资源重载等覆盖层会跳过 Screen.render。 / Overlays such as resource reloads skip Screen.render.
+        if (!minecraft.isWindowActive() || minecraft.getOverlay() != null) cursor.release();
         // 面板实体离场（被清 / 追踪丢失）：收口并关屏——没有面板就没有内容面。
         // The panel entity left (cleared / untracked): wrap up and close — no panel, no surface.
         var panel = panel();
@@ -465,6 +468,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         cancelPerfTestIfRunning();
         finishLayoutEdits();
         finishPanelDrag();
+        cursor.release();
         ArPanelContentSurface.clearEditorPainter(panelId, editorPainter);
         // 基类关屏会复位计数，先记录是否需要服务端纠正旁观图。
         // Record a needed spectator correction before the base screen clears the ledger.
@@ -483,6 +487,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         cancelPerfTestIfRunning();
         finishLayoutEdits();
         finishPanelDrag();
+        cursor.release();
         ArPanelContentSurface.clearEditorPainter(panelId, editorPainter);
         if (view != null && (view.getPendingLocalOps() > 0 || holdsGraphReference())) {
             refresh = true;
@@ -536,12 +541,16 @@ public class ArGraphScreen extends AbstractGraphScreen {
         // The offscreen surface already has a backdrop. Vanilla world blur would rebind the main target.
     }
 
-    /** 全屏透明：内容全在世界面板上 / the full screen stays transparent; content lives on the world panel. */
+    /** 自由光标用窗口 GUI 坐标绘制，移出面板时仍可见。抓取只用准星。
+     *  Draw the free cursor in window GUI coordinates even off-panel. Carrying uses just the reticle. */
     @Override
     public void render(GuiGraphics g, int mx, int my, float pt) {
-        // 有意留空（不画背景/不画控件）：指针即系统光标，位置语义由面板命中换算承担。
-        // Deliberately empty (no background, no widgets): the pointer is the OS cursor;
-        // the panel hit conversion carries the position semantics.
+        if (panelDrag.active() || minecraft.screen != this || !minecraft.isWindowActive()
+                || minecraft.getOverlay() != null) {
+            cursor.release();
+            return;
+        }
+        cursor.drawLocal(g, minecraft.getWindow().getWindow(), mx, my);
     }
 
     // ── 输入映射 / input mapping ──
@@ -759,6 +768,9 @@ public class ArGraphScreen extends AbstractGraphScreen {
                 p.arDisplayOrientation(), System.currentTimeMillis())) return;
         onHeader = false;
         clearHover();
+        // 抓取保存正常模式，放下和取消时才能照常把鼠标移回中心。
+        // Carry must save normal mode so dropping and cancelling can still recenter the mouse.
+        cursor.release();
         carry.capture(minecraft);
         PacketDistributor.sendToServer(ArPanelMovePacket.begin(panelId));
         updatePanelDrag(0);

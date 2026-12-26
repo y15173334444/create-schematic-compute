@@ -138,21 +138,13 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
                 case NBS, PIXEL -> media.render(state, host.getGraph(), owner, g, screen.width, screen.height, mx, my);
                 case BENCHMARK -> benchmark.render(state, editor, g, screen.width, screen.height);
             };
-            if (drawn && mx >= 0 && my >= 0) drawPointer(g, mx, my);
+            if (drawn && mx >= 0 && my >= 0) ArPanelCursor.draw(g, mx, my);
             return drawn;
         } catch (RuntimeException invalid) {
             SchematicCompute.LOGGER.debug("Invalid AR presentation for panel {}", panel.getId(), invalid);
             return false;
         } finally {
             g.disableScissor();
-        }
-    }
-
-    private static void drawPointer(GuiGraphics g, int x, int y) {
-        for (int row = 0; row < 9; row++) {
-            int w = row < 7 ? row + 1 : 9 - row;
-            g.fill(x, y + row, x + w, y + row + 1, 900, 0xFF151515);
-            if (w > 2 && row < 6) g.fill(x + 1, y + row, x + w - 1, y + row + 1, 901, 0xFFFFFFFF);
         }
     }
 
