@@ -216,6 +216,11 @@ public class AllPackets {
         registrar.playToServer(ArPanelSummonPacket.TYPE, ArPanelSummonPacket.CODEC,
                 rateLimited(ArPanelSummonPacket.TYPE, C2SPacketRateGuard.AR_PANEL_SUMMON, ArPanelSummonPacket::handle));
         registrar.playToClient(ArPanelOpenPacket.TYPE, ArPanelOpenPacket.CODEC, ArPanelOpenPacket::handle);
+        // AR 图面板移动（批 2）：拖动流 + 最终落点，服务端权威（校验与所有权见 ArPanelMovePacket）
+        // AR panel move (batch 2): the drag stream plus the final target, server-authoritative
+        // (validation and ownership in ArPanelMovePacket).
+        registrar.playToServer(ArPanelMovePacket.TYPE, ArPanelMovePacket.CODEC,
+                rateLimited(ArPanelMovePacket.TYPE, C2SPacketRateGuard.AR_PANEL_MOVE, ArPanelMovePacket::handle));
         // v1.2.4+: Multiplayer collaboration
         // 批 2：编辑 op opt-in 丢弃回执——限流拒绝以 REJECT 契约回执发回（堵 pendingLocalOps
         // 静默泄漏），其余类型无客户端挂起状态、保持静默。

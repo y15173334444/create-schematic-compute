@@ -264,6 +264,16 @@ public class C2SPacketRateGuard {
      *  amplification tier as presence). */
     public static final Policy DRAG_STREAM = new Policy(20, 10.0);
 
+    /** AR 图面板移动（批 2）：拖动中客户端 100ms 一包（10/s 持续）+ 起手 / 收口各一包；回填 12/s
+     *  ≥ 发送速率 → 桶恒满，合法玩家零拒绝；突发 20 吸收鼠标事件抖动与收口包。服务端每包至多
+     *  一次实体落位，由原版实体追踪（100ms 同步窗）带给观察者，无逐包广播放大。
+     *  AR panel move (batch 2): the client streams one packet per 100 ms (10/s sustained) plus
+     *  one each for grab and release; refill 12/s ≥ the send rate keeps the bucket full (zero
+     *  rejections for a legitimate dragger); burst 20 absorbs mouse-event jitter and the closing
+     *  packet. Each accepted packet moves the entity at most once, carried to observers by vanilla
+     *  entity tracking (a 100 ms sync window) — no per-packet broadcast amplification. */
+    public static final Policy AR_PANEL_MOVE = new Policy(20, 12.0);
+
     /** 单 (player × type) 桶的预算：突发容量 + 令牌回填速率。 / Budget for one
      *  (player × type) bucket: burst capacity + token refill rate. */
     public record Policy(int burstTokens, double refillPerSecond) { }

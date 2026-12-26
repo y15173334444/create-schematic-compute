@@ -262,6 +262,7 @@ public class SchematicCompute {
                 io.github.y15173334444.create_schematic_compute.network.SignalBus.clear();
                 io.github.y15173334444.create_schematic_compute.network.AudioBands.clear();
                 io.github.y15173334444.create_schematic_compute.network.EditSessionRegistry.clearAll();
+                io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket.clearServerState();
                 io.github.y15173334444.create_schematic_compute.graph.FormulaCompute.clearAll();
                 // R3 native 会话（§4.7-4）：世界级生命周期在停服撤柄——native 会话与程序
                 // 缓存随世界回收，跨世界零残留（下次使用方懒建新会话）。

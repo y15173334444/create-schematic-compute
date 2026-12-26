@@ -139,5 +139,13 @@ class SableAbsenceTest {
                 net.minecraft.server.level.ServerPlayer.class, net.minecraft.core.BlockPos.class, double.class)
             .invoke(null, (Object) null, (Object) null, 0.0);
         assertEquals(Boolean.FALSE, reach, "无 Sable 时 isWithinReachableRange(null,null,0) 应返回 false");
+
+        // 批 2 面板移动的宿主世界坐标换算入口同款：空参在 ModList 查询前短路
+        // The batch-2 panel-move entry (the host's world-space centre) follows the same rule:
+        // null args short-circuit before the ModList query.
+        Object centre = helper.getMethod("hostWorldCenter",
+                net.minecraft.world.level.Level.class, net.minecraft.core.BlockPos.class, org.joml.Vector3d.class)
+            .invoke(null, (Object) null, (Object) null, (Object) null);
+        assertNull(centre, "无 Sable 时 hostWorldCenter(null,null,null) 应返回 null");
     }
 }
