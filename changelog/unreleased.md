@@ -12,7 +12,7 @@
 
 ### 节点教程角色素材 / Node tutorial character assets
 
-- 收录[洛星遥的 Blockbench 模型与 19 段动画](../docs/node-tutorial-progress.md)。角色资产[单独保留所有权利](../assets-src/luo_xingyao/LICENSE)，不随模组打包。教程尚未接入游戏。 / Added [Luo Xingyao’s Blockbench model and 19 clips](../docs/node-tutorial-progress.md) to the repository. The character assets are [All Rights Reserved](../assets-src/luo_xingyao/LICENSE) and excluded from the mod JAR. The in-game tutorial is still pending.
+- 收录[洛星遥的 Blockbench 模型与 19 段动画](../docs/node-tutorial-progress.md)。角色资产[单独保留所有权利](../assets-src/luo_xingyao/LICENSE)，不随模组打包。教程尚未接入游戏。 / Added [StarryNight’s Blockbench model and 19 clips](../docs/node-tutorial-progress.md) to the repository. The character assets are [All Rights Reserved](../assets-src/luo_xingyao/LICENSE) and excluded from the mod JAR. The in-game tutorial is still pending.
 
 ### 持续集成 / Continuous integration
 
