@@ -1,6 +1,9 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
+import org.joml.Vector3d;
 import org.joml.Vector3f;
+
+import java.util.function.DoublePredicate;
 
 /**
  * AR 图面板的头栏拖动控制器（纯数学，可无头测试）。
@@ -33,7 +36,7 @@ public final class ArPanelDrag {
     public static final long LEASE_RENEW_MS = 500;
 
     private final Vector3f normal = new Vector3f();
-    private final Vector3f grabOffset = new Vector3f();
+    private final Vector3d grabOffset = new Vector3d();
     private double depth;
     private boolean active;
     private double x, y, z;
@@ -51,6 +54,9 @@ public final class ArPanelDrag {
     public double y() { return y; }
     public double z() { return z; }
 
+    /** 抓点到中心的距离，用于限制拖动时的射线长度。 / Grab-to-centre distance bounds drag rays. */
+    double grabRadius() { return grabOffset.length(); }
+
     /**
      * 按下抓取。抓点在眼后（法向深度 ≤ 0）时不成立，返回 false。
      * Grab on press. Fails (false) when the grab point is behind the eye (depth ≤ 0).
@@ -62,6 +68,12 @@ public final class ArPanelDrag {
      * @param nowMs       当前时刻（续租计时起点）/ now (the lease timer's origin)
      */
     public boolean begin(Vector3f eye, Vector3f camLook, Vector3f panelCenter, Vector3f hitWorld, long nowMs) {
+        return begin(new Vector3d(eye), camLook, new Vector3d(panelCenter), new Vector3d(hitWorld), nowMs);
+    }
+
+    /** 世界坐标保持双精度，远离原点时仍能保留抓取偏移。
+     *  Double-precision world positions preserve the grab offset far from spawn. */
+    boolean begin(Vector3d eye, Vector3f camLook, Vector3d panelCenter, Vector3d hitWorld, long nowMs) {
         normal.set(camLook);
         if (normal.lengthSquared() < 1e-12f) return false;
         normal.normalize();
@@ -90,14 +102,28 @@ public final class ArPanelDrag {
      * @param dir 单位指针射线 / the unit pointer ray
      */
     public void update(Vector3f eye, Vector3f dir) {
-        if (!active) return;
+        update(new Vector3d(eye), dir, 0, t -> true);
+    }
+
+    /**
+     * 先检查新抓点的可见性，再一起提交深度和目标。遮挡时保持上次的合法位置，
+     * 续租或松手不会带上被挡住的落点。检查射线上的抓点而非中心，露出的头栏仍可拖。
+     * Check visibility at the proposed grab point before committing depth and position together.
+     * A blocked move leaves renewals and release at the last accepted target. Even a partly
+     * exposed header is draggable because the grab point, not the centre, is tested.
+     */
+    boolean update(Vector3d eye, Vector3f dir, double scroll, DoublePredicate visibleAt) {
+        if (!active) return false;
         float denom = dir.dot(normal);
-        if (Math.abs(denom) < 1e-6f) return;
-        float t = (float) (depth / denom);
-        if (!(t > 0) || !Float.isFinite(t)) return;
+        if (!(denom > 1e-6f)) return false;
+        double nextDepth = wheelDepth(scroll);
+        double t = nextDepth / denom;
+        if (!(t > 0) || !Double.isFinite(t) || !visibleAt.test(t)) return false;
+        depth = nextDepth;
         x = eye.x + dir.x * t + grabOffset.x;
         y = eye.y + dir.y * t + grabOffset.y;
         z = eye.z + dir.z * t + grabOffset.z;
+        return true;
     }
 
     /**
@@ -110,9 +136,13 @@ public final class ArPanelDrag {
      * @param sy 滚轮增量（上为正）/ the scroll delta (positive = up)
      */
     public void wheel(double sy) {
-        if (!active || sy == 0 || !Double.isFinite(sy)) return;
+        if (active) depth = wheelDepth(sy);
+    }
+
+    private double wheelDepth(double sy) {
+        if (sy == 0 || !Double.isFinite(sy)) return depth;
         double d = depth - sy * WHEEL_STEP;
-        depth = Math.max(MIN_DEPTH, Math.min(MAX_DEPTH, d));
+        return Math.max(MIN_DEPTH, Math.min(MAX_DEPTH, d));
     }
 
     /**

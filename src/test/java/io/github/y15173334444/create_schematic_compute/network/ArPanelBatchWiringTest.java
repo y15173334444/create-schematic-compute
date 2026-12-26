@@ -201,7 +201,8 @@ class ArPanelBatchWiringTest {
         assertTrue(entity.contains("pose.predict(x, y, z);") && entity.contains("pose.endPrediction(getX(), getY(), getZ());"),
             "prediction lives on the display pose and ends back on the latest authority");
         String renderer = read("client/renderer/ArPanelRenderer.java");
-        assertTrue(renderer.contains("p.arDisplayX(), (float) p.arDisplayY(), (float) p.arDisplayZ()"),
+        assertTrue(renderer.contains("p.arDisplayX() - frame.eye.x") && renderer.contains("p.arDisplayY() - frame.eye.y")
+            && renderer.contains("p.arDisplayZ() - frame.eye.z"),
             "rendering reads the display pose");
         String screen = read("client/ArGraphScreen.java");
         assertTrue(screen.contains("displayCenter(p)"), "hit testing reads the same display pose");
@@ -247,8 +248,8 @@ class ArPanelBatchWiringTest {
     @Test
     void contentSurfaceRebindsItsFboAfterClearAndSplitsTheTwoSizes() throws IOException {
         String surface = read("client/renderer/ArPanelContentSurface.java");
-        int clear = surface.indexOf("s.target.clear(Minecraft.ON_OSX);");
-        int rebind = surface.indexOf("s.target.bindWrite(false);", clear);
+        int clear = surface.indexOf("target.clear(Minecraft.ON_OSX);");
+        int rebind = surface.indexOf("target.bindWrite(false);", clear);
         int paint = surface.indexOf("painter.paint(g, mc, iw, ih);");
         assertTrue(clear > 0 && rebind > clear && paint > rebind,
             "vanilla RenderTarget.clear ends with unbindWrite — re-bind this panel's FBO before painting");
@@ -269,10 +270,20 @@ class ArPanelBatchWiringTest {
         assertFalse(renderer.contains(".setUv1(0, 0)"), "no hurt-overlay UV1");
         assertTrue(renderer.contains("ArPanelViewMath.headerRect(hw, hh)"), "the header band is drawn from the hit-test rectangle");
         String setup = read("client/ClientSetup.java");
-        int surfaces = setup.indexOf("ArPanelContentSurface" + eol(setup) + "            .renderAll(mc, panels);");
-        int quads = setup.indexOf(".drawAllAtHudStage(mc, panels);");
+        int surfaces = setup.indexOf("ArPanelContentSurface.renderAll(mc, ArPanelFrame.contentPanels());");
+        int quads = setup.indexOf(".drawAllAtHudStage(mc, ArPanelFrame.panels());");
         assertTrue(surfaces > 0 && quads > surfaces, "content surface first, panel quads second");
-        assertTrue(setup.contains("p.arAdvanceSmoothing(partialTick);"),
-            "the smoothing / logical-pose interpolation advance runs once per frame with partialTick before both");
+        assertTrue(renderer.contains("emitFlatQuad(border, m, c,"), "blank screens keep their background");
+        assertTrue(read("client/ArPanelClientState.java").contains("for (var panel : ArPanelFrame.panels())"),
+            "all visible screens remain eligible for picking");
+        int pose = setup.indexOf("p.arAdvanceSmoothing(partialTick);");
+        int camera = setup.indexOf("ArPanelFrame.capture(mc, event, tracked);");
+        assertTrue(pose > 0 && camera > pose && surfaces > camera,
+            "update display poses before selecting panels and painting their surfaces");
+        assertTrue(setup.contains("RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES"),
+            "capture depth after solid blocks and before translucent glass");
+        assertTrue(setup.contains("ArPanelClientState::onUseItem"), "supplemental glass picking registered");
+        assertTrue(renderer.contains("ArPanelFrame.draw(mc,"), "panel quads use the captured depth");
+        assertFalse(renderer.contains("entitiesForRendering()"), "only the client panel index is visited");
     }
 }

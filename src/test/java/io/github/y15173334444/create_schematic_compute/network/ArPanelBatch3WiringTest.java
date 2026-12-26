@@ -117,7 +117,7 @@ class ArPanelBatch3WiringTest {
         assertTrue(entity.contains("anchorState.onDragDetachedOldAnchor();"),
             "first legal MOVE detaches old anchor immediately so spectators & dragger are not pulled back");
         assertTrue(setup.contains("event.getPartialTick().getGameTimeDeltaPartialTick(false)"),
-            "RenderGuiEvent.Pre must feed real partialTick into panel smoothing");
+            "The world pass must feed real partialTick into panel smoothing");
     }
 
     @Test

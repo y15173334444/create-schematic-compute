@@ -3,6 +3,7 @@ package io.github.y15173334444.create_schematic_compute.client;
 import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities;
 import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
+import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -16,6 +17,13 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.common.Tags;
 
 import java.util.HashMap;
 import java.util.List;
@@ -146,12 +154,60 @@ public final class ArPanelClientState {
             BusChannelHelper.syncBandsFromServer(busName, bands, graph);
     }
 
-    /** 右键可以命中没有本地 BE 的设备。已加载且没有任何图来源才提示未绑定。
-     *  A right-click may target a remote device. Only a loaded chunk with no source proves it unbound. */
+    /**
+     * 原版准星会先命中玻璃，也可能错过实体包围盒外的面板下沿。只为空手补拾取，
+     * 保留潜行、用物品、其他实体和普通方块的交互。
+     * Vanilla picking stops at glass and can miss the lower edge outside the entity box.
+     * Supplement only empty-hand picks. Leave sneaking, items, other entities and normal blocks alone.
+     */
+    public static void onUseItem(InputEvent.InteractionKeyMappingTriggered event) {
+        if (!event.isUseItem() || event.getHand() != InteractionHand.MAIN_HAND || ArPanelFrame.panels().isEmpty()) return;
+        Minecraft mc = Minecraft.getInstance();
+        var player = mc.player;
+        if (mc.level == null || player == null || mc.screen != null || player.isSpectator()
+                || player.isShiftKeyDown() || !player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty()
+                || !(mc.hitResult instanceof BlockHitResult block)) return;
+        if (block.getType() == HitResult.Type.BLOCK) {
+            var state = mc.level.getBlockState(block.getBlockPos());
+            if (!state.is(Tags.Blocks.GLASS_BLOCKS) && !state.is(Tags.Blocks.GLASS_PANES)) return;
+        }
+        var ray = ArGraphScreen.crosshair();
+        if (ray == null) return;
+        ArPanelEntity target = null;
+        double nearest = Double.POSITIVE_INFINITY;
+        for (var panel : ArPanelFrame.panels()) {
+            if (panel.level() != mc.level || !player.canInteractWithEntity(panel, 0)
+                    || !mc.level.getWorldBorder().isWithinBounds(panel.blockPosition())) continue;
+            var hit = ArGraphScreen.panelHit(mc, panel, ray);
+            if (hit != null && hit.distance() < nearest) {
+                nearest = hit.distance();
+                target = panel;
+            }
+        }
+        if (target == null) return;
+        // 玻璃后、面板前仍可能有可交互实体。 / Another entity may stand between the glass and the panel.
+        var end = ArPanelHit.point(ray, nearest);
+        if (ProjectileUtil.getEntityHitResult(player, ray.origin(), end, new AABB(ray.origin(), end).inflate(1),
+                e -> !(e instanceof ArPanelEntity) && !e.isSpectator() && e.isPickable(), nearest * nearest) != null)
+            return;
+        openPickedPanel(mc, target);
+        event.setCanceled(true);
+        event.setSwingHand(false);
+    }
+
+    /** 原版实体盒可能伸到墙前。重查真实交点，不能用包围盒前缘充当面板。
+     *  The entity box may protrude through a wall. Re-test the actual drawn surface. */
     static void interact(ArPanelEntity panel) {
         var mc = Minecraft.getInstance();
+        if (mc.player == null || panel.level() != mc.level || !mc.player.canInteractWithEntity(panel, 0)
+                || ArGraphScreen.panelHit(mc, panel, ArGraphScreen.crosshair()) == null) return;
+        openPickedPanel(mc, panel);
+    }
+
+    /** 右键可以命中没有本地 BE 的设备。已加载且没有任何图来源才提示未绑定。
+     *  A right-click may target a remote device. Only a loaded chunk with no source proves it unbound. */
+    private static void openPickedPanel(Minecraft mc, ArPanelEntity panel) {
         useWorld(mc.level);
-        if (mc.player == null || panel.level() != world) return;
         pendingOpenId = -1;
         if (view(panel) == null && world.hasChunkAt(panel.getGraphPos()) && !panel.hasBoundGraph()) {
             mc.player.displayClientMessage(Component.translatable("gui.create_schematic_compute.ar_panel.unbound"), true);

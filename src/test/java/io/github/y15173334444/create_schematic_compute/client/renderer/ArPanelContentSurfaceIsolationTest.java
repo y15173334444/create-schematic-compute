@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.renderer;
 
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorPerfSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,7 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -62,9 +66,80 @@ class ArPanelContentSurfaceIsolationTest {
     }
 
     @Test
-    void panelsNeverShareASamplingSlot() {
-        assertNotEquals(ArPanelContentSurface.textureLocation(7), ArPanelContentSurface.textureLocation(8));
-        assertNotEquals(ArPanelContentSurface.textureLocation(7), ArPanelContentSurface.textureLocation(7 + 1));
+    void samplingSlotsAreExclusiveAndBoundedAcrossEntityChurn() {
+        // 故意选择取模相同的 id，槽号不能直接取余。 / Deliberately collide entity ids modulo the cap.
+        int limit = EditorPerfSettings.MAX_AR_PANEL_CONTENT;
+        Set<Integer> selected = new HashSet<>();
+        var first = ArPanelContentSurface.surfaceFor(7);
+        for (int i = 0; i < limit; i++) {
+            int id = 7 + i * limit;
+            selected.add(id);
+            ArPanelContentSurface.surfaceFor(id);
+        }
+        var slots = selected.stream().map(ArPanelContentSurface::textureLocation).distinct().toList();
+        assertEquals(limit, slots.size());
+        assertThrows(IllegalStateException.class, () -> ArPanelContentSurface.surfaceFor(6));
+        assertEquals(limit, ArPanelContentSurface.surfaceCount());
+        int replaced = 7;
+        var stable = ArPanelContentSurface.textureLocation(7 + limit);
+        var recycled = ArPanelContentSurface.textureLocation(7);
+        assertNotEquals(stable, recycled);
+        int start = 7 + limit * limit;
+        for (int next = start; next < start + 100; next++) {
+            selected.remove(replaced);
+            selected.add(next);
+            assertEquals(List.of(recycled), ArPanelContentSurface.reconcile(selected));
+            assertNull(ArPanelContentSurface.textureLocation(replaced));
+            assertEquals(limit - 1, ArPanelContentSurface.surfaceCount());
+            assertNotSame(first, ArPanelContentSurface.surfaceFor(next));
+            assertEquals(recycled, ArPanelContentSurface.textureLocation(next));
+            assertEquals(stable, ArPanelContentSurface.textureLocation(7 + limit));
+            replaced = next;
+        }
+        assertEquals(Set.copyOf(slots), Set.copyOf(ArPanelContentSurface.reconcile(Set.of())));
+        assertEquals(0, ArPanelContentSurface.surfaceCount());
+    }
+
+    @Test
+    void loweringTheLimitDropsOldImagesAndRetainsTheHighSlotAcrossGrowth() {
+        int max = EditorPerfSettings.MAX_AR_PANEL_CONTENT;
+        for (int id = 1; id <= max; id++) ArPanelContentSurface.surfaceFor(id);
+        var kept = ArPanelContentSurface.surfaceFor(max);
+        assertEquals(max - 1, ArPanelContentSurface.reconcile(Set.of(max)).size());
+        for (int id = 1; id < max; id++) assertNull(ArPanelContentSurface.textureLocation(id));
+        assertEquals(1, ArPanelContentSurface.surfaceCount(), "blank screens allocate nothing");
+        for (int id = 1; id < max; id++) ArPanelContentSurface.surfaceFor(max + id);
+        assertSame(kept, ArPanelContentSurface.surfaceFor(max));
+        assertEquals(max, ArPanelContentSurface.surfaceCount());
+    }
+
+    @Test
+    void spectatorsReuseTheirCopyFor100msWhileEditorsRefreshEveryFrame() {
+        var a = ArPanelContentSurface.surfaceFor(1);
+        var b = ArPanelContentSurface.surfaceFor(2);
+        var viewer = newPainter(1);
+        var editor = newPainter(1);
+        assertTrue(a.needsPaint(viewer, false, 0, 1441, 813, 3));
+        a.painted(viewer, 0, 1441, 813, 3);
+        assertFalse(a.needsPaint(viewer, false, 99, 1441, 813, 3));
+        assertTrue(a.needsPaint(viewer, false, 100, 1441, 813, 3));
+        assertTrue(b.needsPaint(viewer, false, 1, 1441, 813, 3));
+        assertTrue(a.needsPaint(editor, true, 1, 1441, 813, 3));
+        a.painted(editor, 1, 1441, 813, 3);
+        assertTrue(a.needsPaint(editor, true, 1, 1441, 813, 3));
+        assertTrue(a.needsPaint(viewer, false, 2, 1441, 813, 3), "closing must clear editor widgets immediately");
+    }
+
+    @Test
+    void resizingChangingGuiScaleAndReplacingAnEntityBypassTheInterval() {
+        var s = ArPanelContentSurface.surfaceFor(1);
+        var viewer = newPainter(1);
+        s.painted(viewer, 0, 1441, 813, 3);
+        assertTrue(s.needsPaint(viewer, false, 1, 1442, 813, 3));
+        assertTrue(s.needsPaint(viewer, false, 1, 1441, 812, 3));
+        assertTrue(s.needsPaint(viewer, false, 1, 1441, 813, 2));
+        assertTrue(s.needsPaint(newPainter(1), false, 1, 1441, 813, 3));
+        assertFalse(s.needsPaint(viewer, false, 1, 1441, 813, 3));
     }
 
     @Test
@@ -78,39 +153,40 @@ class ArPanelContentSurfaceIsolationTest {
         };
 
         // 面板 1：有交互屏 → 编辑器画笔 / panel 1: interaction screen → the editor painter
-        assertSame(editor, ArPanelContentSurface.painterFor(1, factory));
+        assertSame(editor, ArPanelContentSurface.painterFor(1, true, factory));
         assertTrue(built.isEmpty(), "the focused panel never builds a spectator");
 
         // 面板 2 / 3：各自的旁观画笔，互不为同一实例、也不借用编辑器
         // Panels 2 / 3: one spectator each — distinct instances, never the editor's.
-        var s2 = ArPanelContentSurface.painterFor(2, factory);
-        var s3 = ArPanelContentSurface.painterFor(3, factory);
+        var s2 = ArPanelContentSurface.painterFor(2, false, factory);
+        var s3 = ArPanelContentSurface.painterFor(3, false, factory);
         assertNotSame(editor, s2);
         assertNotSame(s2, s3, "two graphs never resolve to one painter");
         assertEquals(1, built.get(2).get());
         assertEquals(1, built.get(3).get());
 
         // 同一面板逐帧复用同一个旁观画笔（缓存）/ the same panel reuses its spectator frame to frame
-        assertSame(s2, ArPanelContentSurface.painterFor(2, factory));
+        assertSame(s2, ArPanelContentSurface.painterFor(2, false, factory));
         assertEquals(1, built.get(2).get());
         assertEquals(2, ArPanelContentSurface.spectatorCount());
     }
 
     @Test
-    void leavingPanelReleasesItsPaintersAndRegistration() {
+    void unselectedPanelsReleaseSpectatorsAndLeaveScreenRegistrationsAlone() {
         ArPanelContentSurface.setEditorPainter(1, NOP);
-        var s2 = ArPanelContentSurface.painterFor(2, distinctFactory());
-        ArPanelContentSurface.painterFor(3, distinctFactory());
+        var s2 = ArPanelContentSurface.painterFor(2, false, distinctFactory());
+        ArPanelContentSurface.painterFor(3, false, distinctFactory());
 
-        // 只剩面板 1 在场：2 / 3 的旁观画笔与编辑器登记一并撤销
-        // Only panel 1 stays: the spectators and the registration of 2 / 3 are dropped.
-        List<Integer> stale = ArPanelContentSurface.reconcile(Set.of(1));
-        assertTrue(stale.isEmpty(), "no GL surfaces exist headless");
+        // 同一帧换屏时，旧名单不得丢弃新屏登记。 / A stale selection cannot undo a new screen's registration.
+        assertTrue(ArPanelContentSurface.reconcile(Set.of()).isEmpty());
         assertEquals(1, ArPanelContentSurface.editorPainterCount());
         assertEquals(0, ArPanelContentSurface.spectatorCount());
+        assertNotSame(NOP, ArPanelContentSurface.painterFor(1, false, distinctFactory()),
+            "a recycled entity id alone does not identify the focused editor");
+        assertSame(NOP, ArPanelContentSurface.painterFor(1, true, distinctFactory()));
 
         // 面板 2 回来：是新画笔，不是离场前那个实例 / panel 2 returns: a fresh painter, not the old one
-        var again = ArPanelContentSurface.painterFor(2, distinctFactory());
+        var again = ArPanelContentSurface.painterFor(2, false, distinctFactory());
         assertNotSame(s2, again);
     }
 
@@ -123,7 +199,7 @@ class ArPanelContentSurfaceIsolationTest {
         // 旧屏晚到的清理不得清掉新屏的登记 / a late close of the old screen must not clear the new one
         ArPanelContentSurface.clearEditorPainter(4, old);
         assertEquals(1, ArPanelContentSurface.editorPainterCount());
-        assertSame(newer, ArPanelContentSurface.painterFor(4, id -> NOP));
+        assertSame(newer, ArPanelContentSurface.painterFor(4, true, id -> NOP));
         // 自己清自己 / clearing itself works
         ArPanelContentSurface.clearEditorPainter(4, newer);
         assertEquals(0, ArPanelContentSurface.editorPainterCount());
@@ -132,7 +208,9 @@ class ArPanelContentSurfaceIsolationTest {
     @Test
     void leavingTheWorldDropsEveryRegistration() {
         ArPanelContentSurface.setEditorPainter(1, NOP);
-        ArPanelContentSurface.painterFor(2, id -> NOP);
+        ArPanelContentSurface.painterFor(2, false, id -> NOP);
+        ArPanelContentSurface.surfaceFor(1);
+        ArPanelContentSurface.surfaceFor(2);
         ArPanelContentSurface.releaseAll(null);
         assertEquals(0, ArPanelContentSurface.editorPainterCount());
         assertEquals(0, ArPanelContentSurface.spectatorCount());

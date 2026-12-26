@@ -1,17 +1,20 @@
 package io.github.y15173334444.create_schematic_compute.client.renderer;
 
-import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
+import io.github.y15173334444.create_schematic_compute.client.ArGraphScreen;
 import io.github.y15173334444.create_schematic_compute.client.ArPanelSpectatorView;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorPerfSettings;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
 import java.util.ArrayList;
@@ -50,18 +53,18 @@ import java.util.Set;
  * {@code GuiGraphics.applyScissor} expects, see {@link ArPanelViewMath}). The two meet only at
  * this class — the AR boundary.</p>
  *
- * <p><b>一板一面（批 2）</b>：每个面板实体一张独立离屏面（FBO + 复制纹理 + 纹理注册位），互不串图；
- * 面板不再被追踪即整面释放。有交互屏的面板画编辑器，其余面板画 {@link ArPanelSpectatorView}
- * （绑定宿主的真实图）——批 0 的测试图案已退役。</p>
- * <p><b>One surface per panel (batch 2)</b>: every panel entity owns its own offscreen surface
- * (FBO + copy texture + texture registration slot), so panels never share content; a panel that
- * is no longer tracked releases its whole surface. A panel with an interaction screen paints
- * the editor; every other panel paints the {@link ArPanelSpectatorView} (the bound host's real
- * graph) — the batch-0 test pattern is retired.</p>
+ * <p>入选的面板依次写入同一张 FBO，每块板保留独立复制纹理供 HUD 逐帧采样。
+ * 编辑器每帧更新，{@link ArPanelSpectatorView} 每 100 ms 更新。落选即释放该板的纹理。</p>
+ * <p>Selected panels paint into one FBO in turn. Each owns a separate copy for the HUD to
+ * sample every frame. Editors refresh every frame, spectators every 100 ms. A panel that
+ * leaves the selection releases its texture immediately.</p>
  */
 public final class ArPanelContentSurface {
 
     private ArPanelContentSurface() {}
+
+    // 空屏与离屏画布共用底色。 / Blank panels use the same background as the offscreen canvas.
+    static final float BG_R = 0.06f, BG_G = 0.08f, BG_B = 0.14f, BG_A = 0.92f;
 
     /** 物理画布尺寸 = 窗口物理像素。
      *  Physical canvas size = the window's physical pixels. */
@@ -115,11 +118,11 @@ public final class ArPanelContentSurface {
     public static final ResourceLocation TEXTURE_LOCATION =
         ResourceLocation.fromNamespaceAndPath(SchematicCompute.MOD_ID, TEXTURE_PATH);
 
-    /** 每面板一个采样位（TextureManager 注册口；{@code FboTexture} 包复制纹理的 GL id）。
-     *  One sampling slot per panel (registered with the TextureManager; the {@code FboTexture}
-     *  wraps the copy texture's GL id). */
-    public static ResourceLocation textureLocation(int entityId) {
-        return ResourceLocation.fromNamespaceAndPath(SchematicCompute.MOD_ID, TEXTURE_PATH + "/" + entityId);
+    /** HUD 只采样本帧入选面板。未入选的查询不分配资源。
+     *  The HUD only samples selected panels. Looking up an absent panel allocates nothing. */
+    public static @Nullable ResourceLocation textureLocation(int entityId) {
+        Surface surface = surfaces.get(entityId);
+        return surface == null ? null : surface.location;
     }
 
     /** 内容画笔：入参为已绑好的 FBO 上下文与逻辑画布尺寸（画笔只管画，不管绑定/投影）。
@@ -130,22 +133,60 @@ public final class ArPanelContentSurface {
         void paint(GuiGraphics g, Minecraft mc, int width, int height);
     }
 
-    /** 一面板一张离屏面。 / One offscreen surface per panel. */
-    private static final class Surface {
-        final int entityId;
-        final ResourceLocation location;
-        TextureTarget target;
-        final FboTexture texture = new FboTexture(0);
-        int copyTextureId;
-        int physW, physH;
+    private static final long SPECTATOR_INTERVAL_MS = 100;
+    private static TextureTarget target;
 
-        Surface(int entityId) {
-            this.entityId = entityId;
-            this.location = textureLocation(entityId);
+    /** 独立复制纹理的 GL id 由 TextureManager.release 经 AbstractTexture.releaseId 释放。
+     *  TextureManager.release calls AbstractTexture.releaseId to free this panel's copy. */
+    static final class Surface extends AbstractTexture {
+        final int slot;
+        final ResourceLocation location;
+        private int physW, physH;
+        private double guiScale;
+        private ContentPainter lastPainter;
+        private long lastPaintMs;
+
+        private Surface(int slot) {
+            this.slot = slot;
+            this.location = TEXTURE_LOCATION.withSuffix("/" + slot);
+        }
+
+        @Override public void load(ResourceManager manager) {
+            // 内容来自离屏复制，无资源文件。 / Content comes from the FBO, with no file to load.
+        }
+
+        boolean needsPaint(ContentPainter painter, boolean editing, long now, int w, int h, double scale) {
+            return editing || painter != lastPainter || w != physW || h != physH || scale != guiScale
+                || now - lastPaintMs >= SPECTATOR_INTERVAL_MS;
+        }
+
+        // 只在复制成功后记账。关屏、重新开屏、实体 id 复用都会换画笔。
+        // Commit only after copying. Closing, reopening or reusing an entity id changes the painter.
+        void painted(ContentPainter painter, long now, int w, int h, double scale) {
+            lastPainter = painter;
+            lastPaintMs = now;
+            physW = w;
+            physH = h;
+            guiScale = scale;
         }
     }
 
     private static final Map<Integer, Surface> surfaces = new HashMap<>();
+
+    /** NeoForge 按纹理路径永久缓存 RenderType，复用空闲槽位可限制路径总数。
+     *  NeoForge memoizes RenderTypes by texture path. Reuse free slots to bound that cache. */
+    static Surface surfaceFor(int panelId) {
+        return surfaces.computeIfAbsent(panelId, ignored -> {
+            // 调低上限时保留的纹理可能仍在高编号槽。 / Surviving textures may keep high slots after a limit decrease.
+            boolean[] used = new boolean[EditorPerfSettings.MAX_AR_PANEL_CONTENT];
+            for (Surface s : surfaces.values()) used[s.slot] = true;
+            for (int slot = 0; slot < used.length; slot++) {
+                if (!used[slot]) return new Surface(slot);
+            }
+            throw new IllegalStateException("AR panel selection exceeds the available texture slots");
+        });
+    }
+
     /** 有交互屏的面板 → 编辑器画笔（ArGraphScreen 注册）。 / panels with an interaction screen →
      *  the editor painter (registered by ArGraphScreen). */
     private static final Map<Integer, ContentPainter> editorPainters = new HashMap<>();
@@ -175,15 +216,18 @@ public final class ArPanelContentSurface {
     static int spectatorCount() { return spectators.size(); }
 
     /**
-     * 按在场面板对账：离场面板的旁观画笔 / 编辑器画笔登记一并撤销，返回待释放 GL 资源的离屏面 id。
-     * Reconcile against the live panels: spectators and editor-painter registrations of departed
-     * panels are dropped; returns the ids of surfaces whose GL resources are to be released.
+     * 释放落选板的旁观画笔和纹理槽位。编辑器由屏幕按引用撤销，不能由渲染名单决定寿命。
+     * Drop unselected spectators and texture slots. The screen unregisters its editor by
+     * reference, independently of the rendering selection.
      */
-    static List<Integer> reconcile(Set<Integer> live) {
-        List<Integer> stale = new ArrayList<>();
-        for (int id : surfaces.keySet()) if (!live.contains(id)) stale.add(id);
-        spectators.keySet().retainAll(live);
-        editorPainters.keySet().retainAll(live);
+    static List<ResourceLocation> reconcile(Set<Integer> selected) {
+        List<ResourceLocation> stale = new ArrayList<>();
+        surfaces.entrySet().removeIf(entry -> {
+            if (selected.contains(entry.getKey())) return false;
+            stale.add(entry.getValue().location);
+            return true;
+        });
+        spectators.keySet().retainAll(selected);
         return stale;
     }
 
@@ -192,39 +236,52 @@ public final class ArPanelContentSurface {
      * The panel's painter: the editor registration when an interaction screen is open, else the
      * spectator painter (cached per panel, built lazily through the factory).
      */
-    static ContentPainter painterFor(int panelId, java.util.function.Function<Integer, ContentPainter> spectatorFactory) {
-        ContentPainter ed = editorPainters.get(panelId);
+    static ContentPainter painterFor(int panelId, boolean focused,
+                                     java.util.function.Function<Integer, ContentPainter> spectatorFactory) {
+        ContentPainter ed = focused ? editorPainters.get(panelId) : null;
         if (ed != null) return ed;
         return spectators.computeIfAbsent(panelId, spectatorFactory);
     }
 
     /**
-     * 每帧入口（{@code RenderGuiEvent.Pre}）：逐面板写离屏面。
-     * Per-frame entry ({@code RenderGuiEvent.Pre}): paints every tracked panel's surface.
+     * 每帧入口（{@code RenderGuiEvent.Pre}）：只更新到期的内容面，几何仍每帧绘制。
+     * Per-frame entry ({@code RenderGuiEvent.Pre}): refresh only due textures. Geometry draws every frame.
      */
     public static void renderAll(Minecraft mc, List<ArPanelEntity> panels) {
-        Set<Integer> live = new HashSet<>();
-        for (var p : panels) live.add(p.getId());
-        for (int id : reconcile(live)) release(mc, surfaces.remove(id));
-        if (panels.isEmpty()) return;
+        if (panels.isEmpty() && surfaces.isEmpty() && target == null) return;
+        Set<Integer> selected = new HashSet<>();
+        for (var p : panels) selected.add(p.getId());
+        for (var location : reconcile(selected)) mc.getTextureManager().release(location);
+        if (panels.isEmpty()) {
+            releaseTarget(mc);
+            return;
+        }
 
+        final long now = Util.getMillis();
+        final int cw = canvasW(), ch = canvasH();
+        final double scale = mc.getWindow().getGuiScale();
         // 与 GameRenderer 的 GUI pass 同式的正交投影（未取整逻辑尺寸）
         // The same ortho projection as GameRenderer's GUI pass (the unrounded logical size).
         final float vw = (float) viewW(), vh = (float) viewH();
         // 画笔的整数布局尺寸 = Screen.width/height（向上取整的那一套）
         // The painter's integer layout size = Screen.width/height (the rounded-up set).
         final int iw = layoutW(), ih = layoutH();
-        // 画前先清空共享批次里可能滞留的顶点：它们归属主目标，绑 FBO 后再 flush 会画进离屏
-        // Drain any vertices still parked in the shared batch first: they belong to the main
-        // target — flushing after the FBO is bound would paint them offscreen.
+        // 即使复用全部旁观纹理，接下来的四边形也会切换深度目标，先提交主目标的顶点。
+        // Even if every copy is reused, the quad pass switches depth targets. Drain the main batch first.
         mc.renderBuffers().bufferSource().endBatch();
         for (var p : panels) {
-            Surface s = surfaces.computeIfAbsent(p.getId(), Surface::new);
-            ensureReady(mc, s);
-            if (spectators.get(p.getId()) instanceof ArPanelSpectatorView old && !old.shows(p))
-                spectators.remove(p.getId());
-            paint(mc, s, painterFor(p.getId(), id -> new ArPanelSpectatorView(p)),
-                vw, vh, iw, ih);
+            int id = p.getId();
+            Surface s = surfaceFor(id);
+            // 实体 id 可能已被新实体复用，切勿画出旧实体的交互屏或旁观图。
+            // Entity ids can be reused. Never paint the prior entity's editor or spectator.
+            if (spectators.get(id) instanceof ArPanelSpectatorView old && !old.shows(p))
+                spectators.remove(id);
+            boolean editing = mc.screen instanceof ArGraphScreen ar && ar.targets(p);
+            ContentPainter painter = painterFor(id, editing, ignored -> new ArPanelSpectatorView(p));
+            if (!s.needsPaint(painter, editing, now, cw, ch, scale)) continue;
+            if (s.lastPainter == null) mc.getTextureManager().register(s.location, s);
+            paint(mc, s, painter, vw, vh, iw, ih);
+            s.painted(painter, now, cw, ch, scale);
         }
     }
 
@@ -247,15 +304,17 @@ public final class ArPanelContentSurface {
             // The scissor must be off first: clear itself is scissored, so a leftover clip rect
             // would cut the clear too.
             RenderSystem.disableScissor();
-            s.target.setClearColor(0.06f, 0.08f, 0.14f, 0.92f);
-            s.target.clear(Minecraft.ON_OSX);
-            // 原版 RenderTarget.clear 末尾 unbindWrite() 回默认帧缓冲——清完必须重绑本面板的 FBO，
+            if (target == null) target = new TextureTarget(cw, ch, true, Minecraft.ON_OSX);
+            else if (target.width != cw || target.height != ch) target.resize(cw, ch, Minecraft.ON_OSX);
+            target.setClearColor(BG_R, BG_G, BG_B, BG_A);
+            target.clear(Minecraft.ON_OSX);
+            // 原版 RenderTarget.clear 末尾 unbindWrite() 回默认帧缓冲——清完必须重绑共享 FBO，
             // 否则画笔画进主目标、复制读的是默认帧缓冲（多板时串到别板/主画面）。
             // Vanilla RenderTarget.clear ends with unbindWrite() back to the default framebuffer —
-            // re-bind this panel's FBO after clearing, or the painter draws into the main target
+            // re-bind the shared FBO after clearing, or the painter draws into the main target
             // and the copy reads the default framebuffer (with several panels: the wrong board /
             // the main picture).
-            s.target.bindWrite(false);
+            target.bindWrite(false);
             // modelview 必须与原版 GUI 轮一致：translation(0, 0, 10000 − guiFarPlane)——把画布
             // z=0 挪进正交可见窗的负 z 区（置单位阵会被近平面整批裁掉；挂相机变换则坐标甩飞）。
             // The modelview must match the vanilla GUI pass: translation(0, 0,
@@ -276,14 +335,8 @@ public final class ArPanelContentSurface {
             // Fallback chain step 2: in this environment sampling a texture that has served as a
             // render target yields wrong content — copy the FBO into a plain texture after
             // painting; the world quad samples the copy. The only raw GL in this class.
-            if (s.copyTextureId == 0 || s.physW != cw || s.physH != ch) {
-                if (s.copyTextureId != 0) {
-                    com.mojang.blaze3d.platform.GlStateManager._deleteTexture(s.copyTextureId);
-                }
-                s.copyTextureId = com.mojang.blaze3d.platform.GlStateManager._genTexture();
-                s.physW = cw;
-                s.physH = ch;
-                com.mojang.blaze3d.platform.GlStateManager._bindTexture(s.copyTextureId);
+            s.bind();
+            if (s.physW != cw || s.physH != ch) {
                 org.lwjgl.opengl.GL11.glTexImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
                     org.lwjgl.opengl.GL11.GL_RGBA8, cw, ch, 0,
                     org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE,
@@ -296,18 +349,16 @@ public final class ArPanelContentSurface {
                     org.lwjgl.opengl.GL11.GL_TEXTURE_WRAP_S, org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE);
                 org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_WRAP_T, org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE);
-                s.texture.pointTo(s.copyTextureId);
             }
             // FBO 仍绑在 READ 面（bindWrite 绑 GL_FRAMEBUFFER = 读写两面）——此刻复制
             // The FBO is still bound on the read side (bindWrite binds GL_FRAMEBUFFER = both) —
             // copy now.
-            com.mojang.blaze3d.platform.GlStateManager._bindTexture(s.copyTextureId);
             org.lwjgl.opengl.GL11.glCopyTexSubImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
                 0, 0, 0, 0, cw, ch);
         } finally {
             mv.popMatrix();
             RenderSystem.applyModelViewMatrix();
-            s.target.unbindWrite();
+            if (target != null) target.unbindWrite();
             RenderSystem.setProjectionMatrix(prevProj, VertexSorting.ORTHOGRAPHIC_Z);
             // 主目标重绑（防御：任何中途异常都不能把 FBO 留成当前写入目标）
             // Rebind the main target defensively: no mid-frame exception may leave the FBO as
@@ -316,85 +367,24 @@ public final class ArPanelContentSurface {
         }
     }
 
-    /** 惰性建 FBO 并把纹理包装注册进 TextureManager（resize 只换 GL id，不重注册）。
-     *  Lazily create the FBO and register its wrapper with the TextureManager (a resize only
-     *  re-points the GL id; no re-registration). */
-    private static void ensureReady(Minecraft mc, Surface s) {
-        int w = canvasW(), h = canvasH();
-        if (s.target == null) {
-            s.target = new TextureTarget(w, h, true, Minecraft.ON_OSX);
-            s.texture.pointTo(s.target.getColorTextureId());
-            mc.getTextureManager().register(s.location, s.texture);
-        } else if (s.target.width != w || s.target.height != h) {
-            // 窗口尺寸变了 → FBO 随窗重建（复制纹理在 paint 里按尺寸差重建并接管采样）
-            // The window resized: rebuild the FBO at the new size (the copy texture re-allocates
-            // in paint and takes over sampling).
-            s.target.resize(w, h, Minecraft.ON_OSX);
-            s.texture.pointTo(s.target.getColorTextureId());
-        }
-        // 注意：复制纹理接管后（paint 的 pointTo(copyTextureId)）绝不能在后续帧把包装体
-        // re-point 回 FBO 纹理——那样会把采样源每帧踢回坏路径（2026-12-20 实证）。
-        // Note: once the copy texture takes over (pointTo(copyTextureId) in paint), never
-        // re-point the wrapper back at the FBO texture on later frames — that stomps the
-        // sampling source back onto the bad path every frame (proven 2026-12-20).
+    /** 销毁 FBO 会解绑写目标。空名单帧也要把后续 HUD 送回主目标。
+     *  Destroying the FBO unbinds the write target. Restore the main target even on an empty frame. */
+    private static void releaseTarget(Minecraft mc) {
+        if (target == null) return;
+        target.destroyBuffers();
+        target = null;
+        mc.getMainRenderTarget().bindWrite(true);
     }
 
-    /** 释放一张离屏面（渲染线程）。 / Release one surface (render thread). */
-    private static void release(Minecraft mc, Surface s) {
-        if (s == null) return;
-        if (s.copyTextureId != 0) {
-            com.mojang.blaze3d.platform.GlStateManager._deleteTexture(s.copyTextureId);
-            s.copyTextureId = 0;
-        }
-        if (s.target != null) {
-            s.target.destroyBuffers();
-            s.target = null;
-        }
-        mc.getTextureManager().release(s.location);
-    }
-
-    /** 离开世界：释放全部离屏面与登记（防跨世界残留）。 / Leaving the world: release every
-     *  surface and registration (nothing survives into the next world). */
+    /** 离开世界：释放共享写目标、各板采样纹理与画笔。
+     *  On world exit, release the shared target, per-panel sampling textures and painters. */
     public static void releaseAll(Minecraft mc) {
         if (mc != null) {
-            for (Surface s : surfaces.values()) release(mc, s);
+            for (Surface s : surfaces.values()) mc.getTextureManager().release(s.location);
+            releaseTarget(mc);
         }
         surfaces.clear();
         spectators.clear();
         editorPainters.clear();
-    }
-
-    /**
-     * 包 FBO color 纹理 id 的 {@link AbstractTexture}：让 {@code TextureStateShard} 走
-     * TextureManager 注册口采样到离屏纹理，不裸绑 GL。不拥有 GL id——释放归 {@link TextureTarget}。
-     * An {@link AbstractTexture} wrapping the FBO colour texture id, so the
-     * {@code TextureStateShard} samples the offscreen texture through the TextureManager
-     * registration path with no raw GL binding. Does not own the GL id — release stays with
-     * the {@link TextureTarget}.
-     */
-    private static final class FboTexture extends AbstractTexture {
-        FboTexture(int glId) {
-            this.id = glId;
-        }
-
-        void pointTo(int glId) {
-            this.id = glId;
-        }
-
-        @Override
-        public void load(ResourceManager manager) {
-            // 外部拥有纹理，无加载动作 / owned externally; nothing to load
-        }
-
-        @Override
-        public void releaseId() {
-            // no-op：id 归 RenderTarget，绝不能 glDelete
-            // no-op: the id belongs to the RenderTarget — never glDelete it.
-        }
-
-        @Override
-        public void close() {
-            // no-op，同 releaseId / no-op, same reason as releaseId
-        }
     }
 }

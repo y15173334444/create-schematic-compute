@@ -11,18 +11,23 @@ import io.github.y15173334444.create_schematic_compute.network.ArPanelJoinPacket
 import io.github.y15173334444.create_schematic_compute.network.ArPanelLeavePacket;
 import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket;
-import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelBasis;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface;
+import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame;
+import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame.Ray;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelViewMath;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
-import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
-import org.joml.Vector3f;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3d;
 
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -78,12 +83,9 @@ public class ArGraphScreen extends AbstractGraphScreen {
      *  The latest projection onto the content canvas: a drag delta = consecutive projected positions. */
     private double lastCanvasX, lastCanvasY;
     private boolean hasLastCanvas;
-    /** 最近一次指针射线与相机视线（拖动中滚轮调深后沿它重算落点）。
-     *  The latest pointer ray and camera look (the wheel re-seats the target along it mid-drag). */
-    private final Vector3f lastEye = new Vector3f();
-    private final Vector3f lastDir = new Vector3f();
-    private final Vector3f camLook = new Vector3f();
-    private boolean hasLastRay;
+    /** 仅转发从可见画布开始的手势，防止墙上按下、移回画布后误触。
+     *  Only gestures pressed on visible content may drag or release into the editor. */
+    private final Set<Integer> canvasButtons = new HashSet<>();
     /** 本屏在内容面登记的编辑器画笔（关屏 / 撤屏时按引用撤销）。 / the editor painter this screen
      *  registers with the content surface (unregistered by reference on close / removal). */
     private final ArPanelContentSurface.ContentPainter editorPainter = this::paintEditorToSurface;
@@ -108,7 +110,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
             && ArPanelGraph.matchesOpening(packet, sessionId, panelId, panelUuid, blockPos);
     }
 
-    boolean targets(ArPanelEntity panel) {
+    /** 渲染和输入共用完整的面板身份。 / Rendering and input match the same complete panel identity. */
+    public boolean targets(ArPanelEntity panel) {
         return panel.level() == panelWorld && panel.getId() == panelId
             && panelUuid.equals(panel.getUUID()) && blockPos.equals(panel.getGraphPos());
     }
@@ -210,6 +213,10 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public void added() {
+        canvasButtons.clear();
+        hasLastCanvas = false;
+        looking = false;
+        clearHover();
         super.added(); // JOIN 协作会话 / join the collab session
         ArPanelContentSurface.setEditorPainter(panelId, editorPainter);
     }
@@ -284,6 +291,19 @@ public class ArGraphScreen extends AbstractGraphScreen {
                 "gui." + SchematicCompute.MOD_ID + ".ar_panel.joining"), w / 2, h / 2 - 4, 0xFF9AA7B8);
             return;
         }
+        // 光标不动时船体或遮挡物也会移动。仅重算悬停，不生成编辑器拖动事件。
+        // Ships and occluders can move under a stationary cursor. Refresh hover without dragging.
+        // 和 MouseHandler 一样使用窗口尺寸（高 DPI 下与帧缓冲尺寸不同）。
+        // Match MouseHandler's window dimensions, which differ from the framebuffer on HiDPI.
+        var window = mc.getWindow();
+        var hit = looking || panelDrag.active() ? null : panelHit(
+            mc.mouseHandler.xpos() * ArPanelContentSurface.layoutW() / Math.max(1, window.getScreenWidth()),
+            mc.mouseHandler.ypos() * ArPanelContentSurface.layoutH() / Math.max(1, window.getScreenHeight()));
+        if (hit == null || !hit.onContent()) clearHover();
+        else {
+            hoverX = hit.cx();
+            hoverY = hit.cy();
+        }
         int hx = (int) hoverX, hy = (int) hoverY;
         renderGraphCanvas(g, hx, hy, 0f);
         for (var r : renderables) r.render(g, hx, hy, 0f);
@@ -312,7 +332,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
             applyLook(mx, my);
             return;
         }
-        PanelHit hit = panelHit(mx, my);
+        ArPanelHit hit = panelHit(mx, my);
         if (hit == null || !hit.onContent()) {
             // 出界只清 hover：哨兵不交给编辑器——mouseMoved 收到 -1000 会让拖动中的节点飞走。
             // 编辑器的拖动冻结在最后有效点，松手时按最后有效点收尾。
@@ -322,8 +342,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
             clearHover();
             return;
         }
-        hoverX = hit.cx;
-        hoverY = hit.cy;
+        hoverX = hit.cx();
+        hoverY = hit.cy();
         super.handleMouseMoved(hoverX, hoverY);
     }
 
@@ -337,15 +357,16 @@ public class ArGraphScreen extends AbstractGraphScreen {
         if (!readyForEditing() || isPerfTestRunning()) return true;
         if (panelDrag.active()) return true; // 面板拖动期间的点击一律吞掉 / clicks stay swallowed during a panel drag
         if (looking) return true; // 转视角期间吞点击 / swallow clicks while looking
-        PanelHit hit = panelHit(mx, my);
+        ArPanelHit hit = panelHit(mx, my);
         if (hit == null) return false;
         if (hit.onContent()) {
+            canvasButtons.add(btn);
             rememberCanvas(hit);
-            return super.handleMouseClicked(hit.cx, hit.cy, btn);
+            return super.handleMouseClicked(hit.cx(), hit.cy(), btn);
         }
         // 头栏带左键 = 抓面板（不进编辑器）/ left button on the header band = grab the panel
         // (never reaches the editor)
-        if (btn == 0 && hit.onHeader()) {
+        if (btn == 0 && hit.onHeader() && canvasButtons.isEmpty()) {
             beginPanelDrag(hit);
             return true;
         }
@@ -363,7 +384,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
         // 释放不被 Alt 转视角吞掉：进行中的编辑拖动必须收到松手（否则闩死在拖动态）。
         // A release is never swallowed by Alt look-around: an in-flight editor drag must receive
         // it (or it latches in the dragging state).
-        PanelHit hit = panelHit(mx, my);
+        if (!canvasButtons.remove(btn)) return false;
+        ArPanelHit hit = panelHit(mx, my);
         boolean onContent = hit != null && hit.onContent();
         // 出界松手：用最后在面板上的画布点收尾——哨兵坐标不进编辑器的拖拽收尾
         //（连线落点 / 滚动条 / 多选提交都读松手坐标）。
@@ -371,7 +393,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         // reaches the editor's drag finishers (wire drop / scrollbars / multi-select commit
         // all read the release position).
         double[] r = ArPanelViewMath.releasePoint(hasLastCanvas, lastCanvasX, lastCanvasY,
-            onContent, onContent ? hit.cx : 0, onContent ? hit.cy : 0);
+            onContent, onContent ? hit.cx() : 0, onContent ? hit.cy() : 0);
         if (onContent) rememberCanvas(hit);
         return super.handleMouseReleased(r[0], r[1], btn);
     }
@@ -380,25 +402,26 @@ public class ArGraphScreen extends AbstractGraphScreen {
     public boolean handleMouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (!readyForEditing() || isPerfTestRunning()) return true;
         if (panelDrag.active()) {
-            if (btn == 0) dragPanel(mx, my);
+            if (btn == 0) dragPanel(mx, my, 0);
             return true; // 面板拖动期间吞掉其余按键的拖动 / other buttons stay swallowed
         }
         if (looking) {
             applyLook(mx, my);
             return true;
         }
-        PanelHit hit = panelHit(mx, my);
+        if (!canvasButtons.contains(btn)) return false;
+        ArPanelHit hit = panelHit(mx, my);
         // 出界：不转发（拖动冻结在最后在面板上的位置，哨兵不进节点拖拽）
         // Off-panel: not forwarded (the drag freezes at the last on-panel position; no
         // sentinel enters a node drag).
         if (hit == null || !hit.onContent()) return false;
         double[] d = hasLastCanvas
-            ? ArPanelViewMath.projectedDelta(lastCanvasX, lastCanvasY, hit.cx, hit.cy)
+            ? ArPanelViewMath.projectedDelta(lastCanvasX, lastCanvasY, hit.cx(), hit.cy())
             : new double[] {dx, dy};
         rememberCanvas(hit);
-        hoverX = hit.cx;
-        hoverY = hit.cy;
-        return super.handleMouseDragged(hit.cx, hit.cy, btn, d[0], d[1]);
+        hoverX = hit.cx();
+        hoverY = hit.cy();
+        return super.handleMouseDragged(hit.cx(), hit.cy(), btn, d[0], d[1]);
     }
 
     @Override
@@ -408,18 +431,14 @@ public class ArGraphScreen extends AbstractGraphScreen {
             // 拖动中滚轮 = 调深度（上滚拉近），沿本次滚轮的指针射线重算落点
             // Wheel during the drag = depth (scroll up pulls closer), re-seated along the ray
             // under this scroll event.
-            if (pointerRay(mx, my) != null) {
-                panelDrag.wheel(sy);
-                panelDrag.update(lastEye, lastDir);
-                applyDragTarget();
-            }
+            dragPanel(mx, my, sy);
             return true;
         }
         if (looking) return true;
-        PanelHit hit = panelHit(mx, my);
+        ArPanelHit hit = panelHit(mx, my);
         if (hit == null) return false;
         if (!hit.onContent()) return hit.onHeader(); // 头栏上滚轮不缩放 / no zoom on the header
-        return super.handleMouseScrolled(hit.cx, hit.cy, sx, sy);
+        return super.handleMouseScrolled(hit.cx(), hit.cy(), sx, sy);
     }
 
     @Override
@@ -472,21 +491,33 @@ public class ArGraphScreen extends AbstractGraphScreen {
     /** 抓取：冻结相机平面（抓点深度）、记抓取偏移并锁定按下时的面板完整朝向，申请服务端所有权。
      *  Grab: freeze the camera plane (at grab depth), record grab offset and lock the panel's
      *  current full orientation on press, and claim server-side ownership. */
-    private void beginPanelDrag(PanelHit hit) {
+    private void beginPanelDrag(ArPanelHit hit) {
         ArPanelEntity p = panel();
-        if (p == null || !hasLastRay) return;
-        Vector3f center = displayCenter(p);
-        Vector3f hitWorld = new Vector3f(lastDir).mul(hit.t).add(lastEye);
-        if (!panelDrag.begin(lastEye, camLook, center, hitWorld, System.currentTimeMillis())) return;
+        var forward = crosshair();
+        if (p == null || forward == null) return;
+        Vec3 center = displayCenter(p);
+        Vec3 grab = ArPanelHit.point(hit.ray(), hit.distance());
+        if (!panelDrag.begin(vector(hit.ray().origin()), forward.direction(), vector(center),
+                vector(grab), System.currentTimeMillis())) return;
         p.arPredict(center.x, center.y, center.z, p.arDisplayOrientation());
         PacketDistributor.sendToServer(ArPanelMovePacket.begin(panelId));
     }
 
-    /** 拖动 / drag step. */
-    private void dragPanel(double mx, double my) {
-        if (pointerRay(mx, my) == null) return;
-        panelDrag.update(lastEye, lastDir);
-        applyDragTarget();
+    private static Vector3d vector(Vec3 v) {
+        return new Vector3d(v.x, v.y, v.z);
+    }
+
+    /** 平移和滚轮共享同一条抓点射线，近平行时只查玩家可达的线段。
+     *  Translation and wheel depth share a grab ray bounded by reach even at grazing angles. */
+    private void dragPanel(double mx, double my, double scroll) {
+        ArPanelEntity p = panel();
+        if (p == null || !ArPanelFrame.visible(p) || minecraft.player == null) return;
+        Ray ray = ArPanelFrame.pointer(mx, my);
+        if (ray == null) return;
+        double max = ArPanelMoveRules.MoveRules.MAX_REACH + panelDrag.grabRadius()
+            + ray.origin().distanceTo(minecraft.player.getEyePosition());
+        if (panelDrag.update(vector(ray.origin()), ray.direction(), scroll,
+                t -> t <= max && ArPanelHit.clear(minecraft, ray, t))) applyDragTarget();
     }
 
     /** 把当前目标写进显示位（本地预测，保留按下时的完整朝向；实体位置不动），到节流点才发包。
@@ -521,92 +552,33 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     // ── 指针射线与面板命中 / pointer ray and panel hit ──
 
-    /** 一次指针射线与面板平面求交的结果。 / One pointer-ray ∩ panel-plane result. */
-    private static final class PanelHit {
-        final double cx, cy;     // 内容画布坐标 / content canvas coords
-        final float lx, ly;      // 面板局部坐标 / panel-local coords
-        final float halfW, halfH;
-        final float t;           // 射线参数 / ray parameter
-
-        PanelHit(double cx, double cy, float lx, float ly, float halfW, float halfH, float t) {
-            this.cx = cx; this.cy = cy; this.lx = lx; this.ly = ly;
-            this.halfW = halfW; this.halfH = halfH; this.t = t;
-        }
-
-        boolean onContent() { return ArPanelViewMath.onContent(lx, ly, halfW, halfH); }
-
-        boolean onHeader() { return ArPanelViewMath.onHeader(lx, ly, halfW, halfH); }
-    }
-
-    /**
-     * 指针 → 相机射线。NDC 分母取整数逻辑尺寸（鼠标事件坐标同源，向上取整），射线纵横比取窗口
-     * 物理宽高——与 {@code GameRenderer} 同构。顺带记下最近一次射线，供拖动中滚轮调深重算落点。
-     * Pointer → camera ray. The NDC denominators are the integer logical size (the event space,
-     * rounded up), the ray aspect the window's physical size — isomorphic to
-     * {@code GameRenderer}. Also records the latest ray for the mid-drag wheel re-seat.
-     *
-     * @return 单位方向；窗口无效时 null / the unit direction; null for an invalid window
-     */
-    private Vector3f pointerRay(double mx, double my) {
-        if (minecraft == null) return null;
-        Camera cam = minecraft.gameRenderer.getMainCamera();
-        var eye = cam.getPosition();
-        double fov = minecraft.options.fov().get();
-        Vector3f dir = ArPanelViewMath.pointerRay(mx, my,
-            ArPanelContentSurface.layoutW(), ArPanelContentSurface.layoutH(),
-            ArPanelContentSurface.canvasW(), ArPanelContentSurface.canvasH(), fov,
-            cam.getLookVector(), cam.getUpVector(), cam.getLeftVector());
-        if (dir == null) return null;
-        lastEye.set((float) eye.x, (float) eye.y, (float) eye.z);
-        lastDir.set(dir);
-        camLook.set(cam.getLookVector());
-        hasLastRay = true;
-        return dir;
-    }
-
-    private void rememberCanvas(PanelHit hit) {
-        lastCanvasX = hit.cx;
-        lastCanvasY = hit.cy;
+    private void rememberCanvas(ArPanelHit hit) {
+        lastCanvasX = hit.cx();
+        lastCanvasY = hit.cy();
         hasLastCanvas = true;
     }
 
-    /** 显示位中心（与 ArPanelRenderer 画的四边形同源）/ the displayed centre (the same source
-     *  ArPanelRenderer draws). */
-    private static Vector3f displayCenter(ArPanelEntity p) {
-        return new Vector3f((float) p.arDisplayX(), (float) p.arDisplayY(), (float) p.arDisplayZ());
+    private static Vec3 displayCenter(ArPanelEntity p) {
+        return new Vec3(p.arDisplayX(), p.arDisplayY(), p.arDisplayZ());
     }
 
-    /**
-     * 指针射线与面板平面求交 → 画布坐标 / 头栏带判定；射线不与平面相交返回 null。
-     * 面板位置取显示位（与 ArPanelRenderer 画的四边形同源）。画布坐标 = UV × 未取整逻辑尺寸
-     * （正交投影同式）。
-     * Intersect the pointer ray with the panel plane → canvas coords / header-band test; null
-     * when the ray misses the plane. The panel position is the display pose (the same source
-     * ArPanelRenderer draws). Canvas coords = UV × unrounded logical size (the ortho expression).
-     */
-    private PanelHit panelHit(double mx, double my) {
-        ArPanelEntity p = panel();
-        if (p == null) return null;
-        Vector3f dir = pointerRay(mx, my);
-        if (dir == null) return null;
+    /** 准星也通过绘制所用的相机反投影，包含视角摇晃。 / Unproject the crosshair with view bobbing. */
+    static @Nullable Ray crosshair() {
+        return ArPanelFrame.pointer(ArPanelContentSurface.layoutW() * 0.5, ArPanelContentSurface.layoutH() * 0.5);
+    }
 
-        // 完整显示基（含滚转，与 ArPanelRenderer 同源）
-        // Full display basis (roll included; the same source ArPanelRenderer draws).
-        ArPanelBasis.Basis basis = p.arDisplayBasis();
-        Vector3f c = displayCenter(p);
-        Vector3f localOrigin = new Vector3f(
-            (float) (lastEye.x - c.x), (float) (lastEye.y - c.y), (float) (lastEye.z - c.z));
-        float halfW = ArPanelEntity.PANEL_WIDTH / 2f;
-        float halfH = halfW * ArPanelContentSurface.aspect();
-        float[] loc = ArPanelBasis.rayPlaneLocal(localOrigin, dir, basis);
-        if (loc == null) return null;
-        if (ArPanelViewMath.onContent(loc[0], loc[1], halfW, halfH)) {
-            double[] uv = ArPanelViewMath.uvFromLocal(loc[0], loc[1], halfW, halfH);
-            double[] cv = ArPanelViewMath.canvasFromUv(uv[0], uv[1],
-                ArPanelContentSurface.viewW(), ArPanelContentSurface.viewH());
-            return new PanelHit(cv[0], cv[1], loc[0], loc[1], halfW, halfH, loc[2]);
-        }
-        return new PanelHit(ArPanelViewMath.OFF_PANEL, ArPanelViewMath.OFF_PANEL,
-            loc[0], loc[1], halfW, halfH, loc[2]);
+    private @Nullable ArPanelHit panelHit(double mx, double my) {
+        var p = panel();
+        return p == null ? null : panelHit(minecraft, p, ArPanelFrame.pointer(mx, my));
+    }
+
+    /** 普通右键和开屏光标均只命中本帧绘制的面板，包含 Sable 结构的滚转。
+     *  Both right-click and screen picking use this frame's drawn panels, including Sable roll. */
+    static @Nullable ArPanelHit panelHit(Minecraft mc, ArPanelEntity p, @Nullable Ray ray) {
+        if (ray == null || !ArPanelFrame.visible(p)) return null;
+        float hw = ArPanelEntity.PANEL_WIDTH / 2f;
+        return ArPanelHit.intersect(ray, displayCenter(p), p.arDisplayBasis(), hw,
+            hw * ArPanelContentSurface.aspect(), ArPanelContentSurface.viewW(), ArPanelContentSurface.viewH(),
+            t -> ArPanelHit.clear(mc, ray, t));
     }
 }

@@ -141,16 +141,27 @@ public class ArPanelEntity extends Entity {
     private static final Set<ArPanelEntity> LIVE =
         java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
+    // 客户端和集成服务端分开维护。按帧只访问面板，避免全世界实体扫描。
+    // Keep client and integrated server indices separate. Only visit panels each frame.
+    private static final Set<ArPanelEntity> CLIENT_PANELS =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+    private static final Set<ArPanelEntity> CLIENT_VIEW = java.util.Collections.unmodifiableSet(CLIENT_PANELS);
+
+    public static Set<ArPanelEntity> clientPanels() { return CLIENT_VIEW; }
+
+    public static void clearClientPanels() { CLIENT_PANELS.clear(); }
+
     @Override
     public void onAddedToLevel() {
         super.onAddedToLevel();
-        if (level() != null && !level().isClientSide) LIVE.add(this);
+        if (level() != null) (level().isClientSide ? CLIENT_PANELS : LIVE).add(this);
     }
 
     @Override
     public void onRemovedFromLevel() {
         super.onRemovedFromLevel();
-        LIVE.remove(this);
+        if (level() != null) (level().isClientSide ? CLIENT_PANELS : LIVE).remove(this);
     }
 
     /** 服务端当前在场的面板（仅服务端线程读）。 / The panels currently live (server thread only). */

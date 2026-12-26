@@ -5,16 +5,13 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
-import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
-import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 /**
@@ -22,11 +19,9 @@ import org.joml.Vector3f;
  * World renderer for the AR panel: a content quad sampling the offscreen texture plus
  * a thin border.
  *
- * <p>几何走 {@link ArPanelBasis}（右手系；det = −1 内容镜像——单测钉死）。内容自发光
- * （{@code POSITION_TEX_COLOR} 无光照贴图），与全息显示器同一口味。</p>
- * <p>Geometry via {@link ArPanelBasis} (right-handed; det = −1 mirrors the content — pinned
- * by unit tests). Content is self-illuminated ({@code POSITION_TEX_COLOR}, no lightmap),
- * matching the holographic monitor's taste.</p>
+ * <p>保持右手系与全亮采样。面板以相机相对坐标绘制，避免远坐标的浮点误差。</p>
+ * <p>Use right-handed geometry and fullbright sampling. Camera-relative coordinates
+ * preserve local precision far from the world origin.</p>
  */
 public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
 
@@ -58,56 +53,22 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
         // drawAllAtHudStage for the panel quads.
     }
 
-    /** 本客户端正在追踪的 AR 面板（渲染 / 内容面 / 平滑推进共用同一份名单）。
-     *  The AR panels this client is tracking (rendering, the content surfaces and the smoothing
-     *  advance all share this one list). */
-    public static java.util.List<ArPanelEntity> trackedPanels(Minecraft mc) {
-        var panels = new java.util.ArrayList<ArPanelEntity>();
-        if (mc.level == null) return panels;
-        for (var e : mc.level.entitiesForRendering()) {
-            if (e instanceof ArPanelEntity p) panels.add(p);
-        }
-        return panels;
-    }
-
     /**
-     * HUD 阶段统一出全部可见面板的四边形（世界矩阵手搭：视图 = 相机旋转共轭 × 平移 −eye，
-     * 投影 = getProjectionMatrix(fov)——与 GameRenderer 世界 pass 同构）。
-     * Draw every visible panel's quad at the HUD stage (hand-built world matrices:
-     * view = camera-rotation conjugate × translate −eye, projection =
-     * getProjectionMatrix(fov) — the same construction as the world pass).
-     *
-     * <p>位姿读显示位（{@code arDisplayX/Y/Z}：平滑逼近 / 本地拖动预测，与交互屏的点击命中同源）；
-     * 内容纹理逐面板独立（{@link ArPanelContentSurface#textureLocation}）；内容 quad 正上方出一条
-     * 头栏带（批 2 的拖动抓取把，矩形见 {@link ArPanelViewMath#headerRect}）。</p>
-     * <p>The pose reads the display pose ({@code arDisplayX/Y/Z}: smoothed approach / local drag
-     * prediction, the same source as the interaction screen's click hit test); the content
-     * texture is per panel ({@link ArPanelContentSurface#textureLocation}); a header band sits
-     * directly above the content quad (the batch-2 drag handle, rectangle per
-     * {@link ArPanelViewMath#headerRect}).</p>
-     *
-     * <p>已知取舍：HUD 阶段的场景深度缓冲已被 GUI 清除，面板**不被世界几何遮挡**
-     * （全息显示器虚像同款穿透先例）；批 5 如需遮挡再上深度预通道。</p>
-     * <p>Known trade-off: the scene depth is cleared before the HUD stage, so the panel
-     * is <b>not occluded by world geometry</b> (the monitor's virtual-image precedent);
-     * batch 5 can add a depth pre-pass if occlusion matters.</p>
+     * 画到主颜色与本帧世界深度组成的目标。内容、边框和头栏共享遮挡，不触碰 HUD 深度。
+     * Draw content, border and header against this frame's world depth, preserving HUD depth.
      */
     public static void drawAllAtHudStage(Minecraft mc, java.util.List<ArPanelEntity> panels) {
         if (panels.isEmpty()) return;
+        ArPanelFrame.draw(mc, frame -> draw(mc, panels, frame));
+    }
 
-        Camera cam = mc.gameRenderer.getMainCamera();
-        Vec3 eye = cam.getPosition();
-        Matrix4f view = new Matrix4f()
-            .rotation(cam.rotation().conjugate(new Quaternionf()))
-            .translate((float) -eye.x, (float) -eye.y, (float) -eye.z);
-        Matrix4f proj = mc.gameRenderer.getProjectionMatrix(mc.options.fov().get());
-
+    private static void draw(Minecraft mc, java.util.List<ArPanelEntity> panels, ArPanelFrame frame) {
         Matrix4f prevProj = RenderSystem.getProjectionMatrix();
         var mv = RenderSystem.getModelViewStack();
         mv.pushMatrix();
         try {
-            RenderSystem.setProjectionMatrix(proj, VertexSorting.DISTANCE_TO_ORIGIN);
-            mv.set(view);
+            RenderSystem.setProjectionMatrix(frame.projection, VertexSorting.DISTANCE_TO_ORIGIN);
+            mv.set(frame.view);
             RenderSystem.applyModelViewMatrix();
             var buffer = mc.renderBuffers().bufferSource();
             float hw = ArPanelEntity.PANEL_WIDTH / 2f;
@@ -115,7 +76,9 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
             // The panel aspect follows the canvas (height/width); the hit conversion takes the
             // same ratio.
             float hh = hw * ArPanelContentSurface.aspect();
-            for (ArPanelEntity p : panels) {
+            // 半透明面由远至近绘制。 / Draw translucent panels back to front.
+            for (int index = panels.size() - 1; index >= 0; index--) {
+                ArPanelEntity p = panels.get(index);
                 // 完整显示基（含滚转，与位置、点击命中、头栏与拖动同源）
                 // Full display basis (roll included; shared with position, click hit, header & drag).
                 ArPanelBasis.Basis basis = p.arDisplayBasis();
@@ -124,13 +87,21 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
                 // The display pose (smoothed / locally predicted), the same source as the
                 // interaction screen's click hit test.
                 Matrix4f m = new Matrix4f().translation(
-                    (float) p.arDisplayX(), (float) p.arDisplayY(), (float) p.arDisplayZ());
+                    (float) (p.arDisplayX() - frame.eye.x), (float) (p.arDisplayY() - frame.eye.y),
+                    (float) (p.arDisplayZ() - frame.eye.z));
                 Vector3f[] c = ArPanelBasis.corners(basis, hw, hh);
-                VertexConsumer content = buffer.getBuffer(
-                    net.neoforged.neoforge.client.NeoForgeRenderTypes.getUnlitTranslucent(
-                        ArPanelContentSurface.textureLocation(p.getId())));
-                emitQuad(content, m, c, basis.normal());
+                var texture = ArPanelContentSurface.textureLocation(p.getId());
+                if (texture != null) {
+                    VertexConsumer content = buffer.getBuffer(
+                        net.neoforged.neoforge.client.NeoForgeRenderTypes.getUnlitTranslucent(texture));
+                    emitQuad(content, m, c, basis.normal());
+                }
                 VertexConsumer border = buffer.getBuffer(MonitorRenderTypes.SCREEN_PIXEL);
+                // 空屏只画底色，不绑定占位纹理或上一帧的图。 / Blank screens use a flat fill without sampling any texture.
+                if (texture == null) {
+                    emitFlatQuad(border, m, c, ArPanelContentSurface.BG_R, ArPanelContentSurface.BG_G,
+                        ArPanelContentSurface.BG_B, ArPanelContentSurface.BG_A);
+                }
                 Vector3f[] o = ArPanelBasis.corners(basis, hw + BORDER, hh + BORDER);
                 for (int i = 0; i < 4; i++) {
                     emitThickLine(border, m, o[i], o[(i + 1) % 4], basis.normal(), BORDER);
@@ -139,7 +110,8 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
                 // Header band: the one border-inclusive rectangle (ArPanelViewMath.headerRect),
                 // the same source as the hit test.
                 float[] hdr = ArPanelViewMath.headerRect(hw, hh);
-                emitFlatQuad(border, m, ArPanelBasis.rectCorners(basis, hdr[0], hdr[1], hdr[2], hdr[3]));
+                emitFlatQuad(border, m, ArPanelBasis.rectCorners(basis, hdr[0], hdr[1], hdr[2], hdr[3]),
+                    HR, HG, HB, 0.92f);
             }
             buffer.endBatch();
         } finally {
@@ -152,15 +124,14 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
     /** 头栏带底色（边框色压暗）/ header band colour (the border hue, darkened). */
     private static final float HR = 0.30f, HG = 0.42f, HB = 0.58f;
 
-    /** 头栏带的实心四边形（POSITION_COLOR，同边框批次）。
-     *  The header band's filled quad (POSITION_COLOR, in the border batch). */
-    private static void emitFlatQuad(VertexConsumer buf, Matrix4f m, Vector3f[] c) {
+    /** 空屏和头栏与边框同批绘制。 / Blank screens and headers share the border batch. */
+    private static void emitFlatQuad(VertexConsumer buf, Matrix4f m, Vector3f[] c,
+                                     float red, float green, float blue, float alpha) {
         for (int i = 0; i < 4; i++) {
-            buf.addVertex(m, c[i].x, c[i].y, c[i].z).setColor(HR, HG, HB, 0.92f);
+            buf.addVertex(m, c[i].x, c[i].y, c[i].z).setColor(red, green, blue, alpha);
         }
     }
 
-    private static long lastTexDiagNs = 0L;
 
     private static void emitQuad(VertexConsumer buf, Matrix4f m, Vector3f[] c, Vector3f normal) {
         // V 翻转：纹理行 0 = FBO 底 = 画布底（flip V: texture row 0 is the canvas bottom）

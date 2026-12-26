@@ -8,13 +8,9 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Edit
 import static net.minecraft.client.resources.language.I18n.get;
 
 /**
- * 设置页「性能」tab：四项开关（文字 LOD / 剔除世界 / 剔除第一人称显示 / 自定义节点绘制），行式布局——渲染时记录行几何，
- * 命中测试同源；点击即切换并落盘（{@link EditorPerfSettings}，无确定钮）。开关用套件的动画滑块：切换后
- * 170ms ease-out 滑到新位置。
- * The settings screen's Performance tab: four switches (text LOD / cull world / cull the first-person
- * view / custom-node painters). Row geometry is recorded while drawing and is the single source for
- * hit-testing; a click toggles and persists at once through {@link EditorPerfSettings} (no confirm
- * button). The switches use the kit's animated knob: 170 ms ease-out to the new position after a toggle.
+ * 性能页的编辑器开关和 AR 面板内容上限。绘制和点击共用行几何，改动立即保存到本机。
+ * Editor switches and AR panel content limit. Drawing and hit-testing share the row geometry.
+ * Changes save locally through {@link EditorPerfSettings} as soon as they happen.
  */
 final class EditorSettingsPerfTab {
 
@@ -29,6 +25,9 @@ final class EditorSettingsPerfTab {
     private final float[] knobFrom = new float[4];
     private int rowX, rowW, viewportTop, viewportBottom;
     private int scroll, maxScroll;
+    private int stepY;
+    private static final String LIMIT = "gui.create_schematic_compute.perf.ar_panel_content_limit";
+    private static final int STEP_W = 18, VALUE_W = 20, STEPPER_W = 2 * STEP_W + VALUE_W;
 
     EditorSettingsPerfTab(EditorSettingsHost h) { this.h = h; }
 
@@ -69,6 +68,17 @@ final class EditorSettingsPerfTab {
             rowHeight[i] = 27 + desc.size() * 11;
             total += rowHeight[i] + 6;
         }
+        // 窄窗把加减钮放到标题下一行，保留完整标题和数值。
+        // Move the buttons below the title on narrow windows so both title and value fit.
+        String title = get(LIMIT);
+        var titleLines = lines(title, rowW - 18);
+        var limitDesc = lines(get(LIMIT + ".desc", EditorPerfSettings.MIN_AR_PANEL_CONTENT,
+            EditorPerfSettings.MAX_AR_PANEL_CONTENT, EditorPerfSettings.DEFAULT_AR_PANEL_CONTENT), rowW - 18);
+        int limitY = total;
+        int extra = font.width(title) + STEPPER_W + 24 > rowW ? titleLines.size() * 11 + 4 : 0;
+        stepY = limitY + extra + 3;
+        int limitHeight = 27 + extra + limitDesc.size() * 11;
+        total += limitHeight + 6;
         maxScroll = Math.max(0, total - (viewportBottom - viewportTop));
         scroll = Math.min(scroll, maxScroll);
         g.enableScissor(cx, viewportTop, contentRight, viewportBottom);
@@ -93,6 +103,27 @@ final class EditorSettingsPerfTab {
                 g.drawString(font, line, cx + 9, descY, textMuted(), false);
                 descY += 11;
             }
+        }
+        int limitTop = viewportTop + limitY - scroll;
+        int limit = EditorPerfSettings.arPanelContentLimit();
+        var buttons = stepper();
+        int hovered = buttons.hit(mx, my);
+        panel(g, cx, limitTop, rowW, limitHeight, false, hovered != 0);
+        y = limitTop + 9;
+        for (var line : titleLines) {
+            g.drawString(font, line, cx + 9, y, textBright(), false);
+            y += 11;
+        }
+        button(g, font, buttons.x(), buttons.y(), STEP_W, BUTTON_H, "-",
+            limit <= EditorPerfSettings.MIN_AR_PANEL_CONTENT ? ButtonState.DISABLED : ButtonState.NORMAL, hovered < 0);
+        String value = Integer.toString(limit);
+        g.drawString(font, value, buttons.x() + (STEPPER_W - font.width(value)) / 2, buttons.y() + 6, accentBright(), false);
+        button(g, font, buttons.plusX(), buttons.y(), STEP_W, BUTTON_H, "+",
+            limit >= EditorPerfSettings.MAX_AR_PANEL_CONTENT ? ButtonState.DISABLED : ButtonState.NORMAL, hovered > 0);
+        y = buttons.y() + BUTTON_H + 4;
+        for (var line : limitDesc) {
+            g.drawString(font, line, cx + 9, y, textMuted(), false);
+            y += 11;
         }
         g.disableScissor();
         if (maxScroll > 0 && contentRight > cx + 4) {
@@ -121,6 +152,21 @@ final class EditorSettingsPerfTab {
             && my >= ry && my < ry + rowHeight[i];
     }
 
+    private Stepper stepper() {
+        return new Stepper(rowX + rowW - 7 - STEPPER_W, viewportTop + stepY - scroll, viewportTop, viewportBottom);
+    }
+
+    /** 数值和滚出视口的按钮部分不响应点击。 / Ignore the number and clipped parts of the buttons. */
+    record Stepper(int x, int y, int viewportTop, int viewportBottom) {
+        int plusX() { return x + STEP_W + VALUE_W; }
+
+        int hit(double mx, double my) {
+            if (my < viewportTop || my >= viewportBottom || my < y || my >= y + BUTTON_H) return 0;
+            if (mx >= x && mx < x + STEP_W) return -1;
+            return mx >= plusX() && mx < plusX() + STEP_W ? 1 : 0;
+        }
+    }
+
     void scroll(double my, double sy) {
         if (my >= viewportTop && my < viewportBottom) {
             scroll = Math.clamp(scroll - (int) Math.signum(sy) * 24, 0, maxScroll);
@@ -129,6 +175,7 @@ final class EditorSettingsPerfTab {
 
     /** 点击卡片即切换并落盘；滑块从当前位置滑向新的一侧。 / A card click toggles and persists; the knob glides from where it is. */
     void handleClick(double mx, double my) {
+        if (rowW < 70) return;
         for (int i = 0; i < ROWS.length; i++) {
             if (contains(i, mx, my)) {
                 var row = ROWS[i];
@@ -139,5 +186,7 @@ final class EditorSettingsPerfTab {
                 return;
             }
         }
+        int delta = stepper().hit(mx, my);
+        if (delta != 0) EditorPerfSettings.setArPanelContentLimit(EditorPerfSettings.arPanelContentLimit() + delta);
     }
 }
