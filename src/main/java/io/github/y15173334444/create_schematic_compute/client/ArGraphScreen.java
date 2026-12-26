@@ -73,6 +73,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     private final UUID panelUuid;
     private final net.minecraft.world.level.Level panelWorld;
     private int sessionId;
+    private int approvedOpening;
     private ArPanelGraph view;
     private boolean cameraRestored;
     private ArPanelDevices devices;
@@ -81,7 +82,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     private @Nullable GraphNode mediaNode;
     private boolean refresh;
     private long requestedAt;
-    private static final long JOIN_TIMEOUT_MS = 10_000;
+    static final long JOIN_TIMEOUT_MS = 10_000;
     private static final long REFRESH_INTERVAL_MS = 2_000;
 
     /** 编辑器悬停点（画布坐标；-1000 = 指针不在面板上）。
@@ -119,9 +120,18 @@ public class ArGraphScreen extends AbstractGraphScreen {
         this.panelWorld = panel.level();
     }
 
+    /** 右键首次打开已获批。后续重同步和重新显示仍需独立申请。
+     *  A click has already joined. Resyncs and later displays still need a fresh grant. */
+    ArGraphScreen(ArPanelEntity panel, int approvedOpening) {
+        this(panel);
+        this.approvedOpening = approvedOpening;
+    }
+
     @Override protected void joinSession() {
         if (devices != null) editor.closeSidebar();
-        sessionId = ArPanelClientState.nextSessionId();
+        boolean approved = approvedOpening > 0;
+        sessionId = approved ? approvedOpening : ArPanelClientState.nextSessionId();
+        approvedOpening = 0;
         int opening = sessionId;
         devices = new ArPanelDevices(this, settings -> {
             if (sessionId == opening && readyForEditing() && !isPerfTestRunning()
@@ -131,7 +141,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         });
         requestedAt = System.currentTimeMillis();
         view = null;
-        PacketDistributor.sendToServer(new ArPanelJoinPacket(blockPos, panelId, panelUuid, sessionId));
+        if (!approved) PacketDistributor.sendToServer(new ArPanelJoinPacket(blockPos, panelId, panelUuid, sessionId));
     }
 
     boolean matches(ArPanelGraphPacket packet) {

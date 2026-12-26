@@ -45,6 +45,12 @@ public record ArPanelFeedPacket(int panelId, UUID panelUuid, long epoch, int ses
         }
     };
 
+    /** 只有发给旁观者的 LIVE 通知代表他人持续占用。BUSY 只回应某次申请。
+     *  Only a spectator's LIVE feed indicates ongoing occupancy. BUSY answers a single request. */
+    public boolean occupiedByOther() {
+        return mode == Mode.LIVE && sessionId == 0;
+    }
+
     static void busy(ServerPlayer player, ArPanelJoinPacket opening, String name) {
         PacketDistributor.sendToPlayer(player, new ArPanelFeedPacket(opening.panelId(), opening.panelUuid(),
             0, opening.sessionId(), Mode.BUSY, name, ArPanelCamera.DEFAULT));

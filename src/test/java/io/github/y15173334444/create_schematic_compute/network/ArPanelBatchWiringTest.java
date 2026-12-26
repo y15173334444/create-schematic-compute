@@ -93,6 +93,26 @@ class ArPanelBatchWiringTest {
     }
 
     @Test
+    void rightClicksKeepSpectatingUntilTheRequestedGraphIsInstalled() throws IOException {
+        String state = read("client/ArPanelClientState.java");
+        String click = state.substring(state.indexOf("private static void openPickedPanel("),
+            state.indexOf("private static void unavailable("));
+        int join = click.indexOf("PacketDistributor.sendToServer(pendingJoin)");
+        assertTrue(join > 0 && click.substring(0, join).contains("pendingJoin != null"));
+        assertTrue(click.substring(0, join).contains("if (ArPanelStreams.showOccupant(panel)) return;"));
+        assertFalse(click.contains("setScreen("), "even a lost reply must leave the spectator in place");
+
+        String reply = state.substring(state.indexOf("static void receive("), state.indexOf("public static void syncRunning("));
+        int match = reply.indexOf("ArPanelGraph.matchesOpening(");
+        int install = reply.indexOf("graph.install(");
+        int open = reply.indexOf("mc.setScreen(screen)");
+        assertTrue(match > 0 && install > match && open > install);
+        assertTrue(reply.substring(install, open).contains("if (requested) {"));
+        assertTrue(read("client/ArGraphScreen.java").contains("if (!approved) PacketDistributor.sendToServer(new ArPanelJoinPacket"),
+            "adding the approved screen must not send another JOIN");
+    }
+
+    @Test
     void summonPositionsThePanelBeforeItSpawns() throws IOException {
         String summon = read("network/ArPanelSummonPacket.java");
         int place = summon.indexOf("placeInView(panel, sp);");

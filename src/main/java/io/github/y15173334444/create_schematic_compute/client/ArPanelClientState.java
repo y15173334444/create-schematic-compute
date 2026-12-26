@@ -7,8 +7,11 @@ import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFr
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelFeedPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelGraphPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelGraphSnapshot;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelJoinPacket;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelLeavePacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules;
 import io.github.y15173334444.create_schematic_compute.network.BlobRegistry;
 import io.github.y15173334444.create_schematic_compute.network.BusChannelHelper;
@@ -24,6 +27,8 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.common.Tags;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +45,9 @@ public final class ArPanelClientState {
     private static ClientLevel world;
     private static int pendingOpenId = -1;
     private static long pendingOpenDeadline;
+    // 右键申请和召唤后的实体重试互斥。未获批的右键不切屏、不替换旁观画笔。
+    // A click and a summon retry are mutually exclusive. A pending click keeps the spectator painter.
+    private static @Nullable ArPanelJoinPacket pendingJoin;
     private static int lastSessionId;
 
     private ArPanelClientState() {}
@@ -93,13 +101,23 @@ public final class ArPanelClientState {
         useWorld(mc.level);
         if (world == null) return;
         var entity = world.getEntity(packet.panelId());
+        var request = pendingJoin;
+        boolean requested = request != null && ArPanelGraph.matchesOpening(packet, request.sessionId(),
+            request.panelId(), request.panelUuid(), request.pos());
+        if (requested && (snapshot == null || !stillWaiting(mc, request))) {
+            // 申请失败只结束本次等待，不清除同图其他面板的旁观缓存。
+            // A failed click has no authority to invalidate the graph shared by other panels.
+            abandonJoin(mc);
+            if (mc.screen == null && mc.player != null) unavailable(mc);
+            return;
+        }
         if (entity != null && (!(entity instanceof ArPanelEntity panel)
                 || !panel.getUUID().equals(packet.panelUuid()) || !panel.getGraphPos().equals(packet.pos()))) return;
 
         var screen = mc.screen instanceof ArGraphScreen ar && packet.pos().equals(ar.getBlockPos()) ? ar : null;
         // 旧 JOIN 迟到时既不能重开旧图，也不能关掉刚刚重开的屏幕。
         // A stale join reply must neither restore an old graph nor close a newly reopened screen.
-        if (packet.sessionId() != 0 && (screen == null || !screen.matches(packet))) return;
+        if (!requested && packet.sessionId() != 0 && (screen == null || !screen.matches(packet))) return;
         if (snapshot == null) {
             if (packet.sessionId() == 0 && screen != null && screen.readyForEditing()) return;
             graphs.remove(packet.pos());
@@ -112,6 +130,7 @@ public final class ArPanelClientState {
         // A spectator backfill grants no edit access and cannot replace an active editor's graph.
         if (packet.sessionId() == 0 && screen != null && screen.readyForEditing()) return;
         if (!graph.install(snapshot, screen != null && screen.readyForEditing() && screen.holdsGraphReference())) {
+            if (requested) abandonJoin(mc);
             if (screen != null) screen.requestRefresh();
             return;
         }
@@ -124,6 +143,17 @@ public final class ArPanelClientState {
         } else {
             var host = localHost(graph);
             if (host != null) host.adoptPanelGraph(graph.getNodeGraph());
+        }
+        if (requested) {
+            // 在同一客户端任务中开屏并交付图。added() 复用获批的会话号，不再发 JOIN。
+            // Open and install the graph in one client task. added() reuses this grant without a second JOIN.
+            screen = new ArGraphScreen((ArPanelEntity) entity, request.sessionId());
+            mc.setScreen(screen);
+            if (mc.screen != screen) {
+                abandonJoin(mc);
+                return;
+            }
+            pendingJoin = null;
         }
         if (packet.sessionId() > 0) screen.confirm(graph);
     }
@@ -208,12 +238,55 @@ public final class ArPanelClientState {
      *  A right-click may target a remote device. Only a loaded chunk with no source proves it unbound. */
     private static void openPickedPanel(Minecraft mc, ArPanelEntity panel) {
         useWorld(mc.level);
+        if (mc.screen != null || pendingJoin != null) return;
         pendingOpenId = -1;
+        if (ArPanelStreams.showOccupant(panel)) return;
         if (view(panel) == null && world.hasChunkAt(panel.getGraphPos()) && !panel.hasBoundGraph()) {
             mc.player.displayClientMessage(Component.translatable("gui.create_schematic_compute.ar_panel.unbound"), true);
-        } else if (!tryOpen(mc, panel.getId())) {
-            mc.player.displayClientMessage(Component.translatable("gui.create_schematic_compute.ar_panel.unavailable"), true);
+        } else if (!inReach(mc, panel)) {
+            unavailable(mc);
+        } else {
+            pendingJoin = new ArPanelJoinPacket(panel.getGraphPos(), panel.getId(), panel.getUUID(), nextSessionId());
+            pendingOpenDeadline = System.currentTimeMillis() + ArGraphScreen.JOIN_TIMEOUT_MS;
+            PacketDistributor.sendToServer(pendingJoin);
         }
+    }
+
+    private static void unavailable(Minecraft mc) {
+        mc.player.displayClientMessage(Component.translatable("gui.create_schematic_compute.ar_panel.unavailable"), true);
+    }
+
+    private static boolean inReach(Minecraft mc, ArPanelEntity panel) {
+        var eye = mc.player.getEyePosition();
+        return ArPanelMoveRules.MoveRules.withinPlayerReach(eye.x, eye.y, eye.z,
+            panel.getX(), panel.getY(), panel.getZ());
+    }
+
+    private static boolean stillWaiting(Minecraft mc, ArPanelJoinPacket request) {
+        return mc.screen == null && mc.player != null && mc.player.isAlive()
+            && System.currentTimeMillis() <= pendingOpenDeadline
+            && world.getEntity(request.panelId()) instanceof ArPanelEntity panel && panel.isAlive()
+            && panel.getUUID().equals(request.panelUuid()) && panel.getGraphPos().equals(request.pos())
+            && inReach(mc, panel);
+    }
+
+    /** 只消费对应本次右键的占用回复。 / Consume only a busy reply for this specific click. */
+    static boolean refused(ArPanelFeedPacket reply) {
+        var request = pendingJoin;
+        if (request == null || request.panelId() != reply.panelId() || request.sessionId() != reply.sessionId()
+                || !request.panelUuid().equals(reply.panelUuid())) return false;
+        pendingJoin = null;
+        return true;
+    }
+
+    // 已获批的回执可能还在路上。只退出对应的申请，不影响后来打开的面板。
+    // A grant may be in flight. Withdraw precisely this request, never a subsequent opening.
+    private static void abandonJoin(Minecraft mc) {
+        var request = pendingJoin;
+        pendingJoin = null;
+        if (request != null && mc.getConnection() != null && mc.level == world)
+            PacketDistributor.sendToServer(new ArPanelLeavePacket(request.pos(), request.panelId(),
+                request.panelUuid(), request.sessionId(), false));
     }
 
     /** 召唤回包可能先于生成或重定位。重试只查本地位置，不反复请求 JOIN。
@@ -222,6 +295,7 @@ public final class ArPanelClientState {
         Minecraft mc = Minecraft.getInstance();
         useWorld(mc.level);
         pendingOpenId = -1;
+        abandonJoin(mc);
         if (world == null || tryOpen(mc, entityId)) return;
         pendingOpenId = entityId;
         pendingOpenDeadline = System.currentTimeMillis() + OPEN_RETRY_MS;
@@ -244,15 +318,18 @@ public final class ArPanelClientState {
                 if (graph != null) followFullscreen(graph);
             }
         }
+        if (pendingJoin != null && !stillWaiting(mc, pendingJoin)) {
+            abandonJoin(mc);
+            if (now > pendingOpenDeadline && mc.player != null && mc.screen == null) unavailable(mc);
+        }
         if (pendingOpenId < 0) return;
         if (now > pendingOpenDeadline) {
             pendingOpenId = -1;
-            if (mc.player != null) mc.player.displayClientMessage(
-                Component.translatable("gui.create_schematic_compute.ar_panel.unavailable"), true);
+            if (mc.player != null) unavailable(mc);
         } else if (tryOpen(mc, pendingOpenId)) pendingOpenId = -1;
     }
 
-    static boolean hasPendingOpen() { return pendingOpenId >= 0; }
+    static boolean hasPendingOpen() { return pendingOpenId >= 0 || pendingJoin != null; }
 
     /** 离开世界，连同未到达实体的图一并清空。 / Drop all views on exit, including pending spawns. */
     public static void reset() {
@@ -261,14 +338,13 @@ public final class ArPanelClientState {
         world = null;
         graphs.clear();
         pendingOpenId = -1;
+        pendingJoin = null;
     }
 
     private static boolean tryOpen(Minecraft mc, int entityId) {
         if (mc.player != null && mc.level.getEntity(entityId) instanceof ArPanelEntity panel) {
             if (mc.screen instanceof ArGraphScreen screen && screen.targets(panel)) return true;
-            var eye = mc.player.getEyePosition();
-            if (!ArPanelMoveRules.MoveRules.withinPlayerReach(eye.x, eye.y, eye.z,
-                    panel.getX(), panel.getY(), panel.getZ())) return false;
+            if (!inReach(mc, panel)) return false;
             mc.setScreen(new ArGraphScreen(panel));
             return true;
         }

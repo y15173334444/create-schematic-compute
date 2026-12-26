@@ -54,8 +54,6 @@ public final class ArPanelStreams {
             camera = sent = feed.camera();
         }
 
-        boolean watching() { return feed.mode() == Mode.LIVE && feed.sessionId() == 0; }
-
         void send(@Nullable View view, long now) {
             var packet = new ArPanelViewPacket(feed.panelId(), feed.panelUuid(), feed.epoch(), camera, view);
             PacketDistributor.sendToServer(new ArPanelPublishPacket(feed.sessionId(), packet));
@@ -92,10 +90,11 @@ public final class ArPanelStreams {
         ArPanelClientState.useWorld(mc.level);
         if (mc.level == null || !feed.camera().valid()) return;
         if (feed.mode() == Mode.BUSY) {
-            if (mc.screen instanceof ArGraphScreen ar && ar.matchesOpening(feed.panelId(), feed.panelUuid(), feed.sessionId())) {
+            if (ArPanelClientState.refused(feed)) {
+                showBusy(mc, feed.operator());
+            } else if (mc.screen instanceof ArGraphScreen ar && ar.matchesOpening(feed.panelId(), feed.panelUuid(), feed.sessionId())) {
                 ar.onClose();
-                if (mc.player != null) mc.player.displayClientMessage(
-                    Component.translatable("gui.create_schematic_compute.ar_panel.busy", feed.operator()), true);
+                showBusy(mc, feed.operator());
             }
             return;
         }
@@ -108,14 +107,14 @@ public final class ArPanelStreams {
         next.tracked = entity != null;
         if (old != null && old.feed.epoch() == feed.epoch() && old.feed.sessionId() == feed.sessionId()
                 && old.feed.panelUuid().equals(feed.panelUuid())) {
-            if (old.watching() && next.watching()) return;
+            if (old.feed.occupiedByOther() && next.feed.occupiedByOther()) return;
             if (feed.sessionId() > 0) {
                 next.camera = old.camera;
                 next.state = old.state;
                 next.state.clear();
             }
         }
-        if (old != null && old.watching()) ArPanelContentSurface.discardSpectator(feed.panelId());
+        if (old != null && old.feed.occupiedByOther()) ArPanelContentSurface.discardSpectator(feed.panelId());
         links.put(feed.panelId(), next);
         if (feed.mode() == Mode.SEND && (old == null || old.feed.mode() != Mode.SEND)
                 && mc.player != null && mc.screen instanceof ArGraphScreen ar
@@ -126,7 +125,7 @@ public final class ArPanelStreams {
 
     static void receive(ArPanelViewPacket packet) {
         var link = links.get(packet.panelId());
-        if (link == null || !link.watching() || link.feed.epoch() != packet.epoch()
+        if (link == null || !link.feed.occupiedByOther() || link.feed.epoch() != packet.epoch()
                 || !link.feed.panelUuid().equals(packet.panelUuid()) || !watching.contains(packet.panelUuid())
                 || packet.view() == null || !packet.camera().valid()) return;
         long now = System.nanoTime();
@@ -145,6 +144,20 @@ public final class ArPanelStreams {
         var link = links.get(panel.getId());
         return link != null && panel.getUUID().equals(link.feed.panelUuid())
             && panel.level() == Minecraft.getInstance().level ? link : null;
+    }
+
+    /** 操作权由服务端通知。即使画面过期或未入选渲染，仍然有人操作。
+     *  Occupancy is server-announced and independent of subscriptions or presentation freshness. */
+    static boolean showOccupant(ArPanelEntity panel) {
+        var link = lookup(panel);
+        if (link == null || !link.feed.occupiedByOther()) return false;
+        showBusy(Minecraft.getInstance(), link.feed.operator());
+        return true;
+    }
+
+    private static void showBusy(Minecraft mc, String operator) {
+        if (mc.player != null) mc.player.displayClientMessage(
+            Component.translatable("gui.create_schematic_compute.ar_panel.busy", operator), true);
     }
 
     public static @Nullable ArPanelCamera camera(ArPanelEntity panel) {
@@ -166,7 +179,7 @@ public final class ArPanelStreams {
 
     private static @Nullable Link observer(ArPanelEntity panel, long now) {
         var link = lookup(panel);
-        return link != null && link.watching() && watching.contains(panel.getUUID()) && link.state.fresh(now)
+        return link != null && link.feed.occupiedByOther() && watching.contains(panel.getUUID()) && link.state.fresh(now)
             ? link : null;
     }
 
@@ -200,7 +213,7 @@ public final class ArPanelStreams {
         var visible = new HashSet<UUID>();
         for (var panel : ArPanelFrame.contentPanels()) {
             var link = lookup(panel);
-            if (link != null && link.watching()) visible.add(panel.getUUID());
+            if (link != null && link.feed.occupiedByOther()) visible.add(panel.getUUID());
         }
         var it = links.values().iterator();
         while (it.hasNext()) {
@@ -220,7 +233,7 @@ public final class ArPanelStreams {
         if ((elapsed >= 200_000_000L && !visible.equals(watching))
                 || (!visible.isEmpty() && elapsed >= 1_000_000_000L)) {
             for (var link : links.values()) {
-                if (link.watching() && !visible.contains(link.feed.panelUuid())) {
+                if (link.feed.occupiedByOther() && !visible.contains(link.feed.panelUuid())) {
                     ArPanelContentSurface.discardSpectator(link.feed.panelId());
                     link.state.clear();
                     link.motion.clear();

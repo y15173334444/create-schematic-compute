@@ -57,17 +57,17 @@ public class AllPackets {
      * 发回发起者。限流拒绝与 handler 级拒绝语义同构（op 未被应用），因此复用同一条 REJECT
      * 契约线——回滚乐观态 / 归还 pendingLocalOps / 终止 temp-id 挂起——客户端零新增状态面，
      * 也不需要新协议包（批 2，docs/packet-flood-rate-limit-plan.md §四的实现取型：以 REJECT
-     * 同款回执代替专用丢弃包 + 序号登记表，少一个协议面且路径完全收口）。仅编辑 op opt-in
-     * （其余 C→S 类型没有客户端挂起状态）；DISCONNECT 不回执（连接即将终止）。
+     * 同款回执代替专用丢弃包 + 序号登记表，少一个协议面且路径完全收口）。AR 面板 JOIN
+     * 另用空回执结束本次等待。DISCONNECT 不回执（连接即将终止）。
      * <p>Variant with a drop receipt: when the bucket rejects and the type carries a refused-op
      * extractor, a <b>REJECT-contract receipt</b> goes back to the sender. A rate-limit drop is
      * semantically identical to a handler-level rejection (the op was not applied), so the same
      * REJECT contract line is reused — optimistic rollback / pendingLocalOps return / temp-id
      * wait termination — with zero new client state and no new protocol packet (batch 2, the
      * plan §4 implementation shape: a REJECT-shaped receipt instead of a dedicated drop packet
-     * plus a sequence registry, one fewer protocol face and a fully closed path). Only edit ops
-     * opt in (other C→S types track no client pending state); DISCONNECT sends no receipt (the
-     * connection is terminating anyway).</p>
+     * plus a sequence registry, one fewer protocol face and a fully closed path). AR panel JOIN
+     * uses an empty reply to end the pending opening. DISCONNECT sends no receipt because the
+     * connection is terminating.</p>
      */
     private static <T extends CustomPacketPayload> IPayloadHandler<T> rateLimited(
             CustomPacketPayload.Type<T> type, C2SPacketRateGuard.Policy policy, IPayloadHandler<T> inner,
@@ -104,8 +104,17 @@ public class AllPackets {
                     // 丢弃开关屏包也要释放对应操作权，避免面板长期占用。
                     // Rejected lifecycle packets must not strand an operator on the panel.
                     if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
-                        if (payload instanceof ArPanelJoinPacket join)
-                            ctx.enqueueWork(() -> ArPanelSessions.rejectJoin(sp, join));
+                        if (payload instanceof ArPanelJoinPacket join) {
+                            ctx.enqueueWork(() -> {
+                                ArPanelSessions.rejectJoin(sp, join);
+                                // 只拒绝本次开屏，不生成快照。0 号空包会使旁观图失效。
+                                // Reject only this opening without a snapshot. Session zero invalidates the spectator copy.
+                                if (join.sessionId() > 0) {
+                                    ArPanelGraphPacket.unavailable(sp, join.pos(), join.panelId(),
+                                        join.panelUuid(), join.sessionId());
+                                }
+                            });
+                        }
                         if (payload instanceof ArPanelLeavePacket leave)
                             ctx.enqueueWork(() -> ArPanelSessions.rejectLeave(sp, leave));
                     }

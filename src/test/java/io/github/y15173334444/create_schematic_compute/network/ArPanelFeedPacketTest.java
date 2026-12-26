@@ -45,6 +45,16 @@ class ArPanelFeedPacketTest {
     }
 
     @Test
+    void onlySpectatorLiveFeedsBlockNewOpenings() {
+        for (var mode : ArPanelFeedPacket.Mode.values()) {
+            var observer = new ArPanelFeedPacket(15, PANEL, 45, 0, mode, "Alice", CAMERA);
+            var opener = new ArPanelFeedPacket(15, PANEL, 45, 31, mode, "Alice", CAMERA);
+            assertEquals(mode == ArPanelFeedPacket.Mode.LIVE, observer.occupiedByOther());
+            assertFalse(opener.occupiedByOther());
+        }
+    }
+
+    @Test
     void fullViewLeavesRoomForPacketHeadersAndNoSessionOnDownlink() {
         for (var kind : Kind.values()) {
             var data = new byte[ArPanelViewPacket.MAX_BYTES];

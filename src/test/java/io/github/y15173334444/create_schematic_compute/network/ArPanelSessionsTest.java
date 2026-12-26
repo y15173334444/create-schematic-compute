@@ -220,6 +220,22 @@ class ArPanelSessionsTest {
     }
 
     @Test
+    void throttledJoinRepliesOnlyToTheRequestedOpeningWithoutSendingASnapshot() throws IOException {
+        String handlers = source("network/AllPackets");
+        int rejected = handlers.indexOf("case REJECTED");
+        int join = handlers.indexOf("payload instanceof ArPanelJoinPacket join", rejected);
+        int end = handlers.indexOf("case DISCONNECT", rejected);
+        assertTrue(rejected >= 0 && join > rejected && end > join);
+        String drop = handlers.substring(join, end).replaceAll("\\s+", " ");
+        int release = drop.indexOf("ArPanelSessions.rejectJoin(sp, join)");
+        int positive = drop.indexOf("if (join.sessionId() > 0)");
+        int reply = drop.indexOf("ArPanelGraphPacket.unavailable(sp, join.pos(), join.panelId(), join.panelUuid(), join.sessionId())");
+        assertTrue(release >= 0 && positive > release && reply > positive);
+        assertFalse(drop.contains("ArPanelGraphPacket.send("));
+        assertFalse(drop.contains("ArPanelGraphPacket.refresh("));
+    }
+
+    @Test
     void throttledTransitionsReleaseOnlyTheRequestedOpeningWithoutSnapshotAmplification() throws IOException {
         String src = source("network/ArPanelSessions");
         String handlers = source("network/AllPackets");
