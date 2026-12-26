@@ -101,6 +101,7 @@ final class GraphPresenceTracker {
         if (pkt.playerName() == null || pkt.playerName().isEmpty()) {
             remotePresences.remove(id);
             motions.remove(id);
+            ed.dragStream.removePlayer(id);
             return;
         }
         var previous = remotePresences.put(id, pkt);
@@ -188,6 +189,7 @@ final class GraphPresenceTracker {
             var entry = it.next();
             if (now - entry.getValue().heard >= TIMEOUT_NS) {
                 remotePresences.remove(entry.getKey());
+                ed.dragStream.removePlayer(entry.getKey());
                 it.remove();
             }
         }

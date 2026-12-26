@@ -230,24 +230,22 @@ public final class MonitorDisplayEditor {
         // Keep presence flowing in display mode (the graph-mode renderBg does not run here)
         lastDisplayMouseX = mx;
         lastDisplayMouseY = my;
-        host.editor().sendPresenceIfNeeded();
-        // 拖动临场帧影窗口上移到整帧（批 3 后续）：缓存重建与协作叠加层（软锁框按 layoutX
-        // 现值定位）都要在窗口内读影子位置——窗口只罩画布时，软锁框会钉在图真值上、直到松手
-        // op 才同步位置（实机报告）。帧末还原，帧间输入路径恒见图真值。
-        // The drag-shadow window moves up to cover the whole frame (batch 3 follow-up): both
-        // the cache rebuild AND the collaboration overlay (the soft-lock frame positions
-        // itself from the live layoutX) must read shadowed positions inside the window —
-        // with the window around the canvas only, the frame pinned at graph truth until the
-        // release op synced it (live report). Restored at frame end; input paths between
-        // frames always see graph truth.
-        int owner = host.editor().ownerNodeId();
-        boolean shadowActive = host.editor().dragStream.hasFreshOverlay(owner);
-        if (shadowActive) host.editor().dragStream.beginFrame(host.editor().getGraph(), owner);
-        canvas.renderDisplayArea(g, mx, my);
-        // 显示模式绘制显示区协作叠加层（队友光标 + 拖拽描边），不再绘制节点图光标
-        // Display mode draws the display-area collaboration overlay instead of the graph overlay
-        renderDisplayPresence(g);
-        if (shadowActive) host.editor().dragStream.endFrame(host.editor().getGraph());
+        var editor = host.editor();
+        editor.sendPresenceIfNeeded();
+        editor.sampleDragFrame();
+        // 先推进独立布局操作，再让组件与软锁框读取同一帧的拖动预览。帧末还原图真值。
+        // Advance isolated layout ops first. Components and lock frames share one drag preview.
+        var graph = editor.getGraph();
+        boolean moving = advanceLayoutLerp(graph, System.nanoTime());
+        int owner = editor.ownerNodeId();
+        boolean shadowActive = editor.dragStream.hasFreshOverlay(owner);
+        if (shadowActive) editor.dragStream.beginFrame(graph, owner);
+        try {
+            canvas.renderDisplayArea(g, mx, my, null, moving || shadowActive);
+            renderDisplayPresence(g);
+        } finally {
+            if (shadowActive) editor.dragStream.endFrame(graph);
+        }
         // 显示模式带完整侧栏，画在显示画布之上（图模式里这一步在 editor.renderBg 内）。
         // Display mode carries the full sidebar, drawn above the display canvas (in graph mode
         // this step lives inside editor.renderBg).
@@ -283,7 +281,7 @@ public final class MonitorDisplayEditor {
         pagePreviewW = previewSize(tag.getFloat("w"));
         pagePreviewL = previewSize(tag.getFloat("h"));
         layers.restorePresentation(tag);
-        canvas.renderDisplayArea(g, mx, my, tag);
+        canvas.renderDisplayArea(g, mx, my, tag, false);
         host.editor().sidebar.render(g, mx, my);
     }
 
@@ -407,22 +405,16 @@ public final class MonitorDisplayEditor {
     public static String ff1(float v) { return Float.toString((float)Math.round(v * 10) / 10); }
     public static String ff3(float v) { return Float.toString((float)Math.round(v * 1000) / 1000); }
 
-    /** 每帧推进显示布局的远端插值（与节点模式 renderBg 的 remote* 同款 smoothstep，步进 0.12）。
-     *  @return 是否仍有元素在插值中（调用方据此在本帧强制重建元素缓存——插值不 bump 代际，
-     *  缓存若不强制重建会把插值吞掉）。
-     *  Advances the display-layout remote interpolation per frame (the same smoothstep as
-     *  the node mode's remote* pass, 0.12 per frame).
-     *  @return true while any element is still interpolating (the caller force-rebuilds the
-     *  element cache this frame — a lerp doesn't bump the generation, so without the forced
-     *  rebuild the cache would swallow the interpolation). */
-    static boolean advanceLayoutLerp(NodeGraph graph) {
+    /** 无拖动预览的布局操作按实际时间平滑，最后一帧也需重建显示缓存。
+     *  Time isolated layout ops independently of frame rate, refreshing the cache through the final frame. */
+    static boolean advanceLayoutLerp(NodeGraph graph, long now) {
         boolean active = false;
         for (var n : graph.nodes) {
             if (n.layoutLerpT < 1f) {
-                n.layoutLerpT = Math.min(1f, n.layoutLerpT + 0.12f);
+                n.layoutLerpT = GraphPresenceTracker.progress(n.layoutMoveStartNs, now);
                 float t = n.layoutLerpT * n.layoutLerpT * (3f - 2f * n.layoutLerpT);
-                n.layoutX = n.layoutStartX + (n.layoutTargetX - n.layoutStartX) * t;
-                n.layoutY = n.layoutStartY + (n.layoutTargetY - n.layoutStartY) * t;
+                n.layoutX = t >= 1f ? n.layoutTargetX : n.layoutStartX + (n.layoutTargetX - n.layoutStartX) * t;
+                n.layoutY = t >= 1f ? n.layoutTargetY : n.layoutStartY + (n.layoutTargetY - n.layoutStartY) * t;
                 active = true;
             }
         }

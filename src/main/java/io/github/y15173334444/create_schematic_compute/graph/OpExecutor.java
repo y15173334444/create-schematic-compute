@@ -282,12 +282,13 @@ public final class OpExecutor {
                     if (animateMoves && (dx >= 2 || dy >= 2)) {
                         n.remoteStartX = n.x; n.remoteStartY = n.y;
                         n.remoteTargetX = op.x(); n.remoteTargetY = op.y();
-                        n.remoteLerpT = 0f; // 启动平滑动画（客户端渲染循环） // start smooth animation (client render loop)
+                        n.remoteMoveStartNs = System.nanoTime();
+                        n.remoteLerpT = 0f;
+                    } else {
+                        // 新坐标覆盖上一段动画（含由拖动预览接管的松手操作）。
+                        // Supersede any previous animation, including releases handled by a live preview.
+                        n.remoteLerpT = 1f;
                     }
-                    // 始终立即落地权威坐标 ——
-                    // 客户端的插值纯粹是视觉上的（NodeRenderer 在插值期间读取 remote* 字段）。
-                    // Always land the authoritative position immediately —
-                    // the client lerp is purely visual (NodeRenderer reads remote* while lerping).
                     n.x = op.x(); n.y = op.y();
                     // 纯视觉 op：不 bump 代际。x/y 不进求值器，拖拽期间 20Hz 的 MOVE_NODE
                     // 若 bump 会让服务端每 op 全量重编译（recompileEvaluatorFull → runtimeState.clear()
@@ -699,7 +700,10 @@ public final class OpExecutor {
                     if (animateMoves && (dx >= 0.005f || dy >= 0.005f)) {
                         n.layoutStartX = n.layoutX; n.layoutStartY = n.layoutY;
                         n.layoutTargetX = op.x(); n.layoutTargetY = op.y();
+                        n.layoutMoveStartNs = System.nanoTime();
                         n.layoutLerpT = 0f;
+                    } else {
+                        n.layoutLerpT = 1f;
                     }
                     n.layoutX = op.x();
                     n.layoutY = op.y();

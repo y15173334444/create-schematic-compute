@@ -1,13 +1,16 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket;
 import io.github.y15173334444.create_schematic_compute.network.GraphPresencePacket;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -175,5 +178,57 @@ class GraphPresenceTrackerTest {
         now += 30 * SECOND;
         tracker.cleanupStalePresences();
         assertTrue(tracker.getRemotePresences().isEmpty());
+    }
+
+    @Test
+    void releaseCommitsGeometryOnceAndLeavingDiscardsAllPreviews() {
+        var graph = host.graph;
+        var node = graph.addNode(NodeType.TEXT, 10, 20);
+        var box = graph.addNode(NodeType.COMMENT, 0, 0);
+        editor.storeRemoteDragOverlay(new GraphDragStreamPacket(BlockPos.ZERO, PEER, -1, List.of(
+            GraphDragStreamPacket.Entry.pos(node.id, 30, 40),
+            GraphDragStreamPacket.Entry.commentSize(box.id, 200, 120),
+            GraphDragStreamPacket.Entry.displayLayout(node.id, .6f, .3f))));
+        editor.dragStream.beginFrame(graph, -1);
+        editor.dragStream.endFrame(graph);
+        assertEquals(10f, node.x);
+        editor.onRemoteOp(GraphOp.moveNode(BlockPos.ZERO, -1, node.id, 55, 65, PEER));
+        editor.onRemoteOp(GraphOp.setCommentSize(BlockPos.ZERO, -1, box.id, 230, 110, PEER));
+        editor.onRemoteOp(GraphOp.setDisplayLayout(BlockPos.ZERO, -1, node.id, .8f, .1f, 2, 45, 1, PEER));
+        assertEquals(1f, node.remoteLerpT, "no second move animation");
+        assertEquals(1f, node.layoutLerpT, "no second layout animation");
+        assertEquals(3, editor.dragStream.overlayCount());
+        tracker.storeRemotePresence(GraphPresencePacket.subEditor(BlockPos.ZERO, PEER, "", -1, 0, 0, 0));
+        assertEquals(0, editor.dragStream.overlayCount());
+        assertEquals(55, node.x);
+        assertEquals(65, node.y);
+        assertEquals(230, box.commentWidth);
+        assertEquals(110, box.commentHeight);
+        assertEquals(.8f, node.layoutX);
+        assertEquals(.1f, node.layoutY);
+        assertEquals(2, node.displayScale);
+        assertEquals(45, node.displayRotation);
+    }
+
+    @Test
+    void isolatedMovesUseRealTimeAndNewOpsCancelUnfinishedAnimations() {
+        var graph = host.graph;
+        var node = graph.addNode(NodeType.TEXT, 0, 0);
+        editor.onRemoteOp(GraphOp.moveNode(BlockPos.ZERO, -1, node.id, 100, 200, PEER));
+        long midway = node.remoteMoveStartNs + STEP / 2;
+        GraphEditor.advanceRemoteMoveLerp(graph, midway);
+        GraphEditor.advanceRemoteMoveLerp(graph, midway);
+        assertEquals(50, node.x, .001f);
+        assertEquals(100, node.y, .001f);
+        editor.onRemoteOp(GraphOp.moveNode(BlockPos.ZERO, -1, node.id, 51, 101, PEER));
+        GraphEditor.advanceRemoteMoveLerp(graph, midway + SECOND);
+        assertEquals(51, node.x);
+        assertEquals(101, node.y);
+        editor.onRemoteOp(GraphOp.setDisplayLayout(BlockPos.ZERO, -1, node.id, .9f, .1f, 1, 0, 1, PEER));
+        assertTrue(MonitorDisplayEditor.advanceLayoutLerp(graph, node.layoutMoveStartNs + STEP / 2));
+        assertEquals(.7f, node.layoutX, .001f);
+        editor.onRemoteOp(GraphOp.setDisplayLayout(BlockPos.ZERO, -1, node.id, .701f, .3f, 1, 0, 1, PEER));
+        assertFalse(MonitorDisplayEditor.advanceLayoutLerp(graph, midway + SECOND));
+        assertEquals(.701f, node.layoutX);
     }
 }

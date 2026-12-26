@@ -304,17 +304,6 @@ final class GraphCommentOps {
         }
         ed.resizingComment.commentWidth = newW;
         ed.resizingComment.commentHeight = newH;
-        // 实时尺寸协作改走拖动临场流（批 1）：拖动中不再逐窗口发 SET_COMMENT_SIZE op，
-        // 松手时 finishCommentResize 仍发持久 op（松手即提交）。
-        // Live size collaboration now rides the drag presence stream (batch 1): no
-        // per-window SET_COMMENT_SIZE op while resizing — finishCommentResize still sends
-        // the durable op on release (commit on release).
-        long nowRs = System.currentTimeMillis();
-        if (nowRs - ed.lastDragSendTime >= GraphEditor.DRAG_SEND_INTERVAL_MS) {
-            ed.lastDragSendTime = nowRs;
-            ed.dragStream.submit(java.util.List.of(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.commentSize(
-                ed.resizingComment.id, newW, newH)));
-        }
         ed.markDirty();
         return true;
     }
@@ -377,23 +366,6 @@ final class GraphCommentOps {
                 pn.x = Math.round(pn.x / NodeRenderer.GS) * NodeRenderer.GS;
                 pn.y = Math.round(pn.y / NodeRenderer.GS) * NodeRenderer.GS;
             }
-        }
-        // 实时拖动协作改走拖动临场流（批 1）：注释框 + 框内 + 被撞开节点整批一包，拖动中
-        // 不再逐节点发 MOVE op；松手时 finishNodeDrop 仍发持久 op（松手即提交）。
-        // Live drag collaboration now rides the drag presence stream (batch 1): the comment
-        // box + contained + pushed-aside nodes go as one packet; no per-node MOVE ops while
-        // dragging — finishNodeDrop still sends the durable ops on release (commit on release).
-        long now3 = System.currentTimeMillis();
-        if (now3 - ed.lastDragSendTime >= GraphEditor.DRAG_SEND_INTERVAL_MS) {
-            ed.lastDragSendTime = now3;
-            var es = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry>(
-                1 + ed.containedDragNodes.size() + ed.pushedDragNodes.size());
-            es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(ed.draggingNode.id, nx, ny));
-            for (var cn : ed.containedDragNodes)
-                es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(cn.id, cn.x, cn.y));
-            for (var pn : ed.pushedDragNodes)
-                es.add(io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.pos(pn.id, pn.x, pn.y));
-            ed.dragStream.submit(es);
         }
         // 不在此处 markDirty()：拖拽中每帧 bump 代际会触发 renderBg 重建全部展开节点的
         // 编辑区（20Hz 全量刷新）。注释移动是纯视觉操作——松手时的 op 已负责持久化与协作同步。

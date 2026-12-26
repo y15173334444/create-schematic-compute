@@ -51,18 +51,10 @@ final class MonitorDisplayCanvas {
     private MonitorDisplayEditor.DisplayArea computeDisplayArea() { return ed.computeDisplayArea(); }
     private int[] getContentArea(MonitorDisplayEditor.DisplayArea da) { return ed.getContentArea(da); }
     private float getContentWorldW() { return ed.getContentWorldW(); }
-    static boolean advanceLayoutLerp(NodeGraph graph) { return MonitorDisplayEditor.advanceLayoutLerp(graph); }
 
     // ── Dragging state (display mode) ──
     /** 拖拽中的元素（共享：编辑器路由/接缝读写 → 留编辑器；此处经 ed.draggedDisplayNode）。 */
     private float dragOffX, dragOffY;
-    // 显示布局拖拽的实时协作已并入拖动临场流（批 3，docs/packet-flood-rate-limit-plan.md）：
-    // 拖拽期间零 op（EDIT_OP 只吃松手收口 op），节流与预算由 GraphDragStreamTracker 统一承担
-    // （10 包/s 恒满零拒绝）；旁观端由帧影覆盖层平滑跟随，拖拽期间不再有全量同步打断插值。
-    // Display-drag live collaboration joined the drag presence stream (batch 3): zero ops
-    // while dragging (EDIT_OP only sees release commits); pacing and budget live in
-    // GraphDragStreamTracker (10 pkt/s, bucket stays full). Watchers follow via the frame
-    // shadow, with no full-sync punctures mid-drag.
 
     // ── Phase 2: Display area render cache ──
     private int lastDisplayGen = -1;
@@ -70,13 +62,9 @@ final class MonitorDisplayCanvas {
     private java.util.List<MonitorDisplayEditor.DisplayElement> cachedDisplayElements = null;
     private MonitorDisplayEditor.DisplayArea cachedDisplayArea = null;
 
-    // ════ 以下自 MonitorDisplayEditor 原样搬迁（接收者 ed.* 改写）/ verbatim-moved ════
+    private boolean cachedPreview;
 
-    void renderDisplayArea(GuiGraphics g, int mx, int my) {
-        renderDisplayArea(g, mx, my, null);
-    }
-
-    void renderDisplayArea(GuiGraphics g, int mx, int my, CompoundTag preview) {
+    void renderDisplayArea(GuiGraphics g, int mx, int my, CompoundTag preview, boolean moving) {
         var da = computeDisplayArea();
         int w = host.screenWidth(), h = host.screenHeight();
 
@@ -106,20 +94,14 @@ final class MonitorDisplayCanvas {
 
         // Collect and render display elements (cached when graph is static — Phase 2)
         // When running, output values change each tick so we must rebuild.
-        boolean layoutLerpActive = preview == null && advanceLayoutLerp(graph);
-        // 拖动临场帧影的 begin/end 在整帧入口（MonitorDisplayEditor.render）——窗口罩住缓存
-        // 重建与协作叠加层（软锁框按 layoutX 现值定位）；此处只需感知「影子活跃」来强制重建
-        // 缓存（拖拽插值不 bump 代际）。
-        // The shadow's begin/end live in the frame entry (MonitorDisplayEditor.render) — the
-        // window covers the cache rebuild and the collaboration overlay (the soft-lock frame
-        // positions itself from the live layoutX); this site only senses "shadow active" to
-        // force the cache rebuild (a drag lerp doesn't bump the generation).
-        boolean dragShadowActive = host.editor().dragStream.hasFreshOverlay(host.editor().ownerNodeId());
         boolean isRunning = host.be() != null && host.be().isRunning();
         float efsw = getEffectiveScreenW(), efsl = getEffectiveScreenL();
         int curGen = graph.graphGeneration;
         boolean displayChanged = curGen != lastDisplayGen || efsw != lastDisplaySW || efsl != lastDisplaySL
-            || isRunning || ed.draggedDisplayNode != null || layoutLerpActive || dragShadowActive;
+            || isRunning || ed.draggedDisplayNode != null || moving || cachedPreview;
+        // 即使玩家直接离开、没有松手 op，也在预览结束后重建一次。
+        // Rebuild once after a preview ends, even if a peer leaves without a release op.
+        cachedPreview = moving || preview != null || ed.draggedDisplayNode != null;
         if (preview != null || displayChanged || cachedDisplayElements == null) {
             lastDisplayGen = curGen; lastDisplaySW = efsw; lastDisplaySL = efsl;
             cachedDisplayElements = collectDisplayElements(graph, evalOutputs);
@@ -449,21 +431,5 @@ final class MonitorDisplayCanvas {
         if (bbD[1] < cYD) eyD += (cYD - bbD[1]);
         ed.draggedDisplayNode.layoutX = Math.max(0, Math.min(1, (exD - cXD) / cWD));
         ed.draggedDisplayNode.layoutY = Math.max(0, Math.min(1, (eyD - cYD) / cHD));
-        // 实时协作：按节流流式发送布局 op，远端客户端实时看到拖拽（松手时另有最终 op）。
-        // 顺带使拖拽期间 pendingLocalOps > 0，与整图同步守卫双重保护本地图不被替换。
-        // Live collaboration: throttle-stream the layout op so remote clients see the
-        // drag in real time (release sends the final op). Also keeps pendingLocalOps > 0
-        // during the drag as a second line of defense for the full-sync guard.
-        // 实时协作改走拖动临场流（批 3）：拖动中不再发 SET_DISPLAY_LAYOUT op——op 通道里最后
-        // 一个高频持续源移出（EDIT_OP 只吃松手收口），且拖拽期间不再触发全量同步（此前每
-        // ~2 秒的整图替换会打断旁观端插值）。节流由 tracker 的 100ms 统一管（10 包/s 恒满）。
-        // Live collaboration now rides the drag presence stream (batch 3): no
-        // SET_DISPLAY_LAYOUT ops while dragging — the last sustained high-frequency source
-        // leaves the op channel (EDIT_OP only sees the release commit), and drags no longer
-        // trigger full syncs (the old ~2 s graph replacements punctured the watcher's lerp).
-        // Pacing is the tracker's 100 ms throttle (10 pkt/s, bucket stays full).
-        host.editor().dragStream.submit(java.util.List.of(
-            io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket.Entry.displayLayout(
-                ed.draggedDisplayNode.id, ed.draggedDisplayNode.layoutX, ed.draggedDisplayNode.layoutY)));
     }
 }
