@@ -164,9 +164,9 @@ public class ClientSetup {
         }
         io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface
             .renderOffscreen(mc);
-        // 面板几何也在 HUD 阶段出（后期之后）——世界 pass 会吃场景调色（红屏根因）
-        // Panel geometry also draws at the HUD stage (after the post grade) — the world
-        // pass feeds it through the scene grade (the red-screen root cause).
+        // 顺序：先写离屏内容面，再在 HUD 阶段画面板四边形（ArPanelRenderer.drawAllAtHudStage）。
+        // Order: paint the offscreen content surface first, then draw the panel quads at the
+        // HUD stage (ArPanelRenderer.drawAllAtHudStage).
         io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelRenderer
             .drawAllAtHudStage(mc);
     }

@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -48,14 +49,11 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
     @Override
     public void render(ArPanelEntity entity, float entityYaw, float partialTick,
                        PoseStack poseStack, MultiBufferSource buffer, int packedLight) {
-        // 内容与边框都改在 HUD 阶段画（drawAllAtHudStage）——世界 pass 画会吃到场景
-        // 后期调色（Veil 的 filmic 曲线把暗色系整体推向暖红，2026-12-26 红屏实证）；
-        // HUD 阶段在后期之后、与 GUI 同层，颜色按构造保真。此处不再出几何。
-        // Content and border both draw at the HUD stage (drawAllAtHudStage): the world
-        // pass feeds them through the scene's post grade (Veil's filmic curve warps the
-        // dark editor theme into warm red — the 2026-12-26 red-screen). The HUD stage
-        // runs after the grade, alongside the GUI; colours are faithful by construction.
-        // Nothing is emitted here.
+        // 世界 pass 不出几何：内容与边框都在 HUD 阶段画——ClientSetup.onRenderGuiPre 先写
+        // 离屏内容面，再调 drawAllAtHudStage 画面板四边形。
+        // Nothing is drawn in the world pass: content and border draw at the HUD stage —
+        // ClientSetup.onRenderGuiPre paints the offscreen content surface first, then calls
+        // drawAllAtHudStage for the panel quads.
     }
 
     /**
@@ -129,7 +127,10 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
             buf.addVertex(m, c[i].x, c[i].y, c[i].z)
                 .setUv(uv[i][0], uv[i][1])
                 .setColor(255, 255, 255, 255)
-                .setUv1(0, 0) // overlay = NO_OVERLAY
+                // overlay 用原版常量：setUv1(0, 0) 会选中 overlay 纹理的受伤红层（整块面板泛红）。
+                // Overlay via the vanilla constant: setUv1(0, 0) would select the hurt red layer
+                // of the overlay texture (the whole panel turns red).
+                .setOverlay(OverlayTexture.NO_OVERLAY)
                 .setUv2(ArPanelRenderTypes.FULLBRIGHT_UV, ArPanelRenderTypes.FULLBRIGHT_UV)
                 // NEW_ENTITY 格式含 Normal 元素——漏设会 Missing elements in vertex: Normal（2026-12-20 崩溃实证）
                 // The NEW_ENTITY format carries a Normal element — missing it throws

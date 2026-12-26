@@ -1,0 +1,185 @@
+package io.github.y15173334444.create_schematic_compute.client.renderer;
+
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+
+/**
+ * AR 面板内容 quad 的顶点属性回归：overlay（UV1）必须是 {@link OverlayTexture#NO_OVERLAY}。
+ * {@code setUv1(0, 0)} 会选中 overlay 纹理的受伤红层，unlit shader 把约 30% 红混进整块面板
+ * （2026-12-26 红屏根因）；用捕获型 {@link VertexConsumer} 记录 {@code emitQuad} 四顶点的实际写入值。
+ * Vertex-attribute regression for the AR panel's content quad: the overlay (UV1) must be
+ * {@link OverlayTexture#NO_OVERLAY}. {@code setUv1(0, 0)} selects the hurt red layer of the
+ * overlay texture and the unlit shader blends ~30% red into the whole panel (the 2026-12-26
+ * red screen); a capturing {@link VertexConsumer} records what {@code emitQuad} writes per vertex.
+ */
+class ArPanelOverlayRegressionTest {
+
+    private static final int UNWRITTEN = Integer.MIN_VALUE;
+
+    /** 私有静态画笔走反射缝（仓内 WireDeleteHitRegressionTest / CompileResetAndBusNameGateTest 同款）。
+     *  The private static emitter via a reflection seam (the repo's WireDeleteHitRegressionTest /
+     *  CompileResetAndBusNameGateTest playbook). */
+    private static final Method EMIT_QUAD = emitQuadSeam();
+
+    private static Method emitQuadSeam() {
+        try {
+            Method m = ArPanelRenderer.class.getDeclaredMethod(
+                "emitQuad", VertexConsumer.class, Matrix4f.class, Vector3f[].class, Vector3f.class);
+            m.setAccessible(true);
+            return m;
+        } catch (NoSuchMethodException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    @Test
+    void contentQuadWritesNoOverlayOnEveryVertex() throws Throwable {
+        List<CapturedVertex> vertices = emitContentQuad();
+        assertEquals(4, vertices.size(), "quad = 4 vertices");
+        for (int i = 0; i < vertices.size(); i++) {
+            CapturedVertex v = vertices.get(i);
+            assertNotEquals(UNWRITTEN, v.overlayU, "vertex " + i + " overlay U not written");
+            assertNotEquals(UNWRITTEN, v.overlayV, "vertex " + i + " overlay V not written");
+            int packed = OverlayTexture.pack(v.overlayU, v.overlayV);
+            assertEquals(OverlayTexture.NO_OVERLAY, packed,
+                "vertex " + i + " overlay UV1=(" + v.overlayU + "," + v.overlayV + ") packs to " + packed
+                    + ", expected NO_OVERLAY=" + OverlayTexture.NO_OVERLAY
+                    + " = pack(0, 10); rows v < 8 are the hurt red layer");
+        }
+    }
+
+    @Test
+    void contentQuadReachesTheScreenUntinted() throws Throwable {
+        // 画布样本取自 2026-12-26 00:20 实机 FBO 网格读回（底色/绿条/棋盘亮格）+ 白与标题色
+        // Canvas samples from the 2026-12-26 00:20 in-game FBO grid readback (background, green
+        // bar, light checker) plus white and the title colour.
+        int[] canvas = {0x090E18, 0x00FF00, 0xE0E0E0, 0xFFFFFF, 0xE8F0FF};
+        for (CapturedVertex v : emitContentQuad()) {
+            float[] overlay = overlayTexel(v.overlayU, v.overlayV);
+            for (int rgb : canvas) {
+                float[] c = {(rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f};
+                for (int ch = 0; ch < 3; ch++) {
+                    // fsh: color.rgb = mix(overlayColor.rgb, color.rgb, overlayColor.a)
+                    float blended = overlay[ch] * (1f - overlay[3]) + c[ch] * overlay[3];
+                    String name = String.format("canvas #%06X channel %d", rgb, ch);
+                    assertEquals(c[ch], blended, 1f / 255f, name);
+                }
+            }
+        }
+    }
+
+    @Test
+    void contentQuadKeepsWhiteTintAndFullbrightLight() throws Throwable {
+        // 原色的另两个前提：顶点色不染色、光照贴图取全亮（否则夜里文字被压暗）
+        // The other two preconditions for true colour: an untinted vertex colour and a fullbright
+        // lightmap sample (otherwise text dims at night).
+        for (CapturedVertex v : emitContentQuad()) {
+            assertArrayEquals(new int[] {255, 255, 255, 255}, v.color, "vertex colour must stay white");
+            assertNotEquals(UNWRITTEN, v.lightU, "light U not written");
+            assertNotEquals(UNWRITTEN, v.lightV, "light V not written");
+            assertEquals(LightTexture.FULL_BRIGHT, v.lightU | v.lightV << 16, "light must be fullbright");
+        }
+    }
+
+    private static List<CapturedVertex> emitContentQuad() throws Throwable {
+        var basis = ArPanelBasis.fromYawPitchDeg(0, 0);
+        Vector3f[] corners = ArPanelBasis.corners(basis, 1f, 0.6f);
+        CapturingVertexConsumer capture = new CapturingVertexConsumer();
+        try {
+            EMIT_QUAD.invoke(null, capture, new Matrix4f().translation(0.5f, 64f, -3f), corners, basis.normal());
+        } catch (InvocationTargetException e) {
+            throw e.getCause();
+        }
+        return capture.vertices;
+    }
+
+    /**
+     * overlay 纹理纹素模型，照抄 {@code OverlayTexture} 构造的行规则（MC 1.21.1 / NeoForge 21.1.233）：
+     * 行 &lt; 8 = 受伤红 {@code (255,0,0)}、alpha {@code 0xB2/255}；行 ≥ 8 = 白、alpha
+     * {@code floor((1 − u/15·0.75)·255)/255}（u = 0 时为 1）。真纹理在构造里上传 GL，测试不实例化它，故用模型。
+     * Overlay texel model mirroring the row rule of the {@code OverlayTexture} constructor
+     * (MC 1.21.1 / NeoForge 21.1.233): rows &lt; 8 = hurt red {@code (255,0,0)} with alpha
+     * {@code 0xB2/255}; rows ≥ 8 = white with alpha {@code floor((1 − u/15·0.75)·255)/255}
+     * (1 at u = 0). The real texture uploads to GL in its constructor, so the test uses this
+     * model instead of instantiating it.
+     */
+    private static float[] overlayTexel(int u, int v) {
+        if (v < 8) {
+            return new float[] {1f, 0f, 0f, 0xB2 / 255f};
+        }
+        int alpha = (int) ((1.0f - u / 15.0f * 0.75f) * 255.0f);
+        return new float[] {1f, 1f, 1f, alpha / 255f};
+    }
+
+    /** 单顶点捕获；未写的属性保留哨兵，缺写不会伪装成 0。
+     *  One vertex's capture; unwritten attributes keep the sentinel so a missing write can't
+     *  pose as 0. */
+    private static final class CapturedVertex {
+        int overlayU = UNWRITTEN, overlayV = UNWRITTEN;
+        int lightU = UNWRITTEN, lightV = UNWRITTEN;
+        int[] color;
+        float u = Float.NaN, v = Float.NaN;
+        final Vector3f position = new Vector3f();
+        final Vector3f normal = new Vector3f();
+    }
+
+    /** 捕获型 VertexConsumer：只记录属性值，不碰 GL / a VertexConsumer that records attributes only. */
+    private static final class CapturingVertexConsumer implements VertexConsumer {
+        final List<CapturedVertex> vertices = new ArrayList<>();
+        private CapturedVertex current;
+
+        @Override
+        public VertexConsumer addVertex(float x, float y, float z) {
+            current = new CapturedVertex();
+            current.position.set(x, y, z);
+            vertices.add(current);
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setColor(int r, int g, int b, int a) {
+            current.color = new int[] {r, g, b, a};
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setUv(float u, float v) {
+            current.u = u;
+            current.v = v;
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setUv1(int u, int v) {
+            current.overlayU = u;
+            current.overlayV = v;
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setUv2(int u, int v) {
+            current.lightU = u;
+            current.lightV = v;
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setNormal(float x, float y, float z) {
+            current.normal.set(x, y, z);
+            return this;
+        }
+    }
+}
