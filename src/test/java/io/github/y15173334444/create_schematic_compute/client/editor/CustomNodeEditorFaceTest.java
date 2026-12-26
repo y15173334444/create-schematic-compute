@@ -180,7 +180,7 @@ class CustomNodeEditorFaceTest {
         // From batch D the ledger carries the ITEM slot rows too; from the drawing kit the
         // field/BOOL/ITEM counts are single-sourced (customRowCounts), widget rows join the
         // same ledger and the viewport caps it.
-        assertTrue(t.contains("rows[0] * 18 + rows[1] * 16 + rows[2] * 18"), "editHeight 的 CUSTOM 行账在");
+        assertTrue(t.contains("rows[0] * 18 + rows[1] * 18 + rows[2] * 18"), "CUSTOM 行距应与绘制的 18px 一致");
         assertTrue(t.contains("spec.ui().widgetCount() * 18"), "widget 行进同一账本");
         assertTrue(t.contains("h = customEditViewHeight(spec);"), "超视口收口走单源");
         String a = read(ALLOWANCES);

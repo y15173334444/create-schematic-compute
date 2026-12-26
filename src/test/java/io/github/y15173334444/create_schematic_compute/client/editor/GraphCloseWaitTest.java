@@ -203,11 +203,26 @@ class GraphCloseWaitTest {
             List.of(new CustomNodeType.CustomParam("s", CustomNodeType.CustomParam.ParamKind.NUMBER, false)),
             new CustomNodeUi(NodeBodySpec.NONE, List.of(CustomWidget.slider("s", 0, 10, 1)))));
         var node = s.graph.addNode(NodeType.CUSTOM, id, 0, 0);
-        s.editor.beginCustomWidgetDrag(node.id, 0, false);
-        s.editor.customWidgetLastSentA = 2;
-        node.params[0] = 8;
+        var spec = CustomNodeRegistry.get(id);
+        var state = new GraphEditor.EditState();
+        state.graph = s.graph;
+        s.editor.nodeEditStatesById.put(node.id, state);
+        int top = EditAreaGeometry.editAreaTopWithChart(node, 1f);
+        int y = EditAreaGeometry.rowY(top, EditWidgetGeometry.widgetRowWithPads(spec, 0)) + 8;
+        int width = EditWidgetGeometry.rowWidth(EditWidgetGeometry.contentRight(spec, NodeRenderer.nw(node)));
+        int x0 = EditWidgetGeometry.sliderTrackX0(4, width);
+        int span = EditWidgetGeometry.sliderTrackX1(4, width) - x0;
+        int pressX = x0 + Math.round(0.2f * span);
+        int dragX = x0 + Math.round(0.8f * span);
+        assertTrue(s.editor.editArea.tryEditAreaToggleButtons(node, state, pressX, y, top, 0));
+        // 保持节流，关屏时才补发拖动值。 / Keep the drag throttled until the screen closes.
+        s.editor.customWidgetLastSendMs = Long.MAX_VALUE;
+        assertTrue(s.editor.mouseDragged(dragX, y, 0, dragX - pressX, 0));
+        var press = GraphOp.setParam(BlockPos.ZERO, -1, node.id, 0, 2, ACTOR);
+        assertEquals(List.of(press), s.sent);
+        assertEquals(8f, node.params[0]);
         s.onClose();
-        assertEquals(List.of(GraphOp.setParam(BlockPos.ZERO, -1, node.id, 0, 8, ACTOR)), s.sent);
+        assertEquals(List.of(press, GraphOp.setParam(BlockPos.ZERO, -1, node.id, 0, 8, ACTOR)), s.sent);
         assertEquals(-1, s.editor.customWidgetDragNodeId);
     }
 
