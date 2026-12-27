@@ -10,9 +10,12 @@
 > batches follow the three review documents; the plan and deferral rationale live in
 > `docs/1.3.0-debt-cleanup-plan.md`.
 
-### 节点教程角色素材 / Node tutorial character assets
+### 洛星遥的加法教程 / StarryNight’s Add tutorial
 
-- 收录[洛星遥的 Blockbench 模型与 19 段动画](../docs/node-tutorial-progress.md)。角色资产[单独保留所有权利](../assets-src/starry_night/LICENSE)，不随模组打包。教程尚未接入游戏。 / Added [StarryNight’s Blockbench model and 19 clips](../docs/node-tutorial-progress.md) to the repository. The character assets are [All Rights Reserved](../assets-src/starry_night/LICENSE) and excluded from the mod JAR. The in-game tutorial is still pending.
+- 悬停画布或节点库中的加法节点，长按 `W` 观看接线演示。可在临时图上练习多种接法，按 Esc 返回原图。 / Hover over Add on the canvas or in the node library and hold `W` for a wiring demo. Practice alternative solutions on a temporary graph and press Esc to return.
+- [洛星遥的 3D 模型及动画](../docs/node-tutorial-progress.md)支持首次登场和节点指南重播。模组 JAR 包含渲染所需的资源和[单独的 ARR 声明](../assets-src/starry_night/LICENSE)。 / [StarryNight’s 3D model and animations](../docs/node-tutorial-progress.md) appear on the first visit. Replay the entrance from the Node Guide. The mod JAR includes the runtime assets and their [separate ARR notice](../assets-src/starry_night/LICENSE).
+- 接入 v28 倾听与 v29 六条对话转场。切换动作时从当前姿势平滑过渡，翻阅对话记录时暂停动作。 / The v28 listening animation and all six v29 transitions blend from the current pose. Reviewing dialogue pauses the animation.
+- 洛星遥的开合喙跟随逐字对白和标点停顿。原有的呼吸、眨眼和头颈动作继续播放。 / StarryNight’s beak follows the text reveal and punctuation pauses while breathing, blinking and head movements continue.
 
 ### 持续集成 / Continuous integration
 

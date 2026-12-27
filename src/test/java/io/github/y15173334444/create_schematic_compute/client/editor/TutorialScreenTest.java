@@ -1,0 +1,198 @@
+package io.github.y15173334444.create_schematic_compute.client.editor;
+
+import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.OpType;
+import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Phase.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.lwjgl.glfw.GLFW.*;
+
+/** 经过屏幕的真实输入和协作入口。宿主只记录漏出的输入和发包。
+ *  Drive the screen's public input and collaboration paths. The host records leaked input and outgoing ops. */
+class TutorialScreenTest {
+    private static final UUID LOCAL = UUID.randomUUID(), PEER = UUID.randomUUID();
+
+    private static final class EditorScreen extends AbstractGraphScreen {
+        final NodeGraph graph = new NodeGraph();
+        final List<GraphOp> sent = new ArrayList<>();
+        int inputs, closes;
+
+        EditorScreen() {
+            super(Component.empty(), BlockPos.ZERO);
+            width = 640;
+            height = 360;
+        }
+
+        @Override public NodeGraph getGraph() { return graph; }
+        @Override public void toggleRunning(boolean start) { fail("unexpected run toggle"); }
+        @Override public boolean isRunning() { return true; }
+        @Override public UUID getPlayerUUID() { return LOCAL; }
+        @Override public boolean usesTempView() { return false; }
+        @Override public void sendOp(GraphOp op) { sent.add(op); }
+        @Override protected boolean isBlockEntityValid() { return true; }
+        @Override protected EditStateView getBE() { return null; }
+        @Override protected boolean allowsIdleMode() { return false; }
+        @Override protected void finishClose() { closes++; }
+
+        @Override protected boolean handleKeyPressed(int key, int sc, int mod) {
+            inputs++;
+            if (key == GLFW_KEY_ESCAPE) onClose();
+            return true;
+        }
+        @Override protected boolean handleKeyReleased(int key, int sc, int mod) { inputs++; return true; }
+        @Override protected boolean handleCharTyped(char ch, int mod) { inputs++; return true; }
+        @Override protected void handleMouseMoved(double x, double y) { inputs++; }
+        @Override protected boolean handleMouseClicked(double x, double y, int btn) { inputs++; return true; }
+        @Override protected boolean handleMouseReleased(double x, double y, int btn) { inputs++; return true; }
+        @Override protected boolean handleMouseDragged(double x, double y, int btn, double dx, double dy) {
+            inputs++;
+            return true;
+        }
+        @Override protected boolean handleMouseScrolled(double x, double y, double dx, double dy) {
+            inputs++;
+            return true;
+        }
+    }
+
+    @Test
+    void tutorialInterceptsInputAndHoldingEscapeCannotCloseEditor() {
+        var s = new EditorScreen();
+        s.tutorial.open(false);
+        assertTrue(s.tutorial.active());
+        var lesson = s.tutorial.lesson();
+        s.keyReleased(GLFW_KEY_W, 0, 0);
+        s.mouseMoved(80, 130);
+        s.mouseClicked(80, 130, 0);
+        s.mouseDragged(96, 140, 0, 16, 10);
+        s.mouseReleased(96, 140, 0);
+        s.mouseScrolled(96, 140, 0, 1);
+        s.keyPressed(GLFW_KEY_Z, 0, GLFW_MOD_CONTROL);
+        s.keyReleased(GLFW_KEY_Z, 0, 0);
+        s.charTyped('w', 0);
+        assertEquals(INTRO, lesson.phase());
+        assertEquals(0, s.inputs);
+
+        // 第一次空格补齐当前句，第二次按下才推进。 / Reveal first, advance on the next press.
+        s.keyPressed(GLFW_KEY_SPACE, 0, 0);
+        s.keyPressed(GLFW_KEY_SPACE, 0, 0);
+        s.keyReleased(GLFW_KEY_SPACE, 0, 0);
+        assertEquals(INTRO, lesson.phase());
+        s.keyPressed(GLFW_KEY_SPACE, 0, 0);
+        s.keyReleased(GLFW_KEY_SPACE, 0, 0);
+        assertEquals(PREDICT, lesson.phase());
+        assertTrue(s.keyPressed(GLFW_KEY_ESCAPE, 0, 0));
+        assertFalse(s.tutorial.active());
+        assertTrue(s.keyPressed(GLFW_KEY_ESCAPE, 0, 0));
+        assertEquals(0, s.inputs);
+        assertEquals(0, s.closes);
+        s.keyReleased(GLFW_KEY_ESCAPE, 0, 0);
+        s.keyPressed(GLFW_KEY_ESCAPE, 0, 0);
+        assertEquals(1, s.closes);
+    }
+
+    @Test
+    void closingFromTranscriptLeavesMenuStateAndEditorIntact() {
+        var s = new EditorScreen();
+        var state = new CompoundTag();
+        state.putString("query", "add");
+        state.putInt("scroll", 37);
+        s.editor.renderer.addMenu.applyPanel(state);
+        var layout = new TutorialUi.Layout(s.width, s.height);
+        s.tutorial.open(false);
+        var lesson = s.tutorial.lesson();
+        var log = layout.log();
+        s.mouseClicked(log.x() + 1, log.y() + 1, 0);
+        s.mouseReleased(log.x() + 1, log.y() + 1, 0);
+        s.mouseScrolled(log.x(), 120, 0, -1);
+        assertTrue(s.tutorial.active());
+        assertEquals(INTRO, lesson.phase());
+        var close = layout.close();
+        s.mouseClicked(close.x() + 1, close.y() + 1, 0);
+        assertFalse(s.tutorial.active());
+        s.mouseReleased(close.x() + 1, close.y() + 1, 0);
+        assertEquals(0, s.inputs);
+        assertEquals(0, s.closes);
+        assertEquals(GraphSidebar.Section.NONE, s.editor.sidebar.openSection());
+        var after = new CompoundTag();
+        s.editor.renderer.addMenu.capturePanel(after);
+        assertEquals("add", after.getString("query"));
+        assertEquals(37, after.getInt("scroll"));
+    }
+
+    @Test
+    void practiceDoesNotRollBackCollaborationOrConsumeTheUsersUndo() {
+        var s = new EditorScreen();
+        var ed = s.editor;
+        var owner = s.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        ed.enterSubGraph(owner);
+        var graph = owner.subGraph;
+        var mine = graph.addNode(NodeType.CONST, 30, 50);
+        var peer = graph.addNode(NodeType.CONST, 30, 120);
+        var removed = graph.addNode(NodeType.ADD, 210, 80);
+        ed.camX = -71;
+        ed.camY = 45;
+        ed.zoom = 0.75f;
+        ed.selectedNode = mine;
+        ed.selectedNodes.addAll(Set.of(mine, removed));
+
+        // 本地改动等待建点回执，回执在练习期间到达。 / An edit awaits the server ID, assigned during practice.
+        ed.sendOp(GraphOp.addNodeRequest(BlockPos.ZERO, owner.id, mine.id, mine.type, mine.x, mine.y, LOCAL));
+        var edit = GraphOp.setParam(BlockPos.ZERO, owner.id, mine.id, 0, 7, LOCAL);
+        ed.sendOp(edit);
+        ed.recordOp(edit, 0, 0, mine.params[0], null);
+        mine.params[0] = 7;
+        assertTrue(ed.hasUnsentEdits());
+        assertEquals(1, s.sent.size());
+
+        s.tutorial.open(false);
+        var lesson = s.tutorial.lesson();
+        lesson.advance();
+        lesson.advance();
+        lesson.skipDemo();
+        lesson.advance();
+        lesson.practice();
+        assertEquals(PRACTICE, lesson.phase());
+        s.onRemoteOp(GraphOp.setParam(BlockPos.ZERO, owner.id, peer.id, 0, 37, PEER));
+        s.onRemoteOp(new GraphOp(OpType.REMOVE_NODE, BlockPos.ZERO, owner.id, removed.id, PEER));
+        s.handleAck(new GraphEditAckPacket(BlockPos.ZERO, s.sent.getFirst().tempId(), 42, 1));
+        assertFalse(ed.hasUnsentEdits());
+        assertEquals(2, s.sent.size());
+        assertEquals(42, s.sent.getLast().targetNodeId());
+        lesson.connect(TutorialLesson.Source.FIVE, TutorialLesson.Pin.A);
+        assertEquals(PASSED, lesson.phase());
+        s.keyPressed(GLFW_KEY_ESCAPE, 0, 0);
+
+        assertFalse(s.tutorial.active());
+        assertEquals(0, s.closes);
+        assertSame(owner, ed.getEncapsulationParent());
+        assertSame(graph, ed.getGraph());
+        assertSame(mine, graph.findNode(42));
+        assertSame(mine, ed.selectedNode);
+        assertEquals(Set.of(mine), ed.selectedNodes);
+        assertNull(graph.findNode(removed.id));
+        assertEquals(37, peer.params[0]);
+        assertEquals(-71, ed.camX);
+        assertEquals(45, ed.camY);
+        assertEquals(0.75f, ed.zoom);
+        assertEquals(2, s.sent.size());
+        assertEquals(1, ed.history.undoDepth());
+        ed.history.opUndo();
+        assertEquals(3, s.sent.size());
+        assertEquals(1, mine.params[0]);
+        assertEquals(37, peer.params[0]);
+        assertEquals(owner.id, s.sent.getLast().ownerNodeId());
+        assertEquals(42, s.sent.getLast().targetNodeId());
+    }
+}

@@ -622,6 +622,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
+| [Add tutorial / 加法教程](docs/node-tutorial-design.md) | Hover over Add on the canvas or in the node library and hold `W`. Click the dialogue or press Space to advance, Esc to return. / 悬停画布或节点库中的加法节点并长按 `W`，点击对白或按空格推进，按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |
@@ -805,8 +806,8 @@ Yes — Private Signal I/O (named channels) or BUS_IN/BUS_OUT (banded). / 可以
 - **Modrinth**: [modrinth.com/mod/create-schematic-compute](https://modrinth.com/mod/create-schematic-compute)
 - **Code / 项目代码** · [MIT](LICENSE) © 2026 StarryNight_Luo
 - **StarryNight / 洛星遥** · [All Rights Reserved (ARR) / 保留所有权利](assets-src/starry_night/LICENSE)<br>
-  The MIT license excludes the StarryNight model, rig, animations and textures in `assets-src/starry_night/`.<br>
-  `assets-src/starry_night/` 下的洛星遥模型、骨架、动画和贴图单独保留所有权利，不适用 MIT 许可证。
+  The StarryNight model, rig, animations and textures, including the runtime assets in the mod JAR, are covered by the separate notice in `META-INF/LICENSE-StarryNight.txt`.<br>
+  洛星遥的模型、骨架、动画和贴图（含模组 JAR 中的运行时资源）单独保留所有权利，许可声明见包内 `META-INF/LICENSE-StarryNight.txt`。
 
 <p align="center">
   <b>⭐ If you enjoy this mod, star us on GitHub! / 喜欢请在GitHub点⭐！</b><br>

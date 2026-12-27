@@ -307,7 +307,10 @@ final class NodeAddMenu {
             float ey = contentTop + pe.y();
             if (ey + pe.h() < listTop || ey > menuRY + maxH) continue;
             float right = Math.min(ex + pe.w(), hoverRight);
-            boolean h = mx >= ex && mx <= right && my >= ey && my < ey + pe.h();
+            // 滚动裁掉的部分不能透过搜索栏触发悬停教程。
+            // A clipped tile must not trigger a tutorial through the search box.
+            boolean h = my >= listTop && my < menuRY + maxH
+                && mx >= ex && mx <= right && my >= ey && my < ey + pe.h();
             if (h) {
                 g.fill((int)ex, (int)ey, (int)right, (int)(ey + pe.h()), NodeRenderer.HOV());
                 hovered = pe.type();

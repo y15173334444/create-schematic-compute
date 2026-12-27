@@ -1,0 +1,286 @@
+package io.github.y15173334444.create_schematic_compute.client.editor;
+
+import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.resources.language.I18n;
+import org.lwjgl.glfw.GLFW;
+
+import java.text.BreakIterator;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Phase.*;
+import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialUi.*;
+
+/** 一次教程拥有自己的画布、对白与播放时钟。渲染器只从屏幕读取视口尺寸。
+ *  Each lesson owns its canvas, dialogue and clock. The renderer uses the screen for viewport bounds only. */
+final class TutorialOverlay {
+    final TutorialLesson lesson = new TutorialLesson();
+    private final TutorialCanvas canvas;
+    private final TutorialPortrait portrait = new TutorialPortrait();
+    private final TutorialSpeech dialogue = new TutorialSpeech();
+    private TutorialEntrance entrance;
+    private Layout layout;
+    private long previous, typingMs;
+    private String current = lesson.lineKey();
+    private boolean history;
+    private int historyOffset, maxHistory;
+    private int step;
+    private long lastKey;
+    private double mouseX, mouseY;
+
+    TutorialOverlay(Screen screen, boolean first) {
+        canvas = new TutorialCanvas(screen);
+        if (first) entrance = new TutorialEntrance();
+    }
+
+    void layout(int width, int height) {
+        if (layout != null && layout.width() == width && layout.height() == height) return;
+        layout = new Layout(width, height);
+        canvas.layout(0, 21, layout.left(), height - 45);
+    }
+
+    private void syncLine() {
+        if (current.equals(lesson.lineKey())) return;
+        current = lesson.lineKey();
+        typingMs = 0;
+        dialogue.reset();
+    }
+
+    private void enterLesson() {
+        entrance = null;
+        previous = 0;
+        TutorialPreferences.markIntroSeen();
+    }
+
+    void render(GuiGraphics g, Font font, int width, int height, int mx, int my, long now) {
+        layout(width, height);
+        mouseX = mx;
+        mouseY = my;
+        long delta = previous == 0 ? 0 : Math.clamp((now - previous) / 1_000_000L, 0, 200);
+        previous = now;
+        if (!history && entrance == null) {
+            // 自动演示落线时这帧的时间仍归上一句，新对白从零开始。
+            // The last demo frame belongs to the old line. Start the result from zero.
+            typingMs += delta;
+            lesson.tick(delta);
+            syncLine();
+        }
+        var t = EditorTheme.get();
+        int left = layout.left();
+        g.fill(0, 0, width, height, opaque(t.windowBg()));
+        canvas.render(g, font, lesson, mx, my);
+        g.fill(0, 0, left, 21, opaque(t.panelHeader()));
+        boolean practice = lesson.phase() == PRACTICE || lesson.phase() == PASSED;
+        String top = text(practice ? "exercise" : "example");
+        g.drawString(font, top, 7, 7, t.textBright(), false);
+        String note = text("temporary");
+        if (font.width(top) + font.width(note) + 25 < left)
+            g.drawString(font, note, left - font.width(note) - 7, 7, t.textMuted(), false);
+        String footer = switch (lesson.phase()) {
+            case PRACTICE -> text("task", EditorKeys.seqText(EditorKeys.sequence(EditorKeys.Action.DELETE_WIRE),
+                button -> I18n.get("gui.create_schematic_compute.editorkeys.mouse." + button)));
+            case PASSED -> text("passed");
+            case DEMO -> text("connecting");
+            case RESULT, INVITE -> text("output", lesson.displayedValue());
+            default -> text("observe");
+        };
+        drawLines(g, font, footer, footer.length(), new Box(6, height - 22, left - 12, 22), t.text());
+        g.fill(left, 0, width, height, opaque(t.panelBg()));
+        g.fill(left, 0, left + 1, height, t.panelBorder());
+        g.fill(left + 1, 0, width, 21, opaque(t.panelHeader()));
+        g.drawString(font, I18n.get(NodeType.ADD.displayName), left + 6, 7, t.textBright(), false);
+        layout.close().button(g, font, "×", mx, my, false);
+        layout.log().button(g, font, text(history ? "return" : "history"), mx, my, history);
+
+        Box face = layout.portrait();
+        if (entrance != null) {
+            // 有阴影的算式文字有额外深度，登场背景须覆盖尚未露出的整张示例图。
+            // Shadowed equation text writes depth. Keep the entrance above the unrevealed canvas.
+            g.pose().pushPose();
+            try {
+                g.pose().translate(0, 0, 1);
+                if (!entrance.render(g, font, width, height, mx, my, true)) return;
+            } finally {
+                g.pose().popPose();
+            }
+            enterLesson();
+        }
+        backdrop(g, face);
+        String full = I18n.get(current);
+        if (!history) {
+            dialogue.sample(full, typingMs);
+            boolean waiting = dialogue.revealed() && typingMs >= 5000;
+            String cue = canvas.dragging() || waiting ? "listen" : lesson.pose();
+            portrait.tick(cue, delta);
+        }
+        portrait.draw(g, face, dialogue);
+        Box speech = layout.speech();
+        g.fill(left + 1, speech.y(), width, speech.y() + 1, t.panelBorder());
+        g.drawString(font, text("name"), left + 7, speech.y() + 6, t.accentBright(), false);
+        if (history) {
+            transcript(g, font);
+            return;
+        }
+        drawLines(g, font, full, dialogue.visibleEnd(),
+            new Box(left + 7, speech.y() + 21, speech.w() - 14, speech.h() - 22), t.textBright());
+        String primary = switch (lesson.phase()) {
+            case DEMO -> "skip_demo";
+            case INVITE -> "try";
+            case PASSED -> "finish";
+            case PRACTICE -> null;
+            default -> dialogue.revealed() ? "next" : "reveal";
+        };
+        if (lesson.phase() == RESULT) layout.first().button(g, font, text("again"), mx, my, false);
+        if (lesson.phase() == INVITE) layout.first().button(g, font, text("finish"), mx, my, false);
+        if (primary != null) layout.last().button(g, font, text(primary), mx, my, true);
+    }
+
+    // 按整句确定中英混排的换行位置，逐字显示时已经出现的字不跳行。
+    // Wrap the complete bilingual line before revealing it, so words never jump between rows.
+    private static List<String> wrap(Font font, String line, int width) {
+        var lines = new ArrayList<String>();
+        var breaks = BreakIterator.getLineInstance(Locale.ROOT);
+        breaks.setText(line);
+        for (int start = 0; start < line.length(); ) {
+            int end = start + font.plainSubstrByWidth(line.substring(start), width).length();
+            if (end == start) end = line.offsetByCodePoints(start, 1);
+            if (end < line.length()) {
+                int boundary = breaks.preceding(end + 1);
+                if (boundary > start) end = boundary;
+            }
+            lines.add(line.substring(start, end));
+            start = end;
+        }
+        return lines;
+    }
+
+    private static void drawLines(GuiGraphics g, Font font, String text, int remaining, Box area, int color) {
+        int y = area.y();
+        for (String part : wrap(font, text, area.w())) {
+            if (remaining <= 0 || y + font.lineHeight > area.bottom()) break;
+            g.drawString(font, part.substring(0, Math.min(remaining, part.length())), area.x(), y, color, false);
+            remaining -= part.length();
+            y += font.lineHeight + 2;
+        }
+    }
+
+    private void transcript(GuiGraphics g, Font f) {
+        var t = EditorTheme.get();
+        var box = layout.speech();
+        int y = box.y() + 21;
+        int height = f.lineHeight + 2;
+        int capacity = Math.max(1, (box.bottom() - y) / height);
+        var lines = new ArrayList<String>();
+        for (String key : lesson.history()) {
+            lines.addAll(wrap(f, "› " + I18n.get(key), box.w() - 18));
+        }
+        maxHistory = Math.max(0, lines.size() - capacity);
+        historyOffset = Math.min(maxHistory, historyOffset);
+        int start = maxHistory - historyOffset;
+        for (int i = start; i < Math.min(lines.size(), start + capacity); i++) {
+            g.drawString(f, lines.get(i), box.x() + 6, y, t.text(), false);
+            y += height;
+        }
+        if (maxHistory > 0) {
+            int y0 = box.y() + 21 + start * (box.h() - 34) / maxHistory;
+            g.fill(box.right() - 5, y0, box.right() - 3, y0 + 12, t.accentBright());
+        }
+        g.drawString(f, text("read_log"), box.x() + 6, layout.actions() + 5, t.textMuted(), false);
+    }
+
+    private void advance() {
+        if (!dialogue.revealed()) dialogue.reveal();
+        else lesson.advance();
+        syncLine();
+    }
+
+    boolean key(int key, int mods) {
+        if (entrance != null || history) return false;
+        if (key == GLFW.GLFW_KEY_SPACE && !canvas.dragging()) {
+            advance();
+            return false;
+        }
+        if (lesson.phase() == PRACTICE) {
+            int mask = ((mods & GLFW.GLFW_MOD_CONTROL) != 0 ? EditorKeys.MOD_CTRL : 0)
+                | ((mods & GLFW.GLFW_MOD_SHIFT) != 0 ? EditorKeys.MOD_SHIFT : 0)
+                | ((mods & GLFW.GLFW_MOD_ALT) != 0 ? EditorKeys.MOD_ALT : 0);
+            deleteStep(key, mask, mouseX, mouseY);
+        }
+        return false;
+    }
+
+    // 仅匹配本课的删线操作，不能向真实编辑器的快捷键缓冲写入按键。
+    // Match only delete-wire locally without feeding the editor's shortcut sequence.
+    private boolean deleteStep(int key, int mods, double mx, double my) {
+        var binding = EditorKeys.sequence(EditorKeys.Action.DELETE_WIRE);
+        if (binding.isEmpty()) return false;
+        long now = System.nanoTime();
+        if (step >= binding.size() || now - lastKey > EditorKeys.SEQUENCE_TIMEOUT_MS * 1_000_000L) step = 0;
+        lastKey = now;
+        var next = binding.get(step);
+        if (key != next.key() || (mods & next.mods()) != next.mods()) { step = 0; return false; }
+        if (++step >= binding.size()) {
+            step = 0;
+            canvas.deleteHovered(mx, my, lesson);
+            syncLine();
+        }
+        return true;
+    }
+
+    boolean click(double x, double y, int button) {
+        if (entrance != null) {
+            if (entrance.click(x, y, button)) {
+                if (entrance.dismissed()) return true;
+                enterLesson();
+            }
+            return false;
+        }
+        if (button == 0 && layout.close().has(x, y)) return true;
+        if (button == 0 && layout.log().has(x, y)) {
+            history = !history;
+            historyOffset = step = 0;
+            canvas.cancelDrag();
+            return false;
+        }
+        if (history) return false;
+        if (x < layout.left()) {
+            if (lesson.phase() == PRACTICE && deleteStep(EditorKeys.mouseStepKey(button), 0, x, y)) return false;
+            canvas.click(x, y, button, lesson);
+        } else if (button == 0 && !canvas.dragging()) {
+            if (layout.speech().has(x, y)) advance();
+            else if (layout.first().has(x, y)) {
+                if (lesson.phase() == INVITE) return true;
+                lesson.replay();
+            } else if (layout.last().has(x, y)) {
+                switch (lesson.phase()) {
+                    case DEMO -> lesson.skipDemo();
+                    case INVITE -> lesson.practice();
+                    case PASSED -> { return true; }
+                    default -> advance();
+                }
+            }
+            syncLine();
+        }
+        return false;
+    }
+
+    void release(double x, double y, int button) {
+        if (history || entrance != null) return;
+        canvas.release(x, y, button, lesson);
+        syncLine();
+    }
+
+    void drag(double x, double y, int button, double dx, double dy) {
+        if (!history && entrance == null) canvas.drag(x, y, button, dx, dy);
+    }
+
+    void scroll(double x, double y, double delta) {
+        if (history) historyOffset = Math.clamp(historyOffset + (int) Math.signum(delta) * 3, 0, maxHistory);
+        else if (entrance == null) canvas.scroll(x, y, delta);
+    }
+}

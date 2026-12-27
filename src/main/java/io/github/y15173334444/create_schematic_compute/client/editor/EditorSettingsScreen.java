@@ -31,8 +31,11 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     /** 当前选项卡；初始值取 lastTab。 / active tab; initialized from lastTab. */
     private int tab = lastTab;
 
+    /** 原位重播，避免换屏触发 removed() 丢弃配色草稿。 / Replay in place to keep removed() from discarding the palette draft. */
+    private TutorialEntrance replay;
+    private boolean replayEscapeHeld;
     /** 指南 tab 视图（自本类拆分，docs/gui-decomposition-plan.md 步骤 3）；指南状态随实现搬入该类。 */
-    private final EditorSettingsGuideTab guideTab = new EditorSettingsGuideTab(this);
+    private final EditorSettingsGuideTab guideTab = new EditorSettingsGuideTab(this, () -> replay = new TutorialEntrance());
     /** 切页仍保留同一份配色草稿。 / One palette draft survives tab switches. */
     private final EditorSettingsColorDraft colorDraft = new EditorSettingsColorDraft(
         NodeRenderer.currentColors(), NodeRenderer.DEFAULT_COLORS, NodeRenderer::setColors, NodeRenderer::saveColorConfig);
@@ -227,6 +230,11 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     @Override
     public void render(GuiGraphics g, int mx, int my, float pt) {
+        if (replay != null) {
+            blueprint(g, 0, 0, width, height);
+            if (replay.render(g, font, width, height, mx, my)) replay = null;
+            return;
+        }
         int w = this.width, h = this.height, pointerX = mx, pointerY = my;
         long time = now();
 
@@ -278,6 +286,10 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     @Override
     public boolean mouseClicked(double mx, double my, int btn) {
+        if (replay != null) {
+            if (replay.click(mx, my, btn)) replay = null;
+            return true;
+        }
         int shift = navigationShift();
         if (confirmColorExit) {
             if (btn == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
@@ -353,6 +365,14 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     @Override
     public boolean keyPressed(int key, int sc, int mod) {
+        if (key == GLFW.GLFW_KEY_ESCAPE && replayEscapeHeld) return true;
+        if (replay != null) {
+            if (key == GLFW.GLFW_KEY_ESCAPE) {
+                replay = null;
+                replayEscapeHeld = true;
+            }
+            return true;
+        }
         if (confirmColorExit) {
             switch (key) {
                 case GLFW.GLFW_KEY_ESCAPE -> confirmColorExit = false;
@@ -419,6 +439,11 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     @Override
     public boolean keyReleased(int key, int sc, int mod) {
+        if (key == GLFW.GLFW_KEY_ESCAPE && replayEscapeHeld) {
+            replayEscapeHeld = false;
+            return true;
+        }
+        if (replay != null) return true;
         // 键位录入：松开的键之后再次按下才算新的一步。 / Key recording: the next press of a released key is a new step.
         keysTab.releaseKey(key);
         return super.keyReleased(key, sc, mod);
@@ -426,7 +451,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     @Override
     public boolean charTyped(char ch, int mod) {
-        if (confirmColorExit) return true;
+        if (replay != null || confirmColorExit) return true;
         if (tab == 0) { colorsTab.charTyped(ch, mod); return true; }
         if (tab == 2 && guideTab.boxFocused()) return guideTab.boxCharTyped(ch, mod); // 指南搜索框 / the guide search box
         // K6:预算 tab 数值框聚焦时转发字符。 / K6: forward chars while the budget value box is focused.
@@ -436,7 +461,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
-        if (confirmColorExit) return true;
+        if (replay != null || confirmColorExit) return true;
         if (tab == 0) { colorsTab.scroll(mx, my, sy, colorsLeft(), colorsRight()); return true; }
         if (mx < sidebarWidth() - slide()) return true;
         if (tab == TAB_PERF) { perfTab.scroll(my, sy); return true; }
@@ -451,7 +476,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     @Override
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
-        if (confirmColorExit) return true;
+        if (replay != null || confirmColorExit) return true;
         if (tab == 0) { colorsTab.drag(mx, my, btn, dx, dy, colorsLeft(), colorsRight()); return true; }
         if (tab == TAB_BUDGET) { budgetTab.dragTo(mx); return true; } // 滑杆拖动只暂存 / dragging the slider only stages
         if (keysTab.dragging()) { keysTab.dragTo(my); return true; }
@@ -461,6 +486,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     @Override
     public boolean mouseReleased(double mx, double my, int btn) {
+        if (replay != null) return true;
         if (tab == 0) colorsTab.release(mx, my, btn);
         if (tab == TAB_BUDGET) budgetTab.release();
         keysTab.stopDrag();
@@ -470,6 +496,10 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
     @Override
     public void onClose() {
+        if (replay != null) {
+            replay = null;
+            return;
+        }
         if (colorDraft.dirty()) {
             confirmColorExit = true;
             exitChoice = 2;

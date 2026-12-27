@@ -42,6 +42,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     private boolean escapeDown;
     private final GraphIdleSession idle = new GraphIdleSession(System.nanoTime());
     private GraphIdleShowcase idleShowcase;
+    final TutorialController tutorial = new TutorialController(this);
 
     protected AbstractGraphScreen(Component title, BlockPos pos) {
         super(title);
@@ -197,6 +198,13 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // graph and sets the camera/zoom here).
         editor.perfBench.beforeRender(perfNow);
         boolean bench = editor.perfBench.isRunning();
+        // 教程不替换宿主图，也不离开多人会话。 / Keep the live graph and collaboration session in place.
+        if (tutorial.active() && !bench && !closeWait.waiting()) {
+            idle.activity(perfNow);
+            editor.sendPresenceIfNeeded();
+            tutorial.render(g, font, width, height, mx, my, perfNow);
+            return;
+        }
         // 运行中用哨兵鼠标坐标冻结悬停：悬停态每帧变化会给测量引入噪声（渲染与命中都不
         // 该在测试期间响应真实光标）。/ While running, sentinel mouse coords freeze hover:
         // per-frame hover churn injects noise into the measurement (neither render nor hit
@@ -210,6 +218,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // per frame keeps the idle clock restarting from the last bench frame afterwards.
         double idleSeconds = idle.frame(perfNow, allowsIdleMode() && !bench);
         if (idleSeconds >= 0) {
+            tutorial.cancelHold();
             // 待机跳过画布绘制，仍需维持临场状态。 / Keep presence alive when idle skips the canvas.
             editor.sendPresenceIfNeeded();
             if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
@@ -223,6 +232,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // the frame belongs to the test HUD).
         var wake = bench ? null : idle.wakeFade(perfNow);
         if (wake != null && wake.overShowcase()) {
+            tutorial.cancelHold();
             editor.sendPresenceIfNeeded();
             if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
             idleShowcase.render(g, font, width, height, wake.showcaseSeconds(), perfStatsOn);
@@ -256,6 +266,11 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         else if (closeWait.timedOut()) drawEditNotice(g, "close_timeout", false);
         else if (editor.corrections.showNotice(System.nanoTime())) drawEditNotice(g, "edit_rejected", false);
         else if (editor.showSettingsWait()) drawEditNotice(g, "close_waiting", true);
+        // AR 面板使用世界坐标与移动键，本轮限于普通编辑器。 / AR uses world-space input and movement keys.
+        else if (!bench && wake == null && !(this instanceof io.github.y15173334444.create_schematic_compute.client.ArGraphScreen)
+                && minecraft != null && minecraft.isWindowActive() && minecraft.screen == this)
+            tutorial.hint(g, font, editor, width, height, mx, my, perfNow);
+        else tutorial.cancelHold();
         // tooltip 由 GraphEditor/NodeRenderer 自行绘制（AbstractContainerScreen.renderTooltip 仅画槽位提示，无槽位界面下为空操作）
         // tooltips are drawn by GraphEditor/NodeRenderer themselves; AbstractContainerScreen.renderTooltip only draws slot tips (no-op without slots)
     }
@@ -385,6 +400,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     protected boolean allowsIdleMode() { return getPresenceMode() == 0; }
 
     @Override public final boolean mouseClicked(double mx, double my, int btn) {
+        if (tutorial.click(mx, my, btn, width, height)) return true;
         // 运镜录制期间**所有点击都吞掉**（含侧栏隐藏后那块区域）：唯一取消入口是 Esc，
         // 避免观众/录制者点窗口聚焦时误触而被提前结束。
         // During the cinematic run every click is swallowed (including the hidden sidebar):
@@ -396,24 +412,29 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         return idle.mousePressed(btn, System.nanoTime(), toggle) || handleMouseClicked(mx, my, btn);
     }
     @Override public final boolean mouseReleased(double mx, double my, int btn) {
+        if (tutorial.release(mx, my, btn)) return true;
         // 启动测试的按键已被待机时钟记为按下。即使编辑器锁定也要清除这条记录。
         // The idle clock saw the click that started the run. Clear its hold even while input is locked.
         boolean consumed = idle.mouseReleased(btn, System.nanoTime());
         return closeWait.waiting() || editor.perfBench.isRunning() || consumed || handleMouseReleased(mx, my, btn);
     }
     @Override public final void mouseMoved(double mx, double my) {
+        if (tutorial.active()) return;
         if (closeWait.waiting() || editor.perfBench.isRunning()) return; // 运行中不更新悬停 / no hover tracking while running
         if (!idle.mouseMoved(System.nanoTime())) handleMouseMoved(mx, my);
     }
     @Override public final boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
+        if (tutorial.drag(mx, my, btn, dx, dy)) return true;
         if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         return idle.mouseDragged(btn, System.nanoTime()) || handleMouseDragged(mx, my, btn, dx, dy);
     }
     @Override public final boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (tutorial.scroll(mx, my, sy)) return true;
         if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         return idle.activity(System.nanoTime()) || handleMouseScrolled(mx, my, sx, sy);
     }
     @Override public final boolean keyPressed(int key, int sc, int mod) {
+        if (tutorial.key(key, mod)) return true;
         if (key == 256) {
             // 长按 Esc 的重复事件不能确认放弃。 / Holding Esc across the timeout cannot confirm discard.
             if (escapeDown && closeWait.timedOut()) return true;
@@ -431,11 +452,13 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         return idle.keyPressed(key, System.nanoTime(), toggle) || handleKeyPressed(key, sc, mod);
     }
     @Override public final boolean keyReleased(int key, int sc, int mod) {
+        if (tutorial.keyUp(key)) return true;
         if (key == 256) escapeDown = false;
         if (closeWait.waiting() || editor.perfBench.isRunning()) return true; // 与 keyPressed 同一把输入锁 / same input lock
         return idle.keyReleased(key, System.nanoTime()) || handleKeyReleased(key, sc, mod);
     }
     @Override public final boolean charTyped(char ch, int mod) {
+        if (tutorial.typed(ch)) return true;
         if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         return idle.charTyped(System.nanoTime()) || handleCharTyped(ch, mod);
     }
@@ -496,6 +519,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
      *  explicit convergence beats relying on "nobody will save it". */
     @Override
     public void removed() {
+        tutorial.reset();
         escapeDown = false;
         closeWait.reset();
         cancelPerfTestIfRunning();

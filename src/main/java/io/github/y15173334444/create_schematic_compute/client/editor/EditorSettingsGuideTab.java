@@ -42,6 +42,7 @@ final class EditorSettingsGuideTab {
 
     private static final String P = "gui.create_schematic_compute.";
     private static final String S = P + "settings.";
+    private static final String REPLAY = P + "tutorial.replay_intro";
     /** 行高、搜索框的高与宽、搜索框下方留白、底部提示行高、收起按钮高度、滚动条条带。
      *  Row height, the search box's height and width, the gap under it, the bottom hint height, the
      *  collapse button height and the scrollbar strip. */
@@ -56,6 +57,7 @@ final class EditorSettingsGuideTab {
     static final int MIN_EXPANDED_W = LIST_FLOOR + PANE_RESERVE + PANE_NARROWEST - 26;
 
     private final EditorSettingsHost h;
+    private final Runnable replayIntro;
     private final List<Group> groups = EditorSettingsGuideIndex.groups(List.of(NodeType.values()));
     /** 本次打开期间折叠的分类。 / Categories collapsed during this visit. */
     private final Set<NodeCategory> collapsed = EnumSet.noneOf(NodeCategory.class);
@@ -79,7 +81,10 @@ final class EditorSettingsGuideTab {
     /** 搜索框（懒创建：字体在屏幕 init 之后才可用）。 / The search box (lazy — the font exists only after screen init). */
     private EditBox search;
 
-    EditorSettingsGuideTab(EditorSettingsHost h) { this.h = h; }
+    EditorSettingsGuideTab(EditorSettingsHost h, Runnable replayIntro) {
+        this.h = h;
+        this.replayIntro = replayIntro;
+    }
 
     // ── 几何 / geometry ──
 
@@ -94,6 +99,24 @@ final class EditorSettingsGuideTab {
     private static int usable(int left, int right) { return right - left + 26; }
 
     private int paneX(int left, int right) { return right - paneWidth(usable(left, right)); }
+
+    /** 窄屏时重播按钮最多占搜索行的一半。 / On narrow screens replay takes at most half the search row. */
+    record SearchRow(int boxW, int replayX, int replayW, int y) {
+        boolean replayHit(double mx, double my) {
+            return mx >= replayX && mx < replayX + replayW && my >= y && my < y + SEARCH_H;
+        }
+    }
+
+    static SearchRow searchRow(int left, int right, int y, int buttonW) {
+        int gap = 6, space = Math.max(0, right - left - gap);
+        int replayW = Math.min(buttonW, space / 2);
+        int boxW = Math.min(SEARCH_W, space - replayW);
+        return new SearchRow(boxW, left + boxW + gap, replayW, y);
+    }
+
+    private SearchRow searchRow(int left, int right) {
+        return searchRow(left, right, h.cy(), buttonWidth(h.font(), I18n.get(REPLAY)));
+    }
 
     private int listTop() { return h.cy() + SEARCH_H + SEARCH_GAP; }
 
@@ -146,8 +169,13 @@ final class EditorSettingsGuideTab {
         ensureSearch();
         boolean open = target != null;
         int paneX = paneX(left, right), listRight = open ? paneX - 12 : right;
-        int boxW = Math.min(SEARCH_W, listRight - left);
-        if (boxW > 0 && mx >= left && mx < left + boxW && my >= h.cy() && my < h.cy() + SEARCH_H) {
+        SearchRow controls = searchRow(left, listRight);
+        if (controls.replayHit(mx, my)) {
+            stopDrag();
+            replayIntro.run();
+            return;
+        }
+        if (controls.boxW() > 10 && mx >= left && mx < left + controls.boxW() && my >= h.cy() && my < h.cy() + SEARCH_H) {
             search.setFocused(true);
             search.mouseClicked(mx, my, GLFW.GLFW_MOUSE_BUTTON_LEFT);
             return;
@@ -253,9 +281,10 @@ final class EditorSettingsGuideTab {
         if (scroll > max) scroll = max;
 
         // 搜索框。 / The search box.
-        int boxW = Math.min(SEARCH_W, listRight - left), boxY = h.cy();
+        SearchRow controls = searchRow(left, listRight);
+        int boxW = controls.boxW(), boxY = h.cy();
         boolean focused = search.isFocused();
-        if (boxW > 0) {
+        if (boxW > 10) {
             boolean hover = mx >= left && mx < left + boxW && my >= boxY && my < boxY + SEARCH_H;
             g.fill(left, boxY, left + boxW, boxY + SEARCH_H, focused ? panelHeader() : insetBg());
             g.renderOutline(left, boxY, boxW, SEARCH_H, focused ? accentBright() : hover ? hoverOutline() : sysBorder());
@@ -269,6 +298,9 @@ final class EditorSettingsGuideTab {
             }
             search.render(g, mx, my, 0f);
         }
+        boolean replayHover = controls.replayHit(mx, my);
+        String tooltip = button(g, font, controls.replayX(), boxY, controls.replayW(), SEARCH_H,
+            I18n.get(REPLAY), ButtonState.NORMAL, replayHover);
 
         // 列表：组头 + 条目。 / The list: headers and items.
         NodeType hovered = null;
@@ -320,6 +352,7 @@ final class EditorSettingsGuideTab {
             button(g, font, left, listBot + 2, 64, COLLAPSE_H, I18n.get(S + "collapse"), ButtonState.NORMAL, collapseHover);
             drawPane(g, paneX, paneWidth(usable(left, right)), bottom, mx, my);
         }
+        if (replayHover && tooltip != null) g.renderTooltip(font, Component.literal(tooltip), mx, my);
     }
 
     /** 详情面板：可折叠的节点样例 + 名称 / 枚举名 / 入出 / 参数 + 换行说明，样例与文字共用一个
