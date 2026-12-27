@@ -1,0 +1,124 @@
+import groovy.json.JsonParserType
+import groovy.json.JsonSlurper
+
+// v29 定稿包含 v28 倾听及六条精修转场。git archive 省略两份美术源文件，仍能构建代码。
+// The v29 master includes v28 listening and the six revised transitions. Code-only archives omit both art files.
+def art = file('assets-src/starry_night')
+def model = new File(art, 'starry_night.bbmodel')
+def texture = new File(art, 'starry_night.png')
+if (!model.exists() && !texture.exists()) return
+def notice = new File(art, 'LICENSE')
+def binary = layout.buildDirectory.file('generated/tutorial/starry_night.bin')
+def exportDragon = tasks.register('exportTutorialDragon') {
+    inputs.files(model, texture, notice)
+    outputs.file(binary)
+
+    doLast {
+        if (!notice.isFile()) throw new GradleException('Missing StarryNight ARR notice')
+        def data = new JsonSlurper().setType(JsonParserType.INDEX_OVERLAY).parseText(model.getText('UTF-8'))
+        assert data.model_identifier == 'starry_night' && data.textures.size() == 1
+        assert data.resolution.width == 512 && data.resolution.height == 512
+        assert data.textures[0].source == 'data:image/png;base64,' + texture.bytes.encodeBase64().toString()
+
+        // 父骨排在子骨之前，运行时一遍就能求完变换。 / Parent-first order allows a single pose pass.
+        def groups = []
+        def bone = [:], owner = [:]
+        def visit
+        visit = { group, int parent ->
+            assert group.rotation == [0, 0, 0]
+            int index = groups.size()
+            groups << [group, parent]
+            bone[group.uuid] = index
+            group.children.each { child ->
+                if (child instanceof String) owner[child] = index
+                else visit(child, index)
+            }
+        }
+        data.outliner.each { visit(it, -1) }
+        def moods = ['listen', 'explain', 'curious']
+        def clips = ['entrance.full', 'idle.daily']
+        moods.each { a ->
+            clips << "dialogue.${a}".toString()
+            moods.findAll { it != a }.each { b -> clips << "transition.${a}_to_${b}".toString() }
+        }
+
+        // SN1：索引、帧号和 UV 用 16 位，坐标保留 float 精度。直接由 JAR 压缩。
+        // SN1: 16-bit indices, frames and UVs, float coordinates. The JAR handles compression.
+        def file = binary.get().asFile
+        file.parentFile.mkdirs()
+        new DataOutputStream(new BufferedOutputStream(file.newOutputStream())).withCloseable { out ->
+            out.writeInt(0x534E3100)
+            out.writeShort(groups.size())
+            groups.each { group, parent ->
+                out.writeShort(parent)
+                out.writeUTF(group.name)
+                group.origin.each { out.writeFloat(it as float) }
+            }
+            out.writeShort(data.elements.size())
+            data.elements.each { cube ->
+                assert cube.type == 'cube' && cube.export && cube.visibility
+                out.writeShort(owner[cube.uuid])
+                [cube.from, cube.to, cube.origin, cube.rotation].each { v ->
+                    v.each { out.writeFloat(it as float) }
+                }
+                ['north', 'east', 'south', 'west', 'up', 'down'].each { side ->
+                    def face = cube.faces[side]
+                    assert face.texture == 0 && !face.rotation
+                    face.uv.each { out.writeShort(it as int) }
+                }
+            }
+            out.writeShort(clips.size())
+            clips.each { name ->
+                def clip = data.animations.find { it.name == name }
+                assert clip && clip.snapping == 24
+                out.writeUTF(name)
+                // 第 156 帧后交给实时对白，省去工程中附带的旧倾听片段。
+                // Hand over to live dialogue at frame 156, omitting the old listening tail in the art project.
+                int frames = name == 'entrance.full' ? 156 : Math.round((clip.length as double) * 24) as int
+                out.writeShort(frames)
+                out.writeBoolean(clip.loop == 'loop')
+                out.writeShort(clip.animators.size())
+                // 相邻存放左右镜像轨道，便于 ZIP 复用。 / Keep mirrored tracks adjacent for ZIP compression.
+                clip.animators.entrySet().sort { it.value.name }.each { entry ->
+                    def animator = entry.value
+                    out.writeShort(bone[entry.key])
+                    def keys = animator.keyframes.groupBy { it.channel }
+                    assert keys.keySet().every { it in ['position', 'rotation'] }
+                    ['position', 'rotation'].each { channel ->
+                        def track = keys[channel] ?: []
+                        if (name == 'entrance.full' && track && (track.last().time as double) > 6.5) {
+                            track = track.takeWhile { (it.time as double) <= 6.5 }
+                            assert track && (track.last().time as double) == 6.5
+                        }
+                        out.writeShort(track.size())
+                        int prev = -1
+                        track.each { key ->
+                            assert key.interpolation == 'linear' && key.data_points.size() == 1
+                            double time = (key.time as double) * 24
+                            int frame = Math.round(time) as int
+                            assert frame > prev && Math.abs(frame - time) < 0.0001
+                            prev = frame
+                            out.writeShort(frame)
+                            def p = key.data_points[0]
+                            out.writeFloat(Float.parseFloat(p.x))
+                            out.writeFloat(Float.parseFloat(p.y))
+                            out.writeFloat(Float.parseFloat(p.z))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 只接到 processResources，sourcesJar 仍不包含美术资产。
+// Wire only processResources so sourcesJar remains free of the character assets.
+def namespace = mod_id
+tasks.named('processResources') {
+    from(exportDragon) { into "assets/${namespace}/tutorial" }
+    from(texture) { into "assets/${namespace}/textures/gui" }
+    from(notice) {
+        into 'META-INF'
+        rename { 'LICENSE-StarryNight.txt' }
+    }
+}
