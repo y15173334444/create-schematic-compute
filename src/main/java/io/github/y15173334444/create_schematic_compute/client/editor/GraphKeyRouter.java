@@ -155,6 +155,8 @@ void pollGamepadBindings() {
         // above): full match → dispatch, prefix advance → consumed while waiting,
         // irrelevant keys fall through to the hardcoded handlers below.
         int seqMods = (modC ? EditorKeys.MOD_CTRL : 0) | (modS ? EditorKeys.MOD_SHIFT : 0) | (modA ? EditorKeys.MOD_ALT : 0);
+        // 输入框优先，教程只响应已悬停的节点。 / Text fields take priority over a tutorial hold.
+        if (ed.host instanceof AbstractGraphScreen screen && screen.tutorial.beginHold(ed, key, seqMods)) return true;
         // PAN 按住组合键（键盘绑定路）：按住绑定键移动鼠标即拖动图（出厂未绑，默认仍
         // 是左键拖动）。按下时锚定当前光标、由 mouseMoved 持续平移，keyReleased 松键
         // 结束（panByKey 区分两条启动路，防鼠标释放误停）。菜单打开时不启动；键重复

@@ -1,0 +1,168 @@
+package io.github.y15173334444.create_schematic_compute.client.editor;
+
+import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.HashSet;
+import java.util.Set;
+
+import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialUi.*;
+
+/** 原编辑器留在屏幕上并继续处理回执。教程只接管画面和输入。
+ *  Keep the editor and its receipt handling alive. Only drawing and input are redirected. */
+final class TutorialController {
+    private final Screen screen;
+    private final TutorialHold hold = new TutorialHold();
+    private final Set<Integer> keys = new HashSet<>();
+    private final Set<Integer> buttons = new HashSet<>();
+    private TutorialOverlay overlay;
+    private long hintUntil;
+    private boolean wDown;
+
+    TutorialController(Screen screen) { this.screen = screen; }
+
+    boolean active() { return overlay != null; }
+    TutorialLesson lesson() { return overlay.lesson; }
+
+    void open(boolean firstVisit) {
+        overlay = new TutorialOverlay(screen, firstVisit);
+        hintUntil = 0;
+        hold.hover(null);
+    }
+
+    void reset() {
+        overlay = null;
+        keys.clear();
+        buttons.clear();
+        hold.hover(null);
+        hold.release();
+        wDown = false;
+    }
+
+    void render(GuiGraphics g, Font f, int w, int h, int mx, int my, long now) {
+        overlay.render(g, f, w, h, mx, my, now);
+    }
+
+    private static boolean reserved() {
+        for (var action : EditorKeys.Action.values()) {
+            if (action.scope != EditorKeys.Scope.GRAPH) continue;
+            var seq = EditorKeys.sequence(action);
+            if (!seq.isEmpty() && seq.getFirst().key() == GLFW.GLFW_KEY_W && seq.getFirst().mods() == 0)
+                return true;
+        }
+        return false;
+    }
+
+    // 浮动添加菜单会将字母转入搜索。仅常驻库和正常画布可触发。
+    // The floating menu treats letters as search input. Only pinned tiles and canvas nodes qualify.
+    private static boolean eligible(GraphEditor ed) {
+        if (ed.showMenu || ed.host.canvasInput() != null || ed.host.isPixelEditorOpen()
+                || ed.host.getPresenceMode() != 0 || ed.host.isDisplayDragInProgress()
+                || ed.draggingWire || ed.isNodeDragInProgress() || ed.resizingComment != null
+                || ed.panning || ed.boxSelecting || ed.nodeLibDrag.isPressed()
+                || ed.popups.hotbarNode != null || ed.popups.editingCommentColorNode != null
+                || ed.colorPicker.isVisible() || ed.viewBookmarks.panelVisible() || ed.isGraphNameEditing()
+                || ed.sidebar.terminalFocused() || ed.sidebar.isNodesOpen() && ed.renderer.isMenuSearchFocused()
+                || EditorKeys.bufferActive() || EditorKeys.mixedBufferActive()) return false;
+        for (var state : ed.nodeEditStatesById.values())
+            for (var field : state.fields) if (field.isFocused()) return false;
+        return !reserved();
+    }
+
+    private static TutorialHold.Target target(GraphEditor ed, int mx, int my) {
+        if (ed.sidebar.overFlyout(mx, my)) {
+            if (!ed.sidebar.isNodesOpen()) return null;
+            // 复用本帧绘制时的悬停命中，避免逐帧重算整个节点库布局。
+            // Reuse the drawing pass instead of laying out the library twice per frame.
+            return ed.selectedMenuType == NodeType.ADD && ed.renderer.isMenuHit(mx, my)
+                ? new TutorialHold.Target(true, 0) : null;
+        }
+        var node = ed.hits.hitNode(mx, my);
+        return node != null && node.type == NodeType.ADD ? new TutorialHold.Target(false, node.id) : null;
+    }
+
+    void cancelHold() { hold.hover(null); }
+
+    void hint(GuiGraphics g, Font f, GraphEditor ed, int w, int h, int mx, int my, long now) {
+        if (!eligible(ed)) { cancelHold(); return; }
+        var hit = target(ed, mx, my);
+        hold.hover(hit);
+        if (hold.consume(now)) {
+            open(!TutorialPreferences.introSeen());
+            return;
+        }
+        if (!TutorialPreferences.hintSeen()) {
+            hintUntil = now + 5_500_000_000L;
+            TutorialPreferences.markHintSeen();
+        }
+        if (hit == null && now >= hintUntil) return;
+        String label = text(hit == null ? "hint" : "hold");
+        int bar = Math.min(w - 12, f.width(label) + 16);
+        int x = (w - bar) / 2, y = h - 29;
+        var t = EditorTheme.get();
+        g.fill(x, y, x + bar, y + 18, opaque(t.tooltipBg()));
+        g.renderOutline(x, y, bar, 18, t.panelBorder());
+        g.drawString(f, f.plainSubstrByWidth(label, bar - 10), x + 6, y + 5, t.textBright(), false);
+        int fill = (int) ((bar - 2) * hold.progress(now));
+        if (fill > 0) g.fill(x + 1, y + 15, x + 1 + fill, y + 17, t.accentBright());
+    }
+
+    // 由 GraphKeyRouter 在各输入框与弹层处理之后调用。
+    // Called by GraphKeyRouter only after text boxes and modals have had priority.
+    boolean beginHold(GraphEditor ed, int key, int mods) {
+        if (key != GLFW.GLFW_KEY_W || wDown) return false;
+        wDown = true;
+        if (mods != 0 || !eligible(ed) || !hold.press(System.nanoTime())) return false;
+        TutorialDragon.prepare();
+        return true;
+    }
+
+    boolean key(int key, int mods) {
+        if (keys.contains(key) || key == GLFW.GLFW_KEY_W && hold.held()) return true;
+        if (!active()) return false;
+        keys.add(key);
+        if (key == GLFW.GLFW_KEY_ESCAPE || overlay.key(key, mods)) overlay = null;
+        return true;
+    }
+
+    boolean keyUp(int key) {
+        if (key == GLFW.GLFW_KEY_W) {
+            wDown = false;
+            if (hold.release()) return true;
+        }
+        return keys.remove(key) || active();
+    }
+
+    boolean typed(char ch) { return active() || hold.held() && (ch == 'w' || ch == 'W'); }
+
+    boolean click(double mx, double my, int button, int width, int height) {
+        cancelHold();
+        if (!active()) return false;
+        buttons.add(button);
+        overlay.layout(width, height);
+        if (overlay.click(mx, my, button)) overlay = null;
+        return true;
+    }
+
+    boolean release(double mx, double my, int button) {
+        boolean captured = buttons.remove(button);
+        if (active()) overlay.release(mx, my, button);
+        return active() || captured;
+    }
+
+    boolean drag(double mx, double my, int button, double dx, double dy) {
+        if (active()) overlay.drag(mx, my, button, dx, dy);
+        return active() || buttons.contains(button);
+    }
+
+    boolean scroll(double mx, double my, double delta) {
+        cancelHold();
+        if (!active()) return false;
+        overlay.scroll(mx, my, delta);
+        return true;
+    }
+}
