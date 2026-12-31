@@ -194,6 +194,8 @@ public class GraphEditor {
             GraphEditor ed = getEditor();
             if (ed != null) ed.rebindUiAfterGraphReplace();
         }
+        /** 普通编辑器加入后已装入服务端图。 / The normal editor has loaded its join snapshot. */
+        default void onGraphJoined(java.util.UUID deviceId) {}
         /** 存在包编辑模式：0=节点图编辑器，1=显示器布局编辑器。
          *  Presence editing mode: 0 = node graph editor, 1 = monitor display layout editor. */
         default int getPresenceMode() { return 0; }
@@ -334,6 +336,9 @@ public class GraphEditor {
     // ACK 只回显 tempId。不同图同时建点可重号，用独立请求号保留两份本地映射。
     // ACKs echo only tempId. Give simultaneous same-ID adds in different graphs distinct request IDs.
     private final Map<Integer, PendingAdd> pendingTempIds = new java.util.HashMap<>();
+    boolean awaitingNodeId(int scope, int id) {
+        return pendingTempIds.containsValue(new PendingAdd(scope, id));
+    }
     private final Map<PendingAdd, GraphEditAckPacket> waitingForId = new java.util.HashMap<>();
     // 频段上传和改名共用顺序，保留提交当时的频道名。普通操作的 uploadChannel 为 null。
     // Order band uploads with renames using the channel at commit time. Ordinary ops have no uploadChannel.
@@ -1209,6 +1214,26 @@ public class GraphEditor {
     /** 获取当前正在编辑的封装父节点（null = 编辑主图）。
      *  Get the encapsulation parent node currently being edited (null = editing main graph). */
     public GraphNode getEncapsulationParent() { return encapsulationParent; }
+
+    // 仅保留各层相机与进入下一层的节点编号，不能跨连接持有原图或过滤器。
+    // Keep only cameras and the child IDs along the path, never graph references or filters.
+    record CameraStep(float x, float y, float zoom, int childId) {}
+
+    List<CameraStep> cameraPath() {
+        var path = new ArrayList<CameraStep>();
+        int scope = -1;
+        for (var frame : graphStack) {
+            int id = frame.parentNode().id;
+            if (awaitingNodeId(scope, id)) {
+                path.add(new CameraStep(frame.camX(), frame.camY(), frame.zoom(), -1));
+                return List.copyOf(path);
+            }
+            path.add(new CameraStep(frame.camX(), frame.camY(), frame.zoom(), id));
+            scope = id;
+        }
+        path.add(new CameraStep(camX, camY, zoom, -1));
+        return List.copyOf(path);
+    }
 
     /** 恢复面板视角。按当前图查找封装节点，同 id 的新对象也要重新进入。
      *  Restore the panel camera against the live graph, even when a replacement reused the owner id. */

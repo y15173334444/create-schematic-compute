@@ -260,6 +260,24 @@ final class GraphSidebar {
     }
 
     Section openSection() { return open; }
+    // 断线只记导航。表单、文件名、终端输入和插件页面均不跨连接。
+    // Keep navigation only. Forms, file names, console input and addon pages stay session-local.
+    record Navigation(Section section, int page, boolean expanded) {}
+
+    Navigation navigation() {
+        return new Navigation(open, railPage, railExpanded);
+    }
+
+    void restoreNavigation(Navigation nav) {
+        railExpanded = nav.expanded();
+        railPage = Math.clamp(nav.page(), 0, COMMON_PAGE_ITEMS.size() - 1);
+        wasInSubGraph = ed.isInSubGraph();
+        setSection(switch (nav.section()) {
+            case BLOCK_PANEL, MONITOR_SETTINGS, RADAR_SCAN, RADAR_VISUAL, AMPLIFIER_MONITOR -> Section.GRAPH;
+            default -> nav.section();
+        });
+    }
+
     boolean isNodesOpen() { return open == Section.NODES; }
     void close() { setSection(Section.NONE); }
 

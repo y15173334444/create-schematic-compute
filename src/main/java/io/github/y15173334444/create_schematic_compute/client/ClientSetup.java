@@ -174,6 +174,10 @@ public class ClientSetup {
      */
     @net.neoforged.bus.api.SubscribeEvent
     public static void onClientLoggingOut(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+        // 开始重连时还会触发一次空登出，不要清掉上一局的断线现场。
+        // Starting a reconnect also fires an empty logout. Keep the preceding disconnect's view.
+        if (event.getPlayer() != null)
+            io.github.y15173334444.create_schematic_compute.client.editor.AbstractGraphScreen.onWorldLogout(Minecraft.getInstance().screen);
         RadarBlockEntity.clearClientRadars();
         releasePanels();
     }

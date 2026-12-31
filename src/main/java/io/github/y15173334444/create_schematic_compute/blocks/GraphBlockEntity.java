@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 
 import javax.annotation.Nullable;
 import java.util.Map;
+import java.util.UUID;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
 
 /**
@@ -259,5 +260,15 @@ public interface GraphBlockEntity
         if (mc.screen instanceof GraphEditor.Host host && host.readyForEditing()
             && host.getBlockPos().equals(getBlockPos()))
             host.onGraphReplaced();
+    }
+
+    /** 入会整图装入后，只通知仍在编辑本实体的屏幕。 / Notify only the screen still editing this entity after join. */
+    default void notifyGraphJoined(UUID deviceId) {
+        var lvl = getLevel();
+        if (lvl == null || !lvl.isClientSide()) return;
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.screen instanceof GraphEditor.Host host && host.readyForEditing()
+            && host.getBlockPos().equals(getBlockPos()) && host.editState() == this)
+            host.onGraphJoined(deviceId);
     }
 }
