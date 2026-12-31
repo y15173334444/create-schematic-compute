@@ -69,7 +69,8 @@ final class TutorialDragon {
         try {
             var model = loading.getNow(null);
             if (model == null) return false;
-            Camera camera = Camera.at(clip, timeSeconds, closeUp, w, h);
+            Camera camera = closeUp && blend != null && blend.controls.hasSource()
+                    ? Camera.controlledPortrait(w, h) : Camera.at(clip, timeSeconds, closeUp, w, h);
             if (!model.sample(clip, timeSeconds, camera.view, blend, speech)) return false;
             if (material == null) material = RenderType.create("tutorial_dragon", DefaultVertexFormat.POSITION_TEX_COLOR,
                     VertexFormat.Mode.QUADS, 393216, RenderType.CompositeState.builder()
@@ -106,6 +107,13 @@ final class TutorialDragon {
     // 固定构图避免跟随呼吸抖动。第 84 帧展翼到位，第 156 帧衔接倾听近景。
     // Fixed framing avoids following every breath. Push in from full span (84) to listening (156).
     record Camera(Matrix4f view, float centerX, float centerY, float scale) {
+        // 手动转头、展冠、抬高重心可同时到达极限。固定留白，避免随动捕信号强弱变焦。
+        // Leave room for simultaneous head, crest and stance extremes. Do not zoom as confidence changes.
+        static Camera controlledPortrait(int w, int h) {
+            var view = new Matrix4f().rotateX((float) Math.toRadians(5)).rotateY((float) Math.toRadians(108));
+            return new Camera(view, -35, 73, Math.min(w / 61f, h / 60f));
+        }
+
         static Camera at(String clip, double seconds, boolean closeUp, int w, int h) {
             float t = "entrance.full".equals(clip) ? (float) Math.clamp((seconds - 3.5) / 3, 0, 1)
                     : closeUp ? 1 : 0;
