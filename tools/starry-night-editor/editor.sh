@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 root="$(pwd -P)"
 tool=tools/starry-night-editor
 out=build/starry-night-editor
-name="StarryNight Editor v34"
+name="StarryNight Editor v35"
 app="$out/$name.app"
 action=${1:-package}
 pkg=io.github.y15173334444.create_schematic_compute.client.editor
@@ -118,6 +118,7 @@ if [[ "$action" == test ]]; then
     java -ea -cp "$stage/test:$classpath" "$pkg.TimelineTest" "$@"
     java -ea -cp "$stage/test:$classpath" "$pkg.FaceMapperTest"
     java -ea -cp "$stage/test:$classpath" "$pkg.LivePresetsTest"
+    java -ea -cp "$stage/test:$classpath" "$pkg.LiveTest" "$@"
     java -ea -cp "$stage/test:$classpath" "$pkg.LiveProjectionTest"
     java -ea -cp "$stage/test:$classpath" "$pkg.FollowCheckTest"
     java -ea -cp "$stage/test:$classpath" "$pkg.UsbBridgeTest"
@@ -139,7 +140,7 @@ cp "$art/LICENSE" "$stage/input/LICENSE-StarryNight.txt"
 jar --create --file "$stage/input/editor.jar" -C "$out/classes" .
 java -Djava.awt.headless=true "$tool/AppIcon.java" "$stage/App.iconset"
 iconutil -c icns -o "$stage/App.icns" "$stage/App.iconset"
-jpackage --type app-image --dest "$stage" --name "$name" --app-version 34.0 --icon "$stage/App.icns" \
+jpackage --type app-image --dest "$stage" --name "$name" --app-version 35.0 --icon "$stage/App.icns" \
     --input "$stage/input" --main-jar editor.jar --main-class "$pkg.StarryNightEditor" \
     --add-modules java.desktop,jdk.unsupported,jdk.httpserver --java-options "\"-Dstarrynight.project=$root\""
 # 原生助手与宿主使用相同的用途声明，仅申请视频权限。修改后重新签名。

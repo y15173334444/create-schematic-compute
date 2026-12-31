@@ -24,7 +24,7 @@ import static javax.swing.Box.*;
 /** 洛星遥独立姿势编辑器，所有 UI 和采样共用一个事件线程。
  *  Desktop pose editor. All UI and sampler access stays on the event dispatch thread. */
 public final class StarryNightEditor extends JFrame {
-    private static final String TITLE = "洛星遥  ·  StarryNight 动作编辑器 v34";
+    private static final String TITLE = "洛星遥  ·  StarryNight 动作编辑器 v35";
     private final Path directory;
     private final PoseLibrary library;
     private final PoseSession session;
@@ -42,6 +42,9 @@ public final class StarryNightEditor extends JFrame {
     private final Button timingTab = new Button("分部位时序",Icon.SLIDERS,"调整本段各部位的开始和到位时间",
             142,30,() -> timingMode(true));
     private final JPanel inspector = new JPanel(new CardLayout());
+    private final LivePanel live;
+    private final JPanel pages = new JPanel(new CardLayout()), editTools = row();
+    private final Button liveTab = new Button("直播",Icon.EYE,"本机摄像头与翼尾预设",72,32,this::goLive);
     private final Button posesTab = new Button("姿势",Icon.SLIDERS,"编辑单个姿势",75,32,() -> mode(false));
     private final Button motionTab = new Button("时间轴",Icon.LIST,"编排完整动作",89,32,() -> mode(true));
     private final Button saveButton = new Button("保存姿势",Icon.SAVE,"保存当前文档  ⌘S",112,34,() -> save(false)).primary();
@@ -68,6 +71,11 @@ public final class StarryNightEditor extends JFrame {
                     Desktop.getDesktop().setQuitHandler((event,response) -> {
                         if (window.mayClose()) response.performQuit(); else response.cancelQuit();
                     });
+                }
+                if (args.length == 1 && args[0].equals("--live")) window.goLive();
+                if (args.length == 1 && args[0].equals("--live-usb")) {
+                    window.goLive();
+                    window.live.connectUsb();
                 }
                 window.setVisible(true);
             } catch (Exception ex) {
@@ -117,12 +125,20 @@ public final class StarryNightEditor extends JFrame {
     }
 
     private StarryNightEditor(Path directory, Path motions, boolean startTimeline) throws IOException {
+        this(directory,motions,startTimeline,CameraFeed::start,AndroidFeed::new);
+    }
+
+    StarryNightEditor(Path directory, Path motions, boolean startTimeline,
+                      java.util.function.Supplier<LiveSession.Input> start,
+                      java.util.function.Supplier<LiveSession.Input> phone) throws IOException {
         super(TITLE);
         this.directory = directory;
         StarryNightSampler sampler;
         try (var model = resource("starry_night.bin"); var texture = resource("starry_night.png")) {
             sampler = new StarryNightSampler(model);
-            viewport = new DragonViewport(sampler,ImageIO.read(texture));
+            var atlas = ImageIO.read(texture);
+            viewport = new DragonViewport(sampler,atlas);
+            live = new LivePanel(sampler,atlas,start,phone);
         }
         library = new PoseLibrary(directory,sampler);
         session = new PoseSession(sampler);
@@ -139,8 +155,12 @@ public final class StarryNightEditor extends JFrame {
                 this::rename,this::delete,() -> message(String.join("\n",library.warnings()),"无法加载的姿势"));
         var root = new JPanel(new BorderLayout(1,1));
         root.setBackground(BG);
-        setContentPane(root);
-        root.add(header(),BorderLayout.NORTH);
+        pages.add(root,"edit");
+        pages.add(live,"live");
+        setLayout(new BorderLayout(0,1));
+        getContentPane().setBackground(BG);
+        add(header(),BorderLayout.NORTH);
+        add(pages);
         root.add(shelf,BorderLayout.WEST);
         inspector.add(controls,"controls");
         inspector.add(tween,"tween");
@@ -171,7 +191,7 @@ public final class StarryNightEditor extends JFrame {
         setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             public void windowClosing(WindowEvent e) { if (mayClose()) dispose(); }
-            public void windowClosed(WindowEvent e) { pause(); }
+            public void windowClosed(WindowEvent e) { live.leave(); pause(); }
         });
         var area = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
         setMinimumSize(new Dimension(Math.min(area.width,1080),Math.min(area.height,670)));
@@ -193,30 +213,33 @@ public final class StarryNightEditor extends JFrame {
         brand.add(createHorizontalStrut(9));
         brand.add(label("动作编辑器",13,DIM,false));
         brand.add(createHorizontalStrut(8));
-        brand.add(label("v34",11,BLUE,true));
-        header.add(fixed(brand,LEFT+3,34));
+        brand.add(label("v35",11,BLUE,true));
+        header.add(fixed(brand,212,34));
         posesTab.setName("tab.poses");
         motionTab.setName("tab.motion");
         header.add(posesTab);
         header.add(motionTab);
-        header.add(createHorizontalStrut(18));
-        header.add(documents.toolbar);
+        liveTab.setName("tab.live");
+        header.add(liveTab);
+        header.add(createHorizontalStrut(8));
+        header.add(editTools);
+        editTools.add(documents.toolbar);
         title.setMinimumSize(new Dimension(40,28));
-        header.add(title);
-        header.add(createHorizontalStrut(12));
-        header.add(status);
-        header.add(createHorizontalGlue());
+        editTools.add(title);
+        editTools.add(createHorizontalStrut(8));
+        editTools.add(status);
+        editTools.add(createHorizontalGlue());
         undo.setName("undo");
         redo.setName("redo");
-        header.add(undo);
-        header.add(redo);
-        header.add(createHorizontalStrut(18));
+        editTools.add(undo);
+        editTools.add(redo);
+        editTools.add(createHorizontalStrut(10));
         var copy = new Button("另存为",null,"另存为  ⇧⌘S",76,34,() -> save(true)).solid();
         copy.setName("copy");
-        header.add(copy);
-        header.add(createHorizontalStrut(10));
+        editTools.add(copy);
+        editTools.add(createHorizontalStrut(10));
         saveButton.setName("save");
-        header.add(saveButton);
+        editTools.add(saveButton);
         return header;
     }
 
@@ -275,9 +298,26 @@ public final class StarryNightEditor extends JFrame {
         timeline.release();
     }
 
+    private void goLive() {
+        if (liveTab.isSelected()) return;
+        pause();
+        liveTab.setSelected(true);
+        motionTab.setSelected(false);
+        posesTab.setSelected(false);
+        editTools.setVisible(false);
+        ((CardLayout)pages.getLayout()).show(pages,"live");
+        live.enter();
+    }
+
     // 两种文档分别保留历史和未保存修改，切页时只暂停播放。
     // Preserve both documents and histories independently. Switching modes only stops playback.
     private void mode(boolean editingMotion) {
+        if (liveTab.isSelected()) {
+            live.leave();
+            liveTab.setSelected(false);
+            editTools.setVisible(true);
+            ((CardLayout)pages.getLayout()).show(pages,"edit");
+        }
         pause();
         composing = editingMotion;
         posesTab.setSelected(!composing);
@@ -443,6 +483,7 @@ public final class StarryNightEditor extends JFrame {
     // 返回 false 时保留当前编辑状态，包括在改名框里取消保存的情况。
     // Keep the current edits on cancellation, even in a nested Save As dialog.
     private boolean mayClose() {
+        if (liveTab.isSelected()) mode(composing);
         pause();
         if (composing) return documents.mayLeave() && mayLeave();
         return mayLeave() && documents.mayLeave();
@@ -536,6 +577,11 @@ public final class StarryNightEditor extends JFrame {
     }
 
     private void shortcuts() {
+        for (var preset : LivePresets.Mode.values()) {
+            getRootPane().registerKeyboardAction(e -> {
+                if (liveTab.isSelected()) live.select(preset);
+            },KeyStroke.getKeyStroke(KeyEvent.VK_0+ preset.ordinal(),0),JComponent.WHEN_IN_FOCUSED_WINDOW);
+        }
         int cmd = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx(), shift = InputEvent.SHIFT_DOWN_MASK;
         key(KeyEvent.VK_SPACE,0,() -> { if (composing) timeline.toggle(); else playback.toggle(); });
         for (int direction : new int[]{-1,1}) {
@@ -554,6 +600,7 @@ public final class StarryNightEditor extends JFrame {
 
     private void key(int code, int modifiers, Runnable action) {
         getRootPane().registerKeyboardAction(e -> {
+            if (liveTab.isSelected()) return;
             controls.finishDrag();
             timing.finishDrag();
             action.run();
