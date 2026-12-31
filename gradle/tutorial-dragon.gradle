@@ -1,8 +1,8 @@
 import groovy.json.JsonParserType
 import groovy.json.JsonSlurper
 
-// v29 定稿包含 v28 倾听及六条精修转场。git archive 省略两份美术源文件，仍能构建代码。
-// The v29 master includes v28 listening and the six revised transitions. Code-only archives omit both art files.
+// v30 在六条转场之外加入三段练习动作。git archive 省略美术源文件，仍能构建代码。
+// The v30 master adds three practice reactions. Code-only archives omit both art files.
 def art = file('assets-src/starry_night')
 def model = new File(art, 'starry_night.bbmodel')
 def texture = new File(art, 'starry_night.png')
@@ -36,7 +36,7 @@ def exportDragon = tasks.register('exportTutorialDragon') {
         }
         data.outliner.each { visit(it, -1) }
         def moods = ['listen', 'explain', 'curious']
-        def clips = ['entrance.full', 'idle.daily']
+        def clips = ['entrance.full', 'idle.daily', 'reaction.follow', 'reaction.correct', 'reaction.retry']
         moods.each { a ->
             clips << "dialogue.${a}".toString()
             moods.findAll { it != a }.each { b -> clips << "transition.${a}_to_${b}".toString() }
