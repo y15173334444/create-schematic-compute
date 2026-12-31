@@ -15,12 +15,12 @@ case "$action" in
     compile|package|test) ;;
     open)
         # 复制工作树后不能往旧项目保存姿势。 / Never save into the old project after copying a checkout.
-        if [[ -x "$app/Contents/MacOS/$name" ]] &&
+        if [[ -x "$app/Contents/MacOS/$name" && -x "$app/Contents/MacOS/FaceCapture" ]] &&
            grep -Fqx "java-options=-Dstarrynight.project=$root" "$app/Contents/app/$name.cfg"; then
             # 姿势从磁盘载入，代码和烘焙资源变化才需重打包。
             # Poses are live files. Only refresh bundled code and baked resources.
             stale=false
-            for file in "${sources[@]}" "$tool"/AppIcon.java "$tool"/editor.sh \
+            for file in "${sources[@]}" "$tool"/AppIcon.java "$tool"/editor.sh "$tool"/native/* "$tool"/phone/index.html \
                     assets-src/starry_night/{LICENSE,starry_night.bbmodel,starry_night.png} \
                     gradle/tutorial-dragon.gradle build/generated/tutorial/starry_night.bin; do
                 if [[ "$file" -nt "$app/Contents/app/editor.jar" ]]; then stale=true; break; fi
@@ -94,8 +94,19 @@ cp "$joml" "$gson" "$stage/lib/"
 javac --release 21 -encoding UTF-8 -proc:none -sourcepath '' -cp "$stage/lib/*:$game" \
     -d "$stage/classes" "${sources[@]}"
 cp "$sn1" "$art/starry_night.png" "$stage/classes/"
+cp "$tool/phone/index.html" "$stage/classes/phone.html"
 rm -rf "$out/classes" "$out/lib"
 mv "$stage/classes" "$stage/lib" "$out/"
+# 构建和测试都不会请求摄像头权限。只在明确点按开启时启动采集模式。
+# Build and test without camera permission. Capture starts only on an explicit button press.
+native="$tool/native"
+if [[ "$(uname -s)" == Darwin ]]; then
+    xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macosx13.0" "$native/FaceCapture.swift" \
+        -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$native/Info.plist" \
+        -o "$stage/FaceCapture"
+    codesign --force --sign - --entitlements "$native/camera.entitlements" "$stage/FaceCapture"
+    mv "$stage/FaceCapture" "$out/FaceCapture"
+fi
 if [[ "$action" == test ]]; then
     shift
     classpath="$out/classes:$out/lib/*"
@@ -108,6 +119,10 @@ if [[ "$action" == test ]]; then
     java -ea -cp "$stage/test:$classpath" "$pkg.FaceMapperTest"
     java -ea -cp "$stage/test:$classpath" "$pkg.LivePresetsTest"
     java -ea -cp "$stage/test:$classpath" "$pkg.LiveProjectionTest"
+    java -ea -cp "$stage/test:$classpath" "$pkg.FollowCheckTest"
+    java -ea -cp "$stage/test:$classpath" "$pkg.UsbBridgeTest"
+    java -ea -cp "$stage/test:$classpath" "$pkg.UsbPageTest"
+    if [[ -x "$out/FaceCapture" ]]; then "$out/FaceCapture" --self-test; fi
     exit
 fi
 if [[ "$action" == compile ]]; then
@@ -126,7 +141,18 @@ java -Djava.awt.headless=true "$tool/AppIcon.java" "$stage/App.iconset"
 iconutil -c icns -o "$stage/App.icns" "$stage/App.iconset"
 jpackage --type app-image --dest "$stage" --name "$name" --app-version 34.0 --icon "$stage/App.icns" \
     --input "$stage/input" --main-jar editor.jar --main-class "$pkg.StarryNightEditor" \
-    --add-modules java.desktop,jdk.unsupported --java-options "\"-Dstarrynight.project=$root\""
+    --add-modules java.desktop,jdk.unsupported,jdk.httpserver --java-options "\"-Dstarrynight.project=$root\""
+# 原生助手与宿主使用相同的用途声明，仅申请视频权限。修改后重新签名。
+# The helper and host share one video-only purpose string. Reseal after modifying the bundle.
+bundle="$stage/$name.app"
+plist="$bundle/Contents/Info.plist"
+cp "$out/FaceCapture" "$bundle/Contents/MacOS/"
+plutil -remove NSMicrophoneUsageDescription "$plist" 2>/dev/null || true
+plutil -replace NSCameraUsageDescription -string "$(plutil -extract NSCameraUsageDescription raw -o - "$native/Info.plist")" "$plist"
+plutil -replace NSCameraUseContinuityCameraDeviceType -bool YES "$plist"
+plutil -replace LSMinimumSystemVersion -string 13.0 "$plist"
+codesign --force --sign - --entitlements "$native/camera.entitlements" "$bundle"
+codesign --verify --deep --strict "$bundle"
 rm -rf "$app"
 mv "$stage/$name.app" "$app"
 echo "$root/$app"
