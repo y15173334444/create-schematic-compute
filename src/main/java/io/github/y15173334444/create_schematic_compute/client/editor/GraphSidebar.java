@@ -1923,7 +1923,7 @@ final class GraphSidebar {
         if (open != Section.FILES || filesView != FilesView.IMPORT || filesList.isEmpty()) return false;
         int[] p = panelRect();
         if (mx < p[0] || mx > p[0] + p[2] || my < p[1] || my > p[1] + p[3]) return false;
-        filesScroll += sy > 0 ? -1 : 1;
+        filesScroll += ScrollPan.rowStep(sy);   // 纯横向事件 = 0 行（命中仍返回 true 吞掉）/ pure-X = 0 rows (a hit still returns true)
         if (filesScroll < 0) filesScroll = 0;
         if (filesScroll > importMaxScroll()) filesScroll = importMaxScroll();
         return true;
@@ -2956,8 +2956,14 @@ final class GraphSidebar {
         return false;
     }
 
-    /** 钉住菜单上的滚轮 → 菜单滚动（画布缩放不受影响）。
-     *  Wheel over the pinned menu scrolls the menu (canvas zoom stays unaffected). */
+    /** 钉住菜单上的滚轮 → 菜单滚动（画布缩放不受影响）。面板命中时纯横向事件（sy=0，触控板
+     *  横滑 / Windows 斜滑的横向分轴）照旧吞掉但不再调用任何纵滚子函数——此前被当成「向下」一步；
+     *  面板未命中则原样放行，画布上的纯横向交给 GraphEditor 的双指平移。
+     *  Wheel over the pinned menu scrolls the menu (canvas zoom stays unaffected). A pure-X
+     *  event inside a hit panel (sy=0 — a horizontal trackpad slide or the x half of a Windows
+     *  split diagonal) is still swallowed but calls no vertical scroller (it used to read as
+     *  "down one"); outside the panels it passes through untouched, so a pure-X on the canvas
+     *  reaches GraphEditor's two-finger pan. */
     boolean mouseScrolled(double mx, double my, double sy) {
         // 雷达设置页不滚动：面板内滚轮不得缩放身后画布（面板外照常缩放）。
         // Radar pages never scroll: the wheel inside the panel must not zoom the canvas
@@ -2965,41 +2971,43 @@ final class GraphSidebar {
         if (open == Section.RADAR_VISUAL || open == Section.RADAR_SCAN) {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
-                if (open == Section.RADAR_VISUAL && radarVisual != null) radarVisual.scrollWheel(mx, my, sy);
-                else if (open == Section.RADAR_SCAN && radarScan != null) radarScan.scrollWheel(mx, my, sy);
+                if (sy != 0) {
+                    if (open == Section.RADAR_VISUAL && radarVisual != null) radarVisual.scrollWheel(mx, my, sy);
+                    else if (open == Section.RADAR_SCAN && radarScan != null) radarScan.scrollWheel(mx, my, sy);
+                }
                 return true;
             }
         }
         if (open == Section.BLOCK_PANEL) {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
-                if (blockSettingsPage != null) blockSettingsPage.scrollWheel(mx, my, sy);
+                if (sy != 0 && blockSettingsPage != null) blockSettingsPage.scrollWheel(mx, my, sy);
                 return true;
             }
         }
         if (open == Section.MONITOR_SETTINGS) {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
-                if (monitorSettings != null) monitorSettings.scrollWheel(mx, my, sy);
+                if (sy != 0 && monitorSettings != null) monitorSettings.scrollWheel(mx, my, sy);
                 return true;
             }
         }
         if (open == Section.AMPLIFIER_MONITOR) {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
-                if (amplifierMonitor != null) amplifierMonitor.scrollWheel(mx, my, sy);
+                if (sy != 0 && amplifierMonitor != null) amplifierMonitor.scrollWheel(mx, my, sy);
                 return true;
             }
         }
         if (open == Section.GRAPH && inlineTools() != null) {
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
-                displayTools.scrollWheel(mx, my, sy);
+                if (sy != 0) displayTools.scrollWheel(mx, my, sy);
                 return true;
             }
         }
         if (open == Section.NODES && ed.renderer.isMenuHit(mx, my)) {
-            ed.renderer.scrollMenu((float) (-sy * 14));
+            if (sy != 0) ed.renderer.scrollMenu((float) (-sy * 14));
             return true;
         }
         // 「文件」面板 IMPORT 视图的列表滚轮（面板内滚轮不影响画布缩放）。
@@ -3026,7 +3034,7 @@ final class GraphSidebar {
             // history (exact clamping happens on the render frame)
             int[] p = panelRect();
             if (mx >= p[0] && mx <= p[0] + p[2] && my >= p[1] && my <= p[1] + p[3]) {
-                ed.console.core.scrollOutput(sy);
+                if (sy != 0) ed.console.core.scrollOutput(sy);
                 return true;
             }
         }
