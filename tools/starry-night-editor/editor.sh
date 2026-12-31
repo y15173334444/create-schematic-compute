@@ -105,6 +105,9 @@ if [[ "$action" == test ]]; then
     java -ea -cp "$stage/test:$classpath" "$pkg.BlendTest"
     java -ea -cp "$stage/test:$classpath" "$pkg.EditorTest" "$@"
     java -ea -cp "$stage/test:$classpath" "$pkg.TimelineTest" "$@"
+    java -ea -cp "$stage/test:$classpath" "$pkg.FaceMapperTest"
+    java -ea -cp "$stage/test:$classpath" "$pkg.LivePresetsTest"
+    java -ea -cp "$stage/test:$classpath" "$pkg.LiveProjectionTest"
     exit
 fi
 if [[ "$action" == compile ]]; then

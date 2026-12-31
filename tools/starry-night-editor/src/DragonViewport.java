@@ -41,6 +41,7 @@ final class DragonViewport extends JComponent {
     private View current;
     private float yaw, pitch, zoom, panX, panY;
     private MotionSequence.Sample blend;
+    private double liveSeconds = -1;
     private BufferedImage studio, image;
     private boolean dirty = true, moved = true;
 
@@ -111,7 +112,7 @@ final class DragonViewport extends JComponent {
         if (w <= 0 || h <= 0) return;
         float padding = Math.min(80, h * .23f);
         var camera = new Camera(current, yaw, pitch, 1, 0, 0, w, h, padding);
-        sampled.sample(blend);
+        sampleCurrent();
         var matrix = new Matrix4f();
         var point = new Vector3f();
         float left = w, right = 0, top = h, bottom = 0;
@@ -147,9 +148,21 @@ final class DragonViewport extends JComponent {
     }
 
     void showBlend(MotionSequence.Sample sample) {
+        liveSeconds = -1;
         blend = sample;
         dirty = true;
         repaint();
+    }
+
+    void showLive(double seconds) {
+        liveSeconds = seconds;
+        dirty = true;
+        repaint();
+    }
+
+    private void sampleCurrent() {
+        if (liveSeconds >= 0) sampled.sampleLive(liveSeconds);
+        else sampled.sample(blend);
     }
 
     // 每张缩略图独立采样并复原播放矩阵，不动主画面、相机或深度缓冲。
@@ -164,7 +177,7 @@ final class DragonViewport extends JComponent {
             sampled.sample(key, key, 0);
             miniature.render(high, sampled, camera.matrix, camera.x, camera.y, camera.scale);
         } finally {
-            sampled.sample(blend);
+            sampleCurrent();
         }
         var result = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         drawScaled(result.createGraphics(), high, width, height);
@@ -176,7 +189,10 @@ final class DragonViewport extends JComponent {
     @Override protected void paintComponent(Graphics g) {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
-        float factor = (float) Math.min(2, Math.sqrt(3_000_000.0 / w / h));
+        // 直播为采集留出帧预算，常用窗口仍保留超采样，编辑姿势使用原精度。
+        // Leave room for tracking while retaining supersampling in ordinary live windows.
+        double budget = liveSeconds >= 0 ? 1_600_000 : 3_000_000;
+        float factor = (float) Math.min(2, Math.sqrt(budget / w / h));
         int pw = Math.max(1, Math.round(w * factor)), ph = Math.max(1, Math.round(h * factor));
         if (image == null || image.getWidth() != pw || image.getHeight() != ph) {
             image = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_RGB);
@@ -190,7 +206,7 @@ final class DragonViewport extends JComponent {
             int[] src = ((DataBufferInt) studio.getRaster().getDataBuffer()).getData();
             int[] dst = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
             System.arraycopy(src, 0, dst, 0, src.length);
-            sampled.sample(blend);
+            sampleCurrent();
             scene.render(image, sampled, camera.matrix, camera.x, camera.y, camera.scale);
             moved = dirty = false;
         }

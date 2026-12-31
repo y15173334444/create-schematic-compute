@@ -4,6 +4,9 @@ import io.github.y15173334444.create_schematic_compute.client.editor.MotionSeque
 import io.github.y15173334444.create_schematic_compute.client.editor.PartTiming.Part;
 import io.github.y15173334444.create_schematic_compute.client.editor.PoseSession.Frame;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
+
+import static io.github.y15173334444.create_schematic_compute.client.editor.StarryNightControls.Channel.LOOK_X;
 
 /** 每个不同进度只采样一次，按骨骼层级拼合各部位。 / Sample each distinct weight once and reattach parts in rig order. */
 final class TimedPose {
@@ -12,7 +15,9 @@ final class TimedPose {
     private final Part[] parts;
     private final float[] weights = new float[PARTS.length], distinct = new float[PARTS.length];
     private final Matrix4f[] bones, sourceParent, correction;
-    private boolean combined;
+    private final Vector3f irisShift = new Vector3f();
+    private int leftIris = -1;
+    private boolean combined, liveGaze;
 
     TimedPose(StarryNightSampler sampler) {
         this.sampler = sampler;
@@ -24,6 +29,7 @@ final class TimedPose {
         // SN1 父骨在前。整翼、尾刃和双腿都随各自的根骨。 / SN1 lists parents first. Inherit wings, tail blades and legs.
         for (int i = 0; i < count; i++) {
             int parent = sampler.parent(i);
+            if (sampler.name(i).equals("Iris_L")) leftIris = i;
             parts[i] = switch (sampler.name(i)) {
                 case "Iris_L", "Iris_R" -> Part.GAZE;
                 case "Brow_L", "Brow_R", "Lower_lid_L", "Lower_lid_R" -> Part.BLINK;
@@ -42,13 +48,33 @@ final class TimedPose {
 
     TutorialDragonModel.Cube[] cubes() { return sampler.cubes(); }
 
+    // 直播走连续时钟，由 v31 控制层混合真人和预设，绕过离线关键帧。
+    // The v31 player blends live tracking with presets on a continuous idle clock.
+    void sampleLive(double seconds) {
+        sampler.sample("idle.daily", seconds);
+        combined = false;
+        var controls = sampler.controls();
+        float x = controls.value(LOOK_X), weight = controls.weight(LOOK_X);
+        liveGaze = x != 0 && weight > 0;
+        if (!liveGaze) return;
+
+        // 两眼斜面相反。同向注视时只反转左眼相对中点的行程，随采集权重淡出。
+        // The eyes slope opposite ways. Reverse only the left iris travel about neutral, fading with tracking.
+        float z = TutorialGaze.irisZ(x), target = TutorialGaze.irisZ(-x);
+        float dx = TutorialGaze.irisX(true, target) - TutorialGaze.irisX(true, z);
+        var eye = bones[leftIris];
+        sampler.transform(sampler.parent(leftIris), eye).transformDirection(dx * weight, 0, (target - z) * weight, irisShift);
+        sampler.transform(leftIris, eye).translateLocal(irisShift);
+    }
+
     Matrix4f transform(int i, Matrix4f out) {
-        return combined ? out.set(bones[i]) : sampler.transform(i, out);
+        return combined || liveGaze && i == leftIris ? out.set(bones[i]) : sampler.transform(i, out);
     }
 
     void sample(Frame a, Frame b, float weight) {
         sampler.sampleBetween(a.clip(), a.index(), a.pose(), b.clip(), b.index(), b.pose(), weight);
         combined = false;
+        liveGaze = false;
     }
 
     void sample(Sample sample) {
