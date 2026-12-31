@@ -36,21 +36,21 @@ final class DragonViewport extends JComponent {
         }
     }
 
-    private final StarryNightSampler sampler;
+    private final TimedPose sampled;
     private final DragonRaster scene, miniature;
     private View current;
     private float yaw, pitch, zoom, panX, panY;
-    private Frame left = new Frame("dialogue.listen", 0, Pose.EMPTY), right = left;
-    private float weight;
+    private MotionSequence.Sample blend;
     private BufferedImage studio, image;
     private boolean dirty = true, moved = true;
 
     DragonViewport(StarryNightSampler sampler, BufferedImage texture) {
-        this.sampler = sampler;
+        sampled = new TimedPose(sampler);
         scene = new DragonRaster(sampler, texture);
         miniature = new DragonRaster(sampler, texture);
         setOpaque(true);
         setBackground(new Color(0x1b2330));
+        showPose("dialogue.listen", 0, Pose.EMPTY);
         view(View.BODY);
         var mouse = new MouseAdapter() {
             private int x, y;
@@ -111,12 +111,12 @@ final class DragonViewport extends JComponent {
         if (w <= 0 || h <= 0) return;
         float padding = Math.min(80, h * .23f);
         var camera = new Camera(current, yaw, pitch, 1, 0, 0, w, h, padding);
-        sampleCurrent();
+        sampled.sample(blend);
         var matrix = new Matrix4f();
         var point = new Vector3f();
         float left = w, right = 0, top = h, bottom = 0;
-        for (var cube : sampler.cubes()) {
-            sampler.transform(cube.bone(), matrix).mulLocal(camera.matrix);
+        for (var cube : sampled.cubes()) {
+            sampled.transform(cube.bone(), matrix).mulLocal(camera.matrix);
             for (var corner : cube.corners()) {
                 matrix.transformPosition(corner, point);
                 float x = camera.x + point.x * camera.scale, y = camera.y - point.y * camera.scale;
@@ -143,19 +143,13 @@ final class DragonViewport extends JComponent {
     }
 
     void showBlend(Frame left, Frame right, float weight) {
-        this.left = left;
-        this.right = right;
-        this.weight = weight;
+        showBlend(new MotionSequence.Sample(left, right, weight, MotionSequence.Ease.LINEAR, PartTiming.NONE));
+    }
+
+    void showBlend(MotionSequence.Sample sample) {
+        blend = sample;
         dirty = true;
         repaint();
-    }
-
-    private void sampleCurrent() {
-        sample(left, right, weight);
-    }
-
-    private void sample(Frame a, Frame b, float mix) {
-        sampler.sampleBetween(a.clip(), a.index(), a.pose(), b.clip(), b.index(), b.pose(), mix);
     }
 
     // 每张缩略图独立采样并复原播放矩阵，不动主画面、相机或深度缓冲。
@@ -167,10 +161,10 @@ final class DragonViewport extends JComponent {
         backdrop(high, camera, false);
         try {
             var key = new Frame(clip, frame, pose);
-            sample(key, key, 0);
-            miniature.render(high, sampler, camera.matrix, camera.x, camera.y, camera.scale);
+            sampled.sample(key, key, 0);
+            miniature.render(high, sampled, camera.matrix, camera.x, camera.y, camera.scale);
         } finally {
-            sampleCurrent();
+            sampled.sample(blend);
         }
         var result = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         drawScaled(result.createGraphics(), high, width, height);
@@ -196,8 +190,8 @@ final class DragonViewport extends JComponent {
             int[] src = ((DataBufferInt) studio.getRaster().getDataBuffer()).getData();
             int[] dst = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
             System.arraycopy(src, 0, dst, 0, src.length);
-            sampleCurrent();
-            scene.render(image, sampler, camera.matrix, camera.x, camera.y, camera.scale);
+            sampled.sample(blend);
+            scene.render(image, sampled, camera.matrix, camera.x, camera.y, camera.scale);
             moved = dirty = false;
         }
         drawScaled((Graphics2D) g.create(), image, w, h);

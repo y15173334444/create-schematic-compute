@@ -15,6 +15,7 @@ import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
 
 import io.github.y15173334444.create_schematic_compute.client.editor.MotionSequence.Ease;
+import io.github.y15173334444.create_schematic_compute.client.editor.PartTiming.Part;
 import io.github.y15173334444.create_schematic_compute.client.editor.PoseSession.Frame;
 import io.github.y15173334444.create_schematic_compute.client.editor.StarryNightControls.Pose;
 
@@ -29,6 +30,7 @@ public final class TimelineTest {
 
     public static void main(String[] args) throws Exception {
         editing();
+        timing();
         if (Arrays.asList(args).contains("--window")) {
             Path root = Files.createTempDirectory("editor-motion-");
             try {
@@ -108,6 +110,47 @@ public final class TimelineTest {
         assert m.keys().getFirst().at() == 0;
     }
 
+    // 时间窗口随间隔缩放。插入、替换、修改姿势及撤销均不应抹掉原有节奏。
+    // Retime windows with the segment. Editing poses and undoing changes must preserve their rhythm.
+    private static void timing() {
+        var m = new MotionSession();
+        m.add(A,false);
+        m.add(B,false);
+        m.seek(0);
+        var spans = PartTiming.NONE.with(Part.GAZE,0,50).with(Part.HEAD,25,75).with(Part.CREST,50,100);
+        m.timing(spans);
+        var s = m.sequence();
+        assert s.sample(0).left().pose() == A.pose() && s.sample(12).left().pose() == B.pose();
+        assert s.sample(3).weight(Part.GAZE) == .5f && s.sample(3).weight(Part.HEAD) == 0;
+        assert s.sample(6).weight(Part.HEAD) == .5f && s.sample(6).weight(Part.CREST) == 0;
+        assert s.sample(9).weight(Part.HEAD) == 1 && s.sample(9).weight(Part.CREST) == .5f;
+        assert s.sample(3).original().weight(Part.GAZE) == .15625f;
+        m.move(1,24);
+        for (int i = 0; i <= 12; i++) for (var part : Part.values())
+            assert s.sample(i).weight(part) == m.sequence().sample(i*2).weight(part);
+        m.seek(4);
+        m.ease(Ease.HOLD);
+        for (var part : Part.values()) assert m.sequence().sample(23).weight(part) == 0;
+        m.ease(Ease.LINEAR);
+        assert m.sequence().sample(3).weight(Part.GAZE) == .25f;
+        m.add(B,true);
+        assert m.key().timing().equals(spans) && m.keys().getFirst().timing().equals(spans);
+        m.substitute(A);
+        m.edit(CREST,.4f,null);
+        assert m.key().timing().equals(spans);
+        m.remove();
+        m.seek(24);
+        m.remove();
+        assert !m.sequence().hasTiming();
+        m.undo();
+        assert m.keys().getFirst().timing().equals(spans);
+        assert !spans.with(Part.HEAD,0,100).windows().containsKey(Part.HEAD);
+        for (int i = 1; i < 100; i++) {
+            assert new PartTiming.Span(0,i).progress(i/100f) == 1;
+            assert new PartTiming.Span(i,100).progress(i/100f) == 0;
+        }
+    }
+
     private static void prepare(Path root) throws IOException {
         try (var in = StarryNightEditor.resource("starry_night.bin")) {
             var sampler = new StarryNightSampler(in);
@@ -156,6 +199,7 @@ public final class TimelineTest {
             assert button(w,"value.HEAD_ROLL").getText().equals("22.0°");
             button(w,"remove.key").doClick(0);
             button(w,"undo").doClick(0);
+            checkTimingPanel(w,track);
             button(w,"save").doClick(0);
             snapshots = frames(w);
         } finally { w.dispose(); }
@@ -168,6 +212,8 @@ public final class TimelineTest {
         var reopened = open(root);
         try {
             assert button(reopened,"loop").isSelected();
+            assert button(reopened,"inspector.timing").isSelected();
+            assert button(reopened,"compare").isEnabled();
             assert Arrays.equals(snapshots,frames(reopened)) : "Frame mismatch after reopening";
             var track = (KeyframeTrack)find(reopened,"timeline");
             drag(track,track.xAt(16),track.xAt(16),10);
@@ -177,17 +223,58 @@ public final class TimelineTest {
         } finally { reopened.dispose(); }
     }
 
+    private static void checkTimingPanel(StarryNightEditor w, KeyframeTrack track) {
+        drag(track,track.xAt(0),track.xAt(0),10);
+        button(w,"inspector.timing").doClick(0);
+        button(w,"timing.follow").doClick(0);
+        w.validate();
+        assert button(w,"motion.frame").getText().equals("4 / 24 帧");
+        var lane = find(w,"timing.HEAD");
+        assert lane.isShowing() && lane.isEnabled() && lane.getHeight() >= 20;
+        assert find(w,"timing.TAIL").isShowing();
+        var original = frames(w);
+        button(w,"compare").doClick(0);
+        var uniform = frames(w);
+        assert original[0] == uniform[0] && original[8] == uniform[8];
+        assert original[3] != uniform[3] && original[12] == uniform[12];
+        button(w,"compare").doClick(0);
+        button(w,"timing.prev").doClick(0);
+        button(w,"timing.prev").doClick(0);
+        assert button(w,"motion.frame").getText().equals("8 / 24 帧");
+        button(w,"timing.prev").doClick(0);
+        assert button(w,"timing.follow").isSelected();
+        drag(lane,80,130,lane.getHeight()/2);
+        assert !button(w,"timing.follow").isSelected();
+        button(w,"undo").doClick(0);
+        assert button(w,"timing.follow").isSelected();
+        button(w,"redo").doClick(0);
+        assert !button(w,"timing.follow").isSelected();
+        button(w,"timing.next").doClick(0);
+        button(w,"timing.lead").doClick(0);
+        assert button(w,"timing.lead").isSelected();
+        button(w,"ease.HOLD").doClick(0);
+        assert !lane.isEnabled();
+        button(w,"ease.SMOOTH").doClick(0);
+        assert lane.isEnabled() && button(w,"timing.lead").isSelected();
+        button(w,"timing.reset").doClick(0);
+        assert !button(w,"timing.lead").isSelected();
+        button(w,"undo").doClick(0);
+        assert button(w,"timing.lead").isSelected();
+    }
+
     private static int[] frames(StarryNightEditor w) {
         w.validate();
         var track = (KeyframeTrack)find(w,"timeline");
-        var viewport = find(w,"viewport");
+        var viewport = (DragonViewport)find(w,"viewport");
         var image = new BufferedImage(viewport.getWidth(),viewport.getHeight(),BufferedImage.TYPE_INT_RGB);
         var hashes = new int[25];
         for (int i=0; i<hashes.length; i++) {
             drag(track,track.xAt(i),track.xAt(i),10);
             w.validate();
             var g = image.createGraphics();
-            viewport.printAll(g);
+            // 仅对照真实画面，排除视口上方会变字的对比按钮。
+            // Exclude the overlay button whose caption changes in comparison mode.
+            viewport.paintComponent(g);
             g.dispose();
             hashes[i] = Arrays.hashCode(((DataBufferInt)image.getRaster().getDataBuffer()).getData());
         }

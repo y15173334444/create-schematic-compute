@@ -45,7 +45,8 @@ final class MotionDocuments {
 
     void initial() throws IOException {
         var entries = scan();
-        session.open(entries.stream().filter(e -> e.file().endsWith("gentle-response.json")).findFirst()
+        session.open(entries.stream().filter(e -> e.file().endsWith("gentle-response-timed.json")).findFirst()
+                .or(() -> entries.stream().filter(e -> e.file().endsWith("gentle-response.json")).findFirst())
                 .orElse(entries.isEmpty() ? null : entries.getFirst()));
     }
 

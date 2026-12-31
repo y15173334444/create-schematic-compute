@@ -142,15 +142,18 @@ final class MotionSession extends PoseTarget {
         if (left >= 0 && keys().get(left).at() == at)
             throw new IllegalArgumentException("此处已有关键帧，请选择空白位置或使用替换。");
         if (full() || at > MAX_FRAME) throw new IllegalArgumentException("已达到动作长度或关键帧数量上限。");
-        var ease = left < 0 || at > sequence.last() ? Ease.SMOOTH : keys().get(left).ease();
+        // 插入的两段继承同一节奏，追加的新段使用默认时序。
+        // Splitting a segment preserves its rhythm on both halves. Appending starts fresh.
+        var split = left < 0 || at > sequence.last() ? null : keys().get(left);
         var next = new ArrayList<>(keys());
-        next.add(left+1,new Key(at,pose.name(),frame,ease));
+        next.add(left+1,new Key(at,pose.name(),frame,split == null ? Ease.SMOOTH : split.ease(),
+                split == null ? PartTiming.NONE : split.timing()));
         change(new MotionSequence(next,sequence.loop()),at);
     }
 
     void substitute(PoseLibrary.Entry pose) {
         var frame = new Frame(pose.clip(),pose.frame(),pose.pose());
-        replace(selected(),new Key(cursor,pose.name(),frame,key().ease()),cursor);
+        replace(selected(),new Key(cursor,pose.name(),frame,key().ease(),key().timing()),cursor);
     }
 
     void remove() {
@@ -158,6 +161,7 @@ final class MotionSession extends PoseTarget {
         if (i < 0) return;
         var next = new ArrayList<>(keys());
         next.remove(i);
+        if (i == next.size() && i > 0) next.set(i-1,next.getLast().timed(PartTiming.NONE));
         if (i == 0 && !next.isEmpty()) {
             int shift = next.getFirst().at();
             next.replaceAll(k -> k.move(k.at()-shift));
@@ -181,11 +185,19 @@ final class MotionSession extends PoseTarget {
         int i = segment();
         if (i < 0) return;
         var old = keys().get(i);
-        replace(i,new Key(old.at(),old.name(),old.frame(),ease),cursor);
+        replace(i,new Key(old.at(),old.name(),old.frame(),ease,old.timing()),cursor);
+    }
+
+    void timing(PartTiming timing) {
+        int i = segment();
+        if (i < 0) return;
+        var key = keys().get(i);
+        replace(i,key.timed(timing),cursor);
     }
 
     @Override void pose(Pose pose) {
         var old = current();
-        replace(selected(),new Key(cursor,key().name(),new Frame(old.clip(),old.index(),pose),key().ease()),cursor);
+        replace(selected(),new Key(cursor,key().name(),new Frame(old.clip(),old.index(),pose),
+                key().ease(),key().timing()),cursor);
     }
 }
