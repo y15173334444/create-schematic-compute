@@ -18,6 +18,7 @@ import java.util.Set;
  *  A private tutorial camera and gestures. The lesson owns both the wires and the readout. */
 final class TutorialCanvas {
     private static final int GAP = 52, NO_MOUSE = -10_000;
+    private static final float MIN_ZOOM = 0.4f;
     private static final Pin[] INPUTS = {Pin.A, Pin.B};
     private final NodeGraph graph = new NodeGraph();
     private final GraphNode five = graph.addNode(NodeType.CONST, 0, 0);
@@ -27,7 +28,7 @@ final class TutorialCanvas {
     private Map<Integer, GraphEditor.EditState> panels;
     private final float halfW, halfH;
     private int left, top, width, height;
-    private float camX, camY, zoom = 1, fit = 1;
+    private float camX, camY, zoom = 1, fit = 1, relativeZoom = 1;
     private int panButton = -1;
     private Source pending = Source.NONE;
 
@@ -72,10 +73,10 @@ final class TutorialCanvas {
         this.width = width;
         this.height = height;
         if (width <= 0 || height <= 0) return;
-        // 窗口变化时保留相对倍率。 / Preserve the user's zoom relative to the fitted view on resize.
-        float next = Math.min(1.65f, Math.min(width / (2f * halfW + 24), height / (2f * halfH + 24)));
-        zoom = ScreenTransform.clampZoom(zoom * next / fit);
-        fit = next;
+        // 尺寸变化只限制显示倍率，窗口恢复时仍用玩家选的相对倍率。
+        // Clamp the displayed zoom on resize without losing the user's zoom relative to fit.
+        fit = Math.min(1.65f, Math.min(width / (2f * halfW + 24), height / (2f * halfH + 24)));
+        zoom = Math.clamp(relativeZoom * fit, MIN_ZOOM, ScreenTransform.MAX_ZOOM);
         limitPan();
     }
 
@@ -97,11 +98,23 @@ final class TutorialCanvas {
     }
 
     void scroll(double x, double y, double delta) {
-        if (dragging() || !contains(x, y) || delta == 0 || !Double.isFinite(delta)) return;
-        float next = Math.max(0.4f, ScreenTransform.zoomStep(zoom, delta));
+        if (delta == 0 || !Double.isFinite(delta)) return;
+        zoomAt(x, y, ScreenTransform.zoomStep(zoom, delta));
+    }
+
+    void pinch(double scale, double x, double y) {
+        if (scale <= 0 || !Double.isFinite(scale)) return;
+        zoomAt(x, y, ScreenTransform.pinchStep(zoom, scale));
+    }
+
+    private void zoomAt(double x, double y, float next) {
+        if (dragging() || !contains(x, y)) return;
+        next = Math.max(MIN_ZOOM, next);
+        if (next == zoom) return;
         camX = ScreenTransform.anchorPanX(camX, x - left, width, zoom, next);
         camY = ScreenTransform.anchorPanY(camY, y - top, height, zoom, next);
         zoom = next;
+        relativeZoom = zoom / fit;
         limitPan();
     }
 
@@ -262,8 +275,16 @@ final class TutorialCanvas {
                 if (t > 0.35f) target = Pin.A;
             } else if (dragging()) {
                 dragWire(g, pending, target == null ? new Pt(mx, my) : input(target));
-            } else if (phase == Phase.INTRO || phase == Phase.PREDICT) {
+            } else if (phase == Phase.INTRO) {
                 target = Pin.B;
+            } else if (phase == Phase.PREDICT) {
+                target = Pin.A;
+            } else if (phase == Phase.PRACTICE && target == null && hovered == null) {
+                // 只指示唯一的空位，两个输入都空时保留玩家的选择。
+                // Guide the player to the only free input. Leave both choices open when neither is wired.
+                boolean freeA = lesson.source(Pin.A) == Source.NONE;
+                boolean freeB = lesson.source(Pin.B) == Source.NONE;
+                if (freeA != freeB) target = freeA ? Pin.A : Pin.B;
             }
             Source focus = phase == Phase.DEMO ? Source.FIVE : dragging() ? pending
                 : interactive ? sourceAt(mx, my) : Source.NONE;

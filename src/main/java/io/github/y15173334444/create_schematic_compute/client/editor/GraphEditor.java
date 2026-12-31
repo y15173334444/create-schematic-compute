@@ -2008,6 +2008,16 @@ public class GraphEditor {
         nodeEditStatesById.keySet().retainAll(expandedNodeIds);
     }
 
+    // 教程跳过 renderBg，仍须逐帧消费两个原生通道。
+    // Tutorial frames skip renderBg but still need to drain both native channels.
+    void drainGestureZoom(int mx, int my) {
+        if (spectatorView) return;
+        Win32GestureZoom.ensureInstalled();
+        Win32GestureZoom.drain(this, mx, my);
+        MacGestureZoom.ensureInstalled();
+        MacGestureZoom.drain(this, mx, my);
+    }
+
     /** 渲染编辑器背景（网格、连线、节点、叠加层/UI 等全部内容）。
      *  Render the editor background — grid, connections, nodes, overlays, UI, everything.
      *  <p>
@@ -2022,18 +2032,7 @@ public class GraphEditor {
         // 只读旁观视图（AR 面板旁观）：渲染照常，但不消费捏合手势 / 手柄输入、不发 presence 心跳。
         // Read-only spectator view (the AR panel bystander): renders as usual but consumes no
         // pinch gesture / gamepad input and emits no presence heartbeat.
-        if (!spectatorView) {
-            // GZ-2：Win32 手势钩子幂等装挂 + 消化攒下的捏合比例（无手势时近零开销）。
-            // GZ-2: idempotent Win32 gesture-hook install + consume any accumulated pinch
-            // ratio (near-zero cost with no gesture in flight).
-            Win32GestureZoom.ensureInstalled();
-            Win32GestureZoom.drain(this, mx, my);
-            // GZ-5：macOS 捏合同构通道（NSEvent magnify，AppKit 事件层；非 macOS 静默停用）。
-            // GZ-5: the macOS pinch counterpart (NSEvent magnify at the AppKit event layer;
-            // dormant on non-macOS).
-            MacGestureZoom.ensureInstalled();
-            MacGestureZoom.drain(this, mx, my);
-        }
+        drainGestureZoom(mx, my);
         viewBookmarks.advanceCameraTransition(); // 每帧推进视角过渡动画 / advance camera transition per frame
         var graph = getGraph();
         // 代际比较必须**绑定同一个图实例**：多实例（主图/子图/重载后的新实例）各有自己的计数器，
@@ -3430,6 +3429,7 @@ public class GraphEditor {
         // and would swap the current scene's camera/zoom — discard it for the duration (drain
         // still consumes the accumulated ratio, so no jump after the test).
         if (perfBench.isRunning()) return;
+        if (host instanceof AbstractGraphScreen screen && screen.tutorial.pinch(scale, cx, cy)) return;
         float oz = zoom;
         zoom = ScreenTransform.pinchStep(oz, scale);
         camX = ScreenTransform.anchorPanX(camX, cx, host.canvasWidth(), oz, zoom);

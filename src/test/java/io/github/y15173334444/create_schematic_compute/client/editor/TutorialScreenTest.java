@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Phase.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -100,6 +101,75 @@ class TutorialScreenTest {
         s.keyReleased(GLFW_KEY_ESCAPE, 0, 0);
         s.keyPressed(GLFW_KEY_ESCAPE, 0, 0);
         assertEquals(1, s.closes);
+    }
+
+    @Test
+    void pinchBeforeFirstFrameMovesOnlyTheTutorialPinTargets() {
+        var s = new EditorScreen();
+        s.editor.zoom = 0.75f;
+        s.tutorial.open(false);
+        s.editor.applyGestureZoom(0.5, 150, 140);
+        var lesson = s.tutorial.lesson();
+        lesson.advance();
+        lesson.advance();
+        lesson.skipDemo();
+        lesson.advance();
+        lesson.practice();
+
+        // 按捏合后的位置接线，验证手势确实传给了教程画布。
+        // Wire at the zoomed positions to verify the pinch reached the lesson canvas.
+        var expected = new TutorialCanvas(s);
+        var view = new TutorialUi.Layout(s.width, s.height).canvas();
+        expected.layout(view.x(), view.y(), view.w(), view.h());
+        expected.pinch(0.5, 150, 140);
+        var from = expected.output(TutorialLesson.Source.FIVE);
+        var to = expected.input(TutorialLesson.Pin.A);
+        s.mouseClicked(from.x(), from.y(), 0);
+        s.mouseReleased(to.x(), to.y(), 0);
+        assertEquals(PASSED, lesson.phase());
+        assertEquals(0.75f, s.editor.zoom);
+        s.keyPressed(GLFW_KEY_ESCAPE, 0, 0);
+        s.editor.applyGestureZoom(2, 150, 140);
+        assertEquals(1.5f, s.editor.zoom);
+    }
+
+    @Test
+    void closingBetweenFramesDiscardsBothPendingNativePinches() throws ReflectiveOperationException {
+        assertPinchesDiscarded(s -> s.keyPressed(GLFW_KEY_ESCAPE, 0, 0));
+        assertPinchesDiscarded(s -> {
+            var close = new TutorialUi.Layout(s.width, s.height).close();
+            s.mouseClicked(close.x() + 1, close.y() + 1, 0);
+        });
+        assertPinchesDiscarded(EditorScreen::removed);
+    }
+
+    private static void assertPinchesDiscarded(Consumer<EditorScreen> exit) throws ReflectiveOperationException {
+        var s = new EditorScreen();
+        var ed = s.editor;
+        ed.zoom = 0.75f;
+        ed.camX = -71;
+        ed.camY = 45;
+        s.tutorial.open(false);
+        // 事件在最后一帧之后到达，下一次消费已经回到原编辑器。
+        // Events arrive after the last tutorial frame. The next drain belongs to the editor.
+        var win = Win32GestureZoom.class.getDeclaredField("pendingScale");
+        var mac = MacGestureZoom.class.getDeclaredField("pendingScale");
+        win.setAccessible(true);
+        mac.setAccessible(true);
+        try {
+            win.setDouble(null, 1.25);
+            mac.setDouble(null, 1.2);
+            exit.accept(s);
+            assertFalse(s.tutorial.active());
+            Win32GestureZoom.drain(ed, 100, 110);
+            MacGestureZoom.drain(ed, 100, 110);
+            assertEquals(0.75f, ed.zoom);
+            assertEquals(-71, ed.camX);
+            assertEquals(45, ed.camY);
+        } finally {
+            win.setDouble(null, 1.0);
+            mac.setDouble(null, 1.0);
+        }
     }
 
     @Test

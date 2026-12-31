@@ -6,6 +6,8 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.Component;
+import org.joml.Vector2i;
 import org.lwjgl.glfw.GLFW;
 
 import java.text.BreakIterator;
@@ -41,7 +43,8 @@ final class TutorialOverlay {
     void layout(int width, int height) {
         if (layout != null && layout.width() == width && layout.height() == height) return;
         layout = new Layout(width, height);
-        canvas.layout(0, 21, layout.left(), height - 45);
+        Box view = layout.canvas();
+        canvas.layout(view.x(), view.y(), view.w(), view.h());
     }
 
     private void syncLine() {
@@ -74,22 +77,13 @@ final class TutorialOverlay {
         int left = layout.left();
         g.fill(0, 0, width, height, opaque(t.windowBg()));
         canvas.render(g, font, lesson, mx, my);
-        g.fill(0, 0, left, 21, opaque(t.panelHeader()));
+        g.fill(0, 0, left, layout.canvas().y(), opaque(t.panelHeader()));
         boolean practice = lesson.phase() == PRACTICE || lesson.phase() == PASSED;
         String top = text(practice ? "exercise" : "example");
         g.drawString(font, top, 7, 7, t.textBright(), false);
         String note = text("temporary");
-        if (font.width(top) + font.width(note) + 25 < left)
-            g.drawString(font, note, left - font.width(note) - 7, 7, t.textMuted(), false);
-        String footer = switch (lesson.phase()) {
-            case PRACTICE -> text("task", EditorKeys.seqText(EditorKeys.sequence(EditorKeys.Action.DELETE_WIRE),
-                button -> I18n.get("gui.create_schematic_compute.editorkeys.mouse." + button)));
-            case PASSED -> text("passed");
-            case DEMO -> text("connecting");
-            case RESULT, INVITE -> text("output", lesson.displayedValue());
-            default -> text("observe");
-        };
-        drawLines(g, font, footer, footer.length(), new Box(6, height - 22, left - 12, 22), t.text());
+        g.drawString(font, note, left - font.width(note) - 7, 7, t.textMuted(), false);
+        caption(g, font, mx, my);
         g.fill(left, 0, width, height, opaque(t.panelBg()));
         g.fill(left, 0, left + 1, height, t.panelBorder());
         g.fill(left + 1, 0, width, 21, opaque(t.panelHeader()));
@@ -121,13 +115,23 @@ final class TutorialOverlay {
         portrait.draw(g, face, dialogue);
         Box speech = layout.speech();
         g.fill(left + 1, speech.y(), width, speech.y() + 1, t.panelBorder());
-        g.drawString(font, text("name"), left + 7, speech.y() + 6, t.accentBright(), false);
+        int scale = layout.speechScale();
+        g.pose().pushPose();
+        try {
+            g.pose().translate(speech.x(), speech.y(), 0);
+            g.pose().scale(scale, scale, 1);
+            var area = new Box(6, 21, speech.w() / scale - 14, speech.h() / scale - 22);
+            g.drawString(font, text("name"), 6, 6, t.accentBright(), false);
+            if (history) transcript(g, font, area);
+            else drawLines(g, font, full, dialogue.visibleEnd(), area, t.textBright());
+        } finally {
+            g.pose().popPose();
+        }
         if (history) {
-            transcript(g, font);
+            if (maxHistory > 0)
+                g.drawString(font, text("read_log"), speech.x() + 6, layout.actions() + 5, t.textMuted(), false);
             return;
         }
-        drawLines(g, font, full, dialogue.visibleEnd(),
-            new Box(left + 7, speech.y() + 21, speech.w() - 14, speech.h() - 22), t.textBright());
         String primary = switch (lesson.phase()) {
             case DEMO -> "skip_demo";
             case INVITE -> "try";
@@ -138,6 +142,44 @@ final class TutorialOverlay {
         if (lesson.phase() == RESULT) layout.first().button(g, font, text("again"), mx, my, false);
         if (lesson.phase() == INVITE) layout.first().button(g, font, text("finish"), mx, my, false);
         if (primary != null) layout.last().button(g, font, text(primary), mx, my, true);
+    }
+
+    // 目标与操作各自成行或并排，切换步骤不改变画布，也不拆散按键序列。
+    // Keep the shortcut together and the canvas fixed, with room for a second row on narrow screens.
+    private void caption(GuiGraphics g, Font font, int mx, int my) {
+        var t = EditorTheme.get();
+        Box box = layout.caption();
+        String goal = switch (lesson.phase()) {
+            case INTRO -> text("trace");
+            case PREDICT -> text("predict");
+            case DEMO -> text("connecting");
+            case RESULT, INVITE -> text("output", lesson.displayedValue());
+            case PRACTICE -> text("task");
+            case PASSED -> text("passed");
+        };
+        String hint = "";
+        if (lesson.phase() == INTRO || lesson.phase() == PREDICT) hint = text("observe");
+        if (lesson.phase() == PRACTICE) {
+            var binding = EditorKeys.sequence(EditorKeys.Action.DELETE_WIRE);
+            if (!binding.isEmpty()) hint = text("remove", EditorKeys.seqText(binding,
+                    button -> I18n.get("gui.create_schematic_compute.editorkeys.mouse." + button)));
+        }
+        boolean overflow = font.width(hint) > box.w();
+        String shown = overflow ? font.plainSubstrByWidth(hint, box.w() - font.width("…")) + "…" : hint;
+        int gap = shown.isEmpty() ? 0 : 14;
+        int total = font.width(goal) + gap + font.width(shown);
+        boolean stack = total > box.w();
+        int x = box.x() + (box.w() - (stack ? font.width(goal) : total)) / 2;
+        int y = box.y() + (box.h() - font.lineHeight) / 2 - (stack ? 5 : 0);
+        g.drawString(font, goal, x, y, t.textBright(), false);
+        if (shown.isEmpty()) return;
+        int hx = stack ? box.x() + (box.w() - font.width(shown)) / 2 : x + font.width(goal) + gap;
+        g.drawString(font, shown, hx, stack ? y + 11 : y, t.textMuted(), false);
+        if (overflow && box.has(mx, my)) {
+            var lines = font.split(Component.literal(hint), box.w() - 8);
+            g.renderTooltip(font, lines, (sw, sh, px, py, w, h) ->
+                    new Vector2i(box.x() + (box.w() - w) / 2, box.y() - h - 7), mx, my);
+        }
     }
 
     // 按整句确定中英混排的换行位置，逐字显示时已经出现的字不跳行。
@@ -169,28 +211,26 @@ final class TutorialOverlay {
         }
     }
 
-    private void transcript(GuiGraphics g, Font f) {
+    private void transcript(GuiGraphics g, Font f, Box area) {
         var t = EditorTheme.get();
-        var box = layout.speech();
-        int y = box.y() + 21;
+        int y = area.y();
         int height = f.lineHeight + 2;
-        int capacity = Math.max(1, (box.bottom() - y) / height);
+        int capacity = Math.max(1, (area.h() + 2) / height);
         var lines = new ArrayList<String>();
         for (String key : lesson.history()) {
-            lines.addAll(wrap(f, "› " + I18n.get(key), box.w() - 18));
+            lines.addAll(wrap(f, "› " + I18n.get(key), area.w() - 4));
         }
         maxHistory = Math.max(0, lines.size() - capacity);
         historyOffset = Math.min(maxHistory, historyOffset);
         int start = maxHistory - historyOffset;
         for (int i = start; i < Math.min(lines.size(), start + capacity); i++) {
-            g.drawString(f, lines.get(i), box.x() + 6, y, t.text(), false);
+            g.drawString(f, lines.get(i), area.x(), y, t.text(), false);
             y += height;
         }
         if (maxHistory > 0) {
-            int y0 = box.y() + 21 + start * (box.h() - 34) / maxHistory;
-            g.fill(box.right() - 5, y0, box.right() - 3, y0 + 12, t.accentBright());
+            int y0 = area.y() + start * (area.h() - 12) / maxHistory;
+            g.fill(area.right() + 3, y0, area.right() + 5, y0 + 12, t.accentBright());
         }
-        g.drawString(f, text("read_log"), box.x() + 6, layout.actions() + 5, t.textMuted(), false);
     }
 
     private void advance() {
@@ -256,7 +296,7 @@ final class TutorialOverlay {
             else if (layout.first().has(x, y)) {
                 if (lesson.phase() == INVITE) return true;
                 lesson.replay();
-            } else if (layout.last().has(x, y)) {
+            } else if (lesson.phase() != PRACTICE && layout.last().has(x, y)) {
                 switch (lesson.phase()) {
                     case DEMO -> lesson.skipDemo();
                     case INVITE -> lesson.practice();
@@ -282,5 +322,9 @@ final class TutorialOverlay {
     void scroll(double x, double y, double delta) {
         if (history) historyOffset = Math.clamp(historyOffset + (int) Math.signum(delta) * 3, 0, maxHistory);
         else if (entrance == null) canvas.scroll(x, y, delta);
+    }
+
+    void pinch(double scale, double x, double y) {
+        if (!history && entrance == null) canvas.pinch(scale, x, y);
     }
 }

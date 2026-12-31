@@ -146,6 +146,70 @@ class TutorialCanvasTest {
     }
 
     @Test
+    void fittedViewKeepsEveryPinInsideTheTemporaryCanvasAfterGuiScaleChanges() {
+        practice();
+        for (int scale : new int[]{1, 2, 3, 4, 1}) {
+            var view = new TutorialUi.Layout(Math.ceilDiv(1280, scale), 960 / scale).canvas();
+            canvas.layout(view.x(), view.y(), view.w(), view.h());
+            for (var p : new Pt[]{canvas.output(FIVE), canvas.output(THREE), canvas.input(A), canvas.input(B)}) {
+                assertTrue(view.has(p.x(), p.y()));
+            }
+            // 变更 GUI 缩放后，A 和 B 的实际点击位置仍能区分。
+            // The snapped positions must still distinguish A from B after a GUI scale change.
+            connect(FIVE, B);
+            assertEquals(THREE, lesson.source(B));
+            assertEquals(NONE, lesson.source(A));
+        }
+        connect(FIVE, A);
+        assertEquals(PASSED, lesson.phase());
+    }
+
+    @Test
+    void resizeAndPinchRespectTheSameLimitsAsWheelZoom() {
+        canvas.layout(0, 21, 692, 495);
+        canvas.scroll(346, 268, -100);
+        var start = canvas.input(A);
+        canvas.layout(0, 21, 184, 195);
+        assertEquals(0.4f, (canvas.input(B).y() - canvas.input(A).y()) / NodeRenderer.PH, 0.001);
+        var small = canvas.input(A);
+        canvas.scroll(92, 118, -1);
+        canvas.pinch(0.9, 92, 118);
+        assertEquals(small, canvas.input(A));
+        canvas.layout(0, 21, 692, 495);
+        assertEquals(start, canvas.input(A));
+
+        // 反向切换时也保留原来的相对倍率。 / Keep relative zoom across the upper limit too.
+        canvas.layout(0, 21, 184, 195);
+        canvas.pinch(2, 92, 118);
+        Pt enlarged = canvas.input(A);
+        assertNotEquals(small, enlarged);
+        canvas.layout(0, 21, 692, 495);
+        assertEquals(2, (canvas.input(B).y() - canvas.input(A).y()) / NodeRenderer.PH, 0.001);
+        canvas.layout(0, 21, 184, 195);
+        assertEquals(enlarged, canvas.input(A));
+    }
+
+    @Test
+    void pinchUsesTheCanvasAnchorAndDoesNotFollowTheCursorOutToThePortrait() {
+        Pt origin = canvas.output(FIVE);
+        canvas.pinch(1.5, 183, 100);
+        canvas.pinch(0, 95, 77);
+        canvas.pinch(Double.NaN, 95, 77);
+        assertEquals(origin, canvas.output(FIVE));
+        canvas.pinch(1.5, origin.x(), origin.y());
+        Pt anchored = canvas.output(FIVE);
+        assertEquals(origin.x(), anchored.x(), 1);
+        assertEquals(origin.y(), anchored.y(), 1);
+        practice();
+        canvas.click(anchored.x(), anchored.y(), 0, lesson);
+        Pt a = canvas.input(A);
+        canvas.pinch(0.75, a.x(), a.y());
+        assertEquals(anchored, canvas.output(FIVE));
+        canvas.release(a.x(), a.y(), 0, lesson);
+        assertEquals(PASSED, lesson.phase());
+    }
+
+    @Test
     void deleteOnCurveAndReuseOutputAtSmallScale() {
         practice();
         canvas.scroll(95, 77, -100);

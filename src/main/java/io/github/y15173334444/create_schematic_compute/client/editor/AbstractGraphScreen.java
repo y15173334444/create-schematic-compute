@@ -202,6 +202,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         if (tutorial.active() && !bench && !closeWait.waiting()) {
             idle.activity(perfNow);
             editor.sendPresenceIfNeeded();
+            editor.drainGestureZoom(mx, my);
             tutorial.render(g, font, width, height, mx, my, perfNow);
             return;
         }

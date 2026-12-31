@@ -28,11 +28,12 @@ final class TutorialEntrance {
         Layout l = new Layout(width, height);
         close = l.close();
         skip = new Box(width - 82, height - 29, 75, 20);
+        Box wide = l.stage();
         Box target = l.portrait();
         double a = intoLesson ? Math.clamp((elapsed - 4.55) / 1.95, 0, 1) : 0;
         a = a * a * (3 - 2 * a);
         int x = (int) Math.round(a * target.x()), y = (int) Math.round(a * target.y());
-        Box stage = new Box(x, y, width - x, (int) Math.round((height - 43) * (1 - a) + target.h() * a));
+        Box stage = new Box(x, y, width - x, (int) Math.round(wide.h() * (1 - a) + target.h() * a));
         backdrop(g, stage);
         String hello = text("hello");
         greeting.sample(hello, (long) (elapsed * 1000));
@@ -41,8 +42,8 @@ final class TutorialEntrance {
         var t = EditorTheme.get();
         if (!ready && now - requested > 5_000_000_000L) return true;
         if (a < .9) {
-            g.fill(0, height - 43, width, height, opaque(t.panelBg()));
-            g.fill(0, height - 43, width, height - 42, t.accent());
+            g.fill(0, wide.bottom(), width, height, opaque(t.panelBg()));
+            g.fill(0, wide.bottom(), width, wide.bottom() + 1, t.accent());
             g.drawString(font, text("name"), 10, height - 35, t.accentBright(), false);
             String line = ready ? hello.substring(0, greeting.visibleEnd()) : text("loading");
             g.drawString(font, font.plainSubstrByWidth(line, width - 105),
