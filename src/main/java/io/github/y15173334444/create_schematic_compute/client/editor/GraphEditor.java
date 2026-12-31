@@ -2047,8 +2047,7 @@ public class GraphEditor {
             // 比较，内容相同的替换（同 id 同字段值）命中快速路径、零重建——全量同步按
             // 40 tick 合并窗周期性到达（SET_BANDS/改名路径的 requestFullSync，实测 2.0s 一轮），
             // 清指纹会让每次替换把全部展开面板齐闪一遍（实测「sig null → X」三连）。
-            // stale 绑定在**源头**修：busNode 的提交判定一律经 liveBusNode 按 id 重取活节点
-            // （图节点响应器同款纪律），旧对象上的闭合写随 op 回声自愈。
+            // 参数框和总线输入框都按 id 重取当前节点，发送者只收到确认，不会收到自己的操作回声。
             // The graph instance was replaced wholesale (full sync / save reload) → **keep**
             // the states and fingerprints: signatures compare by value, so a content-identical
             // replacement (same ids, same field values) hits the fast path with zero rebuilds —
@@ -2056,9 +2055,7 @@ public class GraphEditor {
             // SET_BANDS/rename paths' requestFullSync, measured at exactly 2.0s per wave), and
             // clearing the fingerprints flashed every expanded panel per replacement (the
             // measured "sig null → X" triples). Stale bindings are fixed at the source instead:
-            // busNode commit decisions always re-fetch the live node by id via liveBusNode (the
-            // same discipline as the node-body responders); closure writes onto old objects
-            // self-heal with the op echo.
+            // parameter and bus fields re-fetch the live node by id. Senders get an ACK, not their own edit.
         } else if (lastInitGeneration != graph.graphGeneration) {
             editStatesNeedRebuild = true;
         }

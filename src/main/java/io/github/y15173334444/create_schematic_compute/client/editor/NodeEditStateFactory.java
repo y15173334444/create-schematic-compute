@@ -56,9 +56,19 @@ final class NodeEditStateFactory {
         }
     }
 
-    // 收到校正时，失焦提交、撤销和逐键去重都要使用新基线。部分控件不记录撤销或草稿。
-    // Blur, undo and keystroke deduplication must share the corrected baseline.
-    // Some controls have no undo or draft state.
+    // 整图同步会复用输入框，回调须按原作用域与当前 ID 重新定位节点。
+    // A full sync reuses boxes. Resolve the live node in the original scope using its current ID.
+    private static GraphNode liveParameter(GraphEditor ed, GraphNode owner, GraphNode original, int index) {
+        if (ed.ownerNodeId() != (owner == null ? -1 : owner.id)) return null;
+        var graph = ed.getGraph();
+        var live = graph == null ? null : graph.findNode(original.id);
+        if (live == null || live.type != original.type || index < 0 || index >= live.params.length) return null;
+        if (live.type == NodeType.CUSTOM && !java.util.Objects.equals(live.customId, original.customId)) return null;
+        return live;
+    }
+
+    // 远端改参、校正和撤销共用基线。对方的草稿仅供显示，失焦时不能替对方提交。
+    // Remote edits, corrections and undo share a baseline. Peer drafts are display-only on blur.
     private static void bindParamCorrection(GraphEditor.EditState state, int index, EditBox box,
                                             float[] lastSent, float[] preEdit, String[] draft) {
         state.fieldCorrections.put(index, correction -> {
@@ -67,7 +77,7 @@ final class NodeEditStateFactory {
             if (preEdit != null) preEdit[0] = lastSent[0];
             String text = GraphEditor.ff3Faithful(lastSent[0]);
             if (draft != null) draft[0] = text;
-            box.setValue(text);
+            box.setValue(correction.stringValue() != null ? correction.stringValue() : text);
         });
     }
 
@@ -104,6 +114,7 @@ final class NodeEditStateFactory {
             return true;
         });
         var s = new GraphEditor.EditState();
+        var owner = ed.getEncapsulationParent();
         s.graph = ed.getGraph(); // 用于检查参数引脚连线状态 (Used to check param pin connection state)
         // CUSTOM（公开 API 波 1 批 C）：paramKeys = schema 控件 key（非内置 paramNames——
         // 哨兵恒空），控件集 = NUMBER/TEXT 走 EditBox，BOOL 走按钮行（EditPanel/点击段），
@@ -137,7 +148,9 @@ final class NodeEditStateFactory {
                         b.setResponder(text -> {
                             if (ed.suppressEditBoxResponder) return;
                             float newV = resolveParamDraftValue(text, lastSent[0]);
-                            if (idx < node.params.length) node.params[idx] = newV;
+                            var live = liveParameter(ed, owner, node, idx);
+                            if (live == null) return;
+                            live.params[idx] = newV;
                             if (Float.compare(newV, lastSent[0]) != 0) {
                                 var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
                                     ed.host.getBlockPos(), ed.ownerNodeId(), node.id, idx, newV, text, ed.host.getPlayerUUID());
@@ -200,7 +213,9 @@ final class NodeEditStateFactory {
                 // 空/未完成输入：resolveParamDraftValue 回落 lastSentParam，权威值不变
                 // Empty / partial: resolveParamDraftValue falls back to lastSentParam.
                 float newV = resolveParamDraftValue(text, lastSentParam[0]);
-                node.params[idx] = newV;
+                var live = liveParameter(ed, owner, node, idx);
+                if (live == null) return;
+                live.params[idx] = newV;
                 // 变化判定用精确比较，且**只要发了 op 就更新账本**：旧的 0.0001 阈值会让
                 // 小数值变化（ki/kd=0.0001 这类）不更新 lastSentParam，失焦归位随即用旧值
                 // 把服务端覆盖回去——逐字输入 0.0001 被回滚成 0 的根因（问题：输入框丢）。
@@ -219,6 +234,7 @@ final class NodeEditStateFactory {
                 }
             });
             ed.enterActions.put(b, () -> {
+                if (liveParameter(ed, owner, node, idx) == null) return;
                 if (Float.compare(lastSentParam[0], preEditParam[0]) != 0) {
                     var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
                         ed.host.getBlockPos(), ed.ownerNodeId(), node.id, idx, lastSentParam[0], lastSentDraft[0], ed.host.getPlayerUUID());
@@ -444,9 +460,10 @@ final class NodeEditStateFactory {
                 bindParamCorrection(s, idx, b, lastSentParam, preEditParam, lastSentDraft);
                 b.setResponder(text -> {
                     if (ed.suppressEditBoxResponder) return;
-                    if (node.params.length <= idx) return; // 旧存档缺参：无处可写 / legacy save with fewer params
+                    var live = liveParameter(ed, owner, node, idx);
+                    if (live == null) return;
                     float newV = resolveParamDraftValue(text, lastSentParam[0]);
-                    node.params[idx] = newV;
+                    live.params[idx] = newV;
                     // 精确比较 + 发出即记账（同通用参数框：0.0001 阈值会吞掉小数值变化）
                     // Exact compare + ledger updates on send (same as the generic boxes)
                     boolean valueChanged = Float.compare(newV, lastSentParam[0]) != 0;
@@ -460,6 +477,7 @@ final class NodeEditStateFactory {
                     }
                 });
                 ed.enterActions.put(b, () -> {
+                    if (liveParameter(ed, owner, node, idx) == null) return;
                     if (Float.compare(lastSentParam[0], preEditParam[0]) != 0) {
                         var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
                             ed.host.getBlockPos(), ed.ownerNodeId(), node.id, idx, lastSentParam[0], lastSentDraft[0], ed.host.getPlayerUUID());
@@ -664,6 +682,7 @@ final class NodeEditStateFactory {
     /** 为 DEBUG_SIGNAL_GEN 创建条件编辑状态（公式/参数按 setMode/outMode 动态可见）。
      *  Create conditional edit state for DEBUG_SIGNAL_GEN (formula/params visible per setMode/outMode). */
     static void createDebugSignalGenEditState(GraphEditor ed, GraphNode node, GraphEditor.EditState s, Minecraft mc) {
+        var owner = ed.getEncapsulationParent();
         int setMode = node.params.length > 0 ? (int) node.params[0] : 0;
         int outMode = node.params.length > 1 ? (int) node.params[1] : 0;
         int editW = NodeRenderer.WIDE_NW - 36;
@@ -704,13 +723,16 @@ final class NodeEditStateFactory {
                 // 精确比较：0.0001 阈值会把小数值变化整条链路吞掉（不发 op、不写本地值）
                 // Exact compare: the 0.0001 epsilon swallowed small changes entirely (no op, no local write)
                 if (Float.compare(newV, lastSentSpd[0]) != 0) {
-                    if (node.params.length > idx) node.params[idx] = newV;
+                    var live = liveParameter(ed, owner, node, idx);
+                    if (live == null) return;
+                    live.params[idx] = newV;
                     ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
                         ed.host.getBlockPos(), ed.ownerNodeId(), node.id, idx, newV, ed.host.getPlayerUUID()));
                     lastSentSpd[0] = newV;
                 }
             } catch (Exception e) { LOGGER.debug("Invalid float in EditBox: {}", b.getValue().trim()); } });
             ed.enterActions.put(b, () -> {
+                if (liveParameter(ed, owner, node, idx) == null) return;
                 if (Float.compare(lastSentSpd[0], preEditSpd[0]) != 0) {
                     var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(ed.host.getBlockPos(), ed.ownerNodeId(), node.id, idx, lastSentSpd[0], ed.host.getPlayerUUID());
                     ed.recordOp(op, 0, 0, preEditSpd[0], null);
@@ -734,13 +756,16 @@ final class NodeEditStateFactory {
                 float newV = Float.parseFloat(text.trim());
                 // 精确比较（同 speed）/ exact compare (same as speed)
                 if (Float.compare(newV, lastSentAmp[0]) != 0) {
-                    if (node.params.length > idx) node.params[idx] = newV;
+                    var live = liveParameter(ed, owner, node, idx);
+                    if (live == null) return;
+                    live.params[idx] = newV;
                     ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
                         ed.host.getBlockPos(), ed.ownerNodeId(), node.id, idx, newV, ed.host.getPlayerUUID()));
                     lastSentAmp[0] = newV;
                 }
             } catch (Exception e) { LOGGER.debug("Invalid float in EditBox: {}", b.getValue().trim()); } });
             ed.enterActions.put(b, () -> {
+                if (liveParameter(ed, owner, node, idx) == null) return;
                 if (Float.compare(lastSentAmp[0], preEditAmp[0]) != 0) {
                     var op = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(ed.host.getBlockPos(), ed.ownerNodeId(), node.id, idx, lastSentAmp[0], ed.host.getPlayerUUID());
                     ed.recordOp(op, 0, 0, preEditAmp[0], null);

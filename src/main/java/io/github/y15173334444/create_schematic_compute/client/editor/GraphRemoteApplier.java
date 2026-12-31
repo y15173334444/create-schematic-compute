@@ -80,7 +80,12 @@ final class GraphRemoteApplier {
         }
         if (!GraphEditReceipts.restore(graph, value)) return;
         if (value.ownerNodeId() >= 0) ed.host.getGraph().invalidateTopo();
-        if (!sameScope) return;
+        if (sameScope) refreshField(value);
+    }
+
+    // 更新输入框以及下一次本地编辑的撤销起点，不向服务器回发。
+    // Refresh both the displayed value and the next undo baseline without echoing the change.
+    void refreshField(GraphOp value) {
         var st = ed.nodeEditStatesById.get(value.targetNodeId());
         if (st == null) return;
         boolean previous = ed.suppressEditBoxResponder;
@@ -218,16 +223,7 @@ final class GraphRemoteApplier {
                     // 本端正聚焦输入时不覆盖（与 busBox 同策略），避免冲掉正在打的草稿
                     // Skip while the local box is focused (same policy as busBox) so an
                     // in-progress keystroke sequence is not overwritten.
-                    if (!eb.isFocused()) {
-                        ed.suppressEditBoxResponder = true;
-                        // 优先显示草稿原文（与正在输入的字符串一致，含清空）；无草稿才 ff3
-                        // Prefer the raw draft string (matches in-progress text, incl. clear);
-                        // fall back to ff3 only when the op carries no draft.
-                        String draft = op.stringValue();
-                        if (draft != null) eb.setValue(draft);
-                        else eb.setValue(GraphEditor.ff3(op.paramValue()));
-                        ed.suppressEditBoxResponder = false;
-                    }
+                    if (!eb.isFocused()) refreshField(op);
                 }
             } else if (st != null && op.type() == io.github.y15173334444.create_schematic_compute.graph.OpType.SET_PARAM) {
                 // DEBUG_SIGNAL_GEN: setMode/outMode changes → recreate EditState to update visible fields
