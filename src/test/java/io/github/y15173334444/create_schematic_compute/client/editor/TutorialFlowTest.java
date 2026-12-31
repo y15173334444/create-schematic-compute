@@ -87,14 +87,28 @@ class TutorialFlowTest {
             for (int h : new int[]{240, 300, 480, 1080}) {
                 var l = new TutorialUi.Layout(w, h);
                 assertTrue(l.left() >= 170);
+                assertEquals(l.canvas().right() + 1, l.portrait().x());
+                assertEquals(l.canvas().bottom(), l.caption().y());
+                assertEquals(l.caption().bottom(), h);
+                assertTrue(l.caption().right() < l.first().x());
+                assertTrue(l.caption().h() >= 22);
                 assertTrue(l.log().x() > l.left() + 40);
                 assertTrue(l.log().right() < l.close().x());
                 assertEquals(l.speech().y(), l.portrait().bottom());
-                assertTrue(l.speech().h() >= 80);
+                assertTrue(l.speech().w() / l.speechScale() >= 135);
+                assertTrue(l.speech().h() / l.speechScale() >= 93);
                 assertTrue(l.speech().bottom() <= l.last().y());
                 assertTrue(l.first().right() < l.last().x());
                 assertTrue(l.last().bottom() < h);
             }
         }
+    }
+
+    @Test void dialogueScalesOnlyWithRoomForTheTextAndThePortrait() {
+        assertEquals(1, new TutorialUi.Layout(320, 240).speechScale());
+        assertEquals(1, new TutorialUi.Layout(960, 320).speechScale());
+        var large = new TutorialUi.Layout(1280, 960);
+        assertEquals(2, large.speechScale());
+        assertTrue(large.portrait().w() >= large.portrait().h() * 0.9);
     }
 }

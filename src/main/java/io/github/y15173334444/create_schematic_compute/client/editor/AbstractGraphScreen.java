@@ -13,6 +13,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -43,6 +44,9 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     private final GraphIdleSession idle = new GraphIdleSession(System.nanoTime());
     private GraphIdleShowcase idleShowcase;
     final TutorialController tutorial = new TutorialController(this);
+    private static final TutorialReconnect.Pending interrupted = new TutorialReconnect.Pending();
+    private TutorialReconnect.Device joinedDevice;
+    private boolean interacted;
 
     protected AbstractGraphScreen(Component title, BlockPos pos) {
         super(title);
@@ -102,6 +106,25 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     /** AR 加入需要指定面板，普通屏仍按方块加入。 / AR joins identify a panel. Other screens join by position. */
     protected void joinSession() {
         PacketDistributor.sendToServer(new GraphJoinPacket(blockPos));
+    }
+
+    // 只在服务端确认加入且图已装载后恢复。高延迟下玩家已开始的新操作优先。
+    // Wait for the server's join snapshot. Fresh input takes precedence over a late reply.
+    @Override public void onGraphJoined(UUID deviceId) {
+        if (!usesTempView() || minecraft == null || minecraft.level == null || minecraft.player == null) return;
+        var server = minecraft.getCurrentServer();
+        if (server == null) return;
+        joinedDevice = new TutorialReconnect.Device(server.ip, minecraft.player.getUUID(),
+            GlobalPos.of(minecraft.level.dimension(), blockPos), deviceId);
+        interrupted.restore(joinedDevice, editor, interacted || tutorial.active() || closeWait.waiting());
+    }
+
+    /** 只在真正离开世界时调用，常规切屏不记录。
+     *  Called only on world logout, never on ordinary screen transitions. */
+    public static void onWorldLogout(Screen current) {
+        interrupted.clear();
+        if (current instanceof AbstractGraphScreen screen && screen.tutorial.active() && screen.joinedDevice != null)
+            interrupted.save(screen.joinedDevice, screen.editor);
     }
 
     /** 与加入同源的退出。 / Leave through the same channel used to join. */
@@ -202,6 +225,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         if (tutorial.active() && !bench && !closeWait.waiting()) {
             idle.activity(perfNow);
             editor.sendPresenceIfNeeded();
+            editor.drainGestureZoom(mx, my);
             tutorial.render(g, font, width, height, mx, my, perfNow);
             return;
         }
@@ -400,6 +424,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     protected boolean allowsIdleMode() { return getPresenceMode() == 0; }
 
     @Override public final boolean mouseClicked(double mx, double my, int btn) {
+        interacted = true;
         if (tutorial.click(mx, my, btn, width, height)) return true;
         // 运镜录制期间**所有点击都吞掉**（含侧栏隐藏后那块区域）：唯一取消入口是 Esc，
         // 避免观众/录制者点窗口聚焦时误触而被提前结束。
@@ -429,11 +454,13 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         return idle.mouseDragged(btn, System.nanoTime()) || handleMouseDragged(mx, my, btn, dx, dy);
     }
     @Override public final boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        interacted = true;
         if (tutorial.scroll(mx, my, sy)) return true;
         if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         return idle.activity(System.nanoTime()) || handleMouseScrolled(mx, my, sx, sy);
     }
     @Override public final boolean keyPressed(int key, int sc, int mod) {
+        interacted = true;
         if (tutorial.key(key, mod)) return true;
         if (key == 256) {
             // 长按 Esc 的重复事件不能确认放弃。 / Holding Esc across the timeout cannot confirm discard.

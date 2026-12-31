@@ -14,6 +14,7 @@ import io.github.y15173334444.create_schematic_compute.network.BusBandSyncPacket
 import io.github.y15173334444.create_schematic_compute.network.BusChannelHelper;
 import io.github.y15173334444.create_schematic_compute.network.ChannelOwner;
 import io.github.y15173334444.create_schematic_compute.network.ClientboundGraphEvalPacket;
+import io.github.y15173334444.create_schematic_compute.network.GraphJoinPacket;
 import io.github.y15173334444.create_schematic_compute.network.HostChannelCensus;
 import io.github.y15173334444.create_schematic_compute.network.PrivateChannelTypePacket;
 import io.github.y15173334444.create_schematic_compute.network.RuntimeStateSyncPacket;
@@ -21,6 +22,7 @@ import io.github.y15173334444.create_schematic_compute.network.SignalBus;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -1125,28 +1127,15 @@ public class GraphHost {
      *  Writes common fields (graph/running/runtime); type-specific data appended by host. */
     public void saveHostNBT(CompoundTag t, HolderLookup.Provider r) {
         t.put("graph", graph.save(r));
-        // 图内容指纹 = 图代际（实例内单调计数，只随图变更增长，同代际即同内容）——
-        // loadHostNBT 据此跳过「内容未变」的重复重载（雷达目标同步的每 tick 推送
-        // 不再砸本地图）。/ Graph content fingerprint = the graph generation (a
-        // per-instance monotonic counter that grows only on graph changes — same
-        // generation means same content). loadHostNBT uses it to skip reloading
-        // unchanged content (the radar's per-tick target pushes stop clobbering the
-        // local graph).
+        // 主图代际用于过滤重复推送。移动节点或修改子图时，它可能保持不变。
+        // Filter repeated pushes by root generation. Moves and subgraph edits can leave it unchanged.
         t.putInt("hostGraphGen", graph.graphGeneration);
         t.putBoolean("running", running);
         t.put("runtime", runtimeState.save());
     }
 
-    /**
-     * 读取公共字段。客户端编辑保护（编辑器打开且有未 ACK 本地 op / 像素编辑中 /
-     * 显示拖拽中时跳过本地图替换）统一走
-     * {@link GraphBlockEntity#isGraphReplaceBlocked(int)}。
-     * Reads common fields. Client editor-protection (skip local replacement while an
-     * editor is open with un-ACKed ops, or during pixel painting / display dragging)
-     * now goes through {@link GraphBlockEntity#isGraphReplaceBlocked(int)}.
-     */
-    /** 上次成功装入的 hostGraphGen（图内容指纹）；MIN_VALUE = 尚未装入。
-     *  The hostGraphGen (graph content fingerprint) of the last successful load;
+    /** 上次成功装入的 hostGraphGen（主图代际）；MIN_VALUE = 尚未装入。
+     *  The hostGraphGen (root generation) of the last successful load;
      *  MIN_VALUE = nothing loaded yet. */
     private int lastLoadedGraphGen = Integer.MIN_VALUE;
 
@@ -1175,21 +1164,21 @@ public class GraphHost {
      *  type census, same lifetime). */
     private volatile java.util.Set<String> loadTimeCustomIds = java.util.Collections.emptySet();
 
+    /** 读取公共字段，入会与普通推送均遵守客户端编辑保护。
+     *  Load shared fields. Joins and ordinary updates both honor the client edit guard. */
     public void loadHostNBT(CompoundTag t, HolderLookup.Provider r) {
-        if (t.contains("graph")) {
+        var level = lvl();
+        loadHostNBT(t, r, level != null && level.isClientSide());
+    }
+
+    void loadHostNBT(CompoundTag t, HolderLookup.Provider r, boolean clientSide) {
+        if (t.contains("graph", Tag.TAG_COMPOUND)) {
             int tagGen = t.contains("hostGraphGen") ? t.getInt("hostGraphGen") : -1;
-            // 图内容与已装入的完全一致（同代际）：跳过替换、不动本地图代际——目标/设置/
-            // 运行段照常刷新。雷达目标同步的每 tick 推送正是这种包，重载它就是
-            // 「图每次重建 / 拖拽卡顿」的直接来源。无指纹的旧数据（tagGen=-1）一律重载。
-            // The tag's graph matches what is already loaded (same generation): skip the
-            // replacement, leave the local graph and its generation alone — the
-            // targets/settings/runtime sections still refresh. The radar's per-tick
-            // target push is exactly this kind of packet; loading it is the direct source
-            // of "the graph rebuilds every time" / drag stutter. Tags without the
-            // fingerprint (tagGen=-1) always reload.
-            if (tagGen != -1 && tagGen == lastLoadedGraphGen && graph != null && graphReady) {
-                // skip graph replacement / 跳过图替换
-            } else if (!owner.isGraphReplaceBlocked(pendingLocalOps)) {
+            // 普通推送（如雷达目标）同代际可跳过。入会前可能漏收操作，入会整图仍需读取。
+            // Deduplicate ordinary pushes (e.g. radar targets). The join snapshot covers edits missed before joining.
+            boolean joining = clientSide && t.hasUUID(GraphJoinPacket.DEVICE_ID_TAG);
+            boolean sameGeneration = tagGen != -1 && tagGen == lastLoadedGraphGen && graph != null && graphReady;
+            if ((joining || !sameGeneration) && !owner.isGraphReplaceBlocked(pendingLocalOps)) {
                 // 阶段 1：判定收敛到 GraphHostOwner —— 原先此处与 SyncedGraphBlockEntity
                 // 各写一份，两线判定漂移会让客户端行为不一致。
                 // Phase 1: the check converged into GraphHostOwner — this site and
@@ -1208,8 +1197,7 @@ public class GraphHost {
                 this.graphReady = true;
                 this.pendingLocalOps = 0;
                 this.lastLoadedGraphGen = tagGen;
-                var client = lvl();
-                if (client != null && client.isClientSide()) {
+                if (clientSide) {
                     graph.bumpGeneration();
                     // 整图替换后续命开着编辑器的客户端 UI 对象态（选中表/拖动起点按 id
                     // 重取活对象——替换会孤儿化它们，拖不动/点选即丢；条目 41 口径）。
@@ -1217,6 +1205,7 @@ public class GraphHost {
                     // selection / drag origins re-fetch live objects by id — a replacement
                     // orphans them; entry 41's discipline).
                     owner.notifyGraphReplaced();
+                    if (joining) owner.notifyGraphJoined(t.getUUID(GraphJoinPacket.DEVICE_ID_TAG));
                 } else {
                     // 服务端路径（NBT 加载 / /data merge）：新实例 gen 与上次重编译记录
                     // 可能同为 0，graphChanged() 将永远为假、求值器冻死在旧图上 ——

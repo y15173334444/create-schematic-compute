@@ -583,6 +583,12 @@ final class Win32GestureZoom {
         }
     }
 
+    static void discardPending() {
+        pendingScale = 1.0;
+        pendingAnchorValid = false;
+        lastDist = -1;
+    }
+
     /** 每帧消化攒下的捏合比例（无捏合时近乎零开销）。锚点优先质心换算，失败回退本帧鼠标坐标。
      *  Consume the accumulated pinch ratio once per frame (near-zero cost with no gesture).
      *  The anchor prefers the converted centroid, falling back to the frame's mouse coords. */

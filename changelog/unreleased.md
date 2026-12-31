@@ -16,6 +16,7 @@
 - [洛星遥的 3D 模型及动画](../docs/node-tutorial-progress.md)支持首次登场和节点指南重播。模组 JAR 包含渲染所需的资源和[单独的 ARR 声明](../assets-src/starry_night/LICENSE)。 / [StarryNight’s 3D model and animations](../docs/node-tutorial-progress.md) appear on the first visit. Replay the entrance from the Node Guide. The mod JAR includes the runtime assets and their [separate ARR notice](../assets-src/starry_night/LICENSE).
 - 接入 v28 倾听与 v29 六条对话转场。切换动作时从当前姿势平滑过渡，翻阅对话记录时暂停动作。 / The v28 listening animation and all six v29 transitions blend from the current pose. Reviewing dialogue pauses the animation.
 - 洛星遥的开合喙跟随逐字对白和标点停顿。原有的呼吸、眨眼和头颈动作继续播放。 / StarryNight’s beak follows the text reveal and punctuation pauses while breathing, blinking and head movements continue.
+- 加法教程在窄窗口中分行显示目标与快捷键，大窗口中放大对白。修复缩小窗口后引脚标签消失，以及教程中的捏合手势在退出后改变原图视角的问题。 / The Add tutorial stacks goals and shortcuts in narrow windows and enlarges dialogue on large screens. Resizing keeps pin labels visible, and pinching in the tutorial no longer changes the original graph view on exit.
 
 ### 持续集成 / Continuous integration
 
@@ -29,6 +30,8 @@
 
 ### 多人图编辑 / Collaborative graph editing
 
+- 教程中断线后，用同一客户端重连并重新打开原设备，可在最新工程上找回视角、有效选区与节点库位置。撤销与重做从新会话开始。 / After a disconnect during a tutorial, reconnect in the same client and reopen the original device to recover the view, surviving selections and node library position on the latest graph. Undo and redo start fresh.
+- 修复整图同步后，已展开的数值框可能继续修改旧节点的问题。收到协作者更新的常量后再编辑并撤销，输入框和节点都会恢复到协作者的值。 / Numeric fields that stay open across a full sync now edit the current node. Undoing a subsequent change to a teammate’s constant restores their value in both the node and its field.
 - 刚建点就关闭图编辑器时，若还有参数、连线或复制内容等待节点 ID，编辑器会先补发再关闭。等待超过 5 秒会提示，玩家可继续等待或再次关闭放弃未发出的改动。 / When edits or copies still need a new node ID, the editor sends them before closing. After five seconds you can keep waiting or close again to discard unsent changes.
 - 多人编辑中，服务器拒绝移动、参数或自定义文本等修改时，编辑器会短暂提示并校正对应字段，保留之后的新输入。超出节点文本总量的写入不再误报成功。 / The editor briefly reports rejected moves, parameter changes and custom text edits. It restores affected fields without overwriting newer input. Writes above the node text limit no longer report success.
 - 服务端按包类型统计限流拒绝与断开次数，修复首次限流日志可能缺失的问题。 / Servers now count rate-limit rejections and disconnects by packet type and log the first rejection correctly.

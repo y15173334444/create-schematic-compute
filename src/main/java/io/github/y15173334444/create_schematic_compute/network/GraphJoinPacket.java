@@ -3,13 +3,19 @@ package io.github.y15173334444.create_schematic_compute.network;
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.blocks.*;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import org.jetbrains.annotations.NotNull;
+
+import java.util.UUID;
+import java.util.WeakHashMap;
 
 /**
  * Client→Server: player opened the edit UI for a graph.
@@ -19,6 +25,12 @@ import org.jetbrains.annotations.NotNull;
  * @param pos the block position of the graph block entity to join / 要加入的图方块实体的坐标
  */
 public record GraphJoinPacket(BlockPos pos) implements CustomPacketPayload {
+
+    /** 只随本人入会整图下发，不写入存档。 / Only in the joining player's snapshot, never saved. */
+    public static final String DEVICE_ID_TAG = "cscGraphJoinDevice";
+    // 只在服务端主线程访问。换块或重载后，新实体取得新标识。
+    // Server thread only. Replacement and reload create a new entity with a new id.
+    private static final WeakHashMap<BlockEntity, UUID> DEVICE_IDS = new WeakHashMap<>();
 
     /**
      * Custom packet payload type identifier for this packet, registered under the mod's namespace.
@@ -84,6 +96,10 @@ public record GraphJoinPacket(BlockPos pos) implements CustomPacketPayload {
             // Send the initial update packet to the joining player so their UI reflects current state
             // 向加入的玩家发送初始更新数据包，使其UI反映当前方块状态
             var update = be.getUpdatePacket();
+            if (update instanceof ClientboundBlockEntityDataPacket data
+                    && data.getTag().contains("graph", Tag.TAG_COMPOUND)) {
+                data.getTag().putUUID(DEVICE_ID_TAG, DEVICE_IDS.computeIfAbsent(be, ignored -> UUID.randomUUID()));
+            }
             if (update != null) sp.connection.send(update);
         });
     }

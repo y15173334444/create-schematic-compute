@@ -194,6 +194,8 @@ public class GraphEditor {
             GraphEditor ed = getEditor();
             if (ed != null) ed.rebindUiAfterGraphReplace();
         }
+        /** 普通编辑器加入后已装入服务端图。 / The normal editor has loaded its join snapshot. */
+        default void onGraphJoined(java.util.UUID deviceId) {}
         /** 存在包编辑模式：0=节点图编辑器，1=显示器布局编辑器。
          *  Presence editing mode: 0 = node graph editor, 1 = monitor display layout editor. */
         default int getPresenceMode() { return 0; }
@@ -334,6 +336,9 @@ public class GraphEditor {
     // ACK 只回显 tempId。不同图同时建点可重号，用独立请求号保留两份本地映射。
     // ACKs echo only tempId. Give simultaneous same-ID adds in different graphs distinct request IDs.
     private final Map<Integer, PendingAdd> pendingTempIds = new java.util.HashMap<>();
+    boolean awaitingNodeId(int scope, int id) {
+        return pendingTempIds.containsValue(new PendingAdd(scope, id));
+    }
     private final Map<PendingAdd, GraphEditAckPacket> waitingForId = new java.util.HashMap<>();
     // 频段上传和改名共用顺序，保留提交当时的频道名。普通操作的 uploadChannel 为 null。
     // Order band uploads with renames using the channel at commit time. Ordinary ops have no uploadChannel.
@@ -1210,6 +1215,26 @@ public class GraphEditor {
      *  Get the encapsulation parent node currently being edited (null = editing main graph). */
     public GraphNode getEncapsulationParent() { return encapsulationParent; }
 
+    // 仅保留各层相机与进入下一层的节点编号，不能跨连接持有原图或过滤器。
+    // Keep only cameras and the child IDs along the path, never graph references or filters.
+    record CameraStep(float x, float y, float zoom, int childId) {}
+
+    List<CameraStep> cameraPath() {
+        var path = new ArrayList<CameraStep>();
+        int scope = -1;
+        for (var frame : graphStack) {
+            int id = frame.parentNode().id;
+            if (awaitingNodeId(scope, id)) {
+                path.add(new CameraStep(frame.camX(), frame.camY(), frame.zoom(), -1));
+                return List.copyOf(path);
+            }
+            path.add(new CameraStep(frame.camX(), frame.camY(), frame.zoom(), id));
+            scope = id;
+        }
+        path.add(new CameraStep(camX, camY, zoom, -1));
+        return List.copyOf(path);
+    }
+
     /** 恢复面板视角。按当前图查找封装节点，同 id 的新对象也要重新进入。
      *  Restore the panel camera against the live graph, even when a replacement reused the owner id. */
     public void restorePanelCamera(ArPanelCamera camera) {
@@ -2008,6 +2033,16 @@ public class GraphEditor {
         nodeEditStatesById.keySet().retainAll(expandedNodeIds);
     }
 
+    // 教程跳过 renderBg，仍须逐帧消费两个原生通道。
+    // Tutorial frames skip renderBg but still need to drain both native channels.
+    void drainGestureZoom(int mx, int my) {
+        if (spectatorView) return;
+        Win32GestureZoom.ensureInstalled();
+        Win32GestureZoom.drain(this, mx, my);
+        MacGestureZoom.ensureInstalled();
+        MacGestureZoom.drain(this, mx, my);
+    }
+
     /** 渲染编辑器背景（网格、连线、节点、叠加层/UI 等全部内容）。
      *  Render the editor background — grid, connections, nodes, overlays, UI, everything.
      *  <p>
@@ -2022,18 +2057,7 @@ public class GraphEditor {
         // 只读旁观视图（AR 面板旁观）：渲染照常，但不消费捏合手势 / 手柄输入、不发 presence 心跳。
         // Read-only spectator view (the AR panel bystander): renders as usual but consumes no
         // pinch gesture / gamepad input and emits no presence heartbeat.
-        if (!spectatorView) {
-            // GZ-2：Win32 手势钩子幂等装挂 + 消化攒下的捏合比例（无手势时近零开销）。
-            // GZ-2: idempotent Win32 gesture-hook install + consume any accumulated pinch
-            // ratio (near-zero cost with no gesture in flight).
-            Win32GestureZoom.ensureInstalled();
-            Win32GestureZoom.drain(this, mx, my);
-            // GZ-5：macOS 捏合同构通道（NSEvent magnify，AppKit 事件层；非 macOS 静默停用）。
-            // GZ-5: the macOS pinch counterpart (NSEvent magnify at the AppKit event layer;
-            // dormant on non-macOS).
-            MacGestureZoom.ensureInstalled();
-            MacGestureZoom.drain(this, mx, my);
-        }
+        drainGestureZoom(mx, my);
         viewBookmarks.advanceCameraTransition(); // 每帧推进视角过渡动画 / advance camera transition per frame
         var graph = getGraph();
         // 代际比较必须**绑定同一个图实例**：多实例（主图/子图/重载后的新实例）各有自己的计数器，
@@ -2048,8 +2072,7 @@ public class GraphEditor {
             // 比较，内容相同的替换（同 id 同字段值）命中快速路径、零重建——全量同步按
             // 40 tick 合并窗周期性到达（SET_BANDS/改名路径的 requestFullSync，实测 2.0s 一轮），
             // 清指纹会让每次替换把全部展开面板齐闪一遍（实测「sig null → X」三连）。
-            // stale 绑定在**源头**修：busNode 的提交判定一律经 liveBusNode 按 id 重取活节点
-            // （图节点响应器同款纪律），旧对象上的闭合写随 op 回声自愈。
+            // 参数框和总线输入框都按 id 重取当前节点，发送者只收到确认，不会收到自己的操作回声。
             // The graph instance was replaced wholesale (full sync / save reload) → **keep**
             // the states and fingerprints: signatures compare by value, so a content-identical
             // replacement (same ids, same field values) hits the fast path with zero rebuilds —
@@ -2057,9 +2080,7 @@ public class GraphEditor {
             // SET_BANDS/rename paths' requestFullSync, measured at exactly 2.0s per wave), and
             // clearing the fingerprints flashed every expanded panel per replacement (the
             // measured "sig null → X" triples). Stale bindings are fixed at the source instead:
-            // busNode commit decisions always re-fetch the live node by id via liveBusNode (the
-            // same discipline as the node-body responders); closure writes onto old objects
-            // self-heal with the op echo.
+            // parameter and bus fields re-fetch the live node by id. Senders get an ACK, not their own edit.
         } else if (lastInitGeneration != graph.graphGeneration) {
             editStatesNeedRebuild = true;
         }
@@ -3430,6 +3451,7 @@ public class GraphEditor {
         // and would swap the current scene's camera/zoom — discard it for the duration (drain
         // still consumes the accumulated ratio, so no jump after the test).
         if (perfBench.isRunning()) return;
+        if (host instanceof AbstractGraphScreen screen && screen.tutorial.pinch(scale, cx, cy)) return;
         float oz = zoom;
         zoom = ScreenTransform.pinchStep(oz, scale);
         camX = ScreenTransform.anchorPanX(camX, cx, host.canvasWidth(), oz, zoom);

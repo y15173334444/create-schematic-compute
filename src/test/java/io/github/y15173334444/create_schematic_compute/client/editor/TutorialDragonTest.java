@@ -224,24 +224,44 @@ class TutorialDragonTest {
         }
     }
 
+    private static final TutorialUi.Layout[] LAYOUTS = {
+            new TutorialUi.Layout(320, 240), new TutorialUi.Layout(427, 240), new TutorialUi.Layout(640, 360),
+            new TutorialUi.Layout(960, 320), new TutorialUi.Layout(1280, 960), new TutorialUi.Layout(1920, 1080)
+    };
+
     @Test
-    void wideShotFitsBothWingtipsAndPortraitFitsBeakAndCrest() {
-        for (int frame = 0; frame <= 84; frame += 3) {
-            fits("entrance.full", frame, false, 320, 240);
-            fits("entrance.full", frame, false, 960, 240);
+    void wholeDragonFitsAboveTheCaptionThroughoutTheWingSpread() {
+        // 翼尖最高和最靠右的时刻都早于完全展翼。 / The highest and rightmost points precede full span.
+        for (var layout : LAYOUTS) {
+            var stage = layout.stage();
+            for (int frame = 0; frame <= 84; frame++) fits("entrance.full", frame, false, stage, null);
         }
-        for (String clip : new String[]{"dialogue.listen", "dialogue.explain", "dialogue.curious", "idle.daily"}) {
-            for (int frame = 0; frame < (clip.equals("idle.daily") ? 360 : 120); frame += 3) {
-                fits(clip, frame, true, 136, 92);
-                fits(clip, frame, true, 160, 200);
+    }
+
+    @Test
+    void portraitFitsTheWholeHeadEvenWithTheBeakOpenDuringTransitions() {
+        var voice = new TutorialSpeech();
+        voice.sample("5", 72); // 数字发音的最大开度。 / Peak opening for a spoken digit.
+        for (var layout : LAYOUTS) {
+            var portrait = layout.portrait();
+            for (String clip : new String[]{"dialogue.listen", "dialogue.explain", "dialogue.curious", "idle.daily",
+                    "transition.listen_to_explain", "transition.explain_to_listen", "transition.listen_to_curious",
+                    "transition.curious_to_listen", "transition.explain_to_curious", "transition.curious_to_explain"}) {
+                int frames = clip.equals("idle.daily") ? 360 : clip.startsWith("transition.") ? 24 : 120;
+                for (int frame = 0; frame <= frames; frame += 3) {
+                    fits(clip, frame, true, portrait, null);
+                    fits(clip, frame, true, portrait, voice);
+                }
             }
         }
     }
 
-    private static void fits(String clip, int frame, boolean portrait, int w, int h) {
+    private static void fits(String clip, int frame, boolean portrait, TutorialUi.Box viewport, TutorialSpeech voice) {
+        int w = viewport.w(), h = viewport.h();
         var camera = TutorialDragon.Camera.at(clip, frame / 24.0, portrait, w, h);
-        assertTrue(model.sample(clip, frame / 24.0, camera.view()));
+        assertTrue(model.sample(clip, frame / 24.0, camera.view(), null, voice));
         var point = new Vector3f();
+        float left = Float.MAX_VALUE, right = -Float.MAX_VALUE;
         for (var cube : model.cubes) {
             if (portrait) {
                 int bone = cube.bone();
@@ -250,11 +270,17 @@ class TutorialDragonTest {
             }
             for (var vertex : cube.corners()) {
                 model.pose[cube.bone()].transformPosition(vertex, point);
+                left = Math.min(left, point.x);
+                right = Math.max(right, point.x);
                 if (Math.abs(point.x - camera.centerX()) * camera.scale() >= w / 2f
                         || Math.abs(point.y - camera.centerY()) * camera.scale() >= h / 2f) {
-                    fail(clip + " frame " + frame + " cropped " + model.bones[cube.bone()].name());
+                    fail(clip + " frame " + frame + " cropped " + model.bones[cube.bone()].name() + " in " + viewport);
                 }
             }
         }
+        // 近景下头部至少占短边的一半，防止误用全景镜头也能通过边界检查。
+        // Require a readable head size so a wide shot cannot pass the portrait check.
+        if (portrait) assertTrue((right - left) * camera.scale() >= Math.min(w, h) * 0.5f,
+                () -> clip + " frame " + frame + " too small in " + viewport);
     }
 }

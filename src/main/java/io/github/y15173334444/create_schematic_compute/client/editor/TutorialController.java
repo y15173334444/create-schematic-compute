@@ -34,8 +34,17 @@ final class TutorialController {
         hold.hover(null);
     }
 
-    void reset() {
+    private void close() {
+        if (!active()) return;
+        // 最后一帧和退出之间仍可收到原生捏合，不能留给原工程。
+        // A native pinch can arrive between the last frame and exit. Never replay it on the user's graph.
+        Win32GestureZoom.discardPending();
+        MacGestureZoom.discardPending();
         overlay = null;
+    }
+
+    void reset() {
+        close();
         keys.clear();
         buttons.clear();
         hold.hover(null);
@@ -125,7 +134,7 @@ final class TutorialController {
         if (keys.contains(key) || key == GLFW.GLFW_KEY_W && hold.held()) return true;
         if (!active()) return false;
         keys.add(key);
-        if (key == GLFW.GLFW_KEY_ESCAPE || overlay.key(key, mods)) overlay = null;
+        if (key == GLFW.GLFW_KEY_ESCAPE || overlay.key(key, mods)) close();
         return true;
     }
 
@@ -144,7 +153,7 @@ final class TutorialController {
         if (!active()) return false;
         buttons.add(button);
         overlay.layout(width, height);
-        if (overlay.click(mx, my, button)) overlay = null;
+        if (overlay.click(mx, my, button)) close();
         return true;
     }
 
@@ -162,7 +171,15 @@ final class TutorialController {
     boolean scroll(double mx, double my, double delta) {
         cancelHold();
         if (!active()) return false;
+        overlay.layout(screen.width, screen.height);
         overlay.scroll(mx, my, delta);
+        return true;
+    }
+
+    boolean pinch(double scale, double x, double y) {
+        if (!active()) return false;
+        overlay.layout(screen.width, screen.height);
+        overlay.pinch(scale, x, y);
         return true;
     }
 }

@@ -255,6 +255,8 @@ final class GraphOpHistory {
         if (op.ownerNodeId() >= 0) ed.host.getGraph().invalidateTopo();
         if (op.type() == OpType.REMOVE_NODE)
             ed.remoteApplier.afterNodeRemoval(op.ownerNodeId() == ed.ownerNodeId(), op.targetNodeId());
+        if (op.type() == OpType.SET_PARAM && op.ownerNodeId() == ed.ownerNodeId())
+            ed.remoteApplier.refreshField(op);
         ed.sendOp(op);
     }
 

@@ -120,6 +120,10 @@ final class MacGestureZoom {
         }
     }
 
+    static void discardPending() {
+        pendingScale = 1.0;
+    }
+
     /** 每帧消化攒下的捏合比例（无手势时近乎零开销）。
      *  Consume the accumulated pinch factor once per frame (near-zero cost without a gesture). */
     static void drain(GraphEditor ed, double mx, double my) {

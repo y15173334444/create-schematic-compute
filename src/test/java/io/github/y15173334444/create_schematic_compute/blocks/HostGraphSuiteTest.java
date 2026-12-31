@@ -9,9 +9,14 @@ import io.github.y15173334444.create_schematic_compute.api.HostGraphs;
 import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRoster;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.network.GraphJoinPacket;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.core.BlockPos;
@@ -74,6 +79,54 @@ class HostGraphSuiteTest {
         return new GraphHost(new StubSableDevice() {
             @Override public BlockEntity asBlockEntity() { return owner; }
         });
+    }
+
+    @Test
+    @DisplayName("入会整图补齐同代际的子图修改，仍保护本地编辑 / join refreshes stale subgraphs without overwriting pending edits")
+    void joinRefreshesOnlyAfterAnAcceptedReplacement() {
+        var block = be();
+        var events = new ArrayList<Object>();
+        var client = new GraphHost(new StubSableDevice() {
+            @Override public BlockEntity asBlockEntity() { return block; }
+            @Override public boolean isGraphReplaceBlocked(int pending) { return pending > 0; }
+            @Override public void notifyGraphReplaced() { events.add("replace"); }
+            @Override public void notifyGraphJoined(UUID id) { events.add(id); }
+        });
+        var server = graphHost();
+        var encap = server.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        encap.subGraph = new NodeGraph();
+        var value = encap.subGraph.addNode(NodeType.CONST, 0, 0);
+        var chunk = new CompoundTag();
+        server.saveHostNBT(chunk, null);
+        client.loadHostNBT(chunk, null, true);
+        assertEquals(List.of("replace"), events);
+        events.clear();
+
+        // 区块已加载，玩家尚未开屏时，协作者修改子图。 / A peer edits the child after chunk load and before join.
+        value.params[0] = 42;
+        encap.subGraph.bumpGeneration();
+        var update = new CompoundTag();
+        server.saveHostNBT(update, null);
+        assertEquals(chunk.getInt("hostGraphGen"), update.getInt("hostGraphGen"));
+        var original = client.graph;
+        client.loadHostNBT(update, null, true);
+        assertSame(original, client.graph);
+
+        var id = UUID.randomUUID();
+        update.putUUID(GraphJoinPacket.DEVICE_ID_TAG, id);
+        client.setPendingLocalOps(1);
+        client.loadHostNBT(update, null, true);
+        assertSame(original, client.graph);
+        assertEquals(1, client.getPendingLocalOps());
+        assertTrue(events.isEmpty());
+
+        client.setPendingLocalOps(0);
+        client.loadHostNBT(update, null, true);
+        assertEquals(42f, client.graph.findNode(encap.id).subGraph.findNode(value.id).params[0]);
+        assertEquals(List.of("replace", id), events);
+        var saved = new CompoundTag();
+        client.saveHostNBT(saved, null);
+        assertFalse(saved.contains(GraphJoinPacket.DEVICE_ID_TAG));
     }
 
     @Test
