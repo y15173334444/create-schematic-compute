@@ -14,7 +14,11 @@
 
 - 悬停画布或节点库中的加法节点，长按 `W` 观看接线演示。可在临时图上练习多种接法，按 Esc 返回原图。 / Hover over Add on the canvas or in the node library and hold `W` for a wiring demo. Practice alternative solutions on a temporary graph and press Esc to return.
 - [洛星遥的 3D 模型及动画](../docs/node-tutorial-progress.md)支持首次登场和节点指南重播。模组 JAR 包含渲染所需的资源和[单独的 ARR 声明](../assets-src/starry_night/LICENSE)。 / [StarryNight’s 3D model and animations](../docs/node-tutorial-progress.md) appear on the first visit. Replay the entrance from the Node Guide. The mod JAR includes the runtime assets and their [separate ARR notice](../assets-src/starry_night/LICENSE).
-- 接入 v28 倾听与 v29 六条对话转场。切换动作时从当前姿势平滑过渡，翻阅对话记录时暂停动作。 / The v28 listening animation and all six v29 transitions blend from the current pose. Reviewing dialogue pauses the animation.
+- 洛星遥说完会停一拍倾听，久候时自然待机。新操作随时打断转场，从当前姿势平滑接续。回看记录时动作暂停。 / StarryNight pauses to listen after speaking and settles into idle when you wait. New actions interrupt transitions smoothly. Reviewing dialogue pauses the animation.
+- 拖线时洛星遥会看着线头。接对时她轻轻点头，接错时看向相关引脚，连续重试时减少重复动作。发现另一种有效接法时，她会偏头、舒展冠羽。 / StarryNight follows the wire tip, nods for a correct answer and looks at the affected pin on a mistake. Quick retries keep her response subtle. An alternative solution earns a head tilt and a crest lift.
+- [洛星遥的控制骨架](../docs/starry-night-control-rig.md)增加 17 条姿势通道和离线采样接口，保留现有教程动画。 / [StarryNight’s control rig](../docs/starry-night-control-rig.md) adds 17 pose channels and an offline sampler while preserving the existing tutorial animations.
+- [独立动作编辑器](../tools/starry-night-editor/README.md)支持实时 3D 预览、中文部位控制和项目姿势库。姿势保留底层片段、帧号和手调值。/ The [desktop editor](../tools/starry-night-editor/README.md) offers a real-time 3D preview, Chinese controls and a project pose library. Each pose preserves the source clip, frame and manual overrides.
+- [姿势时间轴](../tools/starry-night-editor/README.md)可从姿势库添加独立关键帧、拖动调整时间、逐段选择补间，实时预览并保存完整动作。 / The desktop timeline adds independent keys from the pose library, drag retiming, per-segment easing, live previews and full motion files.
 - 洛星遥的开合喙跟随逐字对白和标点停顿。原有的呼吸、眨眼和头颈动作继续播放。 / StarryNight’s beak follows the text reveal and punctuation pauses while breathing, blinking and head movements continue.
 - 加法教程在窄窗口中分行显示目标与快捷键，大窗口中放大对白。修复缩小窗口后引脚标签消失，以及教程中的捏合手势在退出后改变原图视角的问题。 / The Add tutorial stacks goals and shortcuts in narrow windows and enlarges dialogue on large screens. Resizing keeps pin labels visible, and pinching in the tutorial no longer changes the original graph view on exit.
 
