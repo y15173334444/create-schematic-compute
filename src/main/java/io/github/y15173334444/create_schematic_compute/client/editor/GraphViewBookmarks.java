@@ -519,7 +519,7 @@ final class GraphViewBookmarks {
                 var bks = ed.getGraph().bookmarks;
                 int totalRows = bks.size();
                 int maxOff = Math.max(0, totalRows - maxRows);
-                bookmarkScrollOff += (sy > 0) ? -1 : 1;
+                bookmarkScrollOff += ScrollPan.rowStep(sy);   // 纯横向事件 = 0 行 / a pure-X event is 0 rows
                 if (bookmarkScrollOff < 0) bookmarkScrollOff = 0;
                 if (bookmarkScrollOff > maxOff) bookmarkScrollOff = maxOff;
                 return true;

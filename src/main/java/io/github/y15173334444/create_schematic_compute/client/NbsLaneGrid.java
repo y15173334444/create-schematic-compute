@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
+import io.github.y15173334444.create_schematic_compute.client.editor.ScrollPan;
 import io.github.y15173334444.create_schematic_compute.graph.NbsSong;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -45,6 +46,9 @@ public final class NbsLaneGrid {
      *  Default 16px/tick: pitch-class labels (F# etc.) stay visible at the default zoom. */
     private float pxPerTick = 16f;
     private float scrollTick = 0f;
+    /** 双指平移的层轴残差（未凑满一整行的小数行，见 {@link #panLayers}）。
+     *  Fractional layer rows not yet making a whole row (see {@link #panLayers}). */
+    private float layerCarry = 0f;
 
     // ── 擦除笔划 / erase stroke ──
     private boolean erasing = false;
@@ -252,12 +256,49 @@ public final class NbsLaneGrid {
 
     /** 滚轮：横滚时间轴；Ctrl = 时间缩放（对准鼠标）。 / wheel scrolls time; Ctrl zooms at the cursor. */
     public boolean mouseScroll(boolean ctrl, double sy) {
+        if (sy == 0.0) return true;   // 纯横向事件：缩放路径不得把 0 当成「缩小」/ pure-X: the zoom path must not read 0 as "zoom out"
         if (ctrl) {
             pxPerTick = clamp(pxPerTick * (sy > 0 ? 1.15f : 1 / 1.15f), MIN_PX_PER_TICK, MAX_PX_PER_TICK);
         } else {
             scrollTick = Math.max(0f, scrollTick - (float) sy * Math.max(1f, 24f / pxPerTick) * 2f);
         }
         return true;
+    }
+
+    /** 双指平移的时间轴分量：与滚轮同式同手感、按值消费（横向滚轮此前无人读取）。只动视口。
+     *  Time axis of a two-finger pan: the same formula and feel as the wheel, consumed by
+     *  value (the horizontal wheel used to be read by nobody). Viewport only. */
+    public void panTime(double sx) {
+        scrollTick = Math.max(0f, scrollTick + (float) sx * Math.max(1f, 24f / pxPerTick) * 2f);
+    }
+
+    /**
+     * 双指平移的层轴分量：sy → 行数（每刻度 {@link ScrollPan#PX_PER_NOTCH} 像素 ÷ 行高）。
+     * 小数行留作残差，只返回整数行；向零截断保证 Σ返回行 + 残差 = Σ增量，小数不丢。
+     * 层滚动的真值在屏幕手里（层面板与网格共用），本类不持有。
+     * Layer axis of a two-finger pan: sy → rows (px per notch ÷ row height). The fraction
+     * rides as carry and only whole rows are returned; truncating toward zero keeps
+     * Σrows + carry = Σdelta, so no fraction is lost. The screen owns the layer scroll
+     * (shared with the layer panel); this class holds none.
+     */
+    public int panLayers(double sy, int rowH) {
+        layerCarry += ScrollPan.px(sy) / rowH;
+        int rows = (int) layerCarry;
+        layerCarry -= rows;
+        return rows;
+    }
+
+    /** 当前层轴残差（只读，供守恒校验）。 / The current layer-axis carry (read-only, for conservation checks). */
+    public float panCarry() { return layerCarry; }
+
+    /** 层滚动钳位：与纵向滚动条同口径 {@code [0, max(0, 总层数 − 可见行)]}，向下退一层不越过 0。
+     *  Clamp the layer scroll like the vertical scrollbar: {@code [0, max(0, layers − visible)]},
+     *  never below 0. */
+    public static int clampLayerScroll(int scroll, int rows, int layerCount, int visibleRows) {
+        int total = Math.max(1, layerCount);
+        int visible = Math.max(1, Math.min(visibleRows, total));
+        int max = Math.max(0, total - visible);
+        return Math.max(0, Math.min(max, scroll - rows));
     }
 
     /**

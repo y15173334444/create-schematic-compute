@@ -636,6 +636,8 @@ public class GraphEditor {
     // ── 编辑状态 (Edit state) ──
     /** 相机 X 偏移（图空间）/ camera X offset (graph space) */
     public float camX=0, camY=0, zoom=1f;
+    /** 滚轮 / 触控板双指分流（NBS / 像素编辑器共用同一分类器）。 / Wheel vs two-finger pan routing (shared with the NBS / pixel editors). */
+    private final ScrollPan scrollPan = ScrollPan.forMinecraft();
     /** 相机 Y 偏移（图空间）/ camera Y offset (graph space) */
     /** 缩放级别 0.25x~4x / zoom level 0.25x~4x */
     // ── 视角书签面板 + 相机过渡（已拆至 GraphViewBookmarks；调用点保留原控制流 / view bookmarks + camera transitions split into GraphViewBookmarks; call sites keep the original control flow）──
@@ -3382,16 +3384,17 @@ public class GraphEditor {
         return false;
     }
     /** 处理鼠标滚轮——缩放、注释文本滚动、菜单滚动、书签面板滚动、导入列表滚动。
-     *  Handle mouse scroll — zoom, comment text scroll, menu scroll, bookmark panel scroll, import list scroll.
+     *  Handle mouse scroll — zoom, two-finger pan, comment text scroll, menu scroll, bookmark panel scroll, import list scroll.
      *  <p>
-     *  Ctrl+滚轮滚动注释内文本；普通滚轮缩放视图。
-     *  Ctrl+scroll scrolls comment text; normal scroll zooms the view.
+     *  Ctrl+滚轮滚动注释内文本；普通滚轮缩放视图；触控板双指平移视图。
+     *  Ctrl+scroll scrolls comment text; normal scroll zooms the view; a trackpad two-finger slide pans it.
      *  @param mx 鼠标 X（屏幕坐标）/ mouse X (screen coords)
      *  @param my 鼠标 Y（屏幕坐标）/ mouse Y (screen coords)
      *  @param sx X 方向滚动量 / scroll delta X
      *  @param sy Y 方向滚动量 / scroll delta Y (positive = scroll up/zoom in)
      *  @return true 如果事件被消费 / true if consumed */
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (ScrollPan.degenerate(sx, sy)) return true;   // 全零 / 非有限增量：整条吞掉 / zero or non-finite: swallowed
         if (colorPicker.isVisible() && colorPicker.mouseScrolled(mx, my, sy)) return true;
         if (showMenu) { renderer.scrollMenu((float)(-sy * 14)); return true; }
         if (sidebar.mouseScrolled(mx, my, sy)) return true;
@@ -3417,7 +3420,7 @@ public class GraphEditor {
                     int maxVis = Math.max(1, visibleH / lineH);
                     int totalWraps = countWrappedLines(n.displayText, maxTextW);
                     if (totalWraps > maxVis) {
-                        n.commentScrollOff += (sy > 0) ? -1 : 1;
+                        n.commentScrollOff += ScrollPan.rowStep(sy);   // 纯横向事件 = 0 步 / a pure-X event is 0 step
                         int scrollMax = Math.max(0, totalWraps - maxVis);
                         if (n.commentScrollOff < 0) n.commentScrollOff = 0;
                         if (n.commentScrollOff > scrollMax) n.commentScrollOff = scrollMax;
@@ -3426,6 +3429,18 @@ public class GraphEditor {
                     break;
                 }
             }
+        }
+        // 触控板双指平移：横向滚轮或高精度小数增量（普通滚轮的整刻度仍走下方缩放），两轴同时、按值
+        // 消费、不锁轴；屏幕像素 ÷ zoom 入图坐标——与空格/中键拖拽平移同一换算，方向为「推视口」。
+        // Ctrl 按住时让位给注释滚动/缩放。
+        // Trackpad two-finger pan: a horizontal wheel or high-precision fractional deltas (whole
+        // wheel notches still zoom below), both axes consumed by value with no axis lock; screen
+        // px ÷ zoom into graph coords — the same conversion as the space/MMB drag pan, pushing the
+        // viewport. Ctrl yields to comment scrolling / zooming.
+        if (!ctrlHeld && scrollPan.isTrackpad(sx, sy)) {
+            camX -= ScrollPan.px(sx) / zoom;
+            camY += ScrollPan.px(sy) / zoom;
+            return true;
         }
         // GZ-1 高精度手势缩放（docs/graph-editor-gesture-zoom-plan.md）：按原始分数增量做连续
         // 指数映射——高精度触摸板/旋钮/数位板/高分辨率滚轮不再被量化成整刻度，经典 ±1 刻度

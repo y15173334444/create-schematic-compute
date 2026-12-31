@@ -8,6 +8,7 @@ import io.github.y15173334444.create_schematic_compute.client.editor.EditStateVi
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
 import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
 import io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer;
+import io.github.y15173334444.create_schematic_compute.client.editor.ScrollPan;
 import io.github.y15173334444.create_schematic_compute.client.audio.CscAudioEngine;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
@@ -128,6 +129,8 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     private int currentLayer = 0;
     private int currentInstrument = 0;
     private int layerScroll = 0;
+    /** 滚轮 / 触控板双指分流（图 / 像素编辑器共用同一分类器）。 / Wheel vs two-finger pan routing (shared with the graph / pixel editors). */
+    private final ScrollPan scrollPan = ScrollPan.forMinecraft();
     /** 行内改名（点名称 → 通用输入框，-1 = 无）。 / inline name editing (name → the input box). */
     private int nameEditLayer = -1;
     /** 层设置小面板（带滚动条：声道/声音设置类）。 / the layer settings panel (scrollable). */
@@ -2635,16 +2638,17 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
         if (spectator()) return false;
+        if (ScrollPan.degenerate(sx, sy)) return true;   // 全零 / 非有限增量：整条吞掉 / zero or non-finite: swallowed
         lastWheelAt = System.currentTimeMillis();   // 滚动防误触窗口起点 / arm the scroll guard
         if (layerSettingsOpen) return true;         // 设置面板吞滚轮 / the settings panel swallows the wheel
         if (fileMenuOpen) return true;              // 文件菜单吞滚轮 / the file menu swallows the wheel
         if (layerOverviewOpen) {                    // 总览滚轮翻行 / the overview scrolls by rows
-            overviewScroll = clampOverviewScroll(overviewScroll + (sy > 0 ? -1 : 1) * OVERVIEW_ROW_H,
+            overviewScroll = clampOverviewScroll(overviewScroll + ScrollPan.rowStep(sy) * OVERVIEW_ROW_H,   // 纯横向 = 0 行 / pure-X = 0 rows
                 kernel.song().layers.size());
             return true;
         }
         if (mx < PANEL_W && my > TOP_H && my < height - TRANSPORT_H) {
-            layerScroll = Math.max(0, layerScroll + (sy > 0 ? -1 : 1));
+            layerScroll = Math.max(0, layerScroll + ScrollPan.rowStep(sy));   // 纯横向 = 0 层 / pure-X = 0 layers
             return true;
         }
         if (importOpen) {
@@ -2652,7 +2656,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
             // 下方文件点不到。Wheel now drives the import list: the dialog branch used to
             // swallow the wheel, leaving importScroll dead and rows past the first screen
             // unclickable.
-            importScroll = clampImportScroll(importScroll + (sy > 0 ? -1 : 1), importFiles.size());
+            importScroll = clampImportScroll(importScroll + ScrollPan.rowStep(sy), importFiles.size());   // 纯横向 = 0 行 / pure-X = 0 rows
             return true;
         }
         if (showGuide || exportOpen || setOpen) return true;
@@ -2662,16 +2666,25 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         if (hasAltDown() && hasControlDown()) {
             NbsSong.Note n = view == View.ROLL ? noteAt(mx, my) : laneNoteAt(mx, my);
             if (n != null) {
-                if (editLocked()) return true;
-                int step = (sy > 0 ? 5 : -5) * (hasShiftDown() ? 3 : 1);
-                int nv = Math.max(0, Math.min(100, n.velocity + step));
-                kernel.setNoteField(n.tick, n.layer, NbsEditorKernel.FIELD_VELOCITY, nv);
-                feedback(I18n.get("gui.create_schematic_compute.nbs_set_velocity") + " " + nv);
-                return true;
+                // 纯横向触控板事件（sy=0）= 0 步：不触发微调，继续向下——改作品只认竖向增量。
+                // A pure-X trackpad event (sy=0) is 0 steps: no nudge, it falls through —
+                // only a vertical delta may edit the work.
+                int step = -ScrollPan.rowStep(sy) * 5 * (hasShiftDown() ? 3 : 1);
+                if (step != 0) {
+                    if (editLocked()) return true;
+                    int nv = Math.max(0, Math.min(100, n.velocity + step));
+                    kernel.setNoteField(n.tick, n.layer, NbsEditorKernel.FIELD_VELOCITY, nv);
+                    feedback(I18n.get("gui.create_schematic_compute.nbs_set_velocity") + " " + nv);
+                    return true;
+                }
             }
         }
         if (view == View.LANE) {
-            if (mx >= rollX() && my >= stripY()) { pianoStrip.shift(sy > 0 ? -12 : 12); return true; }
+            if (mx >= rollX() && my >= stripY()) {   // 纯横向 = 0 半音 / a pure-X event is 0 semitones
+                int strip = ScrollPan.rowStep(sy) * 12;
+                if (strip != 0) pianoStrip.shift(strip);
+                return true;
+            }
             // Alt + 悬停音符 + 滚轮 = 调声调（Shift = 八度 ±12，否则半音 ±1）。
             // **防误触**：纯滚轮一律只滚动、永不动谱——社区用 changepitch 模式门控同一风险，
             // 我们用 Alt 门控（无模式状态可忘）。
@@ -2683,28 +2696,56 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
                 int layer = laneGrid.layerAt(rollY(), my, layerScroll, layerRowH(), kernel.song().layers.size());
                 NbsSong.Note n = (tick >= 0 && layer >= 0) ? kernel.song().getNote(tick, layer) : null;
                 if (n != null) {
-                    if (editLocked()) return true;
-                    int nk = Math.max(0, Math.min(87, n.key + (sy > 0 ? 1 : -1) * (hasShiftDown() ? 12 : 1)));
-                    kernel.changeNoteKey(tick, layer, nk);
-                    flashKey(nk);
-                    feedback(NbsPianoRoll.keyName(nk));
-                    return true;
+                    // 纯横向触控板事件（sy=0）= 0 步：不改声调，继续向下 / a pure-X trackpad
+                    // event (sy=0) is 0 steps: no key change, it falls through.
+                    int dk = -ScrollPan.rowStep(sy) * (hasShiftDown() ? 12 : 1);
+                    if (dk != 0) {
+                        if (editLocked()) return true;
+                        int nk = Math.max(0, Math.min(87, n.key + dk));
+                        kernel.changeNoteKey(tick, layer, nk);
+                        flashKey(nk);
+                        feedback(NbsPianoRoll.keyName(nk));
+                        return true;
+                    }
                 }
             }
             if (hasShiftDown()) {
                 // Shift+滚轮 = 翻层（与层面板同款）/ Shift+wheel flips layers (as in the panel)
-                layerScroll = Math.max(0, layerScroll + (sy > 0 ? -1 : 1));
+                layerScroll = Math.max(0, layerScroll + ScrollPan.rowStep(sy));   // 纯横向 = 0 层 / pure-X = 0 layers
                 return true;
             }
             if (laneGrid.hit(rollX(), rollY(), gridW(), gridH(), mx, my) != NbsLaneGrid.Zone.OUTSIDE) {
+                // 双指平移（横 = 时间轴、纵 = 层；层面板与网格共用 layerScroll，同步滚动）：普通滚轮的
+                // 整刻度仍走下方滚轮语义；Ctrl 让位给时间缩放，Shift 已在上方翻层返回。只动视口，不改谱。
+                // Two-finger pan (x = time, y = layers; the layer panel shares layerScroll and
+                // follows): whole wheel notches keep the wheel semantics below; Ctrl yields to time
+                // zoom and Shift already returned as layer flipping above. Viewport only, never the song.
+                if (!hasControlDown() && scrollPan.isTrackpad(sx, sy)) { panLane(sx, sy); return true; }
                 return laneGrid.mouseScroll(hasControlDown(), sy);
             }
             return super.mouseScrolled(mx, my, sx, sy);
         }
         if (roll.hit(rollX(), rollY(), gridW(), gridH(), mx, my) != NbsPianoRoll.Zone.OUTSIDE) {
+            // 双指平移（横 = 时间轴、纵 = 键轴）：上方的 Alt/Ctrl 力度微调与 Shift 键轴缩放优先；
+            // 普通滚轮的整刻度仍走下方滚轮语义。只动视口，不改谱。
+            // Two-finger pan (x = time, y = key): the Alt/Ctrl velocity nudge above and the Shift
+            // key zoom win; whole wheel notches keep the wheel semantics below. Viewport only.
+            if (!hasControlDown() && !hasShiftDown() && scrollPan.isTrackpad(sx, sy)) return roll.pan(sx, sy);
             return roll.mouseScroll(hasControlDown(), hasShiftDown(), sy);
         }
         return super.mouseScrolled(mx, my, sx, sy);
+    }
+
+    /** 分层视图双指平移：时间轴交给网格；层轴的小数行先入网格残差，整数行落到 layerScroll 并按
+     *  纵向滚动条同一口径（总层数 − 可见行）钳位。层面板与网格共用 layerScroll，天然同步。
+     *  Lane-view two-finger pan: the grid takes the time axis; fractional layer rows ride in
+     *  the grid's carry while whole rows land on layerScroll, clamped like the vertical
+     *  scrollbar (layers − visible rows). The layer panel shares layerScroll, so it follows. */
+    private void panLane(double sx, double sy) {
+        laneGrid.panTime(sx);
+        int rows = laneGrid.panLayers(sy, layerRowH());
+        if (rows != 0) layerScroll = NbsLaneGrid.clampLayerScroll(layerScroll, rows,
+            kernel.song().layers.size(), vScrollState()[1]);
     }
 
     @Override

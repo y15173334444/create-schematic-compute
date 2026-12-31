@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
+import io.github.y15173334444.create_schematic_compute.client.editor.ScrollPan;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import net.minecraft.client.Minecraft;
@@ -358,7 +359,7 @@ final class PixelEditorFrameStrip {
     boolean handleScrolled(double sy) {
         int n = host.node().imageSequenceFrames.size();
         int maxScroll = Math.max(0, n - maxVisibleThumbs());
-        frameScroll = Math.max(0, Math.min(maxScroll, frameScroll + (sy > 0 ? -1 : 1)));
+        frameScroll = Math.max(0, Math.min(maxScroll, frameScroll + ScrollPan.rowStep(sy)));   // 纯横向事件 = 0 帧 / a pure-X event is 0 frames
         return true;
     }
 

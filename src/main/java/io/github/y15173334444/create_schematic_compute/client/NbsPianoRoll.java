@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
 import io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer;
+import io.github.y15173334444.create_schematic_compute.client.editor.ScrollPan;
 import io.github.y15173334444.create_schematic_compute.graph.NbsSong;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.Font;
@@ -301,6 +302,7 @@ public final class NbsPianoRoll {
      * Wheel: timeline scroll by default; Ctrl = time zoom at the cursor; Shift = key zoom.
      */
     public boolean mouseScroll(boolean ctrl, boolean shift, double sy) {
+        if (sy == 0.0) return true;   // 纯横向事件：缩放路径不得把 0 当成「缩小」/ pure-X: the zoom path must not read 0 as "zoom out"
         if (shift) {
             pxPerKey = clamp(pxPerKey * (sy > 0 ? 1.15f : 1 / 1.15f), MIN_PX_PER_KEY, MAX_PX_PER_KEY);
         } else if (ctrl) {
@@ -308,6 +310,20 @@ public final class NbsPianoRoll {
         } else {
             scrollTick = Math.max(0f, scrollTick - (float) sy * Math.max(1f, 24f / pxPerTick) * 2f);
         }
+        return true;
+    }
+
+    /**
+     * 触控板双指平移：横 = 时间轴、纵 = 键轴，两轴增量按值同时消费（不锁轴、不量化）——
+     * 每刻度折算的像素与 {@link #mouseScroll} 同一手感，键轴钳位同 {@link #setViewTopKey}。
+     * 只动视口，永不触碰谱面。
+     * Two-finger pan: x = time, y = key; both deltas are consumed by value at once
+     * (no axis lock, no quantizing) — the same px-per-notch feel as {@link #mouseScroll},
+     * the key axis clamped as {@link #setViewTopKey} does. Viewport only, never the song.
+     */
+    public boolean pan(double sx, double sy) {
+        scrollTick = Math.max(0f, scrollTick + (float) sx * Math.max(1f, 24f / pxPerTick) * 2f);
+        viewTopKey = clamp(viewTopKey + ScrollPan.px(sy) / pxPerKey, 2f, 92f);
         return true;
     }
 

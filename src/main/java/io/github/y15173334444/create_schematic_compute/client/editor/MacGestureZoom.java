@@ -58,10 +58,12 @@ final class MacGestureZoom {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** `NSEventTypeMagnify`（AppKit 枚举值）。rotate=18 / scrollWheel=22 均不处理。
-     *  `NSEventTypeMagnify` (the AppKit enum value). rotate=18 and scrollWheel=22 are
-     *  untouched. */
+    /** `NSEventTypeMagnify`（AppKit 枚举值）。rotate=18 不处理；scrollWheel=22 只读设备精度打一条
+     *  确证时间戳（{@link #lastPreciseScrollNanos}），事件本身仍原样交 GLFW。
+     *  `NSEventTypeMagnify` (the AppKit enum value). rotate=18 is untouched; scrollWheel=22 only
+     *  yields a device-evidence timestamp ({@link #lastPreciseScrollNanos}) and still goes to GLFW. */
     private static final long NS_EVENT_TYPE_MAGNIFY = 30L;
+    private static final long NS_EVENT_TYPE_SCROLL_WHEEL = 22L;
     /** `NSEventPhaseNone`：`momentumPhase` 非 0 = 惯性段（默认丢弃，GZ-3 精度优先）。
      *  `NSEventPhaseNone`: a non-zero `momentumPhase` marks the inertia tail (dropped by
      *  default, precision first). */
@@ -81,6 +83,13 @@ final class MacGestureZoom {
 
     // 选择器缓存（装钩时注册一次）/ selector cache (registered at install time)
     private static Pointer selSendEvent, selType, selMagnification, selMomentumPhase, selWindow;
+    /** 只供确证读取：注册失败不拖垮捏合（不计入 available）。 / Evidence read only: a failed
+     *  registration never disables the pinch (not part of the availability test). */
+    private static Pointer selHasPrecise;
+    /** 最近一次 hasPreciseScrollingDeltas=YES 的 scrollWheel 事件（纳秒；−1 = 无）。供
+     *  {@link ScrollPan} 作设备确证；/ Latest scrollWheel event with hasPreciseScrollingDeltas==YES
+     *  (nanos; −1 = none), consumed by {@link ScrollPan} as device evidence. */
+    private static volatile long lastPreciseScrollNanos = -1L;
 
     // 待消化比例（渲染线单产单销）/ pending factor (single producer/consumer on the render line)
     private static double pendingScale = 1.0;
@@ -124,6 +133,11 @@ final class MacGestureZoom {
         pendingScale = 1.0;
     }
 
+    /** 设备确证时间戳（见字段注释）。 / The device-evidence timestamp (see the field doc). */
+    static long lastPreciseScrollNanos() {
+        return lastPreciseScrollNanos;
+    }
+
     /** 每帧消化攒下的捏合比例（无手势时近乎零开销）。
      *  Consume the accumulated pinch factor once per frame (near-zero cost without a gesture). */
     static void drain(GraphEditor ed, double mx, double my) {
@@ -155,6 +169,7 @@ final class MacGestureZoom {
         selMagnification = registerSelector(selRegister, "magnification");
         selMomentumPhase = registerSelector(selRegister, "momentumPhase");
         selWindow = registerSelector(selRegister, "window");
+        selHasPrecise = registerSelector(selRegister, "hasPreciseScrollingDeltas");
         available = objcMsgSend != null && objcGetClass != null
             && selSendEvent != null && selType != null && selMagnification != null
             && selMomentumPhase != null && selWindow != null;
@@ -233,9 +248,11 @@ final class MacGestureZoom {
             Long.toHexString(previousImp), Long.toHexString(installedPrev), Long.toHexString(ours));
     }
 
-    /** 只观察 magnify 事件：窗口过滤 → 类型 → 惯性相位 → 编辑器在屏 → 增量过滤 → 攒比例。
-     *  Observe magnify events only: window filter → type → momentum phase → editor open →
-     *  increment filter → accumulate. */
+    /** 观察 magnify 事件与 scrollWheel 的设备精度：窗口过滤 → 类型 →（scrollWheel：打确证时间戳后
+     *  返回 / magnify：惯性相位 → 编辑器在屏 → 增量过滤 → 攒比例）。
+     *  Observe magnify events and the scrollWheel device precision: window filter → type →
+     *  (scrollWheel: timestamp and return / magnify: momentum phase → editor open → increment
+     *  filter → accumulate). */
     private static void onEvent(Pointer event) {
         if (!available || event == null || Pointer.nativeValue(event) == 0) return;
         if (cocoaWindow != 0) {
@@ -247,6 +264,17 @@ final class MacGestureZoom {
                     && Pointer.nativeValue(window) != cocoaWindow) return;
         }
         long type = objcMsgSend.invokeLong(new Object[]{event, selType});
+        if (type == NS_EVENT_TYPE_SCROLL_WHEEL) {
+            // 设备确证：hasPreciseScrollingDeltas=YES 即触控板 / Magic Mouse 的高精度滚动（普通滚轮
+            // 鼠标为 NO）。只打时间戳，事件原样交 GLFW；ScrollPan 据此把整数刻度形态的触控板帧也认出来。
+            // Device evidence: hasPreciseScrollingDeltas==YES marks a trackpad / Magic Mouse precise
+            // scroll (a plain wheel mouse says NO). Timestamp only — the event still goes to GLFW;
+            // ScrollPan uses it to recognise whole-notch-shaped trackpad frames as well.
+            if (selHasPrecise != null && objcMsgSend.invokeInt(new Object[]{event, selHasPrecise}) != 0) {
+                lastPreciseScrollNanos = System.nanoTime();
+            }
+            return;
+        }
         if (type != NS_EVENT_TYPE_MAGNIFY) return;
         // 惯性段默认丢弃：松手后继续缩放不跟手（GZ-3 默认关）/ momentum tail dropped:
         // zooming on after the fingers lift does not track the fingers.

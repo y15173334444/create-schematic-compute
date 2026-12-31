@@ -7,6 +7,7 @@ import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor
 import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
 import io.github.y15173334444.create_schematic_compute.blocks.MonitorBlockEntity;
 import io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer;
+import io.github.y15173334444.create_schematic_compute.client.editor.ScrollPan;
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerWidget;
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.RecentColors;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
@@ -132,6 +133,8 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     private float panX = 0f, panY = 0f;
     private boolean panning = false;       // 中键 / 空格+左键 / middle-drag or space+LMB
     private boolean spaceDown = false;
+    /** 滚轮 / 触控板双指分流（图 / NBS 编辑器共用同一分类器）。 / Wheel vs two-finger pan routing (shared with the graph / NBS editors). */
+    private final ScrollPan scrollPan = ScrollPan.forMinecraft();
     private boolean paintingStroke = false; // 笔划进行中 / stroke in progress
 
     // ── 形状预览（直线/矩形）/ shape preview ──
@@ -1090,6 +1093,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
 
     @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) {
         if (spectator) return false;
+        if (ScrollPan.degenerate(sx, sy)) return true;   // 全零 / 非有限增量：整条吞掉（sy=0 原会被当成缩小）/ zero or non-finite: swallowed (sy=0 used to read as zoom-out)
         if (showGuide) return true;
         if (colorPicker.isVisible() && colorPicker.mouseScrolled(mx, my, sy)) return true;
         // 帧条上滚动帧 / scroll the frame strip
@@ -1097,6 +1101,18 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         // 画布上缩放（以光标为锚点）/ zoom anchored at the cursor
         int[] cr = canvasRect();
         if (mx >= cr[0] && mx <= cr[0] + cr[2] && my >= cr[1] && my <= cr[1] + cr[3]) {
+            // 触控板双指平移：横向滚轮或非整数刻度增量（普通滚轮的整格 / 多格仍走下方缩放），两轴同时、
+            // 按值消费、不锁轴；像素直加 panX/panY——与手型 / 空格拖拽同一屏幕像素语义，方向为「推视口」。
+            // 纯横向事件在这里被消费，绝无缩小。
+            // Trackpad two-finger pan: a horizontal wheel or fractional-notch deltas (whole /
+            // multiple wheel notches still zoom below), both axes consumed by value with no axis
+            // lock; pixels add straight onto panX/panY — the same screen-px semantics as the hand /
+            // space drag, pushing the viewport. A pure-X event is consumed here and never zooms out.
+            if (scrollPan.isTrackpad(sx, sy)) {
+                panX -= ScrollPan.px(sx);
+                panY += ScrollPan.px(sy);
+                return true;
+            }
             int[] ge = gridGeom();
             int ox = ge[0], oy = ge[1], cell = ge[2];
             double keepX = mx - ox, keepY = my - oy;
