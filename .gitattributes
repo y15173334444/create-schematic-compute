@@ -13,7 +13,9 @@
 # diff noise.
 * -text
 
-# 洛星遥模型与贴图单独保留权利。git archive 只保留许可声明。
-# Keep the ARR notice in git archives and omit the model and texture.
+# 洛星遥模型、贴图、姿势与动作单独保留权利。git archive 只保留许可声明。
+# Keep the ARR notice in git archives and omit the model, texture, poses and motions.
 assets-src/starry_night/*.bbmodel binary export-ignore
 assets-src/starry_night/*.png export-ignore
+assets-src/starry_night/poses export-ignore
+assets-src/starry_night/motions export-ignore

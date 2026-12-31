@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "好奇偏头",
+  "clip": "dialogue.curious",
+  "frame": 21,
+  "folding": false,
+  "channels": {
+    "HEAD_PITCH": -4.0,
+    "HEAD_YAW": 18.0,
+    "HEAD_ROLL": -20.0,
+    "LOOK_X": 0.45,
+    "LOOK_Y": -0.18,
+    "BROW_LEFT": 0.95,
+    "BROW_RIGHT": 0.52,
+    "JAW_OPEN": 0.24,
+    "CREST": 0.95
+  }
+}

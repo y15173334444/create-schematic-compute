@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "name": "轻点头回应",
+  "fps": 24,
+  "loop": false,
+  "keys": [
+    {
+      "at": 0,
+      "name": "安静倾听",
+      "ease": "SMOOTH",
+      "clip": "dialogue.listen",
+      "frame": 24,
+      "folding": false,
+      "channels": {
+        "HEAD_ROLL": 4.0,
+        "LOOK_Y": 0.2,
+        "JAW_OPEN": 0.0,
+        "BREATH": 0.4
+      }
+    },
+    {
+      "at": 12,
+      "name": "微抬头",
+      "ease": "SMOOTH",
+      "clip": "dialogue.listen",
+      "frame": 36,
+      "folding": false,
+      "channels": {
+        "HEAD_PITCH": -3.0,
+        "HEAD_ROLL": 2.0,
+        "LOOK_Y": 0.12,
+        "JAW_OPEN": 0.0,
+        "BREATH": 0.6,
+        "WEIGHT_SHIFT": 0.06
+      }
+    },
+    {
+      "at": 19,
+      "name": "轻轻点头",
+      "ease": "SMOOTH",
+      "clip": "reaction.correct",
+      "frame": 13,
+      "folding": false,
+      "channels": {
+        "HEAD_PITCH": 8.8,
+        "BLINK_LEFT": 0.78,
+        "BLINK_RIGHT": 0.78,
+        "JAW_OPEN": 0.0,
+        "CREST": 0.25,
+        "WEIGHT_SHIFT": -0.18
+      }
+    },
+    {
+      "at": 28,
+      "name": "回弹",
+      "ease": "SMOOTH",
+      "clip": "dialogue.listen",
+      "frame": 28,
+      "folding": false,
+      "channels": {
+        "HEAD_PITCH": -1.5,
+        "HEAD_ROLL": 2.5,
+        "LOOK_Y": 0.16,
+        "JAW_OPEN": 0.0,
+        "BREATH": 0.15,
+        "WEIGHT_SHIFT": 0.03
+      }
+    },
+    {
+      "at": 48,
+      "name": "安静倾听",
+      "ease": "SMOOTH",
+      "clip": "dialogue.listen",
+      "frame": 24,
+      "folding": false,
+      "channels": {
+        "HEAD_ROLL": 4.0,
+        "LOOK_Y": 0.2,
+        "JAW_OPEN": 0.0,
+        "BREATH": 0.4
+      }
+    }
+  ]
+}
