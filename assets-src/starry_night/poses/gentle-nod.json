@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "轻轻点头",
+  "clip": "reaction.correct",
+  "frame": 13,
+  "folding": false,
+  "channels": {
+    "HEAD_PITCH": 8.8,
+    "BLINK_LEFT": 0.78,
+    "BLINK_RIGHT": 0.78,
+    "CREST": 0.25,
+    "WEIGHT_SHIFT": -0.18
+  }
+}

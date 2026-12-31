@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "安静倾听",
+  "clip": "dialogue.listen",
+  "frame": 24,
+  "folding": false,
+  "channels": {
+    "HEAD_ROLL": 4.0,
+    "LOOK_Y": 0.2,
+    "JAW_OPEN": 0.0,
+    "BREATH": 0.4
+  }
+}

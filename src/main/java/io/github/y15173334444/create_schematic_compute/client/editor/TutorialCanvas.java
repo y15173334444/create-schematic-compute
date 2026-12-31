@@ -31,6 +31,8 @@ final class TutorialCanvas {
     private float camX, camY, zoom = 1, fit = 1, relativeZoom = 1;
     private int panButton = -1;
     private Source pending = Source.NONE;
+    private Pin attemptedPin;
+    private Source attemptedSource = Source.NONE;
 
     TutorialCanvas(Screen screen) {
         renderer = new NodeRenderer(this::screenX, this::screenY, screen);
@@ -173,7 +175,10 @@ final class TutorialCanvas {
         if (button == 0 && lesson.phase() == Phase.PRACTICE) {
             pending = sourceAt(x, y);
             if (dragging()) return true;
-            if (targetAt(x, y) != null || resultAt(x, y)) {
+            Pin pin = targetAt(x, y);
+            if (pin != null || resultAt(x, y)) {
+                attemptedPin = pin;
+                attemptedSource = Source.NONE;
                 lesson.invalidWire();
                 return true;
             }
@@ -197,10 +202,15 @@ final class TutorialCanvas {
         if (!contains(x, y) || lesson.phase() != Phase.PRACTICE) return;
         Pin pin = targetAt(x, y);
         if (pin != null) {
+            attemptedPin = pin;
             lesson.connect(source, pin);
         } else {
             Source other = sourceAt(x, y);
-            if ((other != Source.NONE && other != source) || resultAt(x, y)) lesson.invalidWire();
+            if ((other != Source.NONE && other != source) || resultAt(x, y)) {
+                attemptedPin = null;
+                attemptedSource = other;
+                lesson.invalidWire();
+            }
         }
     }
 
@@ -246,6 +256,37 @@ final class TutorialCanvas {
         return best;
     }
 
+    // 视线和绘制共用贝塞尔线头、吸附引脚和画布变换。
+    // Eyes and drawing use the same curve tip, snapped pins and canvas transform.
+    private static float demoT(TutorialLesson lesson) {
+        return Math.clamp(((float) lesson.demoProgress() - 0.18f) / 0.82f, 0, 1);
+    }
+
+    private Pt demoTip(float t) {
+        Pt start = output(Source.FIVE), end = input(Pin.A);
+        return new Pt(WireGeometry.bezierX(start.x(), end.x(), t), WireGeometry.bezierY(start.y(), end.y(), t));
+    }
+
+    private Pt dragTip(Pin target, int mx, int my) {
+        return target == null ? new Pt(mx, my) : input(target);
+    }
+
+    Pt attention(TutorialLesson lesson, int mx, int my, boolean responding) {
+        if (dragging()) return dragTip(contains(mx, my) ? targetAt(mx, my) : null, mx, my);
+        if (lesson.phase() == Phase.DEMO) return demoTip(demoT(lesson));
+        if (!responding) return null;
+        if (lesson.motion() == TutorialMotion.RETRY) {
+            if (attemptedPin != null) return input(attemptedPin);
+            return attemptedSource == Source.NONE ? result() : output(attemptedSource);
+        }
+        return switch (lesson.phase()) {
+            case INTRO -> input(Pin.B);
+            case PREDICT -> input(Pin.A);
+            case RESULT -> result();
+            default -> null;
+        };
+    }
+
     void render(GuiGraphics g, Font font, TutorialLesson lesson, int mx, int my) {
         if (width <= 0 || height <= 0) return;
         g.enableScissor(left, top, left + width, top + height);
@@ -264,9 +305,8 @@ final class TutorialCanvas {
             if (hovered != null) dragWire(g, lesson.source(hovered), input(hovered));
             Pin target = interactive ? targetAt(mx, my) : null;
             if (phase == Phase.DEMO) {
-                Pt start = output(Source.FIVE), end = input(Pin.A);
-                float t = Math.clamp(((float) lesson.demoProgress() - 0.18f) / 0.82f, 0, 1);
-                Pt tip = new Pt(WireGeometry.bezierX(start.x(), end.x(), t), WireGeometry.bezierY(start.y(), end.y(), t));
+                float t = demoT(lesson);
+                Pt tip = demoTip(t);
                 dragWire(g, Source.FIVE, tip);
                 if (t > 0 && t < 1) {
                     int x = ScreenTransform.px(tip.x()), y = ScreenTransform.px(tip.y());
@@ -274,7 +314,7 @@ final class TutorialCanvas {
                 }
                 if (t > 0.35f) target = Pin.A;
             } else if (dragging()) {
-                dragWire(g, pending, target == null ? new Pt(mx, my) : input(target));
+                dragWire(g, pending, dragTip(target, mx, my));
             } else if (phase == Phase.INTRO) {
                 target = Pin.B;
             } else if (phase == Phase.PREDICT) {

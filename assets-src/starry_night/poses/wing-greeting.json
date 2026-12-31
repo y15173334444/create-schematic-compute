@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "展翼致意",
+  "clip": "entrance.full",
+  "frame": 84,
+  "folding": false,
+  "channels": {
+    "HEAD_PITCH": -5.0,
+    "HEAD_YAW": -9.0,
+    "CREST": 0.72,
+    "WING_LEFT": 0.53,
+    "WING_RIGHT": 0.6,
+    "TAIL_YAW": 13.0,
+    "TAIL_PITCH": 5.0
+  }
+}

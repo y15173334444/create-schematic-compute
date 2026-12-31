@@ -29,11 +29,28 @@ class TutorialSpeechTest {
                 speech.sample(line, time);
                 assertEquals(2 + mark.length(), speech.visibleEnd(), line);
                 assertEquals(0, speech.jawDegrees(), line);
+                assertFalse(speech.finished(), line);
             }
             speech.sample(line, before + pause + 60);
             assertEquals(3 + mark.length(), speech.visibleEnd());
             assertTrue(speech.jawDegrees() > 12);
         }
+    }
+
+    @Test
+    void theLastGlyphAndRevealBothWaitForTheBeakToFinish() {
+        speech.sample("5", 36);
+        assertTrue(speech.revealed());
+        assertFalse(speech.finished());
+        speech.sample("5", 128);
+        assertTrue(speech.finished());
+        speech.reset();
+        speech.sample("接上了。", 100);
+        speech.reveal();
+        speech.sample("接上了。", 189);
+        assertFalse(speech.finished());
+        speech.sample("接上了。", 190);
+        assertTrue(speech.finished());
     }
 
     @Test

@@ -104,16 +104,20 @@ class TutorialLessonTest {
         assertEquals(LINE + "invalid", lesson.lineKey());
         lesson.connect(FIVE, B);
         assertEquals(LINE + "occupied_b", lesson.lineKey());
+        assertEquals(TutorialMotion.RETRY, lesson.motion());
+        int cue = lesson.cue();
         assertEquals(PRACTICE, lesson.phase());
         int size = lesson.history().size();
         lesson.connect(FIVE, B);
         lesson.disconnect(A);
         lesson.connect(NONE, A);
         assertEquals(size, lesson.history().size());
+        assertEquals(cue + 1, lesson.cue());
         assertScene(lesson, NONE, THREE, 3);
         lesson.connect(FIVE, A);
         assertEquals(PASSED, lesson.phase());
         assertEquals(LINE + "correct", lesson.lineKey());
+        assertEquals(TutorialMotion.CORRECT, lesson.motion());
         assertScene(lesson, FIVE, THREE, 8);
         lesson.disconnect(B);
         lesson.practice();
@@ -139,7 +143,7 @@ class TutorialLessonTest {
             lesson.connect(FIVE, first == A ? B : A);
             assertEquals(PASSED, lesson.phase());
             assertScene(lesson, FIVE, FIVE, 10);
-            assertEquals("curious", lesson.pose());
+            assertEquals(TutorialMotion.CURIOUS, lesson.motion());
             assertEquals(LINE + "doubled", lesson.lineKey());
         }
     }
@@ -151,7 +155,7 @@ class TutorialLessonTest {
         assertEquals(PRACTICE, lesson.phase());
         assertScene(lesson, THREE, THREE, 6);
         assertEquals(LINE + "need_five", lesson.lineKey());
-        assertEquals("curious", lesson.pose());
+        assertEquals(TutorialMotion.RETRY, lesson.motion());
         lesson.connect(FIVE, A);
         assertEquals(LINE + "occupied_both", lesson.lineKey());
         assertScene(lesson, THREE, THREE, 6);
@@ -163,7 +167,7 @@ class TutorialLessonTest {
         lesson.connect(FIVE, B);
         assertEquals(PASSED, lesson.phase());
         assertScene(lesson, THREE, FIVE, 8);
-        assertEquals("curious", lesson.pose());
+        assertEquals(TutorialMotion.CURIOUS, lesson.motion());
         assertEquals(LINE + "swapped", lesson.lineKey());
     }
 }

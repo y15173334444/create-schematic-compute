@@ -23,6 +23,12 @@ final class TutorialSpeech {
     int visibleEnd() { return visibleEnd; }
     boolean revealed() { return cut >= 0 || line != null && visibleEnd == line.length(); }
 
+    // 显示最后一个字时仍可能在发音，句中标点也会短暂闭喙。
+    // The final glyph can precede the last beat, and silence at punctuation is not the end.
+    boolean finished() {
+        return revealed() && (cut >= 0 ? time - cut >= RELEASE_MS : keys.isEmpty() || time >= keys.getLast().at);
+    }
+
     // 练习反馈可以打断半句话，下一句从当前开度起步。 / Interrupted feedback starts from the displayed angle.
     void reset() {
         carry = jaw;
