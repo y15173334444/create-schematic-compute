@@ -27,7 +27,7 @@ final class TutorialOverlay {
     private final TutorialSpeech dialogue = new TutorialSpeech();
     private TutorialEntrance entrance;
     private Layout layout;
-    private long previous, typingMs;
+    private long previous = Long.MIN_VALUE, remainder, typingMs;
     private String current = lesson.lineKey();
     private boolean history;
     private int historyOffset, maxHistory;
@@ -56,16 +56,26 @@ final class TutorialOverlay {
 
     private void enterLesson() {
         entrance = null;
-        previous = 0;
+        previous = Long.MIN_VALUE;
         TutorialPreferences.markIntroSeen();
+    }
+
+    // 保留不足一毫秒的余数，避免高帧率下动作和打字一起变慢。回看期间停止整个课堂时钟。
+    // Carry fractional milliseconds at high frame rates. History pauses the whole lesson clock.
+    long frameDelta(long now) {
+        if (history || entrance != null) return 0;
+        long nanos = previous == Long.MIN_VALUE ? 0 : Math.clamp(now - previous, 0L, 200_000_000L);
+        previous = now;
+        nanos += remainder;
+        remainder = nanos % 1_000_000L;
+        return nanos / 1_000_000L;
     }
 
     void render(GuiGraphics g, Font font, int width, int height, int mx, int my, long now) {
         layout(width, height);
         mouseX = mx;
         mouseY = my;
-        long delta = previous == 0 ? 0 : Math.clamp((now - previous) / 1_000_000L, 0, 200);
-        previous = now;
+        long delta = frameDelta(now);
         if (!history && entrance == null) {
             // 自动演示落线时这帧的时间仍归上一句，新对白从零开始。
             // The last demo frame belongs to the old line. Start the result from zero.
@@ -108,9 +118,11 @@ final class TutorialOverlay {
         String full = I18n.get(current);
         if (!history) {
             dialogue.sample(full, typingMs);
-            boolean waiting = dialogue.revealed() && typingMs >= 5000;
-            String cue = canvas.dragging() || waiting ? "listen" : lesson.pose();
-            portrait.tick(cue, delta);
+            // 台词可能早于演示结束，落线前继续看着线头讲解。
+            // The line can finish before the demo. Stay with the wire until it lands.
+            boolean finished = dialogue.finished() && lesson.phase() != DEMO;
+            portrait.tick(lesson.motion(), lesson.cue(), finished, canvas.dragging(), delta);
+            portrait.follow(canvas, lesson, layout.canvas(), mx, my, delta);
         }
         portrait.draw(g, face, dialogue);
         Box speech = layout.speech();
@@ -283,6 +295,7 @@ final class TutorialOverlay {
         if (button == 0 && layout.close().has(x, y)) return true;
         if (button == 0 && layout.log().has(x, y)) {
             history = !history;
+            previous = Long.MIN_VALUE;
             historyOffset = step = 0;
             canvas.cancelDrag();
             return false;
@@ -291,6 +304,7 @@ final class TutorialOverlay {
         if (x < layout.left()) {
             if (lesson.phase() == PRACTICE && deleteStep(EditorKeys.mouseStepKey(button), 0, x, y)) return false;
             canvas.click(x, y, button, lesson);
+            syncLine();
         } else if (button == 0 && !canvas.dragging()) {
             if (layout.speech().has(x, y)) advance();
             else if (layout.first().has(x, y)) {

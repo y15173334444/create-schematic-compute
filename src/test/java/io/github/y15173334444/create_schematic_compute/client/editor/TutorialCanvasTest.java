@@ -47,6 +47,36 @@ class TutorialCanvasTest {
     }
 
     @Test
+    void attentionUsesTheRenderedTipAndKeepsTheRejectedPinInViewAfterZoom() {
+        assertEquals(canvas.input(B), canvas.attention(lesson, 11, 25, true));
+        assertNull(canvas.attention(lesson, 11, 25, false));
+        lesson.advance();
+        Pt start = canvas.output(FIVE), end = canvas.input(A);
+        assertEquals(end, canvas.attention(lesson, 0, 0, true));
+        lesson.advance();
+        assertEquals(start, canvas.attention(lesson, 0, 0, false));
+        lesson.tick(TutorialLesson.DEMO_MS * 59 / 100);
+        Pt tip = canvas.attention(lesson, 0, 0, false);
+        assertEquals(WireGeometry.bezierX(start.x(), end.x(), 0.5f), tip.x(), 0.001);
+        assertEquals(WireGeometry.bezierY(start.y(), end.y(), 0.5f), tip.y(), 0.001);
+        lesson.skipDemo();
+        lesson.advance();
+        lesson.practice();
+        assertNull(canvas.attention(lesson, 33, 77, true));
+        canvas.click(start.x(), start.y(), 0, lesson);
+        assertEquals(new Pt(33, 77), canvas.attention(lesson, 33, 77, false));
+        Pt rejected = canvas.input(B);
+        assertEquals(rejected, canvas.attention(lesson, Math.round(rejected.x()) + 2, Math.round(rejected.y()), false));
+        canvas.release(rejected.x(), rejected.y(), 0, lesson);
+        canvas.scroll(95, 77, 3);
+        assertNotEquals(rejected, canvas.input(B));
+        assertEquals(canvas.input(B), canvas.attention(lesson, 11, 25, true));
+        assertNull(canvas.attention(lesson, 11, 25, false));
+        connect(FIVE, A);
+        assertNull(canvas.attention(lesson, 11, 25, true));
+    }
+
+    @Test
     void previewUsesNativeGeometryForHitTargetsAndExpandedConstants() {
         var graph = canvas.preview(lesson);
         assertEquals(3, graph.nodes.size());
