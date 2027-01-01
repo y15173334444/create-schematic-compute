@@ -6,10 +6,15 @@ import io.github.y15173334444.create_schematic_compute.client.editor.EditorKeys.
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.IntFunction;
@@ -74,6 +79,13 @@ final class EditorSettingsKeysTab {
     /** 这一帧的悬停提示。 / This frame's hover tooltip. */
     private String tooltip;
 
+    // 旁观只使用可见键帽和录入预览。未显示的绑定、物理按键事件和按住集合留在本机。
+    // Mirror visible keycaps and the preview only. Keep hidden bindings, key events and held keys local.
+    private record Binding(List<String> labels, boolean modified) {}
+    private record Recorder(String preview, int mouseMask, BitSet lit) {}
+    private List<Binding> panelBindings;
+    private Recorder panelRecorder;
+
     EditorSettingsKeysTab(EditorSettingsHost h) {
         this.h = h;
         loadScope();
@@ -124,6 +136,85 @@ final class EditorSettingsKeysTab {
         return out;
     }
 
+    private Binding binding(int index) {
+        if (panelBindings != null) {
+            int row = index - scroll;
+            return row >= 0 && row < panelBindings.size() ? panelBindings.get(row) : new Binding(List.of(), false);
+        }
+        Action action = actions.get(index);
+        var seq = EditorKeys.sequence(action);
+        return new Binding(stepLabels(seq), !seq.equals(EditorKeys.defaultSequence(action)));
+    }
+
+    // 展开时只显示动作名称和右侧录入器，此时不发送列表中的绑定。
+    // While recording, the list shows names only, so omit all of its bindings.
+    CompoundTag capturePanel() {
+        var state = new CompoundTag();
+        state.putInt("scope", scope.ordinal());
+        int first = EditorSettingsScroll.clamp(scroll, maxScroll());
+        state.putInt("scroll", first);
+        if (recording()) {
+            state.putInt("target", target);
+            var recorder = recorder();
+            state.putString("preview", ArGraphPresentation.limit(recorder.preview(), 256));
+            state.putInt("mouse", recorder.mouseMask());
+            state.putLongArray("lit", recorder.lit().toLongArray());
+            if (problem != null) state.putInt("problem", problem.ordinal());
+            if (problem == Problem.CLASH && clash != null) state.putInt("clash", actions.indexOf(clash));
+        } else {
+            var rows = new ListTag();
+            int end = Math.min(actions.size(), first + (listBottom() - listTop()) / ROW_H);
+            for (int i = first; i < end; i++) {
+                var binding = binding(i);
+                var row = new CompoundTag();
+                row.putBoolean("modified", binding.modified());
+                var labels = new ListTag();
+                for (var label : binding.labels()) labels.add(StringTag.valueOf(ArGraphPresentation.limit(label, 64)));
+                row.put("labels", labels);
+                rows.add(row);
+            }
+            state.put("rows", rows);
+        }
+        return state;
+    }
+
+    /** 仅供独立的只读实例。恢复预览时不访问、校验或改写本机绑定。
+     *  For a dedicated spectator only. Never read, validate or change the viewer's bindings. */
+    void applyPanel(CompoundTag state) {
+        resetRecording();
+        int scopeId = state.getInt("scope");
+        scope = scopeId >= 0 && scopeId < SCOPES.length ? SCOPES[scopeId] : Scope.GRAPH;
+        loadScope();
+        scroll = EditorSettingsScroll.clamp(state.getInt("scroll"), maxScroll());
+        panelBindings = new ArrayList<>();
+        panelRecorder = null;
+        int index = state.contains("target", Tag.TAG_INT) ? state.getInt("target") : -1;
+        if (index >= 0 && index < actions.size()) {
+            target = index;
+            long[] lit = state.getLongArray("lit");
+            panelRecorder = new Recorder(ArGraphPresentation.limit(state.getString("preview"), 256),
+                Math.clamp(state.getInt("mouse"), -1, 7), lit.length <= 2 ? BitSet.valueOf(lit) : new BitSet());
+            int error = state.contains("problem", Tag.TAG_INT) ? state.getInt("problem") : -1;
+            if (error >= 0 && error < Problem.values().length) problem = Problem.values()[error];
+            if (problem == Problem.CLASH) {
+                int other = state.contains("clash", Tag.TAG_INT) ? state.getInt("clash") : -1;
+                if (other >= 0 && other < actions.size()) clash = actions.get(other);
+                else problem = null;
+            }
+            return;
+        }
+        var rows = state.getList("rows", Tag.TAG_COMPOUND);
+        int count = Math.min(visibleRows(), actions.size() - scroll);
+        for (int i = 0; i < rows.size() && i < count; i++) {
+            var row = rows.getCompound(i);
+            var labels = row.getList("labels", Tag.TAG_STRING);
+            var caps = new ArrayList<String>();
+            for (int j = 0; j < labels.size() && j < EditorKeys.MAX_STEPS; j++)
+                caps.add(ArGraphPresentation.limit(labels.getString(j), 64));
+            panelBindings.add(new Binding(caps, row.getBoolean("modified")));
+        }
+    }
+
     // ── 录入状态机 / the recording state machine ──
 
     /** 是否正在录入（屏幕键盘展开）。 / Whether a recording is open (the on-screen keyboard is showing). */
@@ -133,7 +224,7 @@ final class EditorSettingsKeysTab {
      *  Physical key recording: modifiers latch; every other key appends a step exactly as clicking
      *  its cap would. A held key counts once; Esc and the F row cannot be bound. */
     void recordKey(int key, int mods) {
-        if (target < 0) return;
+        if (panelBindings != null || target < 0) return;
         int bit = modifierBit(key);
         if (bit != 0) { latchedMods |= bit; return; }
         if (!held.add(key)) return;
@@ -158,7 +249,7 @@ final class EditorSettingsKeysTab {
      *  Bind: commit the recording wholesale; an empty queue + Bind unbinds. On success the live
      *  trigger pre-fills the recording. */
     void confirm() {
-        if (target < 0) return;
+        if (panelBindings != null || target < 0) return;
         Action action = actions.get(target);
         if (pending.isEmpty()) {
             EditorKeys.clearSequence(action);
@@ -208,6 +299,7 @@ final class EditorSettingsKeysTab {
 
     /** 操作条：删一步 / 默认 / 清除 / 确定绑定。 / The action bar: step back / default / clear / bind. */
     private void barClicked(int index) {
+        if (panelBindings != null) return;
         switch (index) {
             case 0 -> { if (!pending.isEmpty()) pending.removeLast(); problem = null; clash = null; }
             case 1 -> EditorKeys.resetToDefault(actions.get(target));
@@ -220,7 +312,7 @@ final class EditorSettingsKeysTab {
     /** 选中动作行并展开屏幕键盘：预填该动作当前触发序列，所见即所改。
      *  Select an action row and open the keyboard, pre-filled with its current trigger. */
     void selectRow(int index) {
-        if (index < 0 || index >= actions.size()) return;
+        if (panelBindings != null || index < 0 || index >= actions.size()) return;
         target = index;
         pending.clear();
         pending.addAll(EditorKeys.sequence(actions.get(index)));
@@ -233,6 +325,10 @@ final class EditorSettingsKeysTab {
 
     /** 收起录入：清空目标 / 队列 / 挂起修饰 / 按住的键。 / Collapse the recording: clear the target, the queue, the latched modifiers and the held keys. */
     void collapse() {
+        if (panelBindings == null) resetRecording();
+    }
+
+    private void resetRecording() {
         target = -1;
         pending.clear();
         latchedMods = 0;
@@ -258,7 +354,9 @@ final class EditorSettingsKeysTab {
     int visibleRows() { return Math.max(1, (listBottom() - listTop()) / ROW_H); }
     int maxScroll() { return Math.max(0, actions.size() - visibleRows()); }
 
-    void wheel(double dy) { scroll = EditorSettingsScroll.clamp(scroll - (int) Math.signum(dy), maxScroll()); }
+    void wheel(double dy) {
+        if (panelBindings == null) scroll = EditorSettingsScroll.clamp(scroll - (int) Math.signum(dy), maxScroll());
+    }
     boolean dragging() { return dragging; }
     void stopDrag() { dragging = false; }
 
@@ -360,6 +458,7 @@ final class EditorSettingsKeysTab {
     // ── 输入 / input ──
 
     void click(double mx, double my, int left, int right) {
+        if (panelBindings != null) return;
         boolean open = target >= 0;
         int listRight = open ? left + listWidth(left, right) : right;
         int scopeHit = EditorSettingsSegments.hit(left, h.cy(), listRight - left, SCOPES.length, mx, my);
@@ -444,10 +543,10 @@ final class EditorSettingsKeysTab {
                 label(g, font, name, left + 8, ry + 7, rowsRight - left - 16, selected ? textBright() : hover ? text() : textMuted());
                 continue;
             }
-            boolean modified = !EditorKeys.sequence(action).equals(EditorKeys.defaultSequence(action));
-            drawBinding(g, font, action, left, ry, rowsRight, modified);
+            var binding = binding(i);
+            drawBinding(g, font, action, left, ry, rowsRight, binding);
             if (hover) {
-                tooltip = name + " — " + description(action) + (modified ? "  ·  " + I18n.get(S + "keys.modified") : "");
+                tooltip = name + " — " + description(action) + (binding.modified() ? "  ·  " + I18n.get(S + "keys.modified") : "");
             }
         }
         g.disableScissor();
@@ -474,15 +573,15 @@ final class EditorSettingsKeysTab {
     /** 收起态的一行：名称、说明，右侧键帽样式的现值（放不下时退回单行文字），以及「已改默认」小点。
      *  A collapsed row: the name, the description, the binding as keycaps on the right (plain text
      *  when they do not fit) and a dot when the binding differs from the factory one. */
-    private void drawBinding(GuiGraphics g, Font font, Action action, int left, int ry, int right, boolean modified) {
-        var seq = EditorKeys.sequence(action);
-        List<String> labels = stepLabels(seq);
+    private void drawBinding(GuiGraphics g, Font font, Action action, int left, int ry, int right, Binding binding) {
+        boolean modified = binding.modified();
+        List<String> labels = binding.labels();
         int group = 0;
         for (int i = 0; i < labels.size(); i++) group += (i > 0 ? font.width(ARROW) + 2 : 0) + keycapWidth(font, labels.get(i));
         int capRight = right - (modified ? 12 : 5);
         String name = name(action), desc = description(action);
-        int textX = left + 8, descX = textX + font.width(name) + 8, descRight = seq.isEmpty() || group == 0 ? capRight : capRight - group - 8;
-        if (seq.isEmpty()) {
+        int textX = left + 8, descX = textX + font.width(name) + 8, descRight = labels.isEmpty() || group == 0 ? capRight : capRight - group - 8;
+        if (labels.isEmpty()) {
             label(g, font, I18n.get(S + "keys.unbound"), descX, ry + 7, Math.max(0, capRight - descX), textFaint());
         } else if (group + 8 <= (right - left) / 2 && descRight - descX >= font.width("…")) {
             int x = capRight - group;
@@ -496,36 +595,57 @@ final class EditorSettingsKeysTab {
             label(g, font, desc, descX, ry + 7, Math.max(0, descRight - descX), textMuted());
         } else {
             // 太窄：键帽组放不下，退回单行文字。 / Too narrow for the keycaps: fall back to one text line.
-            label(g, font, EditorKeys.seqText(seq, MOUSE_NAMES), descX, ry + 7, Math.max(0, capRight - descX), text());
+            label(g, font, String.join(" → ", labels), descX, ry + 7, Math.max(0, capRight - descX), text());
         }
         g.drawString(font, name, textX, ry + 7, textBright(), false);
         if (modified) g.fill(right - 8, ry + 8, right - 5, ry + 12, accent());
     }
 
+    /** 键帽按绘制顺序编号，鼠标掩码 -1 表示整列隐藏。 / Caps use draw order. A mouse mask of -1 hides the column. */
+    private Recorder recorder() {
+        if (panelRecorder != null) return panelRecorder;
+        int mouse = -1;
+        if (EditorKeys.mouseStepAllowed(actions.get(target))) {
+            mouse = 0;
+            for (int m = 0; m < 3; m++) if (mouseQueued(m)) mouse |= 1 << m;
+        }
+        int shownMods = latchedMods;
+        if (!pending.isEmpty()) shownMods |= pending.getLast().mods();
+        var lit = new BitSet();
+        int index = 0;
+        for (var row : KEY_ROWS) {
+            for (var c : row) {
+                boolean pressed = c.modBit() != 0 ? (shownMods & c.modBit()) != 0
+                    : c.code() != GLFW.GLFW_KEY_ESCAPE && pending.stream().anyMatch(st -> st.key() == c.code());
+                lit.set(index++, pressed);
+            }
+        }
+        String preview = EditorKeys.seqText(pending, MOUSE_NAMES)
+            + (latchedMods != 0 ? (pending.isEmpty() ? "" : " → ") + EditorKeys.modsText(latchedMods) + "…" : "");
+        return new Recorder(preview, mouse, lit);
+    }
+
     /** 展开态右侧：鼠标三键、屏幕键盘、预览行、操作条。 / The right side while recording: mouse chips, the on-screen keyboard, the preview line and the bar. */
     private void drawRecorder(GuiGraphics g, Font font, int mx, int my, int left, int listRight, int right) {
-        Action action = actions.get(target);
+        var recorder = recorder();
         float unit = unit(left, right), kx0 = keyboardLeft(left, right), gap = gap(unit);
         // 鼠标三键（竖排；仅支持鼠标步的动作显示）。 / Mouse chips (vertical; only for actions that take mouse steps).
-        if (EditorKeys.mouseStepAllowed(action)) {
+        if (recorder.mouseMask() >= 0) {
             for (int m = 0; m < 3; m++) {
                 int chy = h.cy() + 2 + m * 24;
                 boolean hover = mx >= chipsX(right) && mx < chipsX(right) + CHIPS_W && my >= chy && my < chy + 20;
-                boolean bound = mouseQueued(m);
+                boolean bound = (recorder.mouseMask() & (1 << m)) != 0;
                 keycap(g, font, chipsX(right), chy, CHIPS_W, 20, MOUSE_NAMES.apply(m), bound, hover);
             }
         }
-        // 修饰键帽点亮 = 挂起开关 ∪ 已录末步的修饰。 / Modifier caps light up from the latched toggles ∪ the last recorded step's mods.
-        int shownMods = latchedMods;
-        if (!pending.isEmpty()) shownMods |= pending.getLast().mods();
+        int index = 0;
         float ky = h.cy() + 2;
         for (var row : KEY_ROWS) {
             float kx = kx0;
             for (var c : row) {
                 float w = c.w() * unit;
                 boolean hover = mx >= kx && mx < kx + w && my >= ky && my < ky + unit;
-                boolean pressed = c.modBit() != 0 ? (shownMods & c.modBit()) != 0
-                    : c.code() != GLFW.GLFW_KEY_ESCAPE && pending.stream().anyMatch(st -> st.key() == c.code());
+                boolean pressed = recorder.lit().get(index++);
                 keycap(g, font, (int) kx, (int) ky, (int) w, (int) unit, c.label(), pressed, hover);
                 kx += w + gap;
             }
@@ -533,8 +653,7 @@ final class EditorSettingsKeysTab {
         }
         // 预览行：录入中的队列；挂起修饰以 … 收尾提示「下一步将带上」。
         // Preview line: the recording queue; latched modifiers trail with an ellipsis.
-        String preview = I18n.get(S + "bind_label") + ": " + EditorKeys.seqText(pending, MOUSE_NAMES)
-            + (latchedMods != 0 ? (pending.isEmpty() ? "" : " → ") + EditorKeys.modsText(latchedMods) + "…" : "");
+        String preview = I18n.get(S + "bind_label") + ": " + recorder.preview();
         label(g, font, preview, (int) kx0, (int) ky + 6, right - (int) kx0, accentBright());
         var bar = barGeometry(ky, left, listRight, right);
         String[] barLabels = {"bind_step_back", "reset_default", "bind_clear", "bind_confirm"};

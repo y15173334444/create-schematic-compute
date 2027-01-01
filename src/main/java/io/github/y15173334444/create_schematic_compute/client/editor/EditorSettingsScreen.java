@@ -1,21 +1,23 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
-import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
 import static io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsChrome.*;
 
 /**
- * 全屏设置控制台；关闭后返回原编辑器，保留既有编辑会话和各页的设置权威。
+ * 全屏和 AR 画布共用的设置控制台，关闭后返回原编辑器。
  * 外壳跟随系统主题，并承载五页共用的动效：导航收起 / 展开是同一段滑动，切页时内容轻移淡入，
  * 导航选中条滑到新页；节奏 170ms ease-out，关窗与收起不动画。
- * Full-screen settings console; closing returns to the original editor without changing the
+ * Settings console shared by full-screen and AR editors. Closing returns without changing the
  * edit-session lifecycle or the authority of any setting. The shell follows the system theme and
  * carries the motion shared by all five pages: one slide for hiding / showing the navigation, a
  * short slide-and-fade on tab switches and a selection bar that glides to the new tab — 170 ms
@@ -23,8 +25,7 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Edit
  */
 public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
 
-    /** 关闭后返回的编辑器屏幕（复用同一实例，setScreen 会重新 init）。 / the editor screen returned to on close (reused; setScreen re-inits it). */
-    private final Screen parent;
+    private final Runnable leave;
 
     /** 上次打开时的选项卡（跨多次打开记住位置，与旧弹窗行为一致）。 / last open tab (remembered across opens, matching the old dialog). */
     private static int lastTab = 0;
@@ -37,9 +38,8 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     /** 指南 tab 视图（自本类拆分，docs/gui-decomposition-plan.md 步骤 3）；指南状态随实现搬入该类。 */
     private final EditorSettingsGuideTab guideTab = new EditorSettingsGuideTab(this, () -> replay = new TutorialEntrance());
     /** 切页仍保留同一份配色草稿。 / One palette draft survives tab switches. */
-    private final EditorSettingsColorDraft colorDraft = new EditorSettingsColorDraft(
-        NodeRenderer.currentColors(), NodeRenderer.DEFAULT_COLORS, NodeRenderer::setColors, NodeRenderer::saveColorConfig);
-    private final EditorSettingsColorsTab colorsTab = new EditorSettingsColorsTab(this, colorDraft);
+    private final EditorSettingsColorDraft colorDraft;
+    private final EditorSettingsColorsTab colorsTab;
     /** 键位 tab 视图（同批拆分，最后一刀）；键位状态随实现搬入该类。 */
     private final EditorSettingsKeysTab keysTab = new EditorSettingsKeysTab(this);
     /** 公式预算 tab 视图（K6 交互面：服务端权威值显示 + OP 步进调整）。 / the formula-budget tab (the K6 interaction surface: server-authoritative value + OP-adjustable). */
@@ -65,6 +65,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     /** 退出确认（配色有未保存改动时三选）与当前高亮的选项。 / The exit triage (offered when the
      *  palette draft is dirty) and the highlighted choice. */
     private boolean confirmColorExit;
+    private boolean exitSaveFailed;
     private int exitChoice;
 
     // ── 动效时钟（-1 = 没有进行中的过渡）/ motion clocks (-1 = no transition running) ──
@@ -90,9 +91,112 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
      *  The with-initial-tab form (/cscsettings passes 0 and lands on the first tab, Colors;
      *  -1 = last position). */
     public EditorSettingsScreen(Screen parent, int openTab) {
+        this(openTab, () -> Minecraft.getInstance().setScreen(parent), false);
+    }
+
+    /** 返回时只撤下子屏，保留面板会话和图视角。 / Return to the same panel session and graph camera. */
+    public static EditorSettingsScreen forPanel(Runnable back) {
+        return new EditorSettingsScreen(-1, () -> {
+            // 设置期间累积的触控板捏合不能移动图。 / Discard native pinch events queued over settings.
+            MacGestureZoom.discardPending();
+            Win32GestureZoom.discardPending();
+            back.run();
+        }, false);
+    }
+
+    private EditorSettingsScreen(int openTab, Runnable leave, boolean readOnly) {
         super(Component.translatable("gui.create_schematic_compute.settings.title"));
-        this.parent = parent;
+        this.leave = leave;
+        colorDraft = readOnly
+            ? new EditorSettingsColorDraft(NodeRenderer.DEFAULT_COLORS, NodeRenderer.DEFAULT_COLORS, ignored -> {}, () -> false)
+            : new EditorSettingsColorDraft(NodeRenderer.currentColors(), NodeRenderer.DEFAULT_COLORS,
+                NodeRenderer::setColors, NodeRenderer::saveColorConfig);
+        colorsTab = new EditorSettingsColorsTab(this, colorDraft);
         if (openTab >= 0 && openTab < TABS.length) { tab = openTab; lastTab = openTab; }
+    }
+
+    /** 只采集当前可见页。重播覆盖整个设置画面，隐藏搜索和其余草稿。
+     *  Sample only the visible page. A replay covers the console, including search and drafts. */
+    public CompoundTag capturePanel() {
+        var state = new CompoundTag();
+        state.putInt("tab", tab);
+        if (replay != null) {
+            state.putInt("replay", replay.elapsedMillis());
+            return state;
+        }
+        state.putInt("cursor", cursor);
+        state.putBoolean("expanded", expanded);
+        if (confirmColorExit) {
+            state.putInt("exit", exitChoice);
+            state.putBoolean("failed", exitSaveFailed);
+        }
+        state.put("page", switch (tab) {
+            case 0 -> colorsTab.capturePanel();
+            case 1 -> keysTab.capturePanel();
+            case 2 -> guideTab.capturePanel();
+            case TAB_BUDGET -> budgetTab.capturePanel();
+            case TAB_PERF -> perfTab.capturePanel();
+            default -> throw new IllegalStateException("Unknown settings tab");
+        });
+        return state;
+    }
+
+    /** 每个旁观画笔独享一套只读控件。不上屏、不接收输入、不触发切页和关闭回调。
+     *  Each viewer has detached widgets. Never install the screen, dispatch input or run tab/close callbacks. */
+    public static final class Preview {
+        private final EditorSettingsScreen screen = new EditorSettingsScreen(-1, () -> {}, true);
+        private CompoundTag displayed;
+        private EditorTheme palette;
+
+        private boolean apply(CompoundTag state, Minecraft mc, int width, int height) {
+            if (displayed == state && screen.width == width && screen.height == height) return true;
+            int tab = state.getInt("tab");
+            if (!state.contains("tab", Tag.TAG_INT) || tab < 0 || tab >= TABS.length) return false;
+            screen.font = mc.font;
+            screen.width = width;
+            screen.height = height;
+            if (displayed != null && screen.tab != tab) {
+                long time = now();
+                screen.highlightFromY = screen.highlightY(time);
+                screen.highlightStartMs = screen.pageStartMs = time;
+            }
+            screen.tab = tab;
+            palette = null;
+            if (state.contains("replay", Tag.TAG_INT)) {
+                if (tab != 2) return false;
+                if (screen.replay == null) screen.replay = new TutorialEntrance();
+                screen.replay.seek(state.getInt("replay"));
+            } else {
+                screen.replay = null;
+                if (!state.contains("page", Tag.TAG_COMPOUND)) return false;
+                screen.expanded = (tab == 1 || tab == 2) && state.getBoolean("expanded");
+                screen.cursor = Math.clamp(state.getInt("cursor"), -1, TABS.length - 1);
+                screen.confirmColorExit = state.contains("exit", Tag.TAG_INT);
+                screen.exitChoice = Math.clamp(state.getInt("exit"), 0, 2);
+                screen.exitSaveFailed = state.getBoolean("failed");
+                var page = state.getCompound("page");
+                switch (tab) {
+                    case 0 -> {
+                        screen.colorsTab.applyPanel(page);
+                        palette = EditorTheme.preview(screen.colorDraft.snapshot());
+                    }
+                    case 1 -> screen.keysTab.applyPanel(page);
+                    case 2 -> screen.guideTab.applyPanel(page);
+                    case TAB_BUDGET -> screen.budgetTab.applyPanel(page);
+                    case TAB_PERF -> screen.perfTab.applyPanel(page);
+                }
+            }
+            if (displayed == null) screen.slideTo = screen.navHidden() ? 1f : 0f;
+            displayed = state;
+            return true;
+        }
+
+        public boolean render(CompoundTag state, Minecraft mc, GuiGraphics g, int width, int height, int mx, int my) {
+            if (!apply(state, mc, width, height)) return false;
+            if (palette == null) screen.render(g, mx, my, 0f);
+            else palette.drawPreview(() -> screen.render(g, mx, my, 0f));
+            return true;
+        }
     }
 
     /** `/cscsettings` 客户端入口（S2C OpenSettingsPacket 主线程回调）:无编辑器上下文直开
@@ -398,7 +502,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
             keysTab.recordKey(key, modifiers());
             return true;
         }
-        if (hasControlDown()) {
+        if (key != GLFW.GLFW_KEY_ESCAPE && hasControlDown()) {
             // Ctrl+1..5 直达；Ctrl+PgUp/PgDn 循环切页。 / Ctrl+1..5 jump straight to a tab; Ctrl+PgUp/PgDn cycle.
             int digit = EditorSettingsNavigation.digitTab(key);
             if (digit >= 0) { selectTab(digit); return true; }
@@ -501,8 +605,9 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         }
         if (colorDraft.dirty()) {
             confirmColorExit = true;
+            exitSaveFailed = colorDraft.saveFailed();
             exitChoice = 2;
-        } else leaveSettings();
+        } else leave.run();
     }
 
     @Override
@@ -513,15 +618,14 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         super.removed();
     }
 
-    private void leaveSettings() {
-        minecraft.setScreen(parent);
-    }
-
     private void chooseColorExit(int choice) {
-        if (choice == 0 && !colorDraft.save()) return;
+        if (choice == 0 && !colorDraft.save()) {
+            exitSaveFailed = true;
+            return;
+        }
         if (choice == 1) colorDraft.discard();
         if (choice == 2) confirmColorExit = false;
-        else leaveSettings();
+        else leave.run();
     }
 
     private int exitWidth() { return Math.min(270, width - 24); }
@@ -542,8 +646,9 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
         g.fill(0, 0, width, height, scrim());
         panel(g, x, y, w, exitHeight(), true, false);
         label(g, font, I18n.get(COLORS + "exit_title"), x + 12, y + 10, w - 24, accentBright());
-        label(g, font, I18n.get(COLORS + (colorDraft.saveFailed() ? "save_failed" : "exit_hint")), x + 12, y + 25, w - 24,
-            colorDraft.saveFailed() ? warning() : textMuted());
+        boolean failed = exitSaveFailed;
+        label(g, font, I18n.get(COLORS + (failed ? "save_failed" : "exit_hint")), x + 12, y + 25, w - 24,
+            failed ? warning() : textMuted());
         String[] actions = {"save_exit", "discard_exit", "keep_editing"};
         for (int i = 0; i < actions.length; i++) {
             boolean chosen = exitChoice == i;

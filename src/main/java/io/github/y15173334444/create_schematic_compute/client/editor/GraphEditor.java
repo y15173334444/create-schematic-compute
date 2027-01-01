@@ -121,6 +121,8 @@ public class GraphEditor {
         void toggleRunning(boolean start);
         boolean isRunning();
         Screen asScreen();
+        /** 宿主接管设置入口时返回 true。 / Return true when the host handles settings on its own canvas. */
+        default boolean openEmbeddedSettings() { return false; }
         /** 画布虚拟宽（编辑器坐标空间）；默认 = 真实屏幕宽。AR 面板覆盖为离屏画布尺寸。
          *  Virtual canvas width (editor coordinate space); defaults to the real screen
          *  width. The AR panel overrides it with the offscreen canvas size. */
@@ -2366,6 +2368,20 @@ public class GraphEditor {
         g.renderOutline((int)x1, (int)y1, (int)(x2-x1), (int)(y2-y1), EditorTheme.get().accent());
     }
 
+    /** 优先复用宿主画布，否则打开全屏设置。 / Prefer the host canvas when available. */
+    @net.neoforged.api.distmarker.OnlyIn(net.neoforged.api.distmarker.Dist.CLIENT)
+    void openSettingsFromChrome() {
+        // 等待建点回执和未发编辑，避免在切屏时丢失队列。
+        // Wait for node IDs and unsent edits before allowing a screen change.
+        settingsBlocked = !pendingTempIds.isEmpty() || hasUnsentEdits();
+        if (settingsBlocked) return;
+        showMenu = false;
+        colorPicker.close();
+        if (host.openEmbeddedSettings()) return;
+        var mc = Minecraft.getInstance();
+        mc.setScreen(new EditorSettingsScreen(mc.screen));
+    }
+
     /** 处理鼠标点击事件——节点选择、拖拽、连线、菜单、按钮等所有点击交互。
      *  Handle mouse click — node selection, drag, wiring, menus, buttons, all click interactions.
      *  <p>
@@ -2377,26 +2393,6 @@ public class GraphEditor {
      *  @param my 鼠标 Y（屏幕坐标）/ mouse Y (screen coords)
      *  @param btn 鼠标按键（0=左键, 1=右键）/ mouse button (0=left, 1=right)
      *  @return true 如果事件被消费 / true if the event was consumed */
-    /** 打开独立全屏设置界面（仅客户端 —— Screen 构造在专用服务器会崩，故经 @OnlyIn
-     *  方法隔离；会话语义见 EditorSettingsScreen 的类注释）。
-     *  Opens the standalone full-screen settings GUI (client only — constructing a
-     *  Screen would crash a dedicated server, hence the @OnlyIn method; session
-     *  semantics are documented on EditorSettingsScreen). */
-    @net.neoforged.api.distmarker.OnlyIn(net.neoforged.api.distmarker.Dist.CLIENT)
-    void openSettingsFromChrome() {
-        // 设置页不接收建点回执，AR 切到设置页还会结束原会话。
-        // Settings cannot receive node IDs and opening them also ends the active AR session.
-        settingsBlocked = !pendingTempIds.isEmpty() || hasUnsentEdits();
-        if (settingsBlocked) return;
-        // 收起其下所有浮层；setScreen 只触发本屏 removed()（不发 LeavePacket），编辑会话保持。
-        // Collapse every floating panel; setScreen only fires this screen's removed()
-        // (no LeavePacket) — the edit session survives.
-        showMenu = false;
-        colorPicker.close();
-        var mc = Minecraft.getInstance();
-        mc.setScreen(new EditorSettingsScreen(mc.screen));
-    }
-
     public boolean mouseClicked(double mx, double my, int btn) {
         lastMouseX = mx; lastMouseY = my;
         history.resetBatch(); // discard any incomplete batch to prevent undo stack freeze

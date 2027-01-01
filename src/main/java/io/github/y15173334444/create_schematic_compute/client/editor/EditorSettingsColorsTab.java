@@ -6,6 +6,7 @@ import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorP
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
@@ -58,6 +59,71 @@ final class EditorSettingsColorsTab {
     EditorSettingsColorsTab(EditorSettingsHost h, EditorSettingsColorDraft draft) {
         this.h = h;
         this.draft = draft;
+    }
+
+    // 界面段只发送四个种子。节点段还要按色槽顺序还原列表和预览图。
+    // The system page only needs four seeds. The node page also needs the palette for its list and preview.
+    CompoundTag capturePanel() {
+        var state = new CompoundTag();
+        boolean nodes = group == EditorSettingsColorGroup.NODES;
+        state.putBoolean("nodes", nodes);
+        int[] colors = new int[EditorTheme.NUM_SEEDS + (nodes ? group.size() : 0)];
+        for (int i = 0; i < EditorTheme.NUM_SEEDS; i++) colors[i] = draft.color(seedIndex(i));
+        if (nodes) {
+            for (int i = 0; i < group.size(); i++) colors[EditorTheme.NUM_SEEDS + i] = draft.color(group.slot(i));
+            state.putBoolean("preview", showPreview);
+            state.putInt("previewScroll", previewScroll);
+        }
+        state.putIntArray("colors", colors);
+        state.putBoolean("dirty", draft.dirty());
+        state.putBoolean("failed", draft.saveFailed());
+        state.putInt("listScroll", listScroll);
+        state.putInt("focus", focus);
+        if (picker != null) {
+            state.putInt("selection", selection);
+            state.putInt("pickerScroll", pickerScroll);
+            state.putBoolean("seedMenu", seedMenu);
+            // 节点预览的选中边框也能点开系统强调色。 / The selected node outline also opens the system accent.
+            if (SystemTheme.isSystemRole(selection)) state.putInt("role", draft.color(selection));
+            if (pickerVisible && !draft.panelView()) state.put("picker", picker.capturePanel());
+        }
+        return state;
+    }
+
+    /** 旁观取色器从不走交互式打开和关闭流程，避免读写本机收藏和全局选中项。
+     *  Bypass interactive picker open/close so spectator views never touch local swatches or global selection. */
+    void applyPanel(CompoundTag state) {
+        boolean nodes = state.getBoolean("nodes");
+        int[] colors = state.getIntArray("colors");
+        var next = nodes ? EditorSettingsColorGroup.NODES : EditorSettingsColorGroup.SYSTEM;
+        if (colors.length != EditorTheme.NUM_SEEDS + (nodes ? next.size() : 0))
+            throw new IllegalArgumentException("Invalid AR settings palette");
+        group = next;
+        int[] palette = EditorTheme.DEFAULT_COLORS.clone();
+        System.arraycopy(colors, 0, palette, EditorTheme.SEED_BASE, EditorTheme.NUM_SEEDS);
+        if (nodes) {
+            for (int i = 0; i < group.size(); i++) palette[group.slot(i)] = colors[EditorTheme.NUM_SEEDS + i];
+        }
+        showPreview = nodes && state.getBoolean("preview");
+        previewScroll = Math.max(0, state.getInt("previewScroll"));
+        listScroll = clamp(state.getInt("listScroll"), group.size() - 1);
+        focus = state.getInt("focus");
+        if (nodes || focus < EditorTheme.SEED_BASE || focus >= EditorTheme.PALETTE_SIZE) focus = -1;
+        selection = state.contains("selection") ? state.getInt("selection") : -1;
+        if (nodes ? selection < 0 || selection >= EditorTheme.NUM_COLORS
+                  : selection < EditorTheme.SEED_BASE || selection >= EditorTheme.PALETTE_SIZE) selection = -1;
+        if (selection >= 0) {
+            if (SystemTheme.isSystemRole(selection)) palette[selection] = state.getInt("role");
+            if (picker == null) picker = new ColorPickerWidget();
+            picker.applyPanel(state.getCompound("picker"));
+            picker.setEmbedded(true);
+            pickerScroll = clamp(state.getInt("pickerScroll"), ColorPickerWidget.EMBEDDED_HEIGHT);
+            seedMenu = !nodes && state.getBoolean("seedMenu");
+        } else {
+            picker = null;
+            seedMenu = false;
+        }
+        draft.applyPanel(palette, state.getBoolean("dirty"), state.getBoolean("failed"));
     }
 
     void render(GuiGraphics g, int mx, int my, int left, int right) {
@@ -376,7 +442,7 @@ final class EditorSettingsColorsTab {
         pickerScroll = 0;
         selection = -1;
         if (picker != null) {
-            picker.close();
+            if (!draft.panelView()) picker.close();
             picker = null;
         }
     }

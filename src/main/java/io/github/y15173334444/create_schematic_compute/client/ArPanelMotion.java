@@ -36,7 +36,8 @@ final class ArPanelMotion {
         target = new Sample(active, camera);
         from = current != null && sameScope(current, target) ? current : null;
         moveOrigins = null;
-        if (from != null && active.view().kind() == Kind.GRAPH && from.active.state() != active.state())
+        if (from != null && active.view().kind() == Kind.GRAPH && from.active.state() != active.state()
+                && active.state().contains("graph", Tag.TAG_COMPOUND))
             moveOrigins = matchMoves(from.active.state().getCompound("graph"), active.state().getCompound("graph"));
     }
 
@@ -46,6 +47,13 @@ final class ArPanelMotion {
         if (a.active.epoch() != b.active.epoch() || a.camera.ownerNodeId() != b.camera.ownerNodeId()
                 || x.kind() != y.kind() || x.width() != y.width() || x.height() != y.height()) return false;
         if (a.active.state() == b.active.state()) return true;
+        // 只在同一设置页内插值光标，不让指针从旧画面滑过来。
+        // Smooth the pointer within a settings page, never across page or replay transitions.
+        if (x.kind() == Kind.GRAPH && (a.active.state().contains("settings") || b.active.state().contains("settings"))) {
+            var oldPage = a.active.state().getCompound("settings");
+            var newPage = b.active.state().getCompound("settings");
+            return sameInt(oldPage, newPage, "tab") && oldPage.contains("replay") == newPage.contains("replay");
+        }
         return switch (x.kind()) {
             case GRAPH, DISPLAY -> Objects.equals(a.active.state().getCompound("graph").get("owner"),
                 b.active.state().getCompound("graph").get("owner"));
@@ -88,7 +96,7 @@ final class ArPanelMotion {
     }
 
     private CompoundTag preview(CompoundTag old, CompoundTag next, Kind kind, float t, float graphT) {
-        if (old == next || kind == Kind.NBS || kind == Kind.PIXEL) return next;
+        if (old == next || kind == Kind.NBS || kind == Kind.PIXEL || next.contains("settings")) return next;
         if (kind == Kind.BENCHMARK) {
             var result = blend(old, next, t, "zoom");
             float zoom = result.getFloat("zoom");

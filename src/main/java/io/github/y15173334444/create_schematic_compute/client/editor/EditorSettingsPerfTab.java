@@ -2,6 +2,8 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.FormattedText;
 
 import static io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsChrome.*;
@@ -51,6 +53,49 @@ final class EditorSettingsPerfTab {
             EditorPerfSettings::hideArCrosshair, EditorPerfSettings::setHideArCrosshair),
     };
 
+    // 只同步当前页的开关和上限。各端语言换行不同，同一滚动位置可露出不同的行。
+    // Send only this page's switches and limit. Localized wrapping can expose different rows at the same offset.
+    private boolean[] panelSwitches;
+    private int panelLimit;
+
+    private boolean enabled(int i) {
+        return panelSwitches == null ? ROWS[i].get().getAsBoolean() : panelSwitches[i];
+    }
+
+    private int contentLimit() {
+        return panelSwitches == null ? EditorPerfSettings.arPanelContentLimit() : panelLimit;
+    }
+
+    CompoundTag capturePanel() {
+        var tag = new CompoundTag();
+        tag.putInt("scroll", scroll);
+        tag.putInt("limit", contentLimit());
+        for (int i = 0; i < ROWS.length; i++) tag.putBoolean(ROWS[i].labelKey(), enabled(i));
+        return tag;
+    }
+
+    // 只更新旁观画笔，绝不调用会修改本机配置的行写入器。
+    // Update only the spectator painter, never the row setters that persist local preferences.
+    void applyPanel(CompoundTag tag) {
+        if (!tag.contains("limit", Tag.TAG_INT)) throw new IllegalArgumentException("Missing AR panel limit");
+        for (Row row : ROWS)
+            if (!tag.contains(row.labelKey(), Tag.TAG_BYTE)) throw new IllegalArgumentException("Missing AR switch");
+        scroll = Math.clamp(tag.getInt("scroll"), 0, 1_000_000);
+        panelLimit = Math.clamp(tag.getInt("limit"), EditorPerfSettings.MIN_AR_PANEL_CONTENT,
+            EditorPerfSettings.MAX_AR_PANEL_CONTENT);
+        boolean first = panelSwitches == null;
+        if (first) panelSwitches = new boolean[ROWS.length];
+        long now = Util.getMillis();
+        for (int i = 0; i < ROWS.length; i++) {
+            boolean on = tag.getBoolean(ROWS[i].labelKey());
+            if (!first && on != panelSwitches[i]) {
+                knobFrom[i] = knob(i, now);
+                knobStart[i] = now;
+            }
+            panelSwitches[i] = on;
+        }
+    }
+
     // ── 渲染 / rendering ──
 
     void renderPerfTab(GuiGraphics g, int mx, int my, int cx, int cy, int contentRight, int contentBottom) {
@@ -93,7 +138,7 @@ final class EditorSettingsPerfTab {
         for (int i = 0; i < ROWS.length; i++) {
             int ry = viewportTop + rowY[i] - scroll;
             boolean hover = contains(i, mx, my);
-            boolean on = ROWS[i].get().getAsBoolean();
+            boolean on = enabled(i);
             panel(g, cx, ry, rowW, rowHeight[i], on, hover);
             String state = get("gui.create_schematic_compute.perf." + (on ? "on" : "off"));
             int switchX = cx + rowW - TOGGLE_W - 9, stateX = switchX - font.width(state) - 6;
@@ -107,7 +152,7 @@ final class EditorSettingsPerfTab {
             }
         }
         int limitTop = viewportTop + limitY - scroll;
-        int limit = EditorPerfSettings.arPanelContentLimit();
+        int limit = contentLimit();
         var buttons = stepper();
         int hovered = buttons.hit(mx, my);
         panel(g, cx, limitTop, rowW, limitHeight, false, hovered != 0);
@@ -139,7 +184,7 @@ final class EditorSettingsPerfTab {
 
     /** 滑块当前的缓动进度（0 = 关，1 = 开）。 / The knob's eased progress right now (0 = off, 1 = on). */
     private float knob(int i, long now) {
-        boolean on = ROWS[i].get().getAsBoolean();
+        boolean on = enabled(i);
         if (knobStart[i] == 0) return on ? 1f : 0f;
         return EditorSettingsMotion.lerp(knobFrom[i], on ? 1f : 0f, EditorSettingsMotion.progress(knobStart[i], now));
     }
@@ -170,14 +215,14 @@ final class EditorSettingsPerfTab {
     }
 
     void scroll(double my, double sy) {
-        if (my >= viewportTop && my < viewportBottom) {
+        if (panelSwitches == null && my >= viewportTop && my < viewportBottom) {
             scroll = Math.clamp(scroll - (int) Math.signum(sy) * 24, 0, maxScroll);
         }
     }
 
     /** 点击卡片即切换并落盘；滑块从当前位置滑向新的一侧。 / A card click toggles and persists; the knob glides from where it is. */
     void handleClick(double mx, double my) {
-        if (rowW < 70) return;
+        if (panelSwitches != null || rowW < 70) return;
         for (int i = 0; i < ROWS.length; i++) {
             if (contains(i, mx, my)) {
                 var row = ROWS[i];

@@ -8,6 +8,8 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.FormattedText;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
@@ -32,7 +34,7 @@ final class EditorSettingsBudgetTab {
 
     private static final double STEP = 0.5, DEFAULT_MS = 3.0;
     private static final String BUDGET = "gui.create_schematic_compute.budget.";
-    private static final int BOX_W = 64, BOX_H = 18, GAP = 8;
+    private static final int BOX_W = 64, BOX_H = 18, BOX_LENGTH = 6, GAP = 8;
     /** 大字读数的高度、滑杆轨道两端内缩、滑钮尺寸、轨道粗细。 */
     private static final int HERO_H = 20, SLIDER_INSET = 4, KNOB_W = 8, KNOB_H = 16, TRACK_H = 8;
     /** 长按连发：首次延迟与之后的间隔。 / Hold-to-repeat: the initial delay, then the period. */
@@ -49,7 +51,7 @@ final class EditorSettingsBudgetTab {
     private long seenSyncStamp = 0L, flashUntil = 0L;
 
     // ── 几何（每帧渲染时刷新，命中用）/ geometry (refreshed per render; used by hit-testing) ──
-    private int stepY, row2Y, sliderX, sliderY, sliderW;
+    private int heroY, stepY, row2Y, sliderX, sliderY, sliderW;
     private int minusX, plusX, resetX, applyX, minusW, plusW, resetW, applyW;
     private int scroll, maxScroll, viewportLeft, viewportRight, viewportTop, viewportBottom;
     /** 长按连发：按住的步进按钮（0 = 减，1 = 加，-1 = 无）与下一次触发的时刻。 */
@@ -58,6 +60,59 @@ final class EditorSettingsBudgetTab {
     private boolean sliderDrag;
 
     EditorSettingsBudgetTab(EditorSettingsHost h) { this.h = h; }
+
+    // 操作者的权限只决定旁观画面上有哪些控件，不授予修改权限。
+    // The operator's permission controls which widgets appear, never the viewer's right to edit.
+    private record Panel(double serverMs, boolean adjustable, boolean flash) {}
+    private Panel panel;
+
+    private boolean showControls() { return panel == null ? canAdjust() : panel.adjustable(); }
+    private boolean flashing() { return panel == null ? System.currentTimeMillis() < flashUntil : panel.flash(); }
+
+    CompoundTag capturePanel() {
+        var tag = new CompoundTag();
+        tag.putInt("scroll", scroll);
+        tag.putDouble("server", currentMs());
+        tag.putBoolean("flash", flashing());
+        if (showControls()) {
+            tag.putBoolean("adjustable", true);
+            tag.putBoolean("drag", sliderDrag);
+            tag.putInt("step", heldStep);
+            // 输入框滚出视口时，滑杆和读数仍可能可见。只传解析后的值，不传原文。
+            // The slider and readout may still be visible when the field scrolls out. Omit raw text then.
+            if (valueBox != null && visible(boxY, BOX_H))
+                tag.put("field", ArGraphPresentation.field(valueBox, BOX_LENGTH));
+            else if (Double.isFinite(pending) && (visible(sliderY, KNOB_H) || visible(heroY, HERO_H) && !flashing()))
+                tag.putDouble("pending", pending);
+        }
+        return tag;
+    }
+
+    private boolean visible(int y, int height) {
+        return viewportLeft < viewportRight && viewportTop < viewportBottom
+            && y < viewportBottom && y + height > viewportTop;
+    }
+
+    void applyPanel(CompoundTag tag) {
+        double server = tag.getDouble("server");
+        if (!(server >= EditorSettingsSlider.MIN && server <= EditorSettingsSlider.MAX))
+            throw new IllegalArgumentException("Invalid AR formula budget");
+        panel = new Panel(server, tag.getBoolean("adjustable"), tag.getBoolean("flash"));
+        scroll = Math.clamp(tag.getInt("scroll"), 0, 1_000_000);
+        heldStep = panel.adjustable() && tag.contains("step") ? Math.clamp(tag.getInt("step"), -1, 1) : -1;
+        sliderDrag = panel.adjustable() && tag.getBoolean("drag");
+        var field = tag.getCompound("field");
+        if (panel.adjustable() && field.contains("text", Tag.TAG_STRING)) {
+            ensureBox();
+            ArGraphPresentation.reflect(valueBox, field, BOX_LENGTH);
+            pending = parse(valueBox.getValue());
+        } else {
+            valueBox = null;
+            double value = tag.getDouble("pending");
+            pending = panel.adjustable() && value >= EditorSettingsSlider.MIN && value <= EditorSettingsSlider.MAX
+                ? value : Double.NaN;
+        }
+    }
 
     // ── 纯函数（测试直接调）/ pure helpers (called directly by tests) ──
 
@@ -83,7 +138,8 @@ final class EditorSettingsBudgetTab {
     /** 权威现值：优先 BudgetSyncPacket 广播值，未收到过包时回落登录同步的 SERVER 配置副本。
      *  The authoritative value: the BudgetSyncPacket broadcast when one has arrived, else the
      *  login-synced SERVER config copy. */
-    private static double currentMs() {
+    private double currentMs() {
+        if (panel != null) return panel.serverMs();
         double s = BudgetClientState.serverMs();
         if (s >= 0) return s;
         try { return Config.FORMULA_BUDGET_MS.get(); }
@@ -91,15 +147,19 @@ final class EditorSettingsBudgetTab {
     }
 
     /** 调整权限以服务端裁定为准。 / Adjustability follows the server's ruling. */
-    private static boolean canAdjust() { return BudgetClientState.canAdjust(); }
+    private boolean canAdjust() { return panel == null && BudgetClientState.canAdjust(); }
 
     // ── 输入框 / the value box ──
 
     private void ensureBox() {
         if (valueBox != null) return;
         valueBox = new EditBox(h.font(), boxX, boxY, BOX_W, BOX_H, net.minecraft.network.chat.Component.literal("budget"));
-        valueBox.setMaxLength(6);
+        valueBox.setMaxLength(BOX_LENGTH);
         valueBox.setBordered(false);
+        if (panel != null) {
+            valueBox.setEditable(false);
+            return;
+        }
         valueBox.setResponder(text -> pending = parse(text));
         valueBox.setValue(fmt(currentMs()));
     }
@@ -135,12 +195,13 @@ final class EditorSettingsBudgetTab {
 
     /** Enter = 应用，方向键 = 步进，其余按键转发输入框。 / Enter applies, the arrow keys step, everything else goes to the box. */
     boolean boxKeyPressed(int key, int sc, int mod) {
+        if (panel != null) return false;
         if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) { apply(); return true; }
         if (key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_DOWN) { step(key == GLFW.GLFW_KEY_UP ? 1 : -1); return true; }
         return valueBox.keyPressed(key, sc, mod);
     }
 
-    boolean boxCharTyped(char ch, int mod) { return valueBox.charTyped(ch, mod); }
+    boolean boxCharTyped(char ch, int mod) { return panel == null && valueBox.charTyped(ch, mod); }
 
     // ── 渲染 / rendering ──
 
@@ -152,10 +213,10 @@ final class EditorSettingsBudgetTab {
         viewportTop = cy;
         viewportBottom = h.h() - 8;
         if (viewportRight <= viewportLeft || viewportBottom <= viewportTop) return;
-        repeat();
+        if (panel == null) repeat();
 
         var description = font.split(FormattedText.of(I18n.get(BUDGET + "desc1") + "\n" + I18n.get(BUDGET + "desc2")), contentW);
-        boolean adjustable = canAdjust();
+        boolean adjustable = showControls();
         int total = 15 + description.size() * 12 + 6 + HERO_H + 10 + KNOB_H + 12
             + (adjustable ? BOX_H + 6 + BOX_H : 12) + 8;
         maxScroll = Math.max(0, total - (viewportBottom - viewportTop));
@@ -171,14 +232,17 @@ final class EditorSettingsBudgetTab {
         ly += 6;
 
         // 同步落点闪烁：时间戳一变就高亮 800ms。 / Sync-landing flash: a stamp change highlights for 800 ms.
-        long stamp = BudgetClientState.syncStamp();
-        if (stamp != seenSyncStamp) { seenSyncStamp = stamp; flashUntil = stamp + 800; }
-        boolean flash = System.currentTimeMillis() < flashUntil;
+        if (panel == null) {
+            long stamp = BudgetClientState.syncStamp();
+            if (stamp != seenSyncStamp) { seenSyncStamp = stamp; flashUntil = stamp + 800; }
+        }
+        boolean flash = flashing();
         double server = currentMs();
         boolean editing = adjustable && !Double.isNaN(pending) && Math.abs(pending - server) > 1e-9;
         if (!adjustable) unfocusBox();
 
         // 读数：当前值两倍大字，旁边是待应用的值。 / Readout: the current value at double size, the pending one beside it.
+        heroY = ly;
         String hero = fmt(server);
         g.pose().pushPose();
         g.pose().translate(cx, ly, 0f);
@@ -196,7 +260,7 @@ final class EditorSettingsBudgetTab {
             sliderX = cx + SLIDER_INSET;
             sliderW = Math.max(0, contentW - 2 * SLIDER_INSET - KNOB_W);
             sliderY = ly + (KNOB_H - TRACK_H) / 2;
-            drawSlider(g, mx, my, sliderDrag ? pending : cur());
+            drawSlider(g, mx, my, cur());
             ensureBox();
             // 行 1：数值框 + 两个步进钮，框与按钮同高对齐。 / Row 1: the value box + two steppers, one row height.
             ly += KNOB_H + 12;
@@ -209,7 +273,9 @@ final class EditorSettingsBudgetTab {
             // EditBox 无边框时文字画在恰好 getY()，控件整体下移让 8px 文字落在框内居中。
             // With bordered=false EditBox draws the text at exactly getY(), so the widget shifts down to centre it.
             valueBox.setY(boxY + (BOX_H - 8) / 2);
-            valueBox.setTextColor(Double.isNaN(pending) ? error() : textBright());
+            int color = Double.isNaN(pending) ? error() : textBright();
+            if (panel == null) valueBox.setTextColor(color);
+            else valueBox.setTextColorUneditable(color);
             g.fill(boxX, boxY, boxX + BOX_W, boxY + BOX_H, valueBox.isFocused() ? panelHeader() : insetBg());
             g.renderOutline(boxX, boxY, BOX_W, BOX_H, valueBox.isFocused() ? accentBright() : sysBorder());
             valueBox.render(g, mx, my, pt);
@@ -257,12 +323,14 @@ final class EditorSettingsBudgetTab {
     // ── 输入 / input ──
 
     void scroll(double my, double sy) {
+        if (panel != null) return;
         if (my >= viewportTop && my < viewportBottom) scroll = Math.clamp(scroll - (int) Math.signum(sy) * 24, 0, maxScroll);
     }
 
     /** 点击：框内聚焦、框外失焦；滑杆与按钮按下即暂存（应用才发包）。 / Click: focus inside the box, unfocus outside;
      *  the slider and the buttons stage at once (only Apply sends). */
     void handleClick(double mx, double my) {
+        if (panel != null) return;
         if (!canAdjust() || mx < viewportLeft || mx >= viewportRight || my < viewportTop || my >= viewportBottom) {
             unfocusBox();
             return;
@@ -291,11 +359,12 @@ final class EditorSettingsBudgetTab {
 
     /** 拖动滑杆：只暂存。 / Dragging the slider only stages. */
     void dragTo(double mx) {
-        if (sliderDrag) setPending(EditorSettingsSlider.posToValue(mx - sliderX, sliderW));
+        if (panel == null && sliderDrag) setPending(EditorSettingsSlider.posToValue(mx - sliderX, sliderW));
     }
 
     /** 松开鼠标：结束滑杆拖动与长按连发。 / The button went up: end the slider drag and the hold-to-repeat. */
     void release() {
+        if (panel != null) return;
         sliderDrag = false;
         heldStep = -1;
     }

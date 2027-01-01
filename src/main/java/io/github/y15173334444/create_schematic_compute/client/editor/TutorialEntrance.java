@@ -12,10 +12,22 @@ final class TutorialEntrance {
     private final TutorialSpeech greeting = new TutorialSpeech();
     private final long requested = System.nanoTime();
     private long started;
+    private boolean preview;
     private Box close, skip;
     private boolean dismissed;
 
     TutorialEntrance() { TutorialDragon.prepare(); }
+
+    // 中途加入旁观也能从相同位置重播。只传相对时间，不共享本机时钟。
+    // Late viewers join the same point in the replay. Only relative time crosses the wire.
+    int elapsedMillis() {
+        return started == 0 ? 0 : Math.clamp((System.nanoTime() - started) / 1_000_000L, 0, 6499);
+    }
+
+    void seek(int millis) {
+        preview = true;
+        started = System.nanoTime() - Math.clamp(millis, 0, 6499) * 1_000_000L;
+    }
 
     boolean render(GuiGraphics g, Font font, int width, int height, int mx, int my) {
         return render(g, font, width, height, mx, my, false);
@@ -24,7 +36,10 @@ final class TutorialEntrance {
     boolean render(GuiGraphics g, Font font, int width, int height, int mx, int my, boolean intoLesson) {
         long now = System.nanoTime();
         double elapsed = started == 0 ? 0 : (now - started) * 1e-9;
-        if (elapsed >= 6.5) return true;
+        // 等操作者发回指南页，不能在网络延迟时露出旧的搜索结果。
+        // Hold the last frame until the operator sends the guide, keeping stale searches hidden.
+        if (preview) elapsed = Math.min(elapsed, 6.499);
+        else if (elapsed >= 6.5) return true;
         Layout l = new Layout(width, height);
         close = l.close();
         skip = new Box(width - 82, height - 29, 75, 20);
@@ -40,7 +55,7 @@ final class TutorialEntrance {
         boolean ready = TutorialDragon.render(g, x, y, stage.w(), stage.h(), "entrance.full", elapsed, false, null, greeting);
         if (started == 0 && ready) started = now;
         var t = EditorTheme.get();
-        if (!ready && now - requested > 5_000_000_000L) return true;
+        if (!preview && !ready && now - requested > 5_000_000_000L) return true;
         if (a < .9) {
             g.fill(0, wide.bottom(), width, height, opaque(t.panelBg()));
             g.fill(0, wide.bottom(), width, wide.bottom() + 1, t.accent());

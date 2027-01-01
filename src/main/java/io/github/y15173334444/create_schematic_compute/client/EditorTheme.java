@@ -118,6 +118,7 @@ public final class EditorTheme {
      *  The active theme instance: created at class init (factory state first), then the user
      *  palette is loaded from the config file if present. */
     private static final EditorTheme ACTIVE = new EditorTheme(DEFAULT_COLORS.clone());
+    private static final ThreadLocal<EditorTheme> CURRENT = ThreadLocal.withInitial(() -> ACTIVE);
 
     private static final String CONFIG_DIR = "config";
     private static final String CONFIG_FILE = "create_schematic_compute-client.properties";
@@ -128,9 +129,28 @@ public final class EditorTheme {
 
     static { loadColorConfig(); }
 
-    /** 活动主题实例（全局唯一；颜色经实例方法实时读取）。
-     *  The active theme instance (process-wide; colours are read live through instance methods). */
-    public static EditorTheme get() { return ACTIVE; }
+    /** 通常读取本机主题，只有旁观配色页的绘制调用栈使用临时主题。
+     *  Use the local theme except while painting a spectator's palette preview. */
+    public static EditorTheme get() { return CURRENT.get(); }
+
+    /** 从草稿创建独立主题，不修改本机色板。 / Build a detached theme without changing the local palette. */
+    public static EditorTheme preview(int[] draft) {
+        var theme = new EditorTheme(draft.clone());
+        SystemTheme.derive(theme.colors);
+        return theme;
+    }
+
+    /** 取色器和节点预览也读取这份主题，绘制结束即恢复。
+     *  Include nested pickers and node samples, then restore the previous drawing context. */
+    public void drawPreview(Runnable draw) {
+        var previous = CURRENT.get();
+        CURRENT.set(this);
+        try {
+            draw.run();
+        } finally {
+            CURRENT.set(previous);
+        }
+    }
 
     // ── 实例态 / instance state ──
 

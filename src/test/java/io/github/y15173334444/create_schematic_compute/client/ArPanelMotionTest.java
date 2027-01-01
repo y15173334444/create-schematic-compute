@@ -28,6 +28,25 @@ class ArPanelMotionTest {
         return active(Kind.GRAPH, .25f, root);
     }
 
+    @Test void cursorSmoothsWithinSettingsButSnapsOnEntryPageSwitchAndReturn() {
+        var state = new CompoundTag();
+        var page = new CompoundTag();
+        page.putInt("tab", 0);
+        state.put("settings", page);
+        var next = state.copy();
+        next.getCompound("settings").putInt("tab", 2);
+        var graph = graph(new CompoundTag());
+        motion.accept(graph, CAMERA, 0);
+        motion.accept(active(Kind.GRAPH, 0, state), CAMERA, FRAME);
+        assertEquals(0f, motion.sample(FRAME).active().view().u());
+        motion.accept(active(Kind.GRAPH, 1, state.copy()), CAMERA, 2 * FRAME);
+        assertEquals(.5f, motion.sample(2 * FRAME + HALF).active().view().u(), .0001f);
+        motion.accept(active(Kind.GRAPH, 0, next), CAMERA, 3 * FRAME);
+        assertEquals(0f, motion.sample(3 * FRAME).active().view().u());
+        motion.accept(graph, CAMERA, 4 * FRAME);
+        assertSame(graph, motion.sample(4 * FRAME).active());
+    }
+
     @Test void a120FpsSpectatorSeesFourIntermediateFramesBetweenNetworkUpdates() {
         var state = new CompoundTag();
         motion.accept(active(Kind.GRAPH, 0, state), CAMERA, 0);

@@ -6,6 +6,7 @@ import io.github.y15173334444.create_schematic_compute.client.editor.AmplifierMo
 import io.github.y15173334444.create_schematic_compute.client.editor.ArGraphPresentation;
 import io.github.y15173334444.create_schematic_compute.client.editor.ArPanelBenchmarkView;
 import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsScreen;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
 import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
 import io.github.y15173334444.create_schematic_compute.client.editor.MonitorDisplayEditor;
@@ -82,7 +83,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
     private boolean cameraRestored;
     private ArPanelDevices devices;
     private final ArPanelMedia mediaClick = new ArPanelMedia();
-    private @Nullable Screen mediaEditor;
+    private @Nullable Screen childScreen;
+    private int settingsExitKey = GLFW.GLFW_KEY_UNKNOWN;
     private @Nullable GraphNode mediaNode;
     private boolean refresh;
     private boolean dismissOnClose;
@@ -203,11 +205,18 @@ public class ArGraphScreen extends AbstractGraphScreen {
         ArPanelContentSurface.setEditorPainter(panelId, editorPainter);
     }
 
-    // 仅在有观众时构造快照。媒体和跑分各有独立画布，不携带其背后的侧栏或草稿。
-    // Sample only with an audience. Media and benchmark canvases omit hidden graph drafts.
+    // 仅在有观众时构造快照。独立画布不携带背后的侧栏或草稿。
+    // Sample only with an audience. Child canvases omit hidden graph drafts.
     ArPanelPresentation capturePresentation() {
-        if (mediaEditor != null) return new ArPanelPresentation(
-            mediaEditor instanceof NbsEditorScreen ? Kind.NBS : Kind.PIXEL, ArPanelMediaView.capture(mediaEditor));
+        if (childScreen instanceof EditorSettingsScreen settings) {
+            // 复用图模式的可选详情，旧客户端仍能解码并回退到只读图。
+            // An optional graph detail keeps older viewers able to decode and fall back to the graph.
+            var state = new CompoundTag();
+            state.put("settings", settings.capturePanel());
+            return new ArPanelPresentation(Kind.GRAPH, state);
+        }
+        if (childScreen != null) return new ArPanelPresentation(
+            childScreen instanceof NbsEditorScreen ? Kind.NBS : Kind.PIXEL, ArPanelMediaView.capture(childScreen));
         if (isPerfTestRunning()) return new ArPanelPresentation(Kind.BENCHMARK, ArPanelBenchmarkView.capture(editor));
         var state = new CompoundTag();
         var display = layout();
@@ -319,7 +328,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     }
 
     @Override public GraphEditor.CanvasInput canvasInput() { return layout() == null ? null : devices.tools(); }
-    @Override public boolean canStartPerfTest() { return readyForEditing() && layout() == null; }
+    @Override public boolean canStartPerfTest() { return readyForEditing() && childScreen == null && layout() == null; }
     @Override public int getPresenceMode() { return layout() == null ? 0 : 1; }
     @Override public float getPresenceCursorX() { return layout() == null ? -1 : layout().presenceCursorX(); }
     @Override public float getPresenceCursorY() { return layout() == null ? -1 : layout().presenceCursorY(); }
@@ -327,24 +336,37 @@ public class ArGraphScreen extends AbstractGraphScreen {
     @Override public int getPresenceSelectedNodeId() { return layout() == null ? -1 : layout().presenceSelectedNodeId(); }
     @Override public boolean isDisplayDragInProgress() { return layout() != null && layout().displayDragInProgress(); }
 
-    @Override public boolean isPixelEditorOpen() { return mediaEditor != null; }
+    @Override public boolean isPixelEditorOpen() { return mediaNode != null; }
 
     boolean holdsGraphReference() {
-        return isNodeDragInProgress() || isDisplayDragInProgress() || mediaEditor != null;
+        return isNodeDragInProgress() || isDisplayDragInProgress() || mediaNode != null;
     }
 
     // 子编辑器借用当前面板的画布与编辑会话，保留原图、相机、临时 ID 和回执队列。
     // Children borrow this panel's canvas and session, keeping the graph, camera, temp IDs and ACKs.
+    @Override public boolean openEmbeddedSettings() {
+        // 另一按键还在拖图时不能吞掉它的松手事件。
+        // A second button must not steal the release of an ongoing graph drag.
+        if (readyForEditing() && childScreen == null && canvasButtons.size() <= 1
+                && !isPerfTestRunning() && !waitingToClose())
+            openChild(EditorSettingsScreen.forPanel(this::closeChild));
+        return true;
+    }
+
+    private void openChild(Screen child) {
+        childScreen = child;
+        child.added();
+        child.init(minecraft, canvasWidth(), canvasHeight());
+    }
+
     @Override public boolean onNodeBodyClick(GraphNode node) {
         if (!mediaClick.hit(node, System.nanoTime())) return false;
         int owner = editor.ownerNodeId();
         if (!mediaTargetValid(owner, node)) return true;
         mediaNode = node;
-        mediaEditor = node.type == NodeType.MUSIC
+        openChild(node.type == NodeType.MUSIC
             ? new NbsEditorScreen(blockPos, node, this, owner)
-            : new PixelEditorScreen(blockPos, node, this, owner);
-        mediaEditor.added();
-        mediaEditor.init(minecraft, canvasWidth(), canvasHeight());
+            : new PixelEditorScreen(blockPos, node, this, owner));
         return true;
     }
 
@@ -358,20 +380,25 @@ public class ArGraphScreen extends AbstractGraphScreen {
     }
 
     @Nullable HostGraphView mediaView(Screen child, int owner, GraphNode node) {
-        return child == mediaEditor && node == mediaNode && mediaTargetValid(owner, node) ? view : null;
+        return child == childScreen && node == mediaNode && mediaTargetValid(owner, node) ? view : null;
     }
 
     // 失效时不走子屏的保存逻辑。重新取图，清掉未提交的本地笔划或试听修改。
     // Bypass child autosave on invalidation. Fetch a fresh graph to discard uncommitted changes.
     void discardMedia(Screen child) {
-        if (child != mediaEditor) return;
+        if (child != childScreen) return;
         requestRefresh();
         closeMedia(child);
     }
 
     void closeMedia(Screen child) {
-        if (child != mediaEditor) return;
-        mediaEditor = null;
+        if (child == childScreen && mediaNode != null) closeChild();
+    }
+
+    private void closeChild() {
+        Screen child = childScreen;
+        if (child == null) return;
+        childScreen = null;
         mediaNode = null;
         canvasButtons.clear();
         hasLastCanvas = false;
@@ -380,7 +407,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override public void resize(Minecraft mc, int w, int h) {
         super.resize(mc, w, h);
-        if (mediaEditor != null) mediaEditor.resize(mc, canvasWidth(), canvasHeight());
+        if (childScreen != null) childScreen.resize(mc, canvasWidth(), canvasHeight());
     }
 
     // 显示布局在离开会话前提交，断线或换世界时不得发送旧图操作。
@@ -415,8 +442,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
         }
         // 曲目或帧被替换时放弃旧画布，避免把旧帧号上的修改写到新内容。
         // Drop the stale canvas before applying a remote song or frame replacement.
-        if (mediaEditor != null && ArPanelMedia.invalidates(op, editor.ownerNodeId(), mediaNode))
-            closeMedia(mediaEditor);
+        if (mediaNode != null && ArPanelMedia.invalidates(op, editor.ownerNodeId(), mediaNode))
+            closeMedia(childScreen);
         super.onRemoteOp(op);
         if (op.type() == OpType.REJECT) requestRefresh();
     }
@@ -448,6 +475,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     @Override
     public void added() {
         cameraRestored = false;
+        settingsExitKey = GLFW.GLFW_KEY_UNKNOWN;
         canvasButtons.clear();
         headerHover = null;
         hasLastCanvas = false;
@@ -495,7 +523,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         // Return the cursor on focus loss so walking or turning cannot stick across windows.
         if (panelDrag.active() && !minecraft.isWindowActive()) cancelPanelDrag();
         if (panelDrag.active() && panelDrag.leaseDue(System.currentTimeMillis())) sendMove();
-        if (mediaEditor != null) mediaEditor.tick();
+        if (childScreen != null) childScreen.tick();
         else super.tick();
     }
 
@@ -512,7 +540,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         // 基类关屏会复位计数，先记录是否需要服务端纠正旁观图。
         // Record a needed spectator correction before the base screen clears the ledger.
         if (view != null && (view.getPendingLocalOps() > 0 || holdsGraphReference())) refresh = true;
-        if (mediaEditor != null) closeMedia(mediaEditor);
+        closeChild();
         super.finishClose(); // 保存面板视角再离开 / publish the panel camera before leaving
     }
 
@@ -534,10 +562,9 @@ public class ArGraphScreen extends AbstractGraphScreen {
             refresh = true;
             view.setPendingLocalOps(0);
         }
-        if (mediaEditor != null) closeMedia(mediaEditor);
+        closeChild();
         if (sessionId > 0) {
-            // 设置页会重新使用本屏，旧会话挂起的临时 id 不得带入新一轮。
-            // Settings can return to this screen. Do not carry old pending ids into the new opening.
+            // 旧会话挂起的临时 id 不得带入新一轮。 / Never carry pending IDs into a later opening.
             editor.onClose();
             editor.clearRemotePresences();
         }
@@ -572,7 +599,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         }
         // 每次实际绘制只驱动一次完整帧，复用建景、运镜、计时、HUD 与报告收尾。
         // Drive one full frame per surface paint, including scene setup, camera, timing, HUD and report.
-        if (mediaEditor != null) mediaEditor.render(g, (int) hoverX, (int) hoverY, 0f);
+        if (childScreen != null) childScreen.render(g, (int) hoverX, (int) hoverY, 0f);
         else super.render(g, (int) hoverX, (int) hoverY, 0f);
     }
 
@@ -620,8 +647,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
         }
         hoverX = hit.cx();
         hoverY = hit.cy();
-        if (mediaEditor != null) {
-            mediaEditor.mouseMoved(hoverX, hoverY);
+        if (childScreen != null) {
+            childScreen.mouseMoved(hoverX, hoverY);
             return;
         }
         super.handleMouseMoved(hoverX, hoverY);
@@ -648,9 +675,9 @@ public class ArGraphScreen extends AbstractGraphScreen {
         if (hit.onContent()) {
             canvasButtons.add(btn);
             rememberCanvas(hit);
-            if (mediaEditor != null) return mediaEditor.mouseClicked(hit.cx(), hit.cy(), btn);
+            if (childScreen != null) return childScreen.mouseClicked(hit.cx(), hit.cy(), btn);
             boolean handled = super.handleMouseClicked(hit.cx(), hit.cy(), btn);
-            if (isPerfTestRunning() || mediaEditor != null) {
+            if (isPerfTestRunning() || childScreen != null) {
                 // 打开子编辑器或开始测试的点击到此结束，松手不透传到新画面。
                 // End the opening press here so its release cannot reach the new content.
                 canvasButtons.clear();
@@ -670,10 +697,10 @@ public class ArGraphScreen extends AbstractGraphScreen {
         return true;
     }
 
-    /** 媒体子屏有独立保存流程，返回图编辑器后才能收回。
-     *  Media editors save on their own close. Dismiss becomes available back in the graph editor. */
+    /** 子屏有独立保存流程，返回图编辑器后才能收回。
+     *  Child screens handle their own saves. Dismiss is available back in the graph editor. */
     public boolean showsDismissButton() {
-        return readyForEditing() && mediaEditor == null && !panelDrag.active()
+        return readyForEditing() && childScreen == null && !panelDrag.active()
             && !isPerfTestRunning() && !waitingToClose();
     }
 
@@ -709,7 +736,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         double[] r = ArPanelViewMath.releasePoint(hasLastCanvas, lastCanvasX, lastCanvasY,
             onContent, onContent ? hit.cx() : 0, onContent ? hit.cy() : 0);
         if (onContent) rememberCanvas(hit);
-        if (mediaEditor != null) return mediaEditor.mouseReleased(r[0], r[1], btn);
+        if (childScreen != null) return childScreen.mouseReleased(r[0], r[1], btn);
         boolean handled = super.handleMouseReleased(r[0], r[1], btn);
         return layout() != null ? layout().handleMouseReleased(r[0], r[1]) : handled;
     }
@@ -735,7 +762,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         rememberCanvas(hit);
         hoverX = hit.cx();
         hoverY = hit.cy();
-        if (mediaEditor != null) return mediaEditor.mouseDragged(hit.cx(), hit.cy(), btn, d[0], d[1]);
+        if (childScreen != null) return childScreen.mouseDragged(hit.cx(), hit.cy(), btn, d[0], d[1]);
         return super.handleMouseDragged(hit.cx(), hit.cy(), btn, d[0], d[1])
             || (layout() != null && layout().handleMouseDragged(hit.cx(), hit.cy()));
     }
@@ -751,7 +778,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         ArPanelHit hit = panelHit(mx, my);
         if (hit == null) return false;
         if (!hit.onContent()) return hit.onHeader(); // 头栏上滚轮不缩放 / no zoom on the header
-        if (mediaEditor != null) return mediaEditor.mouseScrolled(hit.cx(), hit.cy(), sx, sy);
+        if (childScreen != null) return childScreen.mouseScrolled(hit.cx(), hit.cy(), sx, sy);
         if (layout() != null) return layout().handleMouseScrolled(hit.cx(), hit.cy(), sy);
         return super.handleMouseScrolled(hit.cx(), hit.cy(), sx, sy);
     }
@@ -768,9 +795,18 @@ public class ArGraphScreen extends AbstractGraphScreen {
             else carry.key(minecraft.options, key, sc, true);
             return true;
         }
+        // 长按 Esc 或用空格确认退出，重复事件和字符不能传到背后的图。
+        // Keep repeats and the character from a Space confirmation out of the graph.
+        if (settingsExitKey != GLFW.GLFW_KEY_UNKNOWN && key == settingsExitKey) return true;
+        settingsExitKey = GLFW.GLFW_KEY_UNKNOWN;
+        if (childScreen instanceof EditorSettingsScreen settings) {
+            settings.keyPressed(key, sc, mod);
+            if (childScreen == null || key == GLFW.GLFW_KEY_ESCAPE) settingsExitKey = key;
+            return true;
+        }
         // 保留子编辑器的 Alt 手势，例如 NBS 网格缩放。
         // Preserve child shortcuts, including Alt gestures on the NBS grid.
-        if (mediaEditor != null) return mediaEditor.keyPressed(key, sc, mod);
+        if (childScreen != null) return childScreen.keyPressed(key, sc, mod);
         // 自由光标模式下 Alt 转视角。 / Alt turns the camera in free-cursor mode.
         if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_ALT || key == org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_ALT) {
             looking = true;
@@ -782,12 +818,17 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override
     public boolean handleKeyReleased(int key, int sc, int mod) {
+        if (settingsExitKey != GLFW.GLFW_KEY_UNKNOWN && settingsExitKey == key) {
+            settingsExitKey = GLFW.GLFW_KEY_UNKNOWN;
+            if (childScreen instanceof EditorSettingsScreen settings) settings.keyReleased(key, sc, mod);
+            return true;
+        }
         if (!readyForEditing() || isPerfTestRunning()) return true;
         if (panelDrag.active()) {
             carry.key(minecraft.options, key, sc, false);
             return true;
         }
-        if (mediaEditor != null) return mediaEditor.keyReleased(key, sc, mod);
+        if (childScreen != null) return childScreen.keyReleased(key, sc, mod);
         if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_ALT || key == org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_ALT) {
             looking = false;
             return true;
@@ -796,8 +837,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
     }
 
     @Override protected boolean handleCharTyped(char ch, int mod) {
-        if (panelDrag.active()) return true;
-        if (mediaEditor != null) return mediaEditor.charTyped(ch, mod);
+        if (panelDrag.active() || settingsExitKey != GLFW.GLFW_KEY_UNKNOWN) return true;
+        if (childScreen != null) return childScreen.charTyped(ch, mod);
         return !readyForEditing() || super.handleCharTyped(ch, mod);
     }
 
@@ -815,7 +856,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     // ── 准星放置 / Crosshair placement ──
 
     @Override protected boolean allowsIdleMode() {
-        return !panelDrag.active() && super.allowsIdleMode();
+        return childScreen == null && !panelDrag.active() && super.allowsIdleMode();
     }
 
     private void beginPanelDrag() {

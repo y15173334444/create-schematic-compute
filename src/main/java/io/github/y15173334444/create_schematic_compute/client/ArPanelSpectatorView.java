@@ -5,6 +5,7 @@ import io.github.y15173334444.create_schematic_compute.client.editor.AmplifierMo
 import io.github.y15173334444.create_schematic_compute.client.editor.ArGraphPresentation;
 import io.github.y15173334444.create_schematic_compute.client.editor.ArPanelBenchmarkView;
 import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsScreen;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
 import io.github.y15173334444.create_schematic_compute.client.editor.RadarSettingsSource;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface;
@@ -45,6 +46,7 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
     private ArGraphPresentation graph;
     private ArPanelMediaView media;
     private ArPanelBenchmarkView benchmark;
+    private EditorSettingsScreen.Preview settings;
     private ArPanelDevices devices;
     private Kind kind;
     private long epoch;
@@ -64,6 +66,7 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
         graph = new ArGraphPresentation();
         media = new ArPanelMediaView();
         benchmark = new ArPanelBenchmarkView();
+        settings = null;
         devices = new ArPanelDevices(host, ignored -> {});
         this.editor = new GraphEditor(host, screen, true);
         this.editor.setSpectatorView(true);
@@ -106,8 +109,12 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
             var active = sample.active();
             var camera = sample.camera();
             var view = active.view();
-            if (kind != view.kind() || epoch != active.epoch() || owner != camera.ownerNodeId())
+            boolean inSettings = view.kind() == Kind.GRAPH && active.state().contains("settings");
+            if (kind != view.kind() || epoch != active.epoch() || owner != camera.ownerNodeId()
+                    || inSettings != (settings != null)) {
                 reset(view.kind(), active.epoch(), camera.ownerNodeId());
+                if (inSettings) settings = new EditorSettingsScreen.Preview();
+            }
             screen.width = view.width();
             screen.height = view.height();
             restore(camera);
@@ -139,9 +146,11 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
             : new FittedGraphics(mc, target, width, height, screen.width, screen.height);
         g.enableScissor(0, 0, screen.width, screen.height);
         try {
-            if (kind == Kind.GRAPH || kind == Kind.DISPLAY) devices.restorePreview(state.getCompound("devices"));
+            if (settings == null && (kind == Kind.GRAPH || kind == Kind.DISPLAY))
+                devices.restorePreview(state.getCompound("devices"));
             boolean drawn = switch (kind) {
-                case GRAPH -> graph.render(state.getCompound("graph"), editor, g, mx, my);
+                case GRAPH -> settings == null ? graph.render(state.getCompound("graph"), editor, g, mx, my)
+                    : settings.render(state.getCompound("settings"), mc, g, screen.width, screen.height, mx, my);
                 case DISPLAY -> {
                     var display = devices.display();
                     var sidebar = state.getCompound("graph");
