@@ -15,7 +15,7 @@
 
 > 以下条目由代码调研标出，撰写文案时已按代码口径处理，仍有待人工复核或后续修复：
 > - BOOL 真值阈值为「>0」与 README 旧表述「>0.5」不符，以代码为准；其它布尔判定一律 >0.5。
-> - FUSE 实测可再触发间隔 = cooldown+1（README「≈2+cooldown」为近似措辞）；输出脉冲已修正为真正的 2 tick。
+> - FUSE 输出两拍脉冲，第二拍开始冷却。持续高电平下的触发间隔为 `cooldown + 1` 拍。
 > - ENCODER 生产侧宿主此前漏接 setEncoderView 导致实机恒输出 0——已修复（齿轮箱构造器现注入编码器视图）。2026-09-13 复核发现仍有第二处漏洞：子图求值器不继承宿主注入，**封装内**的 ENCODER 依旧恒 0、运动指令静默丢失——已修复（子图求值器创建时继承 encoderView/commandSink/radarPos，`GearboxNodesEvalTest` 有回归用例）。
 > - POSE_CONVERT 的旋转正方向 / A、B 坐标轴系对应未在代码中注释，文案只描述其数学变换。
 > - ACCELERATION / VELOCITY 的分量正方向与量纲（blocks/tick 系 vs m/s）代码口径不一，以实机为准。
@@ -435,11 +435,11 @@ OR: outputs 1 when either A or B exceeds 0.5, else 0. The 1/0 outputs of BOOL an
 
 **说明（中文）**
 
-私有信号输入：按频道名从进程级共享表读取一个浮点值。服务端任意位置同名 PRIVATE_OUT 写入的值这里都能读到——适合跨方块/跨计算机协调（读写先后随各宿主自己的求值节拍）。频道名最多 32 字符。频道承载音频时（PRIVATE_OUT 接音频源），输出引脚文本显「音频」、引脚染音频青色；浮点频道显「值」、引脚金色——文本与着色同源判定。
+从同一维度内的同名私有信号输出读取一路信号。展开节点，填入频道名（1–32 个字符），从右侧引脚接到下游。多个输入可以一起读同一频道。引脚随发送端接线显示类型，默认配色为数值金色、向量品红、音频青色。灰色表示尚未声明类型。
 
 **Description (English)**
 
-Private signal input: reads a single float from a process-wide table by channel name. Any PRIVATE_OUT with the same name anywhere on the server is visible here — cross-block, cross-computer coordination (reads follow each host's own tick order). Channel names are up to 32 characters. When the channel carries audio (the PRIVATE_OUT is fed an audio source), the output pin text shows Audio and the pin tints teal; float channels show Val with the gold pin — text and tint share one predicate.
+Read one signal from a Private Signal Output in the same dimension. Expand the node, enter the matching channel name (1–32 characters) and wire the right pin to the next node. Multiple inputs can listen to the same channel. The default pin colors are gold for numbers, magenta for vectors, teal for audio and gray for an undeclared type.
 
 ---
 
@@ -450,131 +450,131 @@ Private signal input: reads a single float from a process-wide table by channel 
 
 **说明（中文）**
 
-私有信号输出：每个 tick 把图内值写入同名频道（覆盖式写入），供任意宿主上的同名 PRIVATE_IN 读取。频道是单值、无频段结构，多个同名输出共享同一频道属正常现象（不是冲突）。方块卸载时频道会被清理。输入引脚承载音频（对端为音频源）时引脚文本显「音频」、引脚染音频青色；浮点显「值」、引脚金色——文本与着色同源判定。
+展开节点，为频道取名（1–32 个字符），再把数值、向量或音频源接到左侧引脚。一个私有频道只传一路信号。同一维度内同名的私有信号输出会冲突，标有冲突的节点不会写入。收发端靠频道名配对，中间无需连线。两台设备的读写顺序取决于各自的求值时机。
 
 **Description (English)**
 
-Private signal output: writes the graph value into the named channel every tick (overwrite semantics), readable by any same-named PRIVATE_IN on any host. Channels hold a single value with no band structure, so several same-named outputs sharing one channel is normal, not a conflict. Channels are cleaned up when the block unloads.
+Expand the node, name the channel (1–32 characters) and connect a number, vector or audio source to the left pin. Each private channel carries one signal. Duplicate private publishers in the same dimension cause a conflict. A node marked as conflicting cannot write. The matching input needs no wire to the publisher. Each device reads or writes when its graph runs.
 
 ---
 
 ## 30. 总线输入/BUS_IN / Bus Input
 
 - **枚举名 / Type**: `BUS_IN` · 稳定 id: `bus_in`
-- **接口 / Interface**: 0 入 in → 0 出 out
+- **接口 / Interface**: 无固定引脚，每个频段 1 出 / No fixed pins, one output per band
 
 **说明（中文）**
 
-总线输入：从同名 BUS_OUT 注册的频道按频段名读取一组值——每个频段对应一个输出引脚（引脚出现在编辑区内，不在节点体上）。频段由对端 BUS_OUT 定义，本侧只读；频道未注册时输出全 0。适合跨方块/跨设备共享多路信号。
+展开节点，填写同一维度内总线输出的频道名。频段列表由总线输出定义，在这里只读。每行右侧有一个独立的输出引脚。例如在 `drive` 频道里，从 `rpm` 行取转速，从 `temp` 行取温度，向量和音频也各用一行。
 
 **Description (English)**
 
-Bus input: reads a banded channel owned by a same-named BUS_OUT — one output pin per band (the pins live in the edit panel, not on the node body). Bands are defined by the peer BUS_OUT and are read-only here; unregistered channels output zeros. Share multiple signals across blocks and devices.
+Expand the node and enter the name of a Bus Output in the same dimension. The publisher defines the read-only list of bands. Each row has its own output pin on the right. On the `drive` channel, for example, read speed from `rpm` and temperature from `temp`. Vector and audio signals each use their own row too.
 
 ---
 
 ## 31. 总线输出/BUS_OUT / Bus Output
 
 - **枚举名 / Type**: `BUS_OUT` · 稳定 id: `bus_out`
-- **接口 / Interface**: 0 入 in → 0 出 out
+- **接口 / Interface**: 无固定引脚，每个频段 1 入 / No fixed pins, one input per band
 
 **说明（中文）**
 
-总线输出：注册一个频道，并把图内各频段的值实时写入（每频段一个编辑区输入引脚），全局立即可见。频道注册权归首个注册者，第二台同名的 BUS_OUT 会显示冲突且不写入。频道名 <=32、频段名 <=16 字符，频段数上限 64。
+展开节点，填写频道名（1–32 个字符）。点 `+` 新增频段，给各行起不同的名字（每个最多 16 个字符，最多 64 行）。把信号源接到对应行左侧的引脚。同一条总线可以同时传数值、向量和音频。同一维度内同名的总线输出会冲突，标有冲突的节点不会写入。
 
 **Description (English)**
 
-Bus output: registers a channel and streams its banded values from the graph (one edit-panel input pin per band), visible globally in real time. Channel ownership belongs to the first registrant; a second same-named BUS_OUT is flagged as a conflict and does not write. Channels <=32 and bands <=16 characters, up to 64 bands.
+Expand the node and name the channel (1–32 characters). Click `+` to add bands and give each a distinct name of up to 16 characters. A channel supports up to 64 bands. Connect each source to the left pin of its row. One bus can carry numbers, vectors and audio together. Duplicate bus publishers in the same dimension cause a conflict. A node marked as conflicting cannot write.
 
 ---
 
 ## 32. 延时 / Delay
 
 - **枚举名 / Type**: `DELAY` · 稳定 id: `delay`
-- **接口 / Interface**: 1 入 in → 1 出 out · 参数 params: `ticks`
+- **接口 / Interface** 1 入 `in` → 1 出 `out` · 参数 / Parameter `ticks`
 
 **说明（中文）**
 
-延时：把输入数值原样（任意浮点、可负）延后 N 个 tick 输出。ticks 默认 10，可展开编辑或连线覆盖（<=0 按 1）。新建队列的头几个 tick 输出 0，队列填满前会比标称延时提前。适合对齐时序或过滤瞬时尖峰。
+每拍先输出队首的值，再存入本拍输入。新建时队列为空，首拍输出 0，随后连续输出第一个输入值，持续指定的拍数。填满后，输入原样延后指定拍数输出，包括负数和单拍脉冲。刻数 ticks 默认 10，可手填或接线覆盖，舍去小数后最少为 1。设为 3 时，依次输入 7、−2、5、0、0，得到 0、7、7、7、−2。
 
 **Description (English)**
 
-Delay: passes the input through unchanged (any float, negatives included) and emits it N ticks later. ticks defaults to 10 and is editable/wire-overridable (<=0 → 1). A fresh queue outputs 0 and reaches its nominal latency only once filled. Timing alignment or spike filtering.
+Each tick outputs the oldest value before storing the new input. An empty queue outputs 0 on the first tick, then outputs the first input for the specified number of ticks. Once full, it delays every value unchanged, including negatives and single-tick pulses. The Ticks setting defaults to 10. A wire overrides the manual setting. The value is truncated to an integer with a minimum of 1. At 3 ticks, inputs 7, −2, 5, 0, 0 produce 0, 7, 7, 7, −2.
 
 ---
 
 ## 33. 锁存器 / Latch
 
 - **枚举名 / Type**: `LATCH` · 稳定 id: `latch`
-- **接口 / Interface**: 2 入 in → 1 出 out · 参数 params: `default`
+- **接口 / Interface** 2 入 `S`, `R` → 1 出 `out` · 无参数引脚 / No parameter pins
 
 **说明（中文）**
 
-S/R 锁存器：s 大于 0.5 置位、否则 r 大于 0.5 复位（电平触发，s 优先），输出严格 0/1。无连线参数，「当前状态」行是行内按钮：点击在置位/复位间手动切换——运行中即时生效（后续 s/r 电平仍按 s 优先覆盖它），停机时改的是持久化的当前态，下次运行从它续算。持续高 s 会一直保持置位。状态跨编译与编辑保留，删除节点后撤销会恢复删除时刻的状态。适合保持/门闩逻辑。
+新建时处于复位状态。每拍检查 S 和 R，大于 0.5 算高。S 高时置位，输出 1。仅 R 高时复位，输出 0。两者都高时 S 优先，都低时保持原值。点击「当前状态」可手动切换，下一拍仍按 S 和 R 决定输出。停机时的选择会保留到下次运行。编辑、重新编译或撤销删除都会保留状态。default 仅为兼容旧存档保留，不能接线。
 
 **Description (English)**
 
-S/R latch: s > 0.5 sets it, otherwise r > 0.5 resets it (level-triggered, s wins); the output is strictly 0/1. No pins, and one row switch — the current state: clicking it manually flips between set and reset, effective immediately while running (s/r levels still override per s priority) and persisting as the current state while stopped, which is where the next run picks up. A sustained high s keeps it set. State survives recompiles and edits; undoing a deletion restores the state as of the removal. Hold/latch logic.
+A new latch starts at 0. Each tick, inputs above 0.5 count as high. A high S sets the output to 1. A high R resets it to 0 when S is low. S wins if both are high. If both are low, the output stays unchanged. Click Current to toggle the state by hand. S and R take effect again on the next tick. Changes made while stopped carry over to the next run. The state survives edits, recompiles and undoing a deletion. The default slot is for old saves only and has no pin.
 
 ---
 
 ## 34. T 触发器 / T Flip-Flop
 
 - **枚举名 / Type**: `T_FLIPFLOP` · 稳定 id: `t_flipflop`
-- **接口 / Interface**: 1 入 in → 1 出 out · 参数 params: `default`
+- **接口 / Interface** 1 入 `in` → 1 出 `tog` · 无参数引脚 / No parameter pins
 
 **说明（中文）**
 
-T 触发器：输入上升沿（低→高，按 >0.5 判高）翻转一次输出，持续高电平只翻一次；输出严格 0/1。「当前状态」行是行内按钮：点击手动翻转当前输出态——运行中即时生效（后续上升沿照常再翻），停机时改的是持久化的当前态，下次运行从它续算。状态跨编译与编辑保留，删除节点后撤销会恢复删除时刻的状态。适合二分频或做切换状态。
+新建时输出 0。首拍只记录输入电平，即使输入已高也不翻转。此后每次输入从 0.5 或以下升到大于 0.5，输出就在 0 和 1 之间切换一次。持续高电平不会重复触发。点击「当前状态」可手动切换，下次上升沿会再次翻转。停机时的选择会保留到下次运行。编辑、重新编译或撤销删除都会保留状态。default 仅为兼容旧存档保留，不能接线。
 
 **Description (English)**
 
-T flip-flop: each rising edge (low→high, judged at > 0.5) toggles the output once; a sustained high toggles only once. Output is strictly 0/1. The current-state row is a row switch: clicking it manually flips the output state — effective immediately while running (the next rising edge flips it again as usual) and persisting as the current state while stopped, which is where the next run picks up. State survives recompiles and edits; undoing a deletion restores the state as of the removal. Divide-by-two or state toggling.
+A new flip-flop starts at 0. Its first tick records the input level without toggling, even if the input is high. After that, each rise from 0.5 or less to more than 0.5 toggles the output between 0 and 1. Holding high causes no further toggles. Click Current to toggle by hand. The next rising edge toggles it again. Changes made while stopped carry over to the next run. The state survives edits, recompiles and undoing a deletion. The default slot is for old saves only and has no pin.
 
 ---
 
 ## 35. 脉冲延长 / Pulse Extender
 
 - **枚举名 / Type**: `PULSE_EXTEND` · 稳定 id: `pulse_extend`
-- **接口 / Interface**: 1 入 in → 1 出 out · 参数 params: `ticks`
+- **接口 / Interface** 1 入 `in` → 1 出 `pulse` · 参数 / Parameter `ticks`
 
 **说明（中文）**
 
-脉冲延长（可重触发单稳）：输入拉高后，输出保持高 ticks 个 tick；期间再次拉高会重新计时（持续高 = 输出恒高）。ticks 默认 10，可编辑或连线覆盖（<=0 按 1）。把短脉冲拉长给后续时序逻辑使用。
+每当输入大于 0.5，本拍立即输出 1 并重新计时。保持时长包含最后一次输入为高的那一拍，计时结束后输出 0。刻数 ticks 默认 10，可手填或接线覆盖，舍去小数后最少为 1。设为 3 时，依次输入 1、0、1、0、0、0，得到 1、1、1、1、1、0。
 
 **Description (English)**
 
-Pulse extender (retriggerable one-shot): a high input drives the output high for ticks ticks; pulling it high again restarts the timer, so a sustained input stays high. ticks defaults to 10, editable/wire-overridable (<=0 → 1). Stretch short pulses for downstream sequential logic.
+Every tick with input above 0.5 sets the output to 1 and restarts the timer. The last high tick counts as the first tick of the hold. The output returns to 0 when the timer expires. The Ticks setting defaults to 10. A wire overrides the manual setting. The value is truncated to an integer with a minimum of 1. At 3 ticks, inputs 1, 0, 1, 0, 0, 0 produce 1, 1, 1, 1, 1, 0.
 
 ---
 
 ## 36. 循环 / Loop
 
 - **枚举名 / Type**: `LOOP` · 稳定 id: `loop`
-- **接口 / Interface**: 1 入 in → 1 出 out · 参数 params: `count, interval`
+- **接口 / Interface** 1 入 `in` → 1 出 `clk` · 参数 / Parameters `count`, `interval`
 
 **说明（中文）**
 
-循环脉冲发生器：输入上升沿（且处于空闲）启动后，每 interval 个 tick 输出一拍 1 tick 的高脉冲，共 count 次，从 clk 发出。count/interval 默认 5/10，可编辑或连线覆盖（<=0 按 1）。运行期间忽略新的上升沿，中途回落也不打断已启动的序列。
+空闲时，输入从低变高就启动一轮循环。大于 0.5 算高，新建时首拍为高也会启动。每隔指定拍数，clk 输出一拍 1，达到指定次数后停止。触发拍计入第一个间隔。次数 count 设为 2、间隔 interval 设为 3 时，只有第 3、6 拍输出 1，其余拍输出 0。中途拉低不会打断循环，新的上升沿会被忽略。持续高电平不会启动下一轮。次数和间隔默认分别为 5 和 10，可手填或接线覆盖，舍去小数后最少为 1。
 
 **Description (English)**
 
-Loop pulse train: a rising edge (while idle) starts a run that emits a one-tick high every interval ticks, count times, on clk. count/interval default to 5/10 and are editable/wire-overridable (<=0 → 1). New rising edges are ignored while running, and dropping the input does not cancel the train.
+An idle loop starts on a rising edge. Inputs above 0.5 are high, and a new node also starts if its first input is high. Each interval ends with a one-tick pulse on clk until the pulse count is reached. The trigger tick counts toward the first interval. With Count 2 and Interval 3, clk outputs 1 on ticks 3 and 6 and 0 otherwise. A running loop ignores new edges and completes even if the input falls. Holding high does not start another run. Count defaults to 5 and Interval to 10. Wires override manual settings. Both values are truncated to integers with a minimum of 1.
 
 ---
 
 ## 37. 保险 / Safety Timer
 
 - **枚举名 / Type**: `FUSE` · 稳定 id: `fuse`
-- **接口 / Interface**: 1 入 in → 1 出 out · 参数 params: `cooldown`
+- **接口 / Interface** 1 入 `in` → 1 出 `pulse` · 参数 / Parameter `cooldown`
 
 **说明（中文）**
 
-保险 / 安全定时器：触发后先输出 2 tick 脉冲，再进入 cooldown 冷却，冷却结束才允许再次触发。持续高输入会把它变成门控脉冲发生器（每冷却完触发一次）。cooldown 默认 40 tick，可编辑或连线覆盖（<=0 按 1）；实测可再触发间隔为 cooldown+1。防止同一事件在冷却期内重复触发。
+空闲时输入大于 0.5，立即连续输出两拍 1，即使输入随即变低也会发完。从脉冲的第二拍开始冷却，冷却期间忽略新触发。持续高电平每隔 cooldown + 1 拍自动触发一次。持续输入 1、冷却设为 5 时，第 1、2 拍输出 1，第 3 至 6 拍输出 0，第 7 拍再触发。冷却默认 40 拍，可手填或接线覆盖，舍去小数后最少为 1。
 
 **Description (English)**
 
-Fuse / safety timer: after triggering it emits a 2-tick pulse and then cools down for cooldown ticks before it may fire again. A sustained high input turns it into a gated pulse generator (it fires once per cool-down). cooldown defaults to 40 ticks, editable/wire-overridable (<=0 → 1); the measured re-fire interval is cooldown+1. Keep one-shot events from re-triggering within the cool-down.
+When the timer is idle, an input above 0.5 immediately starts a two-tick pulse. The pulse finishes even if the input drops. Cooldown starts on the second tick of the pulse and blocks new triggers. With the input held high, the period is cooldown + 1 ticks. With Cooldown set to 5, the output is 1 on ticks 1 and 2, then 0 on ticks 3 through 6. It fires again on tick 7. Cooldown defaults to 40 ticks. A wire overrides the manual setting. The value is truncated to an integer with a minimum of 1.
 
 ---
 
@@ -585,11 +585,11 @@ Fuse / safety timer: after triggering it emits a 2-tick pulse and then cools dow
 
 **说明（中文）**
 
-保留小数：把输入四舍五入到 N 位小数。decimals 参数可展开编辑或连线覆盖，默认 2；只钳下限不钳上限，取值极大时可能溢出为 NaN/∞。负半值向正取整（round(-1.5) = -1）。适合量化显示或输出前的数据。
+将输入舍入到指定的小数位数。小数位 decimals 默认 2，可手填或接线覆盖。位数舍去小数部分，最少为 0。恰好居中时取较大的数，例如保留 0 位时，1.5 得到 2，−1.5 得到 −1。位数过大时结果可能失真，甚至变为 0。
 
 **Description (English)**
 
-Round: rounds the input to N decimals. decimals is editable/wire-overridable and defaults to 2; it is only floor-clamped, so extreme values can overflow to NaN/∞, and -1.5 rounds to -1. Quantise displayed or exported values.
+Rounds the input to the specified number of decimal places. Decimals defaults to 2. A wire overrides the manual setting. The count is truncated to an integer with a minimum of 0. Ties go to the larger value. With 0 decimal places, 1.5 rounds to 2 and −1.5 rounds to −1. Very large counts can give inaccurate results or even 0.
 
 ---
 
@@ -675,11 +675,11 @@ Arccosine: input a ratio within [-1,1] and get an angle in [0,180] degrees. Othe
 
 **说明（中文）**
 
-四象限反正切：引脚 0 是 y、引脚 1 是 x（注意顺序），输出 (-180,180] 度的方向角。由两个分量求方向时用它；任一输入非有限 → 0。
+上方接 Y 分量，下方接 X 分量。方向角以 X 轴正方向为 0°，逆时针为正，范围为 [−180°, 180°]。Y 接 1、X 接 −1 时输出 135°，两根线对调后输出 −45°。任一输入为非有限数时输出 0。
 
 **Description (English)**
 
-Four-quadrant arctangent: pin 0 is y and pin 1 is x (mind the order); returns the direction angle in (-180,180] degrees. Use it to get a heading from two components; a non-finite input gives 0.
+Connect Y to the top input and X to the bottom. The angle ranges from −180° to 180° inclusive. It starts at 0° on the positive X axis and increases counterclockwise. Y = 1 and X = −1 give 135°. Swapping the wires gives −45°. If either input is non-finite, the output is 0.
 
 ---
 
@@ -825,11 +825,11 @@ Cotangent (1/tan): input in degrees. Near tan ~ 0 singularities (0 degrees +/- k
 
 **说明（中文）**
 
-角度比对（原「角度解绕」）：把 a、b 两路角度（度）的差角 a-b 折进所选区间，无状态、输出有界。+/-180 模式折入 (-180,180]（双向有号差角），0~360 模式折入 [0,360)（0~360 正向角）；区间在编辑区两段切换。跨缠绕缝（如 359 度对 1 度）也给出正确小角。适合比对目标/实际角度、双轴同步差。原「角度解绕」的逐 tick 累计形态已移除（输出会一路涨到几千度，比对不稳定）。
+每拍计算 A − B 的角度差，不累加。可在编辑区切换范围。默认的 +/-180 模式输出 [−180°, 180°] 内的最短有符号角差，正负 180° 都保留原符号。0~360 模式输出 [0°, 360°) 内的正向角差。A 接 359°、B 接 1° 时，两种模式分别输出 −2° 和 358°。
 
 **Description (English)**
 
-Angle Compare (formerly Angle Unwrap): folds the a-b delta of the two angle inputs (degrees) into the picked range, stateless with a bounded output. The +/-180 mode folds into (-180,180] (signed shortest delta), the 0~360 mode into [0,360) (0~360 forward delta); the range is picked with the edit-panel toggle. Correct small deltas across the wrap seam (e.g. 359 vs 1 degrees). Compare target vs actual angles or twin-shaft sync error. The former Angle Unwrap per-tick accumulator is gone (its output ran away into the thousands and compared unstably).
+Computes A − B in degrees each tick without accumulating. Choose the range in the edit panel. The default +/-180 mode gives the shortest signed difference in [−180°, 180°], preserving the sign at either endpoint. The 0~360 mode gives the forward difference in [0°, 360°). With A = 359° and B = 1°, the two modes give −2° and 358° respectively.
 
 ---
 
@@ -855,11 +855,11 @@ Direction: from the world-space difference A→B it outputs yaw/pitch/distance. 
 
 **说明（中文）**
 
-世界坐标：输出宿主方块的世界空间坐标（格），可加偏移。挂在 Sable 结构上时，坐标按结构位姿换算为对主世界有意义的数值；偏移沿方块本地系旋转（+X 为方块右侧、+Z 为前方）。三个偏移 offsetX/Y/Z 可编辑或连线覆盖；无 Sable 时输出方块中心。
+世界坐标输出宿主方块中心的 X、Y、Z，单位为格。在 Sable 结构上，中心点先换算为世界坐标。展开节点可手填 offsetX、offsetY、offsetZ，也可给对应行接线。Y 偏移直接加到高度上，水平偏移随宿主的水平朝向变化。朝向为 0° 时，offsetX 加到 X 上，offsetZ 从 Z 中减去。
 
 **Description (English)**
 
-World position: the host block's world-space coordinates (in blocks), plus optional offsets. On a Sable structure the coordinates convert to main-world values via the structure pose; offsets rotate with the block's local frame (+X = block right, +Z = forward). offsetX/Y/Z are editable or wire-overridable; without Sable the block centre is output.
+World Position reports the host block centre in blocks along X, Y and Z. On a Sable structure, the centre is converted to world coordinates first. Expand the node to set offsetX, offsetY and offsetZ by hand or wire each field. The Y offset adds directly to height. Horizontal offsets follow the host's heading. At 0°, add offsetX to X and subtract offsetZ from Z.
 
 ---
 
@@ -896,15 +896,15 @@ Integrator: samples the levels every interval ticks — plus alone adds step, mi
 ## 59. 公式/FORMULA / Formula
 
 - **枚举名 / Type**: `FORMULA` · 稳定 id: `formula`
-- **接口 / Interface**: 0 入 in → 1 出 out · 参数 params: `warm`
+- **接口 / Interface**: 动态引脚，默认 `A+B` 为 2 入 1 出 / Dynamic pins, 2 in → 1 out for the default `A+B` · 参数 params: `warm`
 
 **说明（中文）**
 
-公式：多行脚本节点，支持赋值、注释、if/while/repeat、vec3 向量与向量函数、@output 命名输出。引脚由脚本自动生成：被读取的名字成为输入（A-Z，最多 26 个）；每个 @output 成为一个输出（最多 16 个，vec3 输出自动展开成 .x/.y/.z 三个标量引脚）；没有 @output 时以最后一行独立表达式为唯一默认输出。warm 参数决定长循环跨 tick 求值时遇到输入变化是继续沿用旧输入还是刷新后接着算。内建 15 个标量函数（三角按度、双曲函数按原值）与 vec3/length/normalize/dot/cross/dist/yaw/pitch；比较 `==`/`!=` 的容差为 1e-6。语法详见 docs/formula-syntax-manual.md。
+公式节点支持赋值、注释、if/while/repeat 和 vec3 向量。脚本中读取过、且没有在脚本内赋值的名字会生成输入引脚，最多 26 个。用 @output 声明输出，vec3 输出会拆为 .x、.y、.z，合计最多 16 个引脚。没有 @output 时，最后一条独立表达式提供默认输出，只有赋值时输出 0。warm 按钮控制长循环跨刻运行时是否刷新输入。内置 15 个标量函数和 vec3、length、normalize、dot、cross、dist、yaw、pitch。三角函数使用角度，双曲函数直接使用原值。比较 `==` 和 `!=` 的容差为 1e-6。详见 docs/formula-syntax-manual.md。
 
 **Description (English)**
 
-Formula: a multi-line scripting node with assignments, comments, if/while/repeat, vec3 vectors and vector functions, and @output named outputs. Pins are derived from the script: every read name becomes an input (A-Z, up to 26); every @output becomes an output (up to 16; vec3 outputs auto-expand into .x/.y/.z scalar pins); with no @output, the last standalone expression is the single default output. The warm parameter decides whether a long cross-tick loop refreshes its inputs when they change mid-run or keeps the old ones. Built-ins: 15 scalar functions (trig in degrees, hyperbolic functions raw) plus vec3/length/normalize/dot/cross/dist/yaw/pitch; `==`/`!=` use a 1e-6 tolerance. Syntax: see docs/formula-syntax-manual.md.
+Formula supports assignments, comments, if/while/repeat and vec3 vectors. A name read but never assigned in the script becomes an input pin, up to 26 pins. Declare outputs with @output. Vector outputs split into .x, .y and .z. The node supports up to 16 output pins in total. Without @output, the last standalone expression supplies the result. Assignments alone return 0. The warm button controls input refresh during loops that span ticks. Built-ins include 15 scalar functions plus vec3, length, normalize, dot, cross, dist, yaw and pitch. Trig functions use degrees and hyperbolic functions take raw values. The tolerance for `==` and `!=` is 1e-6. See docs/formula-syntax-manual.md.
 
 ---
 
@@ -915,11 +915,11 @@ Formula: a multi-line scripting node with assignments, comments, if/while/repeat
 
 **说明（中文）**
 
-姿态换算：把 (pitch_a, yaw_a) 姿态对按 roll 在 pitch/yaw 平面内旋转，输出 (pitch_b, yaw_b)。全部角度单位度；是纯旋转变换，无归一化或有限性守卫。用于把某一参考系的姿态折算到另一参考系，具体轴系对应需结合使用场景确认。
+姿态换算以度为单位，将俯仰和偏航换算成两路输出。pitch_b = sin(roll) × pitch_a + cos(roll) × yaw_a，yaw_b = cos(roll) × pitch_a − sin(roll) × yaw_a。滚转为 0° 时两路交换，90° 时保留俯仰、偏航变号。输出不归一化。
 
 **Description (English)**
 
-Pose convert: rotates the (pitch_a, yaw_a) pair by roll within the pitch/yaw plane, outputting (pitch_b, yaw_b). All angles in degrees; a pure rotation with no normalisation or finiteness guards. Convert an attitude between reference frames — the exact axis conventions depend on the use case.
+Pose Convert uses degrees. The two outputs are pitch_b = sin(roll) × pitch_a + cos(roll) × yaw_a and yaw_b = cos(roll) × pitch_a − sin(roll) × yaw_a. At 0° roll, pitch and yaw swap. At 90°, pitch stays the same and yaw changes sign. Outputs are not normalised.
 
 ---
 
@@ -945,11 +945,11 @@ Keyboard key: outputs 1 while the seated player holds the bound key (strict 0/1)
 
 **说明（中文）**
 
-鼠标摇杆：把鼠标位移转成双轴摇杆，x 水平、y 垂直。默认增量模式：只在鼠标移动的 tick 输出（~满偏 3度/tick，钳 +/-1），停手归零；abs=1 绝对模式把位移累积成带记忆的摇杆位置（钳 +/-1）。仅 FIXED 相机模式且界面关闭时采样，VIEW_DIFFERENCE 模式恒 0。仅控制椅。
+鼠标摇杆把鼠标位移转换成水平 X 和竖直 Y。骑乘控制座椅时，使用固定视角（FIXED）并关闭界面才采样。默认「增量」直接输出本拍位移，每轴约 3° 达到满偏，范围为 −1 到 1。「绝对值」（abs=1）每拍累加该轴增量的一半，位置限制在 −1 到 1。切到视角差（VIEW_DIFFERENCE）后，增量为 0，已累积的绝对位置保持不变。仅控制座椅可用。
 
 **Description (English)**
 
-Mouse joystick: turns mouse movement into a two-axis stick (x horizontal, y vertical). Increment mode (default) reports only while the mouse moves (~3 degrees/tick of movement, clamped +/-1) and returns to zero on rest; abs=1 accumulates movement into a remembered stick position (clamped +/-1). Sampled only in FIXED camera mode with the GUI closed; always 0 in VIEW_DIFFERENCE mode. Control Seat only.
+Mouse Joystick converts mouse movement into horizontal X and vertical Y. It samples movement while riding a Control Seat in FIXED view with the UI closed. Incremental mode reports the current delta, clamped to −1 through 1, with full deflection at about 3° per tick. Absolute mode (abs=1) adds half that delta to the previous position each tick and clamps each axis to the same range. VIEW_DIFFERENCE supplies zero delta, so Absolute holds its position. Control Seat only.
 
 ---
 
@@ -975,11 +975,11 @@ View difference: how far the player's view is from the seat's world-forward, in 
 
 **说明（中文）**
 
-鼠标按键：左/右两路按下状态 0/1，读原始 GLFW 键状态——即便正常点击动作被吞掉也能检测到按下。中键会被采集但不输出。仅控制椅、骑乘时有效。
+鼠标按键读取骑乘者的左键和右键。按住时对应引脚持续输出 1，松开时输出 0。即使游戏拦截了点击动作，节点也能读取 GLFW 的原始按键状态。中键也会被采集，但没有输出引脚。仅控制座椅可用。
 
 **Description (English)**
 
-Mouse buttons: left/right press states (0/1) read from the raw GLFW state, so presses register even though normal click actions are swallowed. The middle button is sampled but not exposed. Control Seat only, while riding.
+Mouse Button reads the rider’s left and right buttons. Each pin stays at 1 while held and reads 0 on release. Raw GLFW button states still register when the game suppresses the click action. The middle button is sampled but has no output pin. Control Seat only.
 
 ---
 
@@ -990,11 +990,11 @@ Mouse buttons: left/right press states (0/1) read from the raw GLFW state, so pr
 
 **说明（中文）**
 
-手柄摇杆：输出 1 号手柄左右摇杆四轴 lx/ly/rx/ry，GLFW 原生范围 +/-1，未做翻转——按手柄惯例向上为负、向下为正。无手柄或无人骑乘时输出 0。仅控制椅。
+手柄摇杆按 LX、LY、RX、RY 的顺序输出 1 号手柄左右摇杆的四个轴。范围为 −1 到 1，沿用 GLFW 的方向，向左或向上为负，向右或向下为正。骑乘者未连接手柄时，新采样的四轴读数均为 0。仅控制座椅可用。
 
 **Description (English)**
 
-Gamepad sticks: the four axes of gamepad 1's left/right sticks (lx/ly/rx/ry), passed through in native +/-1 without inversion — up reads negative and down positive, per the GLFW convention. Zero without a gamepad or rider. Control Seat only.
+Gamepad Joystick reports the left and right sticks of gamepad 1 in LX, LY, RX, RY order. The axes use the native GLFW range of −1 to 1. Left and up are negative, right and down positive. If the rider has no gamepad, new samples report zero on all four axes. Control Seat only.
 
 ---
 
@@ -1035,11 +1035,11 @@ Gamepad triggers: left/right analogue trigger amounts (lt/rt) in 0..1 — negati
 
 **说明（中文）**
 
-世界视角：玩家在世界空间的绝对视线方向——偏航/俯仰（度，yaw 规范到 +/-180）。只在 VIEW_DIFFERENCE 模式更新，并依赖 Sable 写入的实体朝向（子关卡外恒 0）。注意引脚顺序是 yaw、pitch，与「视角差」相反。仅控制椅。
+世界视角仅在控制座椅图中可用，依次输出偏航和俯仰（度），与「视角差」的引脚顺序相反。切到视角差模式（Tab）且找到座椅实体后，偏航为座椅实体偏航加偏航差，再折回 −180° 到 180°。俯仰直接采用收到的俯仰差，座椅倾斜时要留意这一点。普通座椅也能更新。初值为 0，切回固定视角会保留上次读数。
 
 **Description (English)**
 
-World view: the player's absolute view direction in world space as yaw/pitch in degrees (yaw normalised to +/-180). Updated only in VIEW_DIFFERENCE mode and only when Sable writes the entity heading (0 outside a sub-level). Pin order is yaw, pitch — the reverse of View Difference. Control Seat only.
+World View is available on the Control Seat. It outputs yaw then pitch in degrees, reversing the pin order of View Angle. In view difference mode (Tab), when the seat entity is found, its yaw plus the yaw difference wraps to −180° through 180°. Pitch passes through the received pitch difference, which matters on a tilted seat. This also works without Sable. Readings start at zero and hold their last values in fixed view.
 
 ---
 
@@ -1050,11 +1050,11 @@ World view: the player's absolute view direction in world space as yaw/pitch in 
 
 **说明（中文）**
 
-姿态：宿主结构的俯仰 + 横滚（度），不含 yaw。控制椅输出 Sable 子世界 logicalPose 的欧拉角；姿态传感器则推导方块自身在世界中的姿态（pitch 为前向仰角、正 = 抬头，roll 为上向量绕前向轴的倾角）。真实值依赖 Sable 子关卡物理，无 Sable 时输出 0。控制椅与传感器图内可用。
+姿态依次输出俯仰和滚转（度）。控制座椅读取 Sable 子世界的姿态角。姿态传感器还会考虑方块自身的朝向，俯仰是前方的仰角，抬头为正，滚转是绕前向轴的侧倾角。水平静置时两路均为 0。要读传感器的偏航，请用「前方朝向」。
 
 **Description (English)**
 
-Attitude: the host structure's pitch + roll in degrees (yaw is not exposed). On a Control Seat these are the Euler angles of the Sable sub-world logical pose; a Sensor derives the block's own world attitude (pitch = forward elevation, positive = looking up; roll = the up vector's tilt around the forward axis). Real values need a Sable sub-level; 0 without one. Available in Control Seat and Sensor graphs.
+Attitude outputs pitch then roll in degrees. A Control Seat reads the orientation of its Sable sub-level. An Attitude Sensor accounts for its own facing as well. Its pitch is forward elevation, positive upward, and roll is the bank about its forward axis. Both read zero on a level, unrotated structure. Use Forward for sensor yaw.
 
 ---
 
@@ -1065,11 +1065,11 @@ Attitude: the host structure's pitch + roll in degrees (yaw is not exposed). On 
 
 **说明（中文）**
 
-前方朝向：方块面朝方向在世界空间的偏航/俯仰（度，yaw 规范 +/-180）。控制椅侧 = 方块朝向经子世界相对旋转修正；传感器侧由前向向量推导（pitch 上为正）。无 Sable 时控制椅回落为方块 FACING、传感器输出 0。传感器图可用（控制椅编辑菜单未列出它，但拷入的节点仍按座椅侧数据求值）。
+前方朝向在姿态传感器图中可添加。第一路是方块前方的世界偏航（−180° 到 180°），第二路是俯仰，抬头为正。即使没有 Sable，平放的传感器也会按方块朝向给出偏航，例如朝南为 0°、朝西为 90°，此时俯仰为 0°。控制座椅图不提供此节点的新增入口。
 
 **Description (English)**
 
-Forward: the block's facing in world space as yaw/pitch (degrees; yaw normalised to +/-180). On a Control Seat it is the facing corrected by the sub-world's relative rotation; a Sensor derives it from the forward vector with pitch positive upward. Without Sable the seat falls back to the raw block facing and the Sensor outputs 0. Available in Sensor graphs (the Control Seat menu omits it, but pasted copies still evaluate from seat data).
+Forward is available in Sensor graphs. Its first pin gives the block’s world yaw from −180° to 180°. The second gives pitch, positive upward. A level sensor reports its facing even without Sable. South gives 0° yaw and west gives 90°, both with zero pitch. Control Seat graphs do not offer this node for placement.
 
 ---
 
@@ -1080,11 +1080,11 @@ Forward: the block's facing in world space as yaw/pitch (degrees; yaw normalised
 
 **说明（中文）**
 
-加速度：宿主方块本地坐标系的三轴加速度——X 前后、Y 上下、Z 左右。由 Sable 物理的速度每 tick 差分得出（Δt = 1 tick），仅在有 Sable 子关卡数据时有效，否则恒 0。控制椅与传感器图内可用。分量的正方向与量纲以实机为准（代码注释存在 blocks/tick² 与 m/s² 两种口径）。
+加速度在控制座椅和姿态传感器图中可用。X 表示前后、Y 上下、Z 左右，均相对于方块自身。宿主首次采样时记录原始速度，此后用当前与上次的原始速度之差除以 0.05 秒。原始速度来自 Sable 物理采样。某轴速度保持不变时，该轴加速度为 0。计算时用原始值，速度节点的两倍输出不参与差分。
 
 **Description (English)**
 
-Acceleration: the host block's acceleration along its local axes — X front/back, Y up/down, Z left/right — differenced from the Sable physics velocity every tick (Δt = 1 tick). Meaningful only with a Sable sub-level present (0 otherwise). Available in Control Seat and Sensor graphs. Positive directions and exact units follow the build (code comments disagree between blocks/tick² and m/s²).
+Acceleration uses the block’s local axes on a Control Seat or Sensor. X runs front to back, Y up and down, and Z side to side. The first raw Sable velocity sample sets the baseline. Subsequent readings use the change in raw velocity divided by 0.05 seconds. A constant component gives zero acceleration on that axis. The Velocity node’s factor of two does not apply to this calculation.
 
 ---
 
@@ -1095,11 +1095,11 @@ Acceleration: the host block's acceleration along its local axes — X front/bac
 
 **说明（中文）**
 
-速度：宿主方块本地坐标系的三轴速度——X 前后、Y 上下、Z 左右。仅由 Sable 物理每 tick 写入，节点输出为原始值 *2；无 Sable 时恒 0。控制椅与传感器图内可用（v1.1.4+）。分量的正方向与量纲以实机为准。
+速度在控制座椅和姿态传感器图中可用。X 表示前后、Y 上下、Z 左右，均是带符号的本地分量。每路输出为 Sable 原始速度分量的两倍，初始未采样时为 0。例如原始 X 为 0.25，节点就输出 0.5。若下一拍 X 不变，速度仍为 0.5，加速度为 0。
 
 **Description (English)**
 
-Velocity: the host block's velocity along its local axes — X front/back, Y up/down, Z left/right. Written only by Sable physics each tick; the node outputs 2* the raw value and reads 0 without Sable. Available in Control Seat and Sensor graphs (v1.1.4+). Positive directions and exact units follow the build.
+Velocity is available on a Control Seat or Sensor. Its signed local components are X for front and back, Y for up and down, and Z for left and right. Each output is twice the corresponding raw Sable velocity component and starts at zero before sampling. A raw X of 0.25 gives 0.5. If X holds steady on the next tick, velocity stays at 0.5 and acceleration is zero.
 
 ---
 
@@ -1125,11 +1125,11 @@ Split: separates a signed value into its positive and negative parts (both >= 0)
 
 **说明（中文）**
 
-文本：显示器上的静态文本元素。内容在编辑区直接编辑（<=256 字符），颜色/布局/缩放/旋转/层级由显示界面调整（layerIndex 越大越靠前）。无引脚、不参与求值，图不运行也照常显示。仅显示器图。
+文本在显示器上显示固定标签。展开节点可输入最多 256 个字符并设置文字颜色。显示布局可以调整位置、缩放、旋转和层级。文本没有引脚，图停机时仍能显示。
 
 **Description (English)**
 
-Text: a static text element on the Monitor. Edit the copy inline (<=256 chars); colour, layout, scale, rotation and layer are set in the display editor (higher layerIndex renders in front). No pins and no evaluation — it shows even when the graph is not running. Monitor graphs only.
+Text puts a fixed label on a Monitor. Expand the node to type up to 256 characters and choose a color. Use the display layout to position, scale, rotate and layer the label. Text has no pins and stays visible when the graph is off.
 
 ---
 
@@ -1140,11 +1140,11 @@ Text: a static text element on the Monitor. Edit the copy inline (<=256 chars); 
 
 **说明（中文）**
 
-数据显示：把入边数值实时画成文本，保留一位小数（如 12.3），默认绿色。依赖图的运行快照——未运行或快照缺失时不渲染（与静态的 TEXT/IMAGE 不同）。颜色与布局可调。仅显示器图。
+数据显示把「值」输入画成保留一位小数的文字，例如 12.34 显示为 12.3。默认绿色，展开节点可改色。运行快照存在但输入未接线时显示 0.0，图未运行或快照缺失时留空。仅用于显示器。
 
 **Description (English)**
 
-Data display: draws the wired value live as text with one decimal place (e.g. 12.3), green by default. It depends on the graph's evaluation snapshot, so it is skipped while the graph is off (unlike static TEXT/IMAGE). Colour and layout are adjustable. Monitor graphs only.
+Data Display draws the value input on a Monitor with one decimal place, so 12.34 appears as 12.3. Expand the node to change the default green. A running snapshot with no wire shows 0.0. Without a running snapshot the readout is blank.
 
 ---
 
@@ -1155,11 +1155,11 @@ Data display: draws the wired value live as text with one decimal place (e.g. 12
 
 **说明（中文）**
 
-图像：显示器上的像素画布层。双击节点打开像素编辑器绘图（边长 1-32，默认 16*16）。x/y/rotation 三路输入实时驱动平移/旋转：默认每单位信号把画布移动 1% 宽度（moveScaleX/Y 可调），旋转量 = rotation*rotationScale；invertX/invertY 反转对应轴。图未运行时按输入 0 渲染。仅显示器图。
+图像在显示器上显示像素图。双击节点打开像素编辑器，宽高可设为 1 到 32，默认 16×16。X 和 Y 分别控制水平和竖直位移，默认每单位移动屏宽或屏高的百分之一。展开节点可调位移系数和方向。旋转输入乘以旋转系数后加到图层原角度上。图未运行时各输入按 0 处理。
 
 **Description (English)**
 
-Image: a pixel-canvas layer on the Monitor. Double-click the node to draw in the pixel editor (edge 1-32; default 16*16). Inputs x/y/rotation drive pan and rotation live — by default each signal unit shifts the canvas by 1% of its width (moveScaleX/Y adjust this), and rotation = rotation * rotationScale; invertX/invertY flip the axes. With the graph off it renders at zero inputs. Monitor graphs only.
+Image draws pixel art on a Monitor. Double-click to edit the pixels. Width and height each range from 1 to 32 and default to 16. X and Y shift the image by one percent of the screen width and height per unit by default. Expand the node to adjust or invert each axis. Rotation adds its input times the rotation scale to the base angle. Inputs count as zero while the graph is off.
 
 ---
 
@@ -1170,11 +1170,11 @@ Image: a pixel-canvas layer on the Monitor. Double-click the node to draw in the
 
 **说明（中文）**
 
-图像序列：显示器上的多帧像素动画层。x/y 平移、frame 选择帧（四舍五入并钳到有效范围）、rotation 旋转；参数与 IMAGE 相同。像素编辑器带底部帧条：可新建、删除或拖拽重排帧；改尺寸会同步所有帧；删到最后一帧时清空为透明而不是删除帧。帧选择实时依赖求值。仅显示器图。
+图像序列在显示器上显示多帧像素图。四个输入依次控制 X、Y、帧号和旋转。帧条从 1 开始计数，输入索引从 0 开始。信号先四舍五入，再限制在首尾帧之间。图未运行时显示第一帧。双击节点可在像素编辑器底部增删或拖动帧。改尺寸会同步所有帧，删除最后一帧会把它清成透明。
 
 **Description (English)**
 
-Image sequence: a multi-frame pixel animation layer on the Monitor. x/y pan, frame picks the frame (rounded and clamped) and rotation spins it; parameters match IMAGE. The pixel editor has a frame strip — add, delete or drag to reorder; resizing applies to every frame, and deleting the last frame clears it to transparent instead of removing it. Frame selection needs a running graph. Monitor graphs only.
+Image Sequence displays pixel frames on a Monitor. Its inputs are X, Y, frame and rotation, in that order. The frame strip counts from 1, but the input index starts at 0. The input rounds to the nearest integer and stops at the first or last frame if out of range. A stopped graph shows the first frame. Double-click to add, delete or reorder frames on the bottom strip. Resizing affects every frame. Deleting the last frame clears its pixels.
 
 ---
 
@@ -1185,11 +1185,11 @@ Image sequence: a multi-frame pixel animation layer on the Monitor. x/y pan, fra
 
 **说明（中文）**
 
-俯仰梯：显示器 AR-HUD（虚像大屏 HUD 模式）专用的姿态仪表——白地平线随 pitch 上下移动、绿色档线随 roll 绕中心旋转、按 +/-10度 步进画刻度。pitch/roll 输入原样透传到输出（供其它节点复用）。range 决定可视刻度范围、interval 决定刻度间隔（默认 90/5）。仅 HUD 模式渲染。
+俯仰梯在显示器的 HUD 模式下有运行快照时显示。俯仰让白色地平线和绿色档线上下移动，滚转让它们绕固定准星旋转。默认范围为 ±90°，每 5° 一档，在 10° 的整数倍处标数。编辑区可调范围和间隔。两路输出原样传递俯仰和滚转。
 
 **Description (English)**
 
-Pitch ladder: an AR-HUD attitude instrument for the Monitor's HUD mode — the horizon slides with pitch, the green wing bars rotate with roll and scale marks step by +/-10 degrees. pitch/roll pass straight through to the outputs for reuse. range sets the visible scale span and interval the mark spacing (defaults 90/5). Rendered in HUD mode only.
+Pitch Ladder appears in Monitor HUD mode with a running snapshot. Pitch shifts the white horizon and green bars vertically. Roll turns them around the fixed center sight. The default range is ±90° with a bar every 5° and labels at multiples of 10°. Adjust range and interval in the node. Both outputs pass pitch and roll through unchanged.
 
 ---
 

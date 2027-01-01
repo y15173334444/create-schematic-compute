@@ -7,7 +7,8 @@
 > ✅ 2026-12-31 [v31 控制骨架](starry-night-control-rig.md)已接入。17 条控制通道复用 v30 美术定稿，支持离线采样和模拟面捕。<br>
 > ✅ 2026-12-31 定稿已更新至 v30。新增跟线、点头和纠错动作，精修倾听与好奇，保留六条对话转场。[实机验收](#练习动作与实机验收)已通过。<br>
 > ✅ [游戏内交互设计](node-tutorial-design.md)已定稿，涵盖首次登场、右侧教程栏、临时示例图和练习反馈。<br>
-> ✅ 开发版本内置「加法」一课，支持[附属为自有节点注册教程](addon-node-kit-plan.md#14-附属节点教程)。在普通节点图编辑器中悬停画布节点或常驻库磁贴，长按 `W` 进入。<br>
+> ✅ 开发版本内置 75 课，覆盖[节点指南第 4–78 项](node-guide.md#4-加法--add)，支持[附属为自有节点注册教程](addon-node-kit-plan.md#14-附属节点教程)。在普通节点图编辑器中悬停画布节点或常驻库磁贴，长按 `W` 进入。<br>
+> 🔶 [运算与比较 12 课](#运算和比较课自动化验证)、[控制与逻辑 8 课](#控制与逻辑课自动化验证)、[私有信号与总线 4 课](#私有信号与总线课自动化验证)、[时序 6 课](#时序课自动化验证)、[数学与角度 18 课](#数学与角度课自动化验证)、[世界坐标到姿态换算 5 课](#世界坐标到姿态换算自动化验证)、[控制座椅输入 7 课](#键盘按键到手柄扳机自动化验证)、[视角与运动 5 课](#世界视角到速度自动化验证)和[分割与显示器 6 课](#分割和显示器自动化验证)已通过自动化测试，待客户端验收。[四则运算课](#四则运算课验收)已完成实机验收。<br>
 > ✅ 2027-01-01 [航空附属的两课](#附属教程验收)已用 Minecraft 1.21.1 客户端验收。<br>
 > 🔶 本体其余节点和 AR 面板尚未接入。
 
@@ -29,15 +30,115 @@
 
 本体与附属共用课程播放逻辑。[航空附属](https://github.com/y15173334444/csc-aviation)在客户端为「周期变距」和「物理轴承」注册课程。两课随航空附属分发，需要包含 [`CustomNodeTutorials.register` 和 `NodeTutorial.Panel`](addon-node-kit-plan.md#14-附属节点教程) 的新版 CSC。主仓的平均值节点和对白仅保留在 `src/test` 中，用于验证多步演示、九种接线状态和替代解。
 
-加法课使用独立的临时图，和待机动画一样由[编辑器渲染器](code-architecture.md)绘制节点与连线。两个常量展开只读参数框，算式显示在加法节点下方，保留原生引脚标签。
+[四则运算课](node-tutorial-design.md#减法乘法与除法)使用独立的临时图，和待机动画一样由[编辑器渲染器](code-architecture.md)绘制节点与连线。两个常量展开只读参数框，算式显示在运算节点下方，保留原生引脚标签。每课为两个输入的九种接线组合分别预设读数和反馈。客户端只按连线匹配，不运行求值器。
 
-常量 3 先接入 B，玩家可照演示把 5 接到 A，也可对调两个输入，或断开原线后让同一个 5 接到 A 和 B。三种接法均通过。按 `Esc` 或点右上角 × 即可返回原编辑器。
+加法课中，常量 3 先接入 B，玩家可照演示把 5 接到 A，也可对调两个输入，或断开原线后让同一个 5 接到 A 和 B。三种接法均通过。按 `Esc` 或点右上角 × 即可返回原编辑器。
 
 完整克隆构建时，[导出任务](../gradle/tutorial-dragon.gradle)从 v30 定稿提取几何、骨架、贴图和 14 段动画。模组 JAR 在 `assets/create_schematic_compute/tutorial/starry_night.bin` 和 `assets/create_schematic_compute/textures/gui/starry_night.png` 中提供运行时数据，在 `META-INF/LICENSE-StarryNight.txt` 中保留 ARR 原文。模组 JAR 不含 Blockbench 工程，源码 JAR 不含角色资产。仅从 `git archive` 构建时缺少美术源文件，教程可以显示文字和示例图，无法显示角色。
 
 游戏中的 `entrance.full` 播到第 156 帧（6.5 秒）收翼，随后由当前课程接管动作。工程中最后 5 秒的旧倾听仅用于原始登场预览。
 
 对话切换时，洛星遥从上一帧实际显示的姿势开始，用 0.25 秒过渡到正在播放的新片段。混合占用片段开头的 6 帧时间，六条转场仍保持原时长。例如在好奇的偏头动作中途切换到讲解时，头颈会从当前角度逐渐转回。打开对话记录会暂停动作，返回后从原进度继续。
+
+### 分割和显示器自动化验证
+
+2027-01-01，[指南第 73–78 项](node-tutorial-design.md#分割和显示器)完成中英文讲解、演示和可选练习。文本无引脚，其余五课均可练习接线。
+
+- ✅ [分割](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/SplitTutorialTest.java)用服务端求值器复核发生器、分割和探针的五拍结果。检查上游保护、错误接线、删线重试和小窗口引脚标签。
+- ✅ [显示器课程](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/DisplayTutorialTest.java)在 320×240 布局下走完 25 种接线场景，对照服务端求值器检查小屏输入与俯仰梯透传。验证两种满格解法、反序接线、误接反馈和重播复位。
+- ✅ [文本与颜色](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialDisplayPanelTest.java)、[图像和刻度](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialMonitorControlsTest.java)、[小屏](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialMonitorPreviewTest.java)与[屏幕输入](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialScreenTest.java)覆盖编辑、跳过、控件边界和临时图隔离。
+- ✅ 本轮 503 项教程测试全部通过。全量测试 2,803 项通过，0 项失败。本机没有 Cargo，另有 25 项原生公式测试跳过。运行包、源码包和 Javadoc 构建完成，运行包包含洛星遥渲染资源、独立 ARR 声明及中英文课程。
+- 🔶 未启动客户端。待在蓝图计算机、控制座椅、传感器与显示器上检查入口、双语小窗口排版、图像和 HUD 预览。
+- 🔶 [第 79 项封装](node-guide.md#79-封装--encapsulation)教程暂停。等封装支持其他 `pinId` 类型并完成验证后，再按实际引脚类型设计演示和接线练习。
+
+### 世界视角到速度自动化验证
+
+2027-01-01，[指南第 68–72 项](node-tutorial-design.md#世界视角到速度)完成五门中英文课程。覆盖世界视角、姿态、前方朝向、加速度和速度，共 12 路输出。每课支持演示、重播和可选接线练习。
+
+- ✅ [五拍读数](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/InputTutorialTest.java)验证画布和节点库的设备限制、错误接线、占用、删线重接及正确反馈。测试用服务端求值器复核每拍输出及探针读数。用同一组旋转检查方向和姿态，用同一组原始速度检查三轴差分与速度倍率。
+- ✅ [对照表](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialProbeTableTest.java)核对 320×240 和 854×480 的列宽、引脚位置和手势边界，检查狭小画布回退、重播清空和内置脚本权限。同步修订中英文节点指南。
+- 🔶 未启动客户端，待实机检查控制座椅与姿态传感器入口、双语对照表、波形和缩放效果。
+
+### 键盘按键到手柄扳机自动化验证
+
+2027-01-01，[指南第 61–67 项](node-tutorial-design.md#键盘按键到手柄扳机)完成七门中英文课程。每课都能观看演示和练习接线，三课提供可跳过的手调。测试使用模拟数据，未连接真实设备。
+
+- ✅ [输入与探针](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/InputTutorialTest.java)核对画布和节点库的宿主限制。用 320×240 布局逐路拖线，覆盖 14 个输出、错误反馈、输入占用、删线重试与重播。对每路用服务端求值器核对五拍输出、探针历史、末值和变化点，并对照相同鼠标增量在两种模式下的结果。
+- ✅ [模拟按键](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialBindingPanelTest.java)验证先点框再选键、误选重试、拖出取消、缩放和平移、跳过及重播。[屏幕事件](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialScreenTest.java)验证回看时取消待选绑定，改绑与鼠标摇杆切换均不提交原图操作、不写撤销记录。
+- 🔶 本轮未启动客户端。待实机检查中英文小窗口、控制座椅入口、模拟按键高亮和探针波形。
+
+### 世界坐标到姿态换算自动化验证
+
+2027-01-01，[指南第 56–60 项](node-tutorial-design.md#世界坐标到姿态换算)完成五门中英文课程。五课共 58 种接线状态，客户端只显示预设结果。
+
+- ✅ [世界坐标与姿态换算](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/SpatialTutorialTest.java)核对 9 种偏移接法和 4 种滚转接法。检查固定示例宿主、手填值恢复、俯仰与偏航预接线保护和双语近似读数。
+- ✅ [逐拍求值](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TimingTutorialTraceTest.java)核对累计器 9 种和连续积分器 27 种接线，各运行 8 拍。涵盖负数、同时触发、持续高、非采样拍清零和重置后的采样间隔。
+- ✅ [手写公式](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/FormulaTutorialTest.java)用原生多行框验证换行、全角符号、选区替换、错误重试、检查快捷键、回看时冻结和跳过错误草稿。[公式接线](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/FormulaTutorialWiringTest.java)核对 9 种接法的输入、命名输出和读数。
+- 🔶 本轮未启动客户端。待实机检查控制椅和传感器入口、三输入时序表、公式编辑光标和中英文小窗口。
+
+### 数学与角度课自动化验证
+
+2027-01-01，[指南第 38–55 项](node-tutorial-design.md#保留-n-位小数到向量转角度)完成 18 门中英文课程。每课都有演示和接线练习，保留 N 位小数、角度比对与向量转角度还可单独练习编辑区。
+
+- ✅ [接线与读数](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/AdvancedMathTutorialTest.java)覆盖 74 种状态，核对单输入、多解、空脚、接反和同源分线。用真实求值器检查数值、近似精度和保护输出，客户端只使用预设读数。
+- ✅ 反正切 2 的上方 Y、下方 X 标签与参数顺序一致。测试核对 Y 为正负零时的角度，以及角度比对在正负 180° 和正负 540° 时的两档结果。
+- ✅ [原生控件测试](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/NativeTutorialPanelControlsTest.java)覆盖数字框改错、角度按钮重复点击和中间空隙。向量转角度在 320 × 240、854 × 480、1280 × 720 三种布局下核对坐标接线和误接保护。
+- 🔶 本轮未启动客户端。待实机复核中英文小窗口读数、角度分段按钮、坐标引脚高亮和退出后的现场恢复。
+
+### 时序课自动化验证
+
+2027-01-01，[指南第 32–37 项](node-tutorial-design.md#延时到保险)完成中英文脚本。六课都包含编辑区演示、可选手调、接线演示和可选接线练习。临时图中用常量 1 启动上游循环，保留常高和短脉冲两种来源。
+
+- ✅ `TimingTutorialTraceTest` 对 24 种接法使用独立图副本，保留延时队列、状态和计时器，逐拍核对 192 拍。包括 6 种主节点未接线的初始状态和 18 种可回放的接法。
+- ✅ `TimingTutorialInteractionTest` 在 320 × 240、854 × 480、1280 × 720 三种布局中按实际引脚坐标拖线，覆盖固定线保护、错误接法、删线重试、锁存器两种接线顺序与时序表点击。
+- ✅ `NativeTutorialPanelControlsTest`、`TutorialTimingStripTest`、`TutorialTimingPlaybackTest` 核对数字确认、状态按钮、表格边界、自动停播、暂停、逐拍定位、两种重播与回看记录冻结。
+- 🔶 本轮未启动客户端。仍需实机复核两种语言的小窗口布局、上游脉冲与右侧输出的可读性、回看记录和退出后的原图恢复。
+
+### 私有信号与总线课自动化验证
+
+2027-01-01，[指南第 28–31 项](node-tutorial-design.md#私有信号与总线)完成中英文脚本。4 课各有数值、向量和音频三段演示，共 12 段可选接线练习。频道和频段命名只演示。
+
+- ✅ `TutorialSignalSetupTest` 覆盖展开、频道匹配、总线输出逐行新增、输入端只读、跳过和重播。
+- ✅ `SignalTutorialTest` 在测试中用独立频道和求值器核对数值、向量的结果。音频只核对曲目与播放节点对应的引脚和线路，未加载或播放声音。
+- ✅ `SignalTutorialInteractionTest` 在 320 × 240、854 × 480、1280 × 720 三种布局中按引脚位置模拟拖线。覆盖预接线保护、选错频段、数值接反、删线重试、跳过练习和跨段记录。
+- ✅ `IsolatedPreviewGraphTest` 核对示例及副本在接线和删线时均与同名共享频道隔离。
+- 🔶 本轮未启动客户端。仍需实机检查中英文布局、频段引脚与线色、对话切段和退出后的原图恢复。
+
+### 控制与逻辑课自动化验证
+
+2027-01-01，[指南第 20–27 项](node-tutorial-design.md#pid-到或门)完成中英文脚本。7 课先演示编辑区，或门直接从接线开始。手调与接线练习均可跳过。
+
+- ✅ [接线与读数](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/ControlTutorialTest.java)覆盖 79 种组合。普通 PID 和动力 PID 分别 9、27 种，限制和映射范围各 3 种，转速控制 9 种，布尔 3 种，闸门 16 种，或门 9 种。测试按每种接法重建临时图，用服务端求值器从初始状态取 0.05 秒的第一拍，核对读数、缺线、错线、重试和替代解。另测闸门从低到高的跨拍切换。
+- ✅ [手调输入](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/NativeTutorialPanelControlsTest.java)覆盖小窗口控件定位、回车提交、未完成的数字、超范围数值、负小数、退格、开关、重播和回看时的输入隔离。转速控制另核对宿主准入和隐藏输出。
+- ✅ 24 课的中英文对白、字幕和练习反馈均有对应译键。教程运行时只匹配脚本，不求值或操作设备。
+- 🔶 未启动新客户端。仍需实机复核中英文数字框与高亮位置、长面板的缩放、转速代理入口和练习结束后的原图恢复。
+
+### 运算和比较课自动化验证
+
+2027-01-01，[新增 12 课](node-tutorial-design.md#模运算到小于等于)沿用洛星遥讲解、接线演示和可选练习。以下结果来自 [JUnit 回归测试](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/MathAndComparisonTutorialTest.java)，客户端实机验收另行进行。
+
+| 课程 | 接线状态数 | 核对内容 |
+| --- | ---: | --- |
+| 模运算、次幂、次方根 | 27 | 负余数、底数取绝对值、负指数、零指数与根指数为 0 时的行为 |
+| 绝对值、向上取整、向下取整 | 9 | 单输入的两种常量及空引脚，负小数向两个方向取整 |
+| 比较路由 | 9 | 同时核对 A、B 两个输出，包含相等、上大下小和下大上小 |
+| 大于、小于、大于等于、小于等于 | 36 | 相等时是否输出 1，符合目标的其他接法能否通过 |
+| 等于 | 16 | 区分空引脚和已接常量 0，验证差值为 0.005 和 0.01 的边界 |
+
+- ✅ 97 种状态均在临时画布上通过引脚坐标接线，测试将预写读数与服务端求值器输出逐项比较。接错后可删线重试。
+- ✅ 画布和常驻库解析到同一课，重播和跳过保留相同的演示结果，在练习邀请处可直接退出。另检查了 16 课的中英文译键。
+- 🔶 仍需在客户端核对 12 课的实际长按入口、标题和小数显示、双输出布局、对白换行及操作手感。
+
+### 四则运算课验收
+
+2027-01-01，在 Minecraft 1.21.1、NeoForge 21.1.233 开发客户端使用自动输入和受控时钟验证[四则运算课](node-tutorial-design.md#减法乘法与除法)。在 854 × 480 窗口分别使用简体中文（GUI 缩放 2）和英语（缩放 1），另以 1280 × 720、简体中文、缩放 2 复测。测试驱动使用临时编辑器，原图中有一个值为 93 的常量、一根线和一个已选中的运算节点。未加载玩家存档。
+
+- ✅ 在画布和常驻库分别长按 `W` 进入同一课。短按或移出目标后取消。点击对白和按空格均能推进。演示结束后等待，重播回到初始接线，跳过后结果一致。
+- ✅ 减法反接显示 `3 - 8 = -5`，除法反接显示 `2 ÷ 8 = 0.25`。两课都可按默认的 `Tab → 左键` 删线，先接 B 再接 A，分别得到 5 和 4 并通过。除法的 B 悬空时显示 `B = 0 → 0`。
+- ✅ 乘法分两步演示，第一步显示 `4 × 0 = 0`。把 4 同时接到两端得到 16，删掉 A 上的线再接 3，洛星遥认可 `3 × 4 = 12`。从节点库进入后按演示接出 `4 × 3 = 12` 也通过。
+- ✅ 三课都验证了从输入端起线会提示重试。减法、除法中把另一根线接到已占用的 A，原线保持不变。退出时分别用右上角 × 和 `Esc`，比对原图 NBT、选区、平移和缩放，节点库入口还检查了侧栏保留。
+- ✅ 在 1280 × 720 窗口复测加法。两端接 3 提示重试，两端接 5 得到 10，和示例的 8 一样通过。四课都可以在邀请练习时选择「结束教程」，原图、选区和视角保持不变。
+- ✅ [自动化测试](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/ArithmeticTutorialTest.java)用服务端求值器逐一核对三门新课的 27 种接线状态，检查读数、通过规则、纠错和双语译键。
 
 ### 附属教程验收
 

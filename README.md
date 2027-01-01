@@ -408,7 +408,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 |-------------|-------------------|
 | Constant / 常量 | Outputs constant value / 输出常量值 |
 | Redstone Input / 红石输入 | Reads from Redstone Link / 从红石链接网络读取 |
-| Private Signal Input / 私有信号输入 | Reads float from named channel / 从命名通道读取浮点数 |
+| Private Signal Input / 私有信号输入 | Reads a number, vector or audio signal from a named channel / 从命名频道读取数值、向量或音频信号 |
 | Bus Input / 总线输入 | Reads bus channel bands / 从总线通道读取频段值 |
 
 </details>
@@ -446,9 +446,9 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Subtract / 减法 | A - B |
 | Multiply / 乘法 | A × B |
 | Divide / 除法 | A ÷ B (0 if B=0) |
-| Modulo / 模运算 | A % B |
-| Power / 次幂 | A ^ B |
-| Root / 次方根 | B-th root of A |
+| Modulo / 模运算 | A % B (0 if B = 0 / B 为 0 时输出 0) |
+| Power / 次幂 | \|A\| ^ B |
+| Root / 次方根 | B-th root of A (0 if A < 0 or B = 0) / A 的 B 次方根（A < 0 或 B = 0 时输出 0） |
 | Absolute Value / 绝对值 | \|input\| |
 | Ceil / 向上取整 | Round up |
 | Floor / 向下取整 | Round down |
@@ -461,15 +461,18 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Node / 节点 | Description / 说明 |
 |-------------|-------------------|
 | Formula / 公式 | Multi-line script editor / 多行脚本编辑器 |
-| Round / 保留N位小数 | Round to N decimals / 保留N位小数 |
+| Round / 保留N位小数 | Round to N decimals, taking the greater value on exact ties / 保留 N 位小数，恰好居中时取较大的值 |
 | Comparison Router / 比较路由 | \|A-B\| smart routing / 智能信号分流 |
 | Pose Convert / 姿态换算 | Pitch/Yaw/Roll coordinate conversion / 姿态角转换 |
 | Split / 分割 | Positive/negative signal split / 正负信号分离 |
-| Angle Compare (A-B) / 角度比对 | Two-angle compare: (A-B) folded into -180~180 or 0~360 / 双角度比对：差角 A-B 折返，-180~180 或 0~360 两模式 |
+| Angle Compare (A-B) / 角度比对 | Fold A − B into [−180°, 180°] or [0°, 360°) / 将 A − B 折入 [−180°, 180°] 或 [0°, 360°) |
+| Direction / 向量转角度 | Six coordinate inputs for A and B, with yaw, pitch and distance outputs / A、B 两点共六个坐标输入，输出偏航、俯仰与距离 |
 
-**Trig / 三角函数（度）：** Sine · Cosine · Tangent · Arc Sine · Arc Cosine · Arc Tangent 2 · Hyperbolic Sine · Hyperbolic Cosine
+**Degree inputs / 角度输入（度）**　Sine · Cosine · Tangent · Secant · Cosecant · Cotangent
 
-**Other / 其他：** Square Root · Natural Log · Base-10 Log · Exponential · Secant · Cosecant · Cotangent · Direction (3-in 3-out)
+**Degree outputs / 角度输出（度）**　Arc Sine · Arc Cosine · Arc Tangent 2 (Y, X)
+
+**Scalar functions / 标量函数**　Hyperbolic Sine · Hyperbolic Cosine · Square Root · Natural Log · Base-10 Log · Exponential
 
 </details>
 
@@ -482,7 +485,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Less Than / 小于 | A < B |
 | Greater or Equal / 大于等于 | A ≥ B |
 | Less or Equal / 小于等于 | A ≤ B |
-| Equals / 等于 | A = B |
+| Equals / 等于 | \|A − B\| < 0.01 |
 | AND Gate / 与门 | A > 0.5 and B > 0.5 |
 | OR Gate / 或门 | A > 0.5 or B > 0.5 |
 | Bool / 布尔 | Boolean with invert toggle / 布尔（可反转） |
@@ -517,16 +520,16 @@ Global named-channel communication across computers. Like publish-subscribe mess
 </details>
 
 <details>
-<summary><b>⏱️ Sequential / 时序</b> (Program Computer only / 仅编程计算机)</summary>
+<summary><b>⏱️ Sequential / 时序</b></summary>
 
 | Node / 节点 | Description / 说明 |
 |-------------|-------------------|
-| Delay / 延时 | Delay N ticks / 延时N tick |
-| Latch / 锁存器 | Set/Reset latch, configurable default / 可配置默认状态 |
-| T Flip-Flop / T触发器 | Toggle flip-flop, configurable default / 可配置默认状态 |
+| Delay / 延时 | Pass values through N ticks later once the queue fills / 队列填满后将输入原样延后 N 拍 |
+| Latch / 锁存器 | S sets, R resets, S takes priority. Click to change the current state. / S 置位，R 复位，S 优先。可手动切换当前状态。 |
+| T Flip-Flop / T触发器 | Toggle on each rising edge after the first sample / 首拍记录电平，此后每次上升沿翻转一次 |
 | Pulse Extender / 脉冲延长 | Extend input pulse N ticks / 脉冲延长N tick |
 | Loop / 循环 | Fire pulse every interval, repeat count times / 循环脉冲 |
-| Safety Timer / 保险 | Trigger (rising edge) or held-high input → 2-tick pulse → cooldown; held-high repeats as pulse generator / 触发（上升沿）或持续高电平 → 2 tick 脉冲 → 冷却；持续高电平自动循环（脉冲发生器） |
+| Safety Timer / 保险 | Two-tick pulse with cooldown starting on the second tick. A held high repeats every `cooldown + 1` ticks. / 输出两拍脉冲，第二拍开始冷却。持续高电平每隔 `cooldown + 1` 拍触发一次。 |
 | Accumulator / 累计器 | Rising-edge step counter / 累计器 |
 | Continuous Integrator / 连续积分器 | Continuous integration, configurable limit / 连续积分器 |
 
@@ -626,7 +629,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
-| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | Hover over Add or an addon node with a lesson on the canvas or in the pinned node library. Hold `W` to start. Click the dialogue or press Space to advance, Esc to return. / 悬停画布或常驻节点库中的「加法」或有教程的附属节点，长按 `W` 开始。点击对白或按空格推进，按 Esc 返回。 |
+| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 75 built-in lessons ([Node Guide entries 4–78](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 75 门内置课程（[节点指南第 4–78 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |
