@@ -1,8 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import com.google.gson.JsonParser;
-import example.tutorial.AverageAddon;
-import example.tutorial.client.AverageTutorial;
 import io.github.y15173334444.create_schematic_compute.api.CustomNodes;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
@@ -27,17 +25,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 从附属公开入口到编辑器的回归测试。 / Exercise the editor from the addon's public entry points. */
 class AddonTutorialTest {
-    private static final String ID = AverageAddon.AVERAGE.id();
+    private static final String ID = AverageTutorialFixture.AVERAGE.id();
     private static final Port FOUR = new Port("four", "float:0"), EIGHT = new Port("eight", "float:0");
     private static final Port A = new Port("mean", "float:0"), B = new Port("mean", "float:1");
     private NodeTutorial course;
 
     @BeforeEach
     void register() {
-        TutorialModContext.activate(AverageAddon.MOD_ID);
-        new AverageAddon();
+        TutorialModContext.activate(AverageTutorialFixture.MOD_ID);
+        AverageTutorialFixture.registerNode();
         assertNull(TutorialController.resolve(false, 7, NodeType.CUSTOM, ID));
-        AverageTutorial.register();
+        AverageTutorialFixture.registerLesson();
         course = TutorialRegistry.find(NodeType.CUSTOM, ID);
         assertNotNull(course);
     }
@@ -157,6 +155,26 @@ class AddonTutorialTest {
     }
 
     @Test
+    void everyPairOfInputsHasTheExpectedReadoutAndOnlyDistinctConstantsPass() {
+        record Input(Port port, int value) {}
+        var choices = List.of(new Input(null, 0), new Input(FOUR, 4), new Input(EIGHT, 8));
+        for (var a : choices) {
+            for (var b : choices) {
+                var lesson = practice(course);
+                // 先接 B，确保场景匹配与声明顺序无关。 / Wire B first to test order-independent matching.
+                if (b.port() != null) lesson.connect(b.port(), B);
+                if (a.port() != null) lesson.connect(a.port(), A);
+                String pair = "A=" + a.value() + ", B=" + b.value();
+                assertEquals(Integer.toString((a.value() + b.value()) / 2), lesson.readout(), pair);
+                boolean both = a.port() != null && b.port() != null;
+                boolean passed = both && !a.equals(b);
+                assertEquals(passed ? PASSED : PRACTICE, lesson.phase(), pair);
+                if (!passed) assertEquals(both ? TutorialMotion.RETRY : TutorialMotion.LISTEN, lesson.motion(), pair);
+            }
+        }
+    }
+
+    @Test
     void sparseScenesHideUnknownReadingsAndOnlyAcceptExactWiring() {
         var sparse = new NodeTutorial(course.target(), course.nodes(), course.initial(), course.intro(),
             course.demo(), course.result(), course.practice(),
@@ -177,13 +195,18 @@ class AddonTutorialTest {
     @Test
     void bothLocalesContainEveryLineAndLongerSpeechFinishesBeforeTheNextWire() throws IOException {
         Set<String> keys = new HashSet<>(List.of(course.practice().occupied(), course.practice().invalid()));
+        var spec = AverageTutorialFixture.AVERAGE;
+        String titleKey = CustomNodeText.base(spec.id());
+        keys.add(titleKey);
+        spec.inputLabels().forEach(label -> keys.add(CustomNodeText.pinKey(spec.id(), true, label)));
+        spec.outputLabels().forEach(label -> keys.add(CustomNodeText.pinKey(spec.id(), false, label)));
         var lines = new ArrayList<>(course.intro());
         course.demo().forEach(d -> lines.add(d.line()));
         lines.addAll(List.of(course.result(), course.practice().invite(), course.practice().task()));
         lines.forEach(line -> keys.addAll(List.of(line.dialogue(), line.caption())));
         course.scenes().forEach(s -> keys.add(s.dialogue()));
         for (String locale : List.of("zh_cn", "en_us")) {
-            String file = "/assets/" + AverageAddon.MOD_ID + "/lang/" + locale + ".json";
+            String file = "/assets/" + AverageTutorialFixture.MOD_ID + "/lang/" + locale + ".json";
             try (var stream = getClass().getResourceAsStream(file)) {
                 assertNotNull(stream);
                 var json = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();

@@ -1,39 +1,42 @@
-package example.tutorial.client;
+package io.github.y15173334444.create_schematic_compute.client.editor;
 
-import example.tutorial.AverageAddon;
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeType;
+import io.github.y15173334444.create_schematic_compute.api.CustomNodes;
 import io.github.y15173334444.create_schematic_compute.api.client.CustomNodeTutorials;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 
 import java.util.List;
 
-/** 课程只在客户端加载。 / Only the client loads this lesson. */
-@EventBusSubscriber(modid = AverageAddon.MOD_ID, value = Dist.CLIENT)
-public final class AverageTutorial {
-    private static final String KEY = "tutorial.csc_tutorial_example.average.";
+/** 仅供集成测试的附属节点。 / Addon node fixture for integration tests only. */
+final class AverageTutorialFixture {
+    static final String MOD_ID = "csc_tutorial_test";
+    static final CustomNodeType AVERAGE = new CustomNodeType(
+        MOD_ID + ":average", "Average", List.of("A", "B"), List.of("mean"));
+    private static final String KEY = "tutorial." + MOD_ID + ".average.";
 
-    @SubscribeEvent
-    public static void setup(FMLClientSetupEvent event) {
-        event.enqueueWork(AverageTutorial::register);
+    private AverageTutorialFixture() {}
+
+    static void registerNode() {
+        // 客户端教程只能读取预设值。 / The client tutorial must use scripted values only.
+        CustomNodes.register(AVERAGE, ctx -> {
+            throw new AssertionError("Tutorial playback invoked the server-side node behavior");
+        });
+        CustomNodes.admitToHost(AVERAGE.id(), CustomNodes.HOST_BLUEPRINT);
     }
 
-    public static void register() {
-        // 传入原先登记的同一个对象。 / Pass the exact object registered during mod construction.
-        CustomNodeTutorials.register(AverageAddon.AVERAGE, lesson());
+    static void registerLesson() {
+        CustomNodeTutorials.register(AVERAGE, lesson());
     }
 
     private static Line line(String step) {
         return new Line(KEY + step, KEY + step + ".caption");
     }
 
-    public static NodeTutorial lesson() {
+    private static NodeTutorial lesson() {
         // 左列两个常量，右列一个平均值节点。 / Two constants on the left, Average on the right.
         var nodes = List.of(Node.constant("four", 0, 4), Node.constant("eight", 0, 8),
-            new Node("mean", AverageAddon.AVERAGE.id(), 1));
+            new Node("mean", AVERAGE.id(), 1));
         var fourA = new Wire("four", "float:0", "mean", "float:0");
         var fourB = new Wire("four", "float:0", "mean", "float:1");
         var eightA = new Wire("eight", "float:0", "mean", "float:0");
