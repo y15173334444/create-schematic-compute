@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
+import io.github.y15173334444.create_schematic_compute.graph.GraphEditCorrection;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -48,16 +49,21 @@ public record GraphEditOpSyncPacket(GraphOp op) implements CustomPacketPayload {
     public static final StreamCodec<ByteBuf, GraphEditOpSyncPacket> CODEC =
         new StreamCodec<>() {
             @Override public GraphEditOpSyncPacket decode(ByteBuf buf) {
-                // 复用 GraphEditOpPacket 的编解码器解析字节流，提取其中的 GraphOp
-                // Decode via GraphEditOpPacket's codec, then extract the inner op
-                var inner = GraphEditOpPacket.CODEC.decode(buf);
-                return new GraphEditOpSyncPacket(inner.op());
+                // 仅在同步包边界还原请求号，供客户端区分新旧编辑会话。
+                // Restore the request ID at the sync boundary so the editor can distinguish sessions.
+                var op = GraphEditOpPacket.CODEC.decode(buf).op();
+                if (op.type() == OpType.REJECT && !GraphEditCorrection.hasValue(op) && op.editVersion() < 0)
+                    op = GraphEditCorrection.tag(op, -op.editVersion());
+                return new GraphEditOpSyncPacket(op);
             }
             @Override public void encode(ByteBuf buf, GraphEditOpSyncPacket pkt) {
-                // 编码时先将 op 包装为 GraphEditOpPacket，再委托给其编解码器写入字节流
-                // Encode by wrapping the op in a GraphEditOpPacket and delegating
-                // to its own codec so the wire format stays consistent
-                GraphEditOpPacket.CODEC.encode(buf, new GraphEditOpPacket(pkt.op()));
+                // 旧客户端把正请求号当作有值校正，可能把无值的移动拒绝回写成 (0, 0)。
+                // Older clients treat positive IDs as corrections. Negate only valueless receipt IDs
+                // on the wire so a refused move cannot reset a node to (0, 0).
+                var op = pkt.op();
+                if (op.type() == OpType.REJECT && !GraphEditCorrection.hasValue(op) && op.editVersion() > 0)
+                    op = GraphEditCorrection.tag(op, -op.editVersion());
+                GraphEditOpPacket.CODEC.encode(buf, new GraphEditOpPacket(op));
             }
         };
 

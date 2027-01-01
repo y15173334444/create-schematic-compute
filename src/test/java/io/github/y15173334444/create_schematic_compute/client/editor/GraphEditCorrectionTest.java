@@ -195,6 +195,36 @@ class GraphEditCorrectionTest {
     }
 
     @Test
+    void olderClientsNeverRestoreZerosFromAValuelessMove() {
+        // 旧客户端直接解内层包，只凭正请求号判定可回写，移动操作也不会检查参数下标。
+        // Older clients decode the inner packet directly and treat any positive ID as a correction for a move.
+        var move = GraphOp.moveNode(POS, -1, 7, 11, 23, ACTOR);
+        var tagged = GraphEditCorrection.tag(move, 42);
+        var empty = GraphOp.reject(tagged, ACTOR);
+        var legacy = GraphOp.reject(move, ACTOR);
+        var buf = Unpooled.buffer();
+        try {
+            GraphEditOpSyncPacket.CODEC.encode(buf, new GraphEditOpSyncPacket(empty));
+            var oldView = GraphEditOpPacket.CODEC.decode(buf.duplicate()).op();
+            assertEquals(OpType.MOVE_NODE.ordinal(), oldView.paramIndex());
+            assertTrue(oldView.editVersion() <= 0, "legacy clients would move the node to (0, 0)");
+            assertEquals(empty, GraphEditOpSyncPacket.CODEC.decode(buf).op());
+            // 未标记的旧回执仍是零，普通广播与有值校正沿用原编码。
+            // Untagged receipts stay at zero. Broadcasts and valued corrections keep their wire representation.
+            var target = new NodeGraph();
+            var node = target.addNode(NodeType.CONST, 3, 4);
+            var valued = GraphEditCorrection.reject(target, GraphEditCorrection.tag(
+                GraphOp.moveNode(POS, -1, node.id, 11, 23, ACTOR), 43), ACTOR);
+            assertNotNull(GraphEditCorrection.unpack(valued));
+            for (var unchanged : List.of(legacy, tagged, valued)) {
+                GraphEditOpSyncPacket.CODEC.encode(buf, new GraphEditOpSyncPacket(unchanged));
+                assertEquals(unchanged, GraphEditOpPacket.CODEC.decode(buf.duplicate()).op());
+                assertEquals(unchanged, GraphEditOpSyncPacket.CODEC.decode(buf).op());
+            }
+        } finally { buf.release(); }
+    }
+
+    @Test
     void valuelessRefusalInTheCurrentSessionOnlyReleasesTheCount() {
         var local = screen.local.addNode(NodeType.CONST, 1, 2);
         var node = server.addNode(NodeType.CONST, 0, 0);
