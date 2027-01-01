@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 
 /** 编辑区几何单源 — 行账本（18px 行 / 4px 行距 / 8px 频率行偏移）与编辑区顶部公式的
  *  唯一取数处。EditPanel 绘制、GraphEditor 点击段、WireGeometry 锚点同调用本类；
@@ -20,6 +21,38 @@ final class EditAreaGeometry {
     static final int FREQ_ROW_OFFSET = 8;
 
     private EditAreaGeometry() {}
+
+    // 参数与频段方块的局部中心。实际连线仍接在节点边缘。
+    // Local pin centers for parameters and bands. Wires still end at the node boundary.
+    static int paramPinX() { return 6 + NodeRenderer.PR; }
+
+    // 角度比对的绘制、点击和教程共用两段按钮的位置。
+    // Angle Compare uses the same segments for rendering, native clicks and tutorials.
+    static int angleModeWidth(int width) { return (width - 16) / 2; }
+    static int angleModeX(int width, int mode) { return 4 + mode * (angleModeWidth(width) + 4); }
+
+    // 显示组件的原生编辑区与教程共用按钮尺寸、有效点击区和步进范围。
+    // Monitor lessons and the native panel share button sizes, hit regions and step limits.
+    static final int IMAGE_TOGGLE_H = 14;
+    static final int LADDER_ARROW_W = 16;
+    static int ladderArrowX(int width, int dir) { return dir < 0 ? 4 : width - 4 - LADDER_ARROW_W; }
+    static int ladderDirection(int width, int x) {
+        if (x < 4 || x > width - 4) return 0;
+        if (x <= ladderArrowX(width, -1) + LADDER_ARROW_W) return -1;
+        return x >= ladderArrowX(width, 1) ? 1 : 0;
+    }
+    static int ladderStep(int row) { return row == 0 ? 5 : 1; }
+    static int clampLadder(int row, int value) {
+        return Math.clamp(value, ladderStep(row), row == 0 ? 90 : 30);
+    }
+
+    // 脚本框左侧留出行标，右侧留出内边距。 / Leave room for line markers and right padding.
+    static final int SCRIPT_X = 28;
+    static int scriptWidth(int width) { return width - SCRIPT_X - 8; }
+
+    static int bandPinX(GraphNode node) {
+        return node.type == NodeType.BUS_IN ? NodeRenderer.nw(node) - 12 : paramPinX();
+    }
 
     /** 行 Y（账本）：base + 4 + row*18。 / Row Y (ledger): base + 4 + row*18. */
     static int rowY(int base, int row) {

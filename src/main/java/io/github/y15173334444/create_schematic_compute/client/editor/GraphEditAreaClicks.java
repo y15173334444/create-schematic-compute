@@ -429,11 +429,10 @@ final class GraphEditAreaClicks {
             for (int r = 0; r < 2; r++) {
                 int rowY = EditAreaGeometry.rowY(editLocalY, (numRows + r));
                 if (lmx >= 4 && lmx <= NodeRenderer.NW - 4 && lmy >= rowY && lmy <= rowY + 16) {
-                    int dir = lmx <= 20 ? -1 : (lmx >= NodeRenderer.NW - 20 ? 1 : 0);
+                    int dir = EditAreaGeometry.ladderDirection(NodeRenderer.NW, lmx);
                     if (dir != 0) {
                         int cur = (int) en.params[r];
-                        int lo = r == 0 ? 5 : 1, hi = r == 0 ? 90 : 30;
-                        int newV = Math.max(lo, Math.min(hi, cur + dir * (r == 0 ? 5 : 1)));
+                        int newV = EditAreaGeometry.clampLadder(r, cur + dir * EditAreaGeometry.ladderStep(r));
                         if (newV != cur) {
                             en.params[r] = newV;
                             var sOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.setParam(
@@ -470,17 +469,17 @@ final class GraphEditAreaClicks {
             }
         }
         // ANGLE_UNWRAP 折返区间两段式切换（FORMULA warm 同款几何，节点行 0）：
-        // 左 = 双向最短步进 (-180,180]，右 = 单向前进一步 [0,360)。
+        // 左 = 双向最短步进 [-180,180]，右 = 单向前进一步 [0,360)。
         // SET_PARAM 精确设值（信号发生器模式切换同款 op）。
         // ANGLE_UNWRAP fold-range segmented toggle (FORMULA warm geometry, node row 0):
-        // left = shortest-step (-180,180], right = always-forward [0,360).
+        // left = shortest-step [-180,180], right = always-forward [0,360).
         // Exact-value SET_PARAM (same op as the signal generator's mode switch).
         if (en.type == NodeType.ANGLE_UNWRAP && en.params.length > 0) {
             int modeLocalY = EditAreaGeometry.rowY(editLocalY, 0);
             int modeW = NodeRenderer.nw(en);
-            int gap = 4, btnW = (modeW - 12 - gap) / 2;
+            int btnW = EditAreaGeometry.angleModeWidth(modeW);
             for (int i = 0; i < 2; i++) {
-                int bx = 4 + i * (btnW + gap);
+                int bx = EditAreaGeometry.angleModeX(modeW, i);
                 if (lmy >= modeLocalY && lmy <= modeLocalY + 16 && lmx >= bx && lmx <= bx + btnW) {
                     int target = i; // 0 = -180~+180 折返，1 = 0~360 折返 / fold range pick
                     if ((en.params[0] > 0.5f ? 1 : 0) != target) {
@@ -640,7 +639,7 @@ final class GraphEditAreaClicks {
         if ((en.type == NodeType.IMAGE || en.type == NodeType.IMAGE_SEQUENCE) && en.params.length > 3) {
             for (int ti = 0; ti < 2; ti++) {
                 int tgY = EditAreaGeometry.rowY(editLocalY, (numRows + ti));
-                if (lmx >= 4 && lmx <= NodeRenderer.NW - 4 && lmy >= tgY && lmy <= tgY + 14) {
+                if (lmx >= 4 && lmx <= NodeRenderer.NW - 4 && lmy >= tgY && lmy <= tgY + EditAreaGeometry.IMAGE_TOGGLE_H) {
                     en.params[3 + ti] = en.params[3 + ti] > 0.5f ? 0 : 1;
                     var toggleOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                         io.github.y15173334444.create_schematic_compute.graph.OpType.SET_IMAGE_FRAME_TOGGLE,

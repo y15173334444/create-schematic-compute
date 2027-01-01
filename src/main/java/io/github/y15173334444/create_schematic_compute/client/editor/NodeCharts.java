@@ -133,8 +133,9 @@ final class NodeCharts {
             ? 0xFF00BFFF : 0xFF44DDFF;
         g.fill(mxLine, chartY, mxLine + 1, chartY + chartH, xMarkerColor);
 
-        // 模式标签
-        drawStr(g, DebugSignals.setModeName(setMode),
+        // 图表和编辑区使用同一组本地化模式名。 / Share localized mode names with the edit panel.
+        drawStr(g, I18n.get(setMode == DebugSignals.SET_MANUAL
+                ? "gui.create_schematic_compute.edit.setmode_manual" : "gui.create_schematic_compute.edit.setmode_formula"),
             chartX + 4, chartY + 2, 0xFFCCCCCC);
         // Y 轴范围标注（右上角）/ Y-axis range label (top-right)
         String rangeStr = String.format("%.1f … %.1f", minV, maxV);

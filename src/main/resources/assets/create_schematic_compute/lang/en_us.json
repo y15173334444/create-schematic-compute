@@ -53,6 +53,7 @@
   "gui.create_schematic_compute.tutorial.line.occupied_b": "B already has a wire. A is free just above it.",
   "gui.create_schematic_compute.tutorial.line.occupied_both": "Both inputs have wires. Disconnect one first, then wire in 5.",
   "gui.create_schematic_compute.tutorial.line.invalid": "Connect a constant’s output to an input on the Add node.",
+  "gui.create_schematic_compute.edit.empty_pin": "—",
   "itemGroup.create_schematic_compute": "Create: Schematic Compute",
   "block.create_schematic_compute.blueprint": "Blueprint Computer",
   "container.create_schematic_compute.blueprint": "Blueprint Editor",

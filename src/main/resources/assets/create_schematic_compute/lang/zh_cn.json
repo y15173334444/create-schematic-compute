@@ -53,6 +53,7 @@
   "gui.create_schematic_compute.tutorial.line.occupied_b": "B 已经有一根线了。看看上面的 A，它还空着呢。",
   "gui.create_schematic_compute.tutorial.line.occupied_both": "两个输入都有线了。先断开一根，再接上 5。",
   "gui.create_schematic_compute.tutorial.line.invalid": "连线要从常量的输出引脚接到加法的输入引脚。",
+  "gui.create_schematic_compute.edit.empty_pin": "空",
   "itemGroup.create_schematic_compute": "机械动力：蓝图计算机",
   "block.create_schematic_compute.blueprint": "蓝图计算机",
   "container.create_schematic_compute.blueprint": "蓝图编辑器",

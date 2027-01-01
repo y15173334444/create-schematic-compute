@@ -171,18 +171,11 @@ public class EditPanel {
         // 频段行
         int pinR = NodeRenderer.PR;
         boolean isBusIn = node.type == NodeType.BUS_IN;
-        int bandCount = st.fields.size() - 1;
+        int pinX = px + EditAreaGeometry.bandPinX(node);
         for (int bi = 1; bi < st.fields.size(); bi++) {            // 引脚圆点（BUS_IN 输出在右，BUS_OUT 输入在左）
             int pinIdx = st.fieldParamIndices.size() > bi ? st.fieldParamIndices.get(bi) : (bi - 1);
-            boolean pinConnected;
-            int pinX;
-            if (isBusIn) {
-                pinX = px + pw - 12;
-                pinConnected = st.graph != null && hasOutputConnection(st.graph, node.id, pinIdx);
-            } else {
-                pinX = px + 6 + pinR;
-                pinConnected = st.graph != null && st.graph.hasInputConnection(node.id, pinIdx);
-            }
+            boolean pinConnected = st.graph != null && (isBusIn
+                ? hasOutputConnection(st.graph, node.id, pinIdx) : st.graph.hasInputConnection(node.id, pinIdx));
             int pinY = EditAreaGeometry.rowY(py, row) + 8;
             // 频段引脚着色 = **生效类型**（定义同步值 ∨ 本地声明，AUDIO > VEC3 > 本地），
             // 与 NodeRenderer 引脚循环/拖线预览同源（PinType.effective 单一源）——三态
@@ -213,7 +206,7 @@ public class EditPanel {
             // 频段名（BUS_IN 只读文本，BUS_OUT EditBox 可编辑）
             if (isBusIn) {
                 String bandName = st.fields.get(bi).getValue();
-                int tx = px + pw - 12 - Minecraft.getInstance().font.width(bandName) - 6;
+                int tx = pinX - font.width(bandName) - 6;
                 g.drawString(Minecraft.getInstance().font, bandName, tx, EditAreaGeometry.rowY(py, row) + 2, EditorTheme.get().textMuted(), false);
             } else {
                 var bandBox = st.fields.get(bi);
@@ -301,9 +294,9 @@ public class EditPanel {
         if (mle != null) {
             int editBoxY = EditAreaGeometry.rowY(py, row);
             int contentH = mle.getContentHeight();
-            mle.setX(px + 28);
+            mle.setX(px + EditAreaGeometry.SCRIPT_X);
             mle.setY(editBoxY);
-            mle.setWidth(pw - 36);
+            mle.setWidth(EditAreaGeometry.scriptWidth(pw));
             mle.setHeight(Math.max(contentH, 18));
             mle.render(g, mx, my, 0);
             // Render line prefixes aligned with MLE visual lines
@@ -405,7 +398,7 @@ public class EditPanel {
                 int paramIdx = st.fieldParamIndices.get(i);
                 int pinIdx = node.type.inputs + paramIdx;
                 pinConnected = st.graph != null && st.graph.hasInputConnection(node.id, pinIdx);
-                int pinX = px + 6 + r, pinY = EditAreaGeometry.rowY(py, row) + 8;
+                int pinX = px + EditAreaGeometry.paramPinX(), pinY = EditAreaGeometry.rowY(py, row) + 8;
                 g.fill(pinX - r - 1, pinY - r - 1, pinX + r + 1, pinY + r + 1, NodeRenderer.CPIB());
                 g.fill(pinX - r, pinY - r, pinX + r, pinY + r, NodeRenderer.CPI());
             }
@@ -667,21 +660,21 @@ public class EditPanel {
                 bx+4, by+2, EditorTheme.get().textBright(), false);
             row++;
         }
-        // 折返区间两段式切换（FORMULA warm 同款几何）：左 = 双向最短步进 (-180,180]，
+        // 折返区间两段式切换（FORMULA warm 同款几何）：左 = 双向最短步进 [-180,180]，
         // 右 = 单向前进一步 [0,360)。值存 node.params[0]，点击走 SET_PARAM op。
         // Fold-range segmented toggle (FORMULA warm geometry): left = shortest-step
-        // (-180,180], right = always-forward [0,360). Value lives in node.params[0];
+        // [-180,180], right = always-forward [0,360). Value lives in node.params[0];
         // clicks go through the SET_PARAM op.
         if (node.type == NodeType.ANGLE_UNWRAP && node.params.length > 0) {
             int rowY = EditAreaGeometry.rowY(py, row);
-            int gap = 4, btnW = (pw - 12 - gap) / 2;
+            int btnW = EditAreaGeometry.angleModeWidth(pw);
             boolean fwd = node.params[0] > 0.5f;
             String[] labels = {
                 I18n.get("gui.create_schematic_compute.edit.mode_180"),
                 I18n.get("gui.create_schematic_compute.edit.mode_360")
             };
             for (int i = 0; i < 2; i++) {
-                int bx = px + 4 + i * (btnW + gap);
+                int bx = px + EditAreaGeometry.angleModeX(pw, i);
                 boolean isActive = fwd == (i == 1);
                 g.fill(bx, rowY, bx + btnW, rowY + 16, isActive ? 0xFF2A4A2A : 0xFF2A2A2A);
                 g.renderOutline(bx, rowY, btnW, 16, isActive ? 0xFF88FF88 : 0xFF666666);
@@ -757,7 +750,7 @@ public class EditPanel {
                 boolean on = node.params[3 + ti] > 0.5f;
                 String key = ti == 0 ? "gui.create_schematic_compute.edit.invert_x" : "gui.create_schematic_compute.edit.invert_y";
                 int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
-                int bw = pw - 8, bh = 14;
+                int bw = pw - 8, bh = EditAreaGeometry.IMAGE_TOGGLE_H;
                 g.fill(bx, by, bx + bw, by + bh, on ? 0xFF3A5A2A : NodeRenderer.HOV());
                 g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
                 g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
@@ -836,10 +829,13 @@ public class EditPanel {
                 int bx = px + 4, by = EditAreaGeometry.rowY(py, (row + r)), bw = pw - 8, bh = 16;
                 g.fill(bx, by, bx + bw, by + bh, NodeRenderer.HOV());
                 g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
-                g.fill(bx + 1, by + 1, bx + 17, by + bh - 1, 0xFF2A2620);
-                g.fill(bx + bw - 17, by + 1, bx + bw - 1, by + bh - 1, 0xFF2A2620);
-                g.drawString(font, "◀", bx + 5, by + 3, EditorTheme.get().textMuted(), false);
-                g.drawString(font, "▶", bx + bw - 11, by + 3, EditorTheme.get().textMuted(), false);
+                int left = px + EditAreaGeometry.ladderArrowX(pw, -1);
+                int right = px + EditAreaGeometry.ladderArrowX(pw, 1);
+                int arrow = EditAreaGeometry.LADDER_ARROW_W;
+                g.fill(left + 1, by + 1, left + arrow + 1, by + bh - 1, 0xFF2A2620);
+                g.fill(right - 1, by + 1, right + arrow - 1, by + bh - 1, 0xFF2A2620);
+                g.drawString(font, "◀", left + 5, by + 3, EditorTheme.get().textMuted(), false);
+                g.drawString(font, "▶", right + 5, by + 3, EditorTheme.get().textMuted(), false);
                 g.drawString(font, lbl, bx + (bw - font.width(lbl)) / 2, by + 3, EditorTheme.get().textBright(), false);
             }
             row += 2;
@@ -1142,7 +1138,7 @@ public class EditPanel {
             case FLOAT -> "f32";
             case AUDIO -> "aud";
             case VEC3 -> "v3";
-            case EMPTY -> "空";
+            case EMPTY -> I18n.get("gui.create_schematic_compute.edit.empty_pin");
         };
         int tw = Minecraft.getInstance().font.width(txt);
         g.drawString(Minecraft.getInstance().font, txt, x + (w - tw) / 2, y + (h - 8) / 2 + 1, 0xFFEAEAEA, false);

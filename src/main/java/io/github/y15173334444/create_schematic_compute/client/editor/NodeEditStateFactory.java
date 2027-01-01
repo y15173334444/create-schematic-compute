@@ -934,7 +934,7 @@ final class NodeEditStateFactory {
     }
 
     private static MultiLineEditBox createFormulaField(Minecraft mc, GraphNode node) {
-        var mle = new MultiLineEditBox(mc.font, 0, 0, NodeRenderer.WIDE_NW - 36, 18);
+        var mle = new MultiLineEditBox(mc.font, 0, 0, EditAreaGeometry.scriptWidth(NodeRenderer.WIDE_NW), 18);
         // 16KB 上限支持粘贴大脚本。 / The 16KB cap allows pasting large scripts.
         mle.setMaxLength(MultiLineEditBox.MAX_LENGTH);
         mle.setValue(node.formula);
