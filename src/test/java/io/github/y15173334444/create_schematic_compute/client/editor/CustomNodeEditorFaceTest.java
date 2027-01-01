@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 同款手法；行为面已由 CustomNodeFoundationTest/CustomItemSlotK15Test 覆盖）。钉住七处
  * 接线，防回潮：
  * ① NodeRenderer CUSTOM 标题走 schema；② 工厂 CUSTOM 面板（NUMBER/TEXT 控件、不入
- * fieldParamIndices）；③ EditPanel CUSTOM BOOL 行与标签原文；④ GraphEditor 点击段
+ * fieldParamIndices）；③ EditPanel 字段标签、开关及轮选状态；④ GraphEditor 点击段
  * （TOGGLE_BOOL 带 paramIndex、ADD 发射带 customNodeId）；⑤ NodeAddMenu 注册表展开
  * （visibleCount/两类条目循环/hoveredCustomId）；⑥ 撤销（SET_CUSTOM_TEXT 逆 op +
  * REMOVE_NODE 逆 op 携 cid）；⑦ SpatialIndex.editHeight CUSTOM 行账 + BLUEPRINT 收编
@@ -41,10 +41,10 @@ class CustomNodeEditorFaceTest {
     private static final String ALLOWANCES = "src/main/java/io/github/y15173334444/create_schematic_compute/graph/BlockNodeAllowances.java";
 
     @Test
-    @DisplayName("① 渲染器标题：CUSTOM 走 schema.title，未解析回落哨兵 i18n 键")
+    @DisplayName("① 渲染器通过 CustomNodeText 读取附属节点标题")
     void rendererTitleFromSchema() throws Exception {
         String t = read(RENDERER);
-        assertTrue(t.contains("spec.title()"), "CUSTOM 标题必须读 schema");
+        assertTrue(t.contains("CustomNodeText.title(spec)"), "CUSTOM 标题查当前语言，缺译时回退到 schema");
         assertTrue(t.contains("lastCustomMenuId()"), "菜单 customId 门面经渲染器委托");
     }
 
@@ -60,11 +60,27 @@ class CustomNodeEditorFaceTest {
     }
 
     @Test
-    @DisplayName("③ EditPanel：CUSTOM BOOL 行 + 标签原文（不走 i18n 前缀）")
+    @DisplayName("③ EditPanel 按字段顺序取键，绘制本地化标签、占位文字和开关状态")
     void panelRowsAndLabels() throws Exception {
         String t = read(PANEL);
-        assertTrue(t.contains("CUSTOM BOOL 控件行"), "BOOL 行绘制在");
-        assertTrue(t.contains("st.fieldLabels.get(i) + \":\""), "CUSTOM 标签走字段序平行表（审查 (c)3）");
+        assertTrue(t.contains("st.fieldLabels.get(i)"), "CUSTOM 标签走字段序平行表（审查 (c)3）");
+        assertTrue(t.contains("CustomNodeText.param(node.customId, customKey)"));
+        assertTrue(t.contains("CustomNodeText.placeholder(node.customId, customKey)"));
+        assertTrue(t.contains("CustomNodeText.option(node.customId, key, on ? 1 : 0)"));
+    }
+
+    @Test
+    @DisplayName("轮选状态名遵循二态阈值，多态保留非整数或越界反馈")
+    void optionIndexForWireFeedback() {
+        assertEquals(0, EditPanel.customOptionIndex(0.5f, 2));
+        assertEquals(1, EditPanel.customOptionIndex(Math.nextUp(0.5f), 2));
+        assertEquals(1, EditPanel.customOptionIndex(15f, 2));
+        assertEquals(0, EditPanel.customOptionIndex(Float.POSITIVE_INFINITY, 2));
+        assertEquals(0, EditPanel.customOptionIndex(Float.NaN, 2));
+        assertEquals(2, EditPanel.customOptionIndex(2f, 3));
+        assertEquals(-1, EditPanel.customOptionIndex(1.5f, 3));
+        assertEquals(-1, EditPanel.customOptionIndex(-1f, 3));
+        assertEquals(-1, EditPanel.customOptionIndex(3f, 3));
     }
 
     @Test
@@ -134,6 +150,8 @@ class CustomNodeEditorFaceTest {
         String ed = read(EDITOR);
         String ea = read(EDITAREA);
         assertTrue(ea.contains("CUSTOM ITEM 槽位点击"), "ITEM 槽点击段在");
+        assertTrue(pn.contains("customItemLabel(node.customId") && ea.contains("EditPanel.customItemLabel(en.customId"),
+            "槽位的绘制和点击须使用相同的本地化标签宽度");
         assertTrue(ea.contains("st.freqSlotSelected = itemIdx;"), "选中态 = itemParams 序位（CUSTOM 语义）");
         String pu = read(POPUPS);
         assertTrue(pu.contains("int[] r = hotbarPopupRect();") && pu.contains("int[] r2 = hotbarPopupRect();"),

@@ -169,7 +169,7 @@ final class NodeAddMenu {
         var items = new ArrayList<Entry>();
         for (String id : roster) {
             var spec = CustomNodeRegistry.get(id);
-            if (spec != null) items.add(new Entry(NodeType.CUSTOM, id, spec.title()));
+            if (spec != null) items.add(new Entry(NodeType.CUSTOM, id, CustomNodeText.title(spec)));
         }
         return items;
     }
@@ -179,7 +179,8 @@ final class NodeAddMenu {
     private List<Entry> searchCustomEntries(Predicate<NodeType> rawFilter) {
         String query = menuSearchText.toLowerCase(Locale.ROOT);
         return customEntries(rawFilter).stream()
-            .filter(item -> item.label().toLowerCase(Locale.ROOT).contains(query))
+            .filter(item -> item.label().toLowerCase(Locale.ROOT).contains(query)
+                || CustomNodeRegistry.get(item.customId()).title().toLowerCase(Locale.ROOT).contains(query))
             .sorted(CUSTOM_ORDER).toList();
     }
 

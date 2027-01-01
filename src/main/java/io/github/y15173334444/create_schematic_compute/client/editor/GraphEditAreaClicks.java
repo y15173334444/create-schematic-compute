@@ -182,7 +182,8 @@ final class GraphEditAreaClicks {
                 for (int ii = 0; ii < params.size(); ii++) {
                     if (params.get(ii).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.ITEM) continue;
                     int slotLocalY = EditAreaGeometry.rowY(rowBase, (fieldRows + boolRow + itemRow));
-                    int labelW = mcI.font.width(params.get(ii).key() + ":");
+                    int labelW = mcI.font.width(EditPanel.customItemLabel(en.customId, params.get(ii).key(),
+                        EditWidgetGeometry.rowWidth(contentRight)));
                     int ibx = 4 + labelW + 6;
                     if (lmx >= ibx && lmx <= ibx + 18 && lmy >= slotLocalY && lmy <= slotLocalY + 18) {
                         // 切换热栏弹窗时，先复位旧节点的高亮态（与 REDSTONE 槽同款）。
