@@ -501,7 +501,7 @@ joiners have no pending ops and always load the authoritative graph.
 | S→C | `BlobDataSyncPacket` | Blob 数据转发 / Blob data relay |
 | S→C | `MonitorRedstoneSyncPacket` | Monitor 红石输入同步 / Monitor redstone input sync |
 | S→C | `NoteEventPacket` | 音符事件（音响/听者坐标 + 本 tick 事件 + radius；`dispatchGameTick` 供迟到校正）；发声委托 `CscAudioEngine` / Note events (speaker or listener pos + this tick's events + radius; `dispatchGameTick` for late-dispatch correction); playback delegates to `CscAudioEngine` |
-| S→C | `ScanSableResponsePacket` | 便携终端扫描结果，每条含世界坐标（2D 平面据此落点） / Terminal scan response, each entry carrying its world position (where the 2D plane plots it) |
+| S→C | `ScanSableResponsePacket` | 终端按世界坐标绘图、按结构坐标编辑。附属宿主用 `host:<方块翻译键>` 和服务端自定义名复用两个字符串字段，客户端翻译类型名。 / The terminal plots world positions and edits at plot addresses. For bound addons the two strings carry `host:<translation key>` and the custom name for client-side localization. |
 | C→S | `BudgetSetPacket` | 公式预算调整请求（K6；服务端裁定 OP、钳 0.5–20、写当前世界 SERVER 配置并广播）/ Formula-budget adjust request (K6; the server rules on OP, clamps 0.5–20, writes this world's SERVER config and broadcasts) |
 | S→C | `BudgetSyncPacket` | 公式预算权威值 + 该玩家调整权限（登录同步 + 运行期广播；落点 `BudgetClientState`）/ Authoritative formula budget + the player's can-adjust ruling (login sync + runtime broadcast; lands in `BudgetClientState`) |
 | S→C | `OpenSettingsPacket` | `/cscsettings` 的空载荷——所有玩家均可使用（无需 OP），无编辑器上下文打开设置的首个 tab「界面颜色」，关闭后回到游戏 / Empty payload for `/cscsettings`: any player can run it without OP; it opens Settings on the first tab (Colors) without an editor parent, and closing returns to the game |
