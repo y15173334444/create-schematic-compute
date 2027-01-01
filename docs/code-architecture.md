@@ -89,6 +89,11 @@ Use a 162×18 GUI sprite. For animation, stack frames vertically and set the fra
 节点数据类。所有节点类型共用同一个类（无继承），通过 `type` 字段区分——对外可见 102 种（2026-10-24 核对，随 `NodeType` 枚举增长）。
 / Node data class. All types share a single flat class (no inheritance), distinguished by the `type` field — 102 user-facing types as of 2026-10-24 (verified; grows with the `NodeType` enum).
 
+[占位节点](missing-node-recovery.md)保留原节点 NBT。缺席的附属保留 `cid`，无法识别的内建类型保留原 `type`。
+两者在运行时共用零引脚的 `CUSTOM`，`GraphEvaluator.evalExt` 跳过占位节点，封装子图沿用同一规则。
+/ [Placeholders](missing-node-recovery.md) retain the original node NBT, including the missing addon's `cid` or an unknown built-in's `type`.
+Both use a pinless `CUSTOM` at runtime. The shared `GraphEvaluator.evalExt` entry skips them in root and nested graphs.
+
 **核心字段 / Core Fields**：
 - `id` — 唯一标识，服务端权威分配 / Unique ID, server-authoritative allocation
 - `type` — NodeType 枚举 / NodeType enum
@@ -148,6 +153,8 @@ compile-time dead — a renumber swaps in a fresh object).
 change methods), O(1) lookup caches, and topological sort.
 
 **核心方法 / Core Methods**：
+- `connections` 与输入缓存、求值拓扑只含有效线。`storedConnections()` 供存档、导出、编辑和增线环路检查使用，包含失效线。/ `connections`, the input cache and evaluation topology use active wires only. Save, export, editing and cycle checks for new wires use `storedConnections()`, which also includes inactive wires.
+- `isInactiveConnection(c)` — 任一端是占位节点时连线失效。改接到可用输入成功后移除该输入的旧失效线。/ A wire touching a placeholder is inactive. A successful replacement at an available input retires the old inactive wire.
 - `addNode(type, x, y)` — 创建节点 + 分配 ID / Create node + allocate ID
 - `removeNode(id)` — 删除节点 + 级联删除所有关联连接 / Remove node + cascade delete connections
 - `addConnection(fromId, fromPin, toId, toPin)` — 去重 + 自环保护，自动派生 pinId / Dedup + self-loop guard, derives pinIds
