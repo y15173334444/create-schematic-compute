@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -70,7 +71,7 @@ public final class BlockSettingsControls {
             int x = getX(), y = getY(), w = getWidth(), h = getHeight();
             g.fill(x, y, x + w, y + h, NodeRenderer.PINS());
             g.renderOutline(x, y, w, h, !valid ? NodeRenderer.ERR() : isFocused() ? NodeRenderer.ACC() : NodeRenderer.PBR());
-            setTextColor(valid ? NodeRenderer.CT : NodeRenderer.ERR());
+            setTextColor(valid ? EditorTheme.get().textBright() : NodeRenderer.ERR());
             // 暂用无边框绘制文本，保留原版输入和点击的内边距。 / Draw text without vanilla chrome, retaining input padding.
             g.pose().pushPose();
             try {
@@ -122,7 +123,7 @@ public final class BlockSettingsControls {
             g.fill(x + 4, y + h - 5, x + w - 4, y + h - 4, NodeRenderer.PBR());
             g.fill(x + 4, y + h - 5, thumb, y + h - 4, NodeRenderer.ACC());
             g.fill(thumb - 2, y + h - 7, thumb + 2, y + h - 2, NodeRenderer.ACC());
-            g.drawCenteredString(Minecraft.getInstance().font, getMessage(), x + w / 2, y + 3, NodeRenderer.CT);
+            g.drawCenteredString(Minecraft.getInstance().font, getMessage(), x + w / 2, y + 3, EditorTheme.get().textBright());
         }
 
         @Override protected void applyValue() { consumer.accept(selected()); }

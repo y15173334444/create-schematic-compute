@@ -78,4 +78,19 @@ class SystemChromeAdoptionTest {
                 file + " must fetch its chrome colours through EditorTheme.get() / 必须经 EditorTheme.get() 实时取色");
         }
     }
+
+    @Test
+    @DisplayName("方块设置页的输入框有效文字与滑块标题随主题 / block setting number text and slider titles follow the theme")
+    void blockSettingControlsReadTheBrightText() throws Exception {
+        String src = Files.readString(Path.of(ROOT + "editor/BlockSettingsControls.java"));
+        // 数字输入框：有效文字每帧读主题亮文字，无效仍走 ERR（登记册条目 49：月光主题下不再是写死白字）。
+        // Number field: valid text reads the theme's bright text per frame; invalid input keeps ERR.
+        assertTrue(src.contains("setTextColor(valid ? EditorTheme.get().textBright() : NodeRenderer.ERR())"),
+            "BlockSettingsControls.java must theme the number field's valid text and keep ERR / "
+                + "数字输入框有效文字须经 EditorTheme.get().textBright() 取色、无效保留 ERR");
+        // 滑块标题：每帧读主题亮文字。
+        // Slider title: reads the theme's bright text per frame.
+        assertTrue(src.contains("getMessage(), x + w / 2, y + 3, EditorTheme.get().textBright())"),
+            "BlockSettingsControls.java must theme the slider title / 滑块标题须经 EditorTheme.get().textBright() 取色");
+    }
 }
