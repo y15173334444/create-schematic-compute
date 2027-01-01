@@ -35,8 +35,10 @@ import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePa
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
@@ -55,9 +57,9 @@ import java.util.UUID;
  * content lives on the world panel's offscreen surface; mouse events convert through
  * "pointer ray ∩ panel quad → UV × logical canvas" into editor canvas coordinates.
  *
- * <p>加入回执匹配面板与本次开屏号后，才允许编辑。会话图独立于宿主区块追踪，向既有
+ * <p>本次开屏的图和视角都到齐后才允许编辑。会话图独立于宿主区块追踪，向既有
  * 编辑器提供相同的操作、回执和名单接口。Alt 拖动转视角。</p>
- * <p>Editing starts only after a matching panel and session acknowledgment. The session
+ * <p>Editing starts only after the graph and camera for this opening have arrived. The session
  * graph survives host chunk untracking and exposes the standard editor op, receipt and
  * allowance interfaces. Hold Alt and drag to turn the camera.</p>
  *
@@ -73,7 +75,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     /** 面板实体 id（跨帧取实体用，随世界实体表解析）/ the panel entity id (resolved via the world). */
     private final int panelId;
     private final UUID panelUuid;
-    private final net.minecraft.world.level.Level panelWorld;
+    private final Level panelWorld;
     private int sessionId;
     private int approvedOpening;
     private ArPanelGraph view;
@@ -117,11 +119,14 @@ public class ArGraphScreen extends AbstractGraphScreen {
     private final ArPanelContentSurface.ContentPainter editorPainter = this::paintEditorToSurface;
 
     public ArGraphScreen(ArPanelEntity panel) {
-        super(Component.translatable("container." + SchematicCompute.MOD_ID + ".host_graph"),
-            panel.getGraphPos());
-        this.panelId = panel.getId();
-        this.panelUuid = panel.getUUID();
-        this.panelWorld = panel.level();
+        this(panel.getGraphPos(), panel.getId(), panel.getUUID(), panel.level());
+    }
+
+    ArGraphScreen(BlockPos graphPos, int panelId, UUID panelUuid, Level panelWorld) {
+        super(Component.translatable("container." + SchematicCompute.MOD_ID + ".host_graph"), graphPos);
+        this.panelId = panelId;
+        this.panelUuid = panelUuid;
+        this.panelWorld = panelWorld;
     }
 
     /** 右键首次打开已获批。后续重同步和重新显示仍需独立申请。
@@ -178,17 +183,24 @@ public class ArGraphScreen extends AbstractGraphScreen {
         refresh = false;
         if (!editor.isInSubGraph()) setNodeAllowance(graph.nodeAllowance());
         super.onGraphReplaced();
-        restoreCamera(panel());
+        restoreCamera();
     }
 
-    // 图快照与面板状态的先后不定。仅接管一次，重同步和自己的回包都不能拉走相机。
-    // The graph and panel state may arrive in either order. Restore once, never on resync or echo.
-    private void restoreCamera(@Nullable ArPanelEntity panel) {
-        if (cameraRestored || panel == null || isPerfTestRunning()) return;
-        var camera = ArPanelStreams.camera(panel);
+    @Nullable ArPanelCamera openingCamera() {
+        var panel = panel();
+        return panel == null ? null : ArPanelStreams.openingCamera(panel, sessionId);
+    }
+
+    // 后到的图或视角立即完成交接。此前沿用只读画笔，重同步和回声不能拉走相机。
+    // Whichever arrives last completes the handoff. Keep the read-only painter until then.
+    // Resyncs and echoes must never move the camera again.
+    void restoreCamera() {
+        if (cameraRestored || view == null || isPerfTestRunning()) return;
+        var camera = openingCamera();
         if (camera == null) return;
         editor.restorePanelCamera(camera);
         cameraRestored = true;
+        ArPanelContentSurface.setEditorPainter(panelId, editorPainter);
     }
 
     // 仅在有观众时构造快照。媒体和跑分各有独立画布，不携带其背后的侧栏或草稿。
@@ -209,7 +221,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     // 采样时直接读这帧的视角，跑分的临时相机不能成为接管视角。
     // Read the current frame's camera at sampling time. Keep benchmark motion out of handoff state.
     @Nullable ArPanelCamera currentCamera() {
-        if (!cameraRestored || !readyForEditing() || isPerfTestRunning()) return null;
+        if (!readyForEditing() || isPerfTestRunning()) return null;
         var camera = new ArPanelCamera(editor.ownerNodeId(), editor.camX, editor.camY, editor.zoom);
         return camera.valid() ? camera : null;
     }
@@ -263,7 +275,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
         view = null;
     }
 
-    @Override public boolean readyForEditing() { return view != null; }
+    boolean hasConfirmedGraph() { return view != null; }
+    @Override public boolean readyForEditing() { return hasConfirmedGraph() && cameraRestored; }
     @Override protected boolean isBlockEntityValid() { return readyForEditing() && panel() != null; }
     @Override protected ArPanelGraph getBE() { return view; }
     @Override public NodeGraph getGraph() { return view == null ? null : view.getNodeGraph(); }
@@ -441,7 +454,6 @@ public class ArGraphScreen extends AbstractGraphScreen {
         looking = false;
         clearHover();
         super.added(); // JOIN 协作会话 / join the collab session
-        ArPanelContentSurface.setEditorPainter(panelId, editorPainter);
     }
 
     @Override
@@ -456,6 +468,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
             return;
         }
         long now = System.currentTimeMillis();
+        // 实体可能晚于两份数据进入世界。 / The entity can arrive after both packets.
+        if (!cameraRestored) restoreCamera();
         if (!readyForEditing()) {
             if (now - requestedAt >= JOIN_TIMEOUT_MS) unavailable();
             return;
@@ -468,7 +482,6 @@ public class ArGraphScreen extends AbstractGraphScreen {
             if (!waitingToClose()) dismissOnClose = false;
             return;
         }
-        restoreCamera(panel);
         publishCamera(panel, false);
         // 重入会暂时清空会话图。测试结束、补发操作收到回执后再刷新。
         // A rejoin temporarily clears the session graph. Wait for the run and any replayed ops to settle.

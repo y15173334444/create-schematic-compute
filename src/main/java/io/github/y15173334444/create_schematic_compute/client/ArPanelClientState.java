@@ -119,16 +119,16 @@ public final class ArPanelClientState {
         // A stale join reply must neither restore an old graph nor close a newly reopened screen.
         if (!requested && packet.sessionId() != 0 && (screen == null || !screen.matches(packet))) return;
         if (snapshot == null) {
-            if (packet.sessionId() == 0 && screen != null && screen.readyForEditing()) return;
+            if (packet.sessionId() == 0 && screen != null && screen.hasConfirmedGraph()) return;
             graphs.remove(packet.pos());
             if (packet.sessionId() > 0) screen.unavailable();
             return;
         }
         var graph = graphs.computeIfAbsent(packet.pos(), ArPanelGraph::new);
         graph.track(packet.panelId(), packet.panelUuid(), entity != null, System.currentTimeMillis() + OPEN_RETRY_MS);
-        // 旁观首帧不授予编辑资格，也不能替换已经打开的同图编辑器。
-        // A spectator backfill grants no edit access and cannot replace an active editor's graph.
-        if (packet.sessionId() == 0 && screen != null && screen.readyForEditing()) return;
+        // 等待视角时也要保护已获批的图，不能被旁观补包覆盖。
+        // Protect the confirmed graph from spectator backfills even while waiting for the camera.
+        if (packet.sessionId() == 0 && screen != null && screen.hasConfirmedGraph()) return;
         if (!graph.install(snapshot, screen != null && screen.readyForEditing() && screen.holdsGraphReference())) {
             if (requested) abandonJoin(mc);
             if (screen != null) screen.requestRefresh();

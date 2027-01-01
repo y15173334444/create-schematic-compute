@@ -235,8 +235,7 @@ public final class ArPanelContentSurface {
         spectators.remove(panelId);
     }
 
-    /** 注册交互屏画笔（屏 added() 调用）。 / Register the interaction-screen painter (from the
-     *  screen's added()). */
+    /** 恢复本次视角后接替只读画笔。 / Replace the read-only painter after restoring this opening's camera. */
     public static void setEditorPainter(int panelId, ContentPainter painter) {
         discardSpectator(panelId);
         editorPainters.put(panelId, painter);

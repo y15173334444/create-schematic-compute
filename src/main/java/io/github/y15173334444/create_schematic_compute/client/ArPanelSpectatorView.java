@@ -12,12 +12,14 @@ import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelCamera;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelViewPacket.Kind;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
 import java.util.UUID;
@@ -71,19 +73,35 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
     /** 防止实体 id 复用后仍指向旧世界。 / Discard a painter on entity-id reuse. */
     public boolean shows(ArPanelEntity entity) { return panel == entity; }
 
+    /** 交接中，新视角指向的子图可能还不在旧副本里，不能提前回退到主图。
+     * During handoff the old copy may lack the incoming child. Do not flash the root in its place. */
+    static @Nullable String waitingMessage(@Nullable ArPanelGraph graph, @Nullable ArPanelCamera camera, boolean opening) {
+        if (camera == null) return "joining";
+        if (graph == null) return opening ? "joining" : "graph_unloaded";
+        if (opening && camera.ownerNodeId() >= 0) {
+            var child = graph.getNodeGraph().findNode(camera.ownerNodeId());
+            if (child == null || child.type != NodeType.ENCAPSULATION) return "joining";
+        }
+        return null;
+    }
+
     @Override
     public void paint(GuiGraphics g, Minecraft mc, int width, int height) {
         screen.width = width;
         screen.height = height;
         host.view = ArPanelClientState.view(panel);
-        if (host.view == null) {
+        boolean opening = mc.screen instanceof ArGraphScreen ar && ar.targets(panel);
+        var lastCamera = ArPanelStreams.camera(panel);
+        String status = waitingMessage(host.view, lastCamera, opening);
+        if (status != null) {
             if (kind != null) reset(null, 0, -1);
-            g.drawCenteredString(mc.font, Component.translatable(
-                    "gui." + SchematicCompute.MOD_ID + ".ar_panel.graph_unloaded"),
+            g.drawCenteredString(mc.font, Component.translatable("gui." + SchematicCompute.MOD_ID + ".ar_panel." + status),
                 width / 2, height / 2 - 4, 0xFF9AA7B8);
             return;
         }
-        var sample = ArPanelStreams.presentation(panel);
+        // 等待交接时只画图，不延续前一位操作者的临时输入。
+        // During handoff show just the graph, never the previous operator's drafts.
+        var sample = opening ? null : ArPanelStreams.presentation(panel);
         if (sample != null && sample.active().view().width() >= 64 && sample.active().view().height() >= 48) {
             var active = sample.active();
             var camera = sample.camera();
@@ -99,8 +117,7 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
         if (kind != null) reset(null, 0, -1);
         screen.width = width;
         screen.height = height;
-        var camera = ArPanelStreams.camera(panel);
-        restore(camera == null ? ArPanelCamera.DEFAULT : camera);
+        restore(lastCamera);
         editor.renderBg(g, -1000, -1000);
     }
 

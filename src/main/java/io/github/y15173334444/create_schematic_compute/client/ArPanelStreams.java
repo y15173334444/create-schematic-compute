@@ -129,8 +129,14 @@ public final class ArPanelStreams {
                 next.state.clear();
             }
         }
-        if (old != null && old.feed.occupiedByOther()) ArPanelContentSurface.discardSpectator(feed.panelId());
+        // 首次拿到视角时立即换掉同步提示，不等空闲旁观的下次刷新。
+        // Replace the initial sync message on the next frame without waiting for the idle interval.
+        if (old == null || !old.feed.panelUuid().equals(feed.panelUuid()) || old.feed.occupiedByOther())
+            ArPanelContentSurface.discardSpectator(feed.panelId());
         links.put(feed.panelId(), next);
+        if (mc.screen instanceof ArGraphScreen ar && ar.matchesOpening(feed.panelId(), feed.panelUuid(), feed.sessionId())) {
+            ar.restoreCamera();
+        }
         // 同一会话补发 SEND 只请求新的旁观数据，不重复打扰操作者。
         // A repeated SEND requests a fresh presentation, not another privacy notice.
         if (sameOpening && old.feed.mode() == Mode.SEND && feed.mode() == Mode.SEND) return;
@@ -201,11 +207,19 @@ public final class ArPanelStreams {
         return notice;
     }
 
+    /** 只有本次开屏能恢复编辑视角。 / Only this opening may supply the editor's initial camera. */
+    static @Nullable ArPanelCamera openingCamera(ArPanelEntity panel, int opening) {
+        var link = lookup(panel);
+        return link != null && opening > 0 && link.feed.sessionId() == opening ? link.camera : null;
+    }
+
+    /** 只读图可沿用同一面板的最后视角，不授予编辑权限。
+     * A read-only preview can retain this panel's last camera without granting edits. */
     public static @Nullable ArPanelCamera camera(ArPanelEntity panel) {
         var link = lookup(panel);
         if (link == null) return null;
-        if (Minecraft.getInstance().screen instanceof ArGraphScreen ar && ar.targets(panel)
-                && ar.openingId() != link.feed.sessionId()) return null;
+        if (link.feed.sessionId() > 0 && Minecraft.getInstance().screen instanceof ArGraphScreen ar
+                && ar.targets(panel) && ar.openingId() != link.feed.sessionId()) return null;
         return link.camera;
     }
 
