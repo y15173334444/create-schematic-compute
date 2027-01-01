@@ -44,7 +44,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
     private final EditorSettingsKeysTab keysTab = new EditorSettingsKeysTab(this);
     /** 公式预算 tab 视图（K6 交互面：服务端权威值显示 + OP 步进调整）。 / the formula-budget tab (the K6 interaction surface: server-authoritative value + OP-adjustable). */
     private final EditorSettingsBudgetTab budgetTab = new EditorSettingsBudgetTab(this);
-    /** 性能 tab 视图（三项性能开关：文字 LOD / 剔除世界 / 剔除第一人称）。 / the performance tab (three switches: text LOD / cull world / cull first-person). */
+    /** 性能页包含图编辑器和 AR 面板的本机显示选项。 / Local rendering options for graph editors and AR panels. */
     private final EditorSettingsPerfTab perfTab = new EditorSettingsPerfTab(this);
 
     /** 选项卡索引:预算 tab(K6)。 / tab index: the budget tab (K6). */
@@ -271,8 +271,7 @@ public class EditorSettingsScreen extends Screen implements EditorSettingsHost {
             // The formula-budget tab (K6): server-authoritative value + the OP value box/steppers, no scroll or expansion.
             budgetTab.renderBudgetTab(g, pageMx, pageMy, cx, cy, contentRight, pt);
         } else {
-            // 性能 tab：三项开关行（文字 LOD / 剔除世界 / 剔除第一人称），点击即切换落盘。
-            // The performance tab: three switch rows (text LOD / cull world / cull first-person); a click toggles and persists instantly.
+            // 点击即生效并保存。 / Performance settings apply and save on click.
             perfTab.renderPerfTab(g, pageMx, pageMy, cx, cy, contentRight, contentBottom);
         }
         g.pose().popPose();

@@ -251,6 +251,8 @@
   "gui.create_schematic_compute.perf.cull_fp.desc": "While the editor is open the hand and the vanilla HUD (crosshair / hotbar / ...) are hidden while the world still renders - watch the world through the transparent backdrop uncluttered.",
   "gui.create_schematic_compute.perf.custom_painters": "Custom node painters (third-party body drawing)",
   "gui.create_schematic_compute.perf.custom_painters.desc": "Draws the body band of custom nodes through their registered painters. Turn off if a third-party painter costs frame time or misbehaves; the node falls back to the plain band background.",
+  "gui.create_schematic_compute.perf.hide_ar_crosshair": "Hide crosshair in AR",
+  "gui.create_schematic_compute.perf.hide_ar_crosshair.desc": "Hide the vanilla crosshair while editing an AR panel. It returns when you exit or dismiss the panel. The colored placement marker stays visible while moving the panel.",
   "gui.create_schematic_compute.perf.ar_panel_content_limit": "AR panels showing content at once",
   "gui.create_schematic_compute.perf.ar_panel_content_limit.desc": "Choose %s–%s panels (default %s). The panel you open takes priority, followed by the nearest panels in view. Extra panels stay visible with blank screens. Higher limits use more video memory.",
   "gui.create_schematic_compute.perf.on": "On",

@@ -1,7 +1,12 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.ArGraphScreen;
+import io.github.y15173334444.create_schematic_compute.client.ClientSetup;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -37,6 +42,7 @@ class EditorPerfSettingsTest {
         assertFalse(EditorPerfSettings.cullWorld());
         assertFalse(EditorPerfSettings.cullFp());
         assertTrue(EditorPerfSettings.customPainters());
+        assertTrue(EditorPerfSettings.hideArCrosshair());
         assertEquals(4, EditorPerfSettings.arPanelContentLimit());
     }
 
@@ -51,6 +57,7 @@ class EditorPerfSettingsTest {
         EditorPerfSettings.cullWorld = true;
         EditorPerfSettings.cullFp = true;
         EditorPerfSettings.customPainters = false;
+        EditorPerfSettings.hideArCrosshair = false;
         EditorPerfSettings.setArPanelContentLimit(9, p);
         assertEquals(9, EditorPerfSettings.arPanelContentLimit());
         EditorPerfSettings.load(dir.resolve("absent.properties"));
@@ -59,6 +66,7 @@ class EditorPerfSettingsTest {
         assertTrue(EditorPerfSettings.cullWorld());
         assertTrue(EditorPerfSettings.cullFp());
         assertFalse(EditorPerfSettings.customPainters());
+        assertFalse(EditorPerfSettings.hideArCrosshair());
         assertEquals(9, EditorPerfSettings.arPanelContentLimit());
         assertTrue(Files.exists(p));
     }
@@ -76,6 +84,7 @@ class EditorPerfSettingsTest {
         assertEquals("false", props.getProperty("grid_snap"));
         assertEquals("2", props.getProperty("editorKeys.format"));
         assertEquals("true", props.getProperty("perf.cull_world"));
+        assertEquals("true", props.getProperty("perf.hide_ar_crosshair"));
         assertEquals("16", props.getProperty("perf.ar_panel_content_limit"));
         EditorPerfSettings.setArPanelContentLimit(0, p);
         EditorPerfSettings.load(p);
@@ -105,6 +114,42 @@ class EditorPerfSettingsTest {
         assertTrue(EditorPerfSettings.canCull(HostGraphScreen.class));
         assertTrue(EditorPerfSettings.canCull(EditorSettingsScreen.class));
         assertFalse(EditorPerfSettings.canCull(Screen.class));
+    }
+
+    @Test
+    void onlyTheArOperatorLosesTheVanillaCrosshairAndLeavingRestoresIt() throws Exception {
+        // 只需当前屏幕类型，跳过实体和游戏窗口初始化。 / Only the screen type matters. Skip entity and window setup.
+        var previous = Minecraft.getInstance();
+        var instance = Minecraft.class.getDeclaredField("instance");
+        instance.setAccessible(true);
+        try {
+            EditPanelUploadRoundTripTest.bootstrapHeadlessGui();
+            var mc = Minecraft.getInstance();
+            var field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+            field.setAccessible(true);
+            var unsafe = (sun.misc.Unsafe) field.get(null);
+            EditorPerfSettings.load(dir.resolve("absent.properties"));
+            assertFalse(canceled(VanillaGuiLayers.CROSSHAIR), "watching a panel");
+            mc.screen = (ArGraphScreen) unsafe.allocateInstance(ArGraphScreen.class);
+            assertTrue(canceled(VanillaGuiLayers.CROSSHAIR));
+            assertFalse(canceled(VanillaGuiLayers.HOTBAR));
+            assertFalse(canceled(VanillaGuiLayers.PLAYER_HEALTH));
+            EditorPerfSettings.hideArCrosshair = false;
+            assertFalse(canceled(VanillaGuiLayers.CROSSHAIR));
+            EditorPerfSettings.hideArCrosshair = true;
+            mc.screen = (HostGraphScreen) unsafe.allocateInstance(HostGraphScreen.class);
+            assertFalse(canceled(VanillaGuiLayers.CROSSHAIR), "ordinary editor");
+            mc.screen = null;
+            assertFalse(canceled(VanillaGuiLayers.CROSSHAIR), "exit or dismiss");
+        } finally {
+            instance.set(null, previous);
+        }
+    }
+
+    private static boolean canceled(ResourceLocation layer) {
+        var event = new RenderGuiLayerEvent.Pre(null, null, layer, (gui, delta) -> {});
+        ClientSetup.onRenderGuiLayerPre(event);
+        return event.isCanceled();
     }
 
     @Test

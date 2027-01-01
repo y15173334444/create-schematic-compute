@@ -12,12 +12,15 @@ import io.github.y15173334444.create_schematic_compute.network.ArPanelViewPacket
 import io.github.y15173334444.create_schematic_compute.network.ArPanelGraphPacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelLiveSync;
 import io.github.y15173334444.create_schematic_compute.network.ScanSableResponsePacket;
+import io.github.y15173334444.create_schematic_compute.client.editor.EditorPerfSettings;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelRenderer;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import net.minecraft.client.Minecraft;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -71,6 +74,7 @@ public class ClientSetup {
             NeoForge.EVENT_BUS.addListener(RenderLevelStageEvent.class, ClientSetup::onLevelStage);
             NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre.class,
                 ClientSetup::onRenderGuiPre);
+            NeoForge.EVENT_BUS.addListener(RenderGuiLayerEvent.Pre.class, ClientSetup::onRenderGuiLayerPre);
             NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.MovementInputUpdateEvent.class, movement -> {
                 var mc = Minecraft.getInstance();
                 if (mc.screen instanceof ArGraphScreen ar && movement.getEntity() == mc.player)
@@ -229,6 +233,15 @@ public class ClientSetup {
         for (var p : tracked) p.arAdvanceSmoothing(partialTick);
         ArPanelFrame.capture(mc, event, tracked);
         if (mc.screen instanceof ArGraphScreen ar) ar.updatePanelDrag(0);
+    }
+
+    /** 只跳过操作者的原版准星层。彩色放置标记由面板单独绘制。
+     *  Skip only the operator's vanilla crosshair layer. The panel draws its own placement reticle. */
+    public static void onRenderGuiLayerPre(RenderGuiLayerEvent.Pre event) {
+        if (VanillaGuiLayers.CROSSHAIR.equals(event.getName())
+                && Minecraft.getInstance().screen instanceof ArGraphScreen && EditorPerfSettings.hideArCrosshair()) {
+            event.setCanceled(true);
+        }
     }
 
     public static void onRenderGuiPre(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre event) {

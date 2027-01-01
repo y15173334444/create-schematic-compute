@@ -249,6 +249,8 @@
   "gui.create_schematic_compute.perf.cull_fp.desc": "编辑器打开期间隐藏手部与原版 HUD（准星/快捷栏等），世界照常渲染——透过透明背景观察世界时不被遮挡。",
   "gui.create_schematic_compute.perf.custom_painters": "自定义节点绘制（第三方体部画笔）",
   "gui.create_schematic_compute.perf.custom_painters.desc": "按注册的画笔绘制自定义节点的体部带。第三方画笔拖慢帧率或表现异常时可关闭；节点回退为纯色带背景。",
+  "gui.create_schematic_compute.perf.hide_ar_crosshair": "操作 AR 面板时隐藏准星",
+  "gui.create_schematic_compute.perf.hide_ar_crosshair.desc": "操作时自动隐藏视野中心的原版准星，退出或收回面板后恢复。移动面板时仍显示彩色定位十字。",
   "gui.create_schematic_compute.perf.ar_panel_content_limit": "同时显示内容的 AR 面板数",
   "gui.create_schematic_compute.perf.ar_panel_content_limit.desc": "可选 %s–%s 块，默认 %s 块。优先显示正在编辑的面板，再按距离由近到远显示。超出的面板保留空屏。上限越高，显存占用越多。",
   "gui.create_schematic_compute.perf.on": "开",

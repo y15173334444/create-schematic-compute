@@ -17,12 +17,12 @@ final class EditorSettingsPerfTab {
     private final EditorSettingsHost h;
 
     /** 卡片含换行描述，绘制与命中共用边界。 / Wrapped cards share their render and hit bounds. */
-    private final int[] rowY = new int[4];
-    private final int[] rowHeight = new int[4];
+    private final int[] rowY = new int[ROWS.length];
+    private final int[] rowHeight = new int[ROWS.length];
     /** 滑块缓动：每张卡片的动画起点与起始进度（起点 0 = 没有进行中的动画）。 / Knob easing: each card's
      *  animation start and starting progress (start 0 = no animation running). */
-    private final long[] knobStart = new long[4];
-    private final float[] knobFrom = new float[4];
+    private final long[] knobStart = new long[ROWS.length];
+    private final float[] knobFrom = new float[ROWS.length];
     private int rowX, rowW, viewportTop, viewportBottom;
     private int scroll, maxScroll;
     private int stepY;
@@ -47,6 +47,8 @@ final class EditorSettingsPerfTab {
             EditorPerfSettings::cullFp, EditorPerfSettings::setCullFp),
         new Row("perf.custom_painters", "perf.custom_painters.desc",
             EditorPerfSettings::customPainters, EditorPerfSettings::setCustomPainters),
+        new Row("perf.hide_ar_crosshair", "perf.hide_ar_crosshair.desc",
+            EditorPerfSettings::hideArCrosshair, EditorPerfSettings::setHideArCrosshair),
     };
 
     // ── 渲染 / rendering ──
