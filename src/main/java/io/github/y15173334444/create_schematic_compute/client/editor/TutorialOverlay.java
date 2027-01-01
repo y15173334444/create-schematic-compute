@@ -1,7 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
-import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -21,22 +21,24 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Tuto
 /** 一次教程拥有自己的画布、对白与播放时钟。渲染器只从屏幕读取视口尺寸。
  *  Each lesson owns its canvas, dialogue and clock. The renderer uses the screen for viewport bounds only. */
 final class TutorialOverlay {
-    final TutorialLesson lesson = new TutorialLesson();
+    final TutorialLesson lesson;
     private final TutorialCanvas canvas;
     private final TutorialPortrait portrait = new TutorialPortrait();
     private final TutorialSpeech dialogue = new TutorialSpeech();
     private TutorialEntrance entrance;
     private Layout layout;
     private long previous = Long.MIN_VALUE, remainder, typingMs;
-    private String current = lesson.lineKey();
+    private String current;
     private boolean history;
     private int historyOffset, maxHistory;
     private int step;
     private long lastKey;
     private double mouseX, mouseY;
 
-    TutorialOverlay(Screen screen, boolean first) {
-        canvas = new TutorialCanvas(screen);
+    TutorialOverlay(Screen screen, boolean first, NodeTutorial course) {
+        lesson = new TutorialLesson(course);
+        current = lesson.lineKey();
+        canvas = new TutorialCanvas(screen, course);
         if (first) entrance = new TutorialEntrance();
     }
 
@@ -97,7 +99,9 @@ final class TutorialOverlay {
         g.fill(left, 0, width, height, opaque(t.panelBg()));
         g.fill(left, 0, left + 1, height, t.panelBorder());
         g.fill(left + 1, 0, width, 21, opaque(t.panelHeader()));
-        g.drawString(font, I18n.get(NodeType.ADD.displayName), left + 6, 7, t.textBright(), false);
+        String title = canvas.title();
+        String shownTitle = fit(font, title, layout.log().x() - left - 10);
+        g.drawString(font, shownTitle, left + 6, 7, t.textBright(), false);
         layout.close().button(g, font, "×", mx, my, false);
         layout.log().button(g, font, text(history ? "return" : "history"), mx, my, history);
 
@@ -118,6 +122,7 @@ final class TutorialOverlay {
         String full = I18n.get(current);
         if (!history) {
             dialogue.sample(full, typingMs);
+            lesson.fitNarration(dialogue.durationMs());
             // 台词可能早于演示结束，落线前继续看着线头讲解。
             // The line can finish before the demo. Stay with the wire until it lands.
             boolean finished = dialogue.finished() && lesson.phase() != DEMO;
@@ -125,6 +130,8 @@ final class TutorialOverlay {
             portrait.follow(canvas, lesson, layout.canvas(), mx, my, delta);
         }
         portrait.draw(g, face, dialogue);
+        if (!title.equals(shownTitle) && mx >= left && mx < layout.log().x() && my < 21)
+            g.renderTooltip(font, Component.literal(title), mx, my);
         Box speech = layout.speech();
         g.fill(left + 1, speech.y(), width, speech.y() + 1, t.panelBorder());
         int scale = layout.speechScale();
@@ -146,12 +153,13 @@ final class TutorialOverlay {
         }
         String primary = switch (lesson.phase()) {
             case DEMO -> "skip_demo";
+            case RESULT -> !dialogue.revealed() ? "reveal" : lesson.atEnd() ? "finish" : "next";
             case INVITE -> "try";
             case PASSED -> "finish";
             case PRACTICE -> null;
             default -> dialogue.revealed() ? "next" : "reveal";
         };
-        if (lesson.phase() == RESULT) layout.first().button(g, font, text("again"), mx, my, false);
+        if (lesson.canReplay()) layout.first().button(g, font, text("again"), mx, my, false);
         if (lesson.phase() == INVITE) layout.first().button(g, font, text("finish"), mx, my, false);
         if (primary != null) layout.last().button(g, font, text(primary), mx, my, true);
     }
@@ -161,14 +169,8 @@ final class TutorialOverlay {
     private void caption(GuiGraphics g, Font font, int mx, int my) {
         var t = EditorTheme.get();
         Box box = layout.caption();
-        String goal = switch (lesson.phase()) {
-            case INTRO -> text("trace");
-            case PREDICT -> text("predict");
-            case DEMO -> text("connecting");
-            case RESULT, INVITE -> text("output", lesson.displayedValue());
-            case PRACTICE -> text("task");
-            case PASSED -> text("passed");
-        };
+        String fullGoal = I18n.get(lesson.captionKey());
+        String goal = fit(font, fullGoal, box.w());
         String hint = "";
         if (lesson.phase() == INTRO || lesson.phase() == PREDICT) hint = text("observe");
         if (lesson.phase() == PRACTICE) {
@@ -176,22 +178,27 @@ final class TutorialOverlay {
             if (!binding.isEmpty()) hint = text("remove", EditorKeys.seqText(binding,
                     button -> I18n.get("gui.create_schematic_compute.editorkeys.mouse." + button)));
         }
-        boolean overflow = font.width(hint) > box.w();
-        String shown = overflow ? font.plainSubstrByWidth(hint, box.w() - font.width("…")) + "…" : hint;
+        String shown = fit(font, hint, box.w());
         int gap = shown.isEmpty() ? 0 : 14;
         int total = font.width(goal) + gap + font.width(shown);
         boolean stack = total > box.w();
         int x = box.x() + (box.w() - (stack ? font.width(goal) : total)) / 2;
         int y = box.y() + (box.h() - font.lineHeight) / 2 - (stack ? 5 : 0);
         g.drawString(font, goal, x, y, t.textBright(), false);
-        if (shown.isEmpty()) return;
-        int hx = stack ? box.x() + (box.w() - font.width(shown)) / 2 : x + font.width(goal) + gap;
-        g.drawString(font, shown, hx, stack ? y + 11 : y, t.textMuted(), false);
-        if (overflow && box.has(mx, my)) {
-            var lines = font.split(Component.literal(hint), box.w() - 8);
+        if (!shown.isEmpty()) {
+            int hx = stack ? box.x() + (box.w() - font.width(shown)) / 2 : x + font.width(goal) + gap;
+            g.drawString(font, shown, hx, stack ? y + 11 : y, t.textMuted(), false);
+        }
+        if ((!fullGoal.equals(goal) || !hint.equals(shown)) && box.has(mx, my)) {
+            var lines = font.split(Component.literal(hint.isEmpty() ? fullGoal : fullGoal + "\n" + hint), box.w() - 8);
             g.renderTooltip(font, lines, (sw, sh, px, py, w, h) ->
                     new Vector2i(box.x() + (box.w() - w) / 2, box.y() - h - 7), mx, my);
         }
+    }
+
+    private static String fit(Font font, String text, int width) {
+        if (font.width(text) <= width) return text;
+        return font.plainSubstrByWidth(text, Math.max(0, width - font.width("…"))) + "…";
     }
 
     // 按整句确定中英混排的换行位置，逐字显示时已经出现的字不跳行。
@@ -214,12 +221,17 @@ final class TutorialOverlay {
     }
 
     private static void drawLines(GuiGraphics g, Font font, String text, int remaining, Box area, int color) {
-        int y = area.y();
-        for (String part : wrap(font, text, area.w())) {
-            if (remaining <= 0 || y + font.lineHeight > area.bottom()) break;
-            g.drawString(font, part.substring(0, Math.min(remaining, part.length())), area.x(), y, color, false);
-            remaining -= part.length();
-            y += font.lineHeight + 2;
+        var lines = wrap(font, text, area.w());
+        int height = font.lineHeight + 2;
+        int capacity = Math.max(1, (area.h() + 2) / height);
+        // 长对白向上滚动，当前正在显示的字始终可见。 / Follow the latest glyph in long dialogue.
+        int end = 0, count = 0;
+        while (end < lines.size() && count < remaining) count += lines.get(end++).length();
+        int start = Math.max(0, end - capacity);
+        for (int i = start; i < end; i++) {
+            String part = lines.get(i);
+            if (i == end - 1) part = part.substring(0, part.length() - (count - remaining));
+            g.drawString(font, part, area.x(), area.y() + (i - start) * height, color, false);
         }
     }
 
@@ -314,6 +326,10 @@ final class TutorialOverlay {
                 switch (lesson.phase()) {
                     case DEMO -> lesson.skipDemo();
                     case INVITE -> lesson.practice();
+                    case RESULT -> {
+                        if (lesson.atEnd() && dialogue.revealed()) return true;
+                        advance();
+                    }
                     case PASSED -> { return true; }
                     default -> advance();
                 }

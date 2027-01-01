@@ -20,6 +20,12 @@ final class TutorialSpeech {
     private float jaw, carry;
 
     float jawDegrees() { return jaw; }
+
+    // 翻译后的长句可能比默认拉线更久。 / Localized speech may outlast a standard wire animation.
+    long durationMs() {
+        return Math.max(glyphs.isEmpty() ? 0 : glyphs.getLast().at, keys.isEmpty() ? 0 : keys.getLast().at);
+    }
+
     int visibleEnd() { return visibleEnd; }
     boolean revealed() { return cut >= 0 || line != null && visibleEnd == line.length(); }
 
