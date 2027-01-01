@@ -4,6 +4,7 @@ import io.github.y15173334444.create_schematic_compute.api.CustomNodeBehavior;
 import io.github.y15173334444.create_schematic_compute.api.CustomNodeType;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,6 +46,11 @@ public final class CustomNodeRegistry {
     /** modid → 该提供方注册的全部 id（提供方在线校验与卸载清理的底账）/ modid → ids owned by that provider (provider-online checks and unload cleanup). */
     private static final Map<String, Set<String>> BY_PROVIDER = new ConcurrentHashMap<>();
 
+    // 旧存档只携带参数数量和按序号排列的值。登记时预先算好每个新槽对应的旧序号。
+    // Saves carry only a count and positional values. Precompute each current slot's old index.
+    private record LegacyKey(String nodeId, int count) {}
+    private static final Map<LegacyKey, List<Integer>> LEGACY_PARAMETERS = new ConcurrentHashMap<>();
+
     /** 节点库展示分类，标题由客户端翻译。 / Node library category with a client-localized title. */
     public record Category(String id, String translationKey) {}
 
@@ -81,6 +87,30 @@ public final class CustomNodeRegistry {
         BY_PROVIDER.computeIfAbsent(modid, k -> ConcurrentHashMap.newKeySet()).add(spec.id());
         if (behavior != null) BEHAVIORS.put(spec.id(), behavior);
         generation++;
+    }
+
+    /** 旧参数表只能按数量区分，拒绝与当前声明或另一旧声明重叠。
+     *  Legacy layouts are distinguished by count. Reject collisions with current or other legacy layouts. */
+    public static synchronized void registerLegacyParameters(String nodeId, String... oldKeys) {
+        var spec = get(nodeId);
+        if (spec == null) throw new IllegalArgumentException("Unregistered custom node: " + nodeId);
+        if (oldKeys == null || oldKeys.length == 0 || oldKeys.length > CustomNodeType.MAX_SCHEMA_PARAMS
+                || oldKeys.length == spec.paramCount())
+            throw new IllegalArgumentException("Invalid or current legacy parameter count for " + nodeId);
+        var indices = new HashMap<String, Integer>();
+        for (int i = 0; i < oldKeys.length; i++) {
+            String key = oldKeys[i];
+            if (key == null || key.isBlank() || indices.put(key, i) != null)
+                throw new IllegalArgumentException("Missing or duplicate legacy parameter key for " + nodeId + ": " + key);
+        }
+        var slots = spec.params().stream().map(p -> indices.getOrDefault(p.key(), -1)).toList();
+        if (LEGACY_PARAMETERS.putIfAbsent(new LegacyKey(nodeId, oldKeys.length), slots) != null)
+            throw new IllegalStateException("Duplicate legacy parameter count for " + nodeId + ": " + oldKeys.length);
+    }
+
+    /** 未登记返回 null，保持既有按序号读取规则。 / Null preserves positional loading for unregistered layouts. */
+    static List<Integer> legacyParameterSlots(String nodeId, int count) {
+        return LEGACY_PARAMETERS.get(new LegacyKey(nodeId, count));
     }
 
     /** 声明完整的展示分类，不改变求值世代号。每组至少一个成员，故成员表也能判定分类 ID 是否已用。
@@ -168,6 +198,7 @@ public final class CustomNodeRegistry {
             var remaining = new HashMap<>(categoryByNode);
             remaining.keySet().removeAll(ids);
             categoryByNode = Map.copyOf(remaining);
+            LEGACY_PARAMETERS.keySet().removeIf(key -> ids.contains(key.nodeId()));
             ids.forEach(BY_ID::remove);
             ids.forEach(BEHAVIORS::remove);
         }
@@ -177,6 +208,7 @@ public final class CustomNodeRegistry {
     /** 清空注册表（仅测试隔离用）/ clear everything (test isolation only). */
     public static synchronized void clearForTests() {
         categoryByNode = Map.of();
+        LEGACY_PARAMETERS.clear();
         BY_ID.clear();
         BEHAVIORS.clear();
         BY_PROVIDER.clear();

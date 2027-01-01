@@ -57,6 +57,27 @@ public final class CustomNodes {
     }
 
     /**
+     * 在 {@link #register} 后按旧声明顺序登记一套旧参数键，包含文本、开关和物品槽。
+     * 读取旧图、导入或撤销时，节点 ID 与参数数量同时匹配才按键回填数值和开关。
+     * 已删除的键跳过，旧图中缺少的值为零。文本本就按键保存。物品槽和引脚仍需保持原顺序。
+     *
+     * <p>After {@link #register}, list every key in the old declaration order, including
+     * text, toggle and item controls. Loading, importing and undoing match by node ID and
+     * saved parameter count. Numeric values and toggles follow their keys. Removed keys
+     * are skipped and missing values are zero. Text is already keyed. Keep the order of
+     * item slots and pins unchanged.</p>
+     *
+     * @param nodeId 已注册节点 ID / registered node ID
+     * @param oldKeys 按旧顺序排列的全部参数键 / all parameter keys in their former order
+     * @throws IllegalArgumentException 节点未注册、键缺失或重复、参数数量超限或与当前声明相同
+     *         / unknown node, missing or duplicate keys, too many keys or the current parameter count
+     * @throws IllegalStateException 此节点已登记相同长度的旧声明 / this node already has a layout of that length
+     */
+    public static void registerLegacyParameters(String nodeId, String... oldKeys) {
+        CustomNodeRegistry.registerLegacyParameters(nodeId, oldKeys);
+    }
+
+    /**
      * 在提供方模组构造期，先用 {@link #register} 注册节点，再一次性声明节点库中的一个
      * 独立分类及其全部成员。同一模组可声明多个分类，每个节点最多属于一个分类。
      * 未指定分类的节点仍显示在「自定义」下。分类只影响展示，宿主准入仍需逐个调用
