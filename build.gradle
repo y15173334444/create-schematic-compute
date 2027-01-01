@@ -174,6 +174,26 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// 示例只在测试侧编译运行，正式模组不注册示例节点。
+// Compile and exercise the addon example in tests only. Keep it out of the distributed mod.
+sourceSets.test.java.srcDir 'examples/node-tutorial/src/main/java'
+sourceSets.test.resources.srcDir 'examples/node-tutorial/src/main/resources'
+
+// 可选的独立附属包，只提取示例类和资源。 / Optional standalone addon with just the sample classes and assets.
+tasks.register('tutorialExampleJar', Jar) {
+    group = 'build'
+    description = 'Build the Average tutorial example addon'
+    archiveBaseName = 'csc-tutorial-example'
+    destinationDirectory = layout.buildDirectory.dir('examples')
+    from(sourceSets.test.output) {
+        include 'example/tutorial/**', 'assets/csc_tutorial_example/**', 'META-INF/neoforge.mods.toml'
+    }
+    from('LICENSE') {
+        into 'META-INF'
+        rename 'LICENSE', 'LICENSE.txt'
+    }
+}
+
 test {
     useJUnitPlatform()
 }
