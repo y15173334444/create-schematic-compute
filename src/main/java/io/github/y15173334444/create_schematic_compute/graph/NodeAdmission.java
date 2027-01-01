@@ -16,22 +16,18 @@ import java.util.Set;
  * <p><b>旧档兼容口径（拍板约束：装载时遗留集）</b>：各版本整理的各宿主节点筛选有差异，直接
  * 静态校验会让旧版本的图坏掉。封装接口只按所属图判定，其他类型按<b>现行名单 ∪ 装载普查</b>放行。宿主图装载（NBT 加载 /
  * /data merge / Sable 复制，全部经 {@code GraphHost.loadHostNBT} 的图替换点）时对图树做一次
- * 类型普查，装载时已在场的类型本会话内永远可再进来。由此撤销恢复（undo of REMOVE_NODE 的
- * ADD_NODE + NBT 快照）必然放行：其类型要么在现行名单、要么在装载普查、要么是本会话已通过
- * 本门加入的类型。普查由引擎（{@code GraphHost}）在装载时记录，门只做集合算术——引擎管事实，
- * 门管政策；公开 API 节点波（D5 名单制）在本门上扩展字符串 id 名单。
+ * 类型普查。已知类型可在会话内撤销恢复。缺失类型的原始数据只信任宿主存档，客户端操作
+ * 不能用普查身份上传无法校验的占位快照。普查由引擎（{@code GraphHost}）在装载时记录，
+ * 本门按类型与自定义节点 id 决定准入。
  * <b>Legacy-save tolerance (ruled: load-time census)</b>: per-host node selections differ
  * across versions, and strictly checking against the current table would brick older saves.
  * Encapsulation ports depend on graph scope. Other types follow the
  * <b>current allowlist ∪ load-time census</b>. When the host graph loads
  * (NBT load / /data merge / Sable copies, all through the graph-replacement site in
  * {@code GraphHost.loadHostNBT}) the graph tree is censused once, and types present at load
- * stay admissible for the session. Undo-restore (the ADD_NODE + NBT snapshot of a
- * REMOVE_NODE undo) therefore always passes: its type is in the current allowlist, in the
- * load census, or was itself admitted by this gate earlier in the session. The census is
- * recorded by the engine ({@code GraphHost}) at load; the gate only does set arithmetic —
- * the engine owns facts, the gate owns policy; the public-API node wave (D5 roster
- * admission) extends this gate with string-id rosters.</p>
+ * remain eligible for undo while their definitions are available. Only the host save can
+ * supply opaque placeholder data. The census recorded by {@code GraphHost} admits types
+ * and custom IDs without authenticating client-provided snapshots.</p>
  */
 public final class NodeAdmission {
 
@@ -72,17 +68,11 @@ public final class NodeAdmission {
 
     /**
      * 装载时自定义节点 id 普查（批 D，撤销面字符串化）：树中 CUSTOM 节点携带的全部
-     * {@code cid} 串。与类型普查同点记录、同寿命——撤销恢复的 ADD_NODE 与装载同语义：
-     * 提供方在线时按名单裁定，离线时（id 未注册但在普查里）放行恢复为占位壳，与
-     * {@code GraphNode.load} 的降级口径一致（对批 B (b)2「未注册即拒」的有意细化：
-     * 拒的是凭空捏造的 id，不是装载时已在场的身份）。
+     * {@code cid} 串。与类型普查同点记录、同寿命。提供方离线时只允许恢复已在普查里的空壳。
      * Load-time custom-id census (batch D, undo-face string-isation): every {@code cid}
      * carried by CUSTOM nodes across the tree. Recorded at the same site with the same
-     * lifetime as the type census — an undo-restore ADD_NODE gets load semantics: rostered
-     * ids admit by roster; ids present at load but unregistered (provider offline) restore
-     * as placeholder shells, matching {@code GraphNode.load}'s degradation (a deliberate
-     * refinement of batch B's (b)2 "unregistered refused": what is refused is a fabricated
-     * id, not an identity that was already in the save at load).
+     * lifetime as the type census. When the provider is unavailable, a client may only
+     * restore an empty shell for an ID present at load.
      */
     public static java.util.Set<String> censusCustomIds(NodeGraph graph) {
         java.util.Set<String> out = java.util.HashSet.newHashSet(4);
@@ -93,7 +83,9 @@ public final class NodeAdmission {
     private static void collect(NodeGraph g, EnumSet<NodeType> out) {
         if (g == null) return;
         for (GraphNode n : g.nodes) {
-            if (n.type != null) out.add(n.type);
+            // 未知内建类型的运行时哨兵不应扩大宿主的类型准入。
+            // A fallback for an unknown built-in must not grant admission to its runtime type.
+            if (n.type != null && !n.unknownTypeFallback) out.add(n.type);
             collect(n.subGraph, out);
         }
     }
@@ -155,29 +147,27 @@ public final class NodeAdmission {
         if (op.type() != OpType.ADD_NODE && op.type() != OpType.ADD_NODE_REQUEST) return null;
         NodeType t = op.nodeType();
         if (t == null) return "nodeType=unknown";
+        if (op.type() == OpType.ADD_NODE && targetGraph != null) {
+            var existing = targetGraph.findNode(op.targetNodeId());
+            // 直接恢复不得覆盖仍在图中的占位节点，避免失效线被另一个同号节点接管。
+            // A direct restore must not shadow a live placeholder and take over its wires.
+            if (existing != null && existing.isPlaceholder()) return "placeholder id already occupied";
+        }
         // CUSTOM 哨兵必须携带 id（fail-closed）：id 级裁定（名单制 ∪ 普查）见分支内注。
         // The CUSTOM sentinel must carry an id (fail-closed); the id-level ruling
         // (roster ∪ census) is documented in the branch.
         if (t == NodeType.CUSTOM) {
             if (!hasCustomId) return "customNodeId absent on CUSTOM";
             String cid = op.customNodeId();
-            // D5 名单制（批 D）：注册 ≠ 准入——已注册 id 还须在本宿主名单
-            // （NodeAllowance.hostKey 派生）或装载普查 cid 集合里；未注册 id 只在
-            // 普查在场时放行（= 撤销恢复与装载同语义：占位壳等提供方回归，见
-            // censusCustomIds 类注——(b)2「未注册即拒」细化为「凭空捏造才拒」）。
-            // 名单缺席（allowance == null）按空名单处理（fail-closed），普查仍放行
-            // （与类型面「名单缺席 fail-closed、普查在场放行」同口径）。
-            // The D5 roster (batch D): registered ≠ admitted — a registered id must also be
-            // on this host's roster (derived from NodeAllowance.hostKey) or in the
-            // load-time census cid set; an unregistered id passes only when present in the
-            // census (= undo-restore gets load semantics: a placeholder shell waiting for
-            // the provider's return, see the censusCustomIds doc — (b)2's "unregistered
-            // refused" is refined to "fabricated refused"). A missing allowance is treated
-            // as an empty roster (fail-closed) while the census still admits — the same
-            // shape as the type plane (missing allowlist fails closed, census admits).
+            // D5 名单制：已注册 id 还须在本宿主名单或装载普查中。缺少宿主名单时按空集处理。
+            // Registered IDs must appear on the host roster or in the census. A missing roster is empty.
             boolean inCensus = loadTimeCustomIds != null && loadTimeCustomIds.contains(cid);
             if (!CustomNodeRegistry.isRegistered(cid)) {
                 if (!inCensus) return "customNodeId=" + cid + " not registered";
+                // 普查只证明节点身份。没有定义时，客户端不能注入无法校验的快照内容。
+                // The census vouches for identity only. Reject unverifiable client snapshots.
+                if (op.type() == OpType.ADD_NODE && op.stringValue() != null && !op.stringValue().isEmpty())
+                    return "snapshot for unregistered customNodeId=" + cid;
             } else {
                 boolean inRoster = CustomNodeRoster.forHost(allowance != null ? allowance.hostKey() : null).contains(cid);
                 if (!inRoster && !inCensus) return "customNodeId=" + cid + " not admitted for host";
@@ -194,6 +184,9 @@ public final class NodeAdmission {
         if (violation != null) return violation;
         if (targetGraph != null && targetGraph.nodes.size() >= MAX_NODES)
             return "nodeCount=" + targetGraph.nodes.size() + " at cap " + MAX_NODES;
+        if (t == NodeType.ENCAPSULATION && op.type() == OpType.ADD_NODE
+                && !OpExecutor.snapshotTypesAvailable(op.stringValue()))
+            return "unavailable type in encapsulation snapshot";
         return null;
     }
 }

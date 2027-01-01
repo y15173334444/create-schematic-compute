@@ -361,16 +361,15 @@ public final class EditSessionRegistry {
         //     2026-10-31 ruling): the ADD_NODE family is checked before creation against
         //     the host allowlist ∪ the load-time census — a modified client can no longer
         //     push menu-excluded types into any host, and graphs saved under older
-        //     allowance versions keep working (types present at load stay admissible for
-        //     the session, so undo-restore is never refused by admission). REJECT rides
-        //     the existing receipt path; the client rolls back its optimistic state per
+        //     allowance versions keep working. Opaque placeholders can only come from a host save.
+        //     REJECT uses the existing receipt path. The client rolls back its optimistic state per
         //     type (GraphRemoteApplier). Every other non-add op passes the gate straight —
         //     the one exception being customNodeId wire hygiene (public-API wave 1): on any
         //     op the field may only ride the CUSTOM sentinel, smuggled copies are refused.
         // 2b. 准入门（P2-7 准入服务端化 + K10 数量上限服务端化，2026-10-31 拍板）：ADD_NODE
         //     家族在创建前按宿主名单 ∪ 装载普查放行——改包客户端塞不进菜单外类型，旧版本
-        //     名单下保存的图照常工作（装载时已在场的类型本会话内永远可再进来，撤销恢复
-        //     不受损）。REJECT 走既有回执，客户端按类型回滚本地乐观态
+        //     名单下保存的图照常工作。原始占位数据只能从宿主存档加载。
+        //     REJECT 走既有回执，客户端按类型回滚本地乐观态
         //     （GraphRemoteApplier）；其余非加点 op 过门直行——唯一例外是 customNodeId
         //     协议卫生（公开 API 波 1）：任何 op 上该字段只许随 CUSTOM 哨兵同现，走私即拒。
         String admission = NodeAdmission.violation(
@@ -389,18 +388,15 @@ public final class EditSessionRegistry {
         // 服务端验证防止不同步：如果客户端发送的操作引用了已删除的节点或会创建循环，
         // 我们在其破坏权威图状态之前就拒绝它。
         if (op.type() == OpType.ADD_CONN) {
-            // Both endpoints must still exist in the current graph — a concurrent
-            // REMOVE_NODE from another editor may have deleted them.
-            // 两个端点必须仍然存在于当前图中 — 其他编辑者并发的 REMOVE_NODE 可能已将其删除。
-            if (targetGraph.findNode(op.toId()) == null || targetGraph.findNode(op.fromId()) == null) {
+            // 已删除或占位的端点不能新接线。发版本号和广播前拒绝，删线不受此限。
+            // Reject deleted or unavailable endpoints before versioning and broadcast. Allow removal.
+            if (!OpExecutor.canConnectNodes(targetGraph, op.fromId(), op.toId())
+                    || targetGraph.wouldCreateCycle(op.fromId(), op.toId())) {
                 PacketDistributor.sendToPlayer(actor, new GraphEditOpSyncPacket(GraphOp.reject(op, actor.getUUID())));
-                return;
-            }
-            // Prevent introducing directed cycles — the graph must remain a DAG
-            // for correct topological evaluation order.
-            // 防止引入有向环 — 图必须保持为有向无环图（DAG）以保证正确的拓扑求值顺序。
-            if (targetGraph.wouldCreateCycle(op.fromId(), op.toId())) {
-                PacketDistributor.sendToPlayer(actor, new GraphEditOpSyncPacket(GraphOp.reject(op, actor.getUUID())));
+                // 并发删源或成环可能拒绝客户端已预览的改接。回执只删新线，旧线由权威图补回。
+                // A concurrent deletion or cycle can reject a previewed replacement. The receipt
+                // drops the new wire. Schedule the authoritative graph to restore the old one.
+                if (targetGraph.hasInactiveInput(op.toId(), op.toPin())) gbe.requestFullSync();
                 return;
             }
         }
