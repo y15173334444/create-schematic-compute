@@ -728,7 +728,7 @@ Uses Create's `IMergeableBE` + `SafeNbtWriter` / 采用 Create 官方接口
 | Feature / 特性 | Description / 说明 |
 |----------------|-------------------|
 | 👥 Multiplayer Collaboration / 多人协作 | Real-time editing, cursor tracking, node lock / 实时编辑、光标追踪、节点锁 |
-| [Addon tutorial API / 附属教程 API](examples/node-tutorial/README.md) | Use `CustomNodeTutorials.register` to teach your own nodes. Build the separate Average addon with `./gradlew tutorialExampleJar` to try a two-step demo and two valid solutions. / 用 `CustomNodeTutorials.register` 为自有节点编写课程。用 `./gradlew tutorialExampleJar` 单独打包「平均值」示例，体验两步演示和两种解法。 |
+| [Addon tutorial API / 附属教程 API](docs/addon-node-kit-plan.md#14-附属节点教程) | Call `CustomNodeTutorials.register` at client setup to teach your own nodes. See Cyclic Pitch and Physics Bearing in the matching [CSC Aviation](https://github.com/y15173334444/csc-aviation) sources. Both use `NodeTutorial.Panel` for guided controls practice before wiring. / 在客户端初始化时调用 `CustomNodeTutorials.register` 为自有节点编写教程。可参考[航空附属](https://github.com/y15173334444/csc-aviation)配套源码中的「周期变距」和「物理轴承」。两课通过新版 CSC 的 `NodeTutorial.Panel` 先教编辑区手调，再教接线。 |
 | ⚡ Server-Authoritative Eval / 服务端权威评估 | Client receives `EvalSnapshot` — no local evaluator / 客户端接收快照，无本地评估器 |
 | ⚡ Topological Sort Eval / 拓扑排序求值 | O(1) input query cache / O(1) 输入查询缓存 |
 | 🚀 GC-Friendly / GC友好 | Reused evaluator instances / 重用求值器 |
