@@ -1,5 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeType;
+import io.github.y15173334444.create_schematic_compute.api.CustomWidget;
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -412,24 +414,34 @@ public class EditPanel {
                 g.fill(pinX - r, pinY - r, pinX + r, pinY + r, NodeRenderer.CPI());
             }
 
-            // CUSTOM：标签 = 字段序平行表（schema key 原文；paramKeys 是全 kind 序，
-            // BOOL/ITEM 混排在前时会错位——审查批 (c)3）。
-            // CUSTOM: the label = the field-order parallel list (the schema key verbatim;
-            // paramKeys is all-kind order and would misalign with BOOL/ITEM params ahead
-            // — review (c)3).
-            String label = node.type == NodeType.CUSTOM ? st.fieldLabels.get(i) + ":" :
+            // 只在绘制时翻译字段序的键。paramKeys 还含 BOOL、ITEM 等不生成输入框的参数。
+            // Translate field-order keys only at draw time. paramKeys also includes non-field controls.
+            String customKey = node.type == NodeType.CUSTOM ? st.fieldLabels.get(i) : null;
+            String label = customKey != null ? CustomNodeText.param(node.customId, customKey)
+                    + CustomNodeText.unit(node.customId, customKey) + ":" :
                 (i < st.paramKeys.length ? I18n.get("param.create_schematic_compute." + st.paramKeys[i]) + ":" :
                 (node.type == NodeType.PRIVATE_IN || node.type == NodeType.PRIVATE_OUT ? I18n.get("gui.create_schematic_compute.edit.channel") : ""));
             int labelX = px + (hasParamPin ? 18 : 4);
-            g.drawString(Minecraft.getInstance().font, label, labelX, EditAreaGeometry.rowY(py, row), NodeRenderer.CMN(), false);
+            int labelW = font.width(label);
+            if (customKey != null) {
+                labelW = Math.min(labelW, widgetWidth / 2);
+                drawCustomText(g, label, labelX, EditAreaGeometry.rowY(py, row) + 4, labelW, EditorTheme.get().text());
+            } else {
+                g.drawString(font, label, labelX, EditAreaGeometry.rowY(py, row), NodeRenderer.CMN(), false);
+            }
             // 已连线时隐藏输入框，但保留标签和引脚
             if (!pinConnected) {
-                int lw = Minecraft.getInstance().font.width(label) + 6;
+                int lw = labelW + 6;
                 int ex = px + (hasParamPin ? 16 : 4) + lw;
                 int ey = EditAreaGeometry.rowY(py, row);
                 int ew = contentW - lw - (hasParamPin ? 22 : 8);
                 b.setX(ex); b.setY(ey); b.setWidth(ew);
                 manualEditBox(g, b, ex, ey, ew, 16);
+                // 手绘占位文字，不写入输入框，避免触发参数同步。
+                // Paint hints separately so they never enter the field or trigger a parameter write.
+                if (customKey != null && !b.isFocused() && b.getValue().isEmpty())
+                    drawCustomText(g, CustomNodeText.placeholder(node.customId, customKey),
+                        ex + 4, ey + 5, ew - 8, EditorTheme.get().textMuted());
             }
             row++;
         }
@@ -503,15 +515,18 @@ public class EditPanel {
             if (spec != null) {
                 var params = spec.params();
                 for (int bi = 0; bi < params.size(); bi++) {
-                    if (params.get(bi).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.BOOL) continue;
+                    if (params.get(bi).kind() != CustomNodeType.CustomParam.ParamKind.BOOL) continue;
                     boolean on = bi < node.params.length && node.params[bi] > 0.5f;
                     int bx = px + 4, by = EditAreaGeometry.rowY(py, row);
                     int bw = widgetWidth, bh = 16;
                     g.fill(bx, by, bx + bw, by + bh, on ? 0xFF3A5A2A : NodeRenderer.HOV());
                     g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
                     g.renderOutline(bx+1, by+1, bw-2, bh-2, NodeRenderer.PINS());
-                    g.drawString(Minecraft.getInstance().font,
-                        (on ? "§a✔ " : "§7") + params.get(bi).key(), bx+4, by+2, EditorTheme.get().textBright(), false);
+                    String key = params.get(bi).key();
+                    String option = CustomNodeText.option(node.customId, key, on ? 1 : 0);
+                    String text = option.isEmpty()
+                        ? (on ? "§a✔ " : "§7") + CustomNodeText.param(node.customId, key) : option;
+                    drawCustomText(g, text, bx + 4, by + 4, bw - 8, EditorTheme.get().textBright());
                     row++;
                 }
                 // CUSTOM ITEM 控件行（批 D，条目 17①）：每控件一行槽位（标签 + 18px 槽框，
@@ -526,9 +541,9 @@ public class EditPanel {
                 // sweep the whole chain).
                 int itemIdx = 0;
                 for (int ii = 0; ii < params.size(); ii++) {
-                    if (params.get(ii).kind() != io.github.y15173334444.create_schematic_compute.api.CustomNodeType.CustomParam.ParamKind.ITEM) continue;
-                    String ilabel = params.get(ii).key() + ":";
-                    g.drawString(font, ilabel, px + 4, EditAreaGeometry.rowY(py, row), NodeRenderer.CMN(), false);
+                    if (params.get(ii).kind() != CustomNodeType.CustomParam.ParamKind.ITEM) continue;
+                    String ilabel = customItemLabel(node.customId, params.get(ii).key(), widgetWidth);
+                    g.drawString(font, ilabel, px + 4, EditAreaGeometry.rowY(py, row), EditorTheme.get().text(), false);
                     int ibx = px + 4 + font.width(ilabel) + 6;
                     int iby = EditAreaGeometry.rowY(py, row);
                     boolean isel = st.freqSlotSelected >= 0 && st.freqSlotSelected == itemIdx;
@@ -568,13 +583,16 @@ public class EditPanel {
                     int midX = (cx0 + cx1) / 2, midY = (cy0 + cy1) / 2;
                     g.fill(cx0, midY, cx1, midY + 1, NodeRenderer.CSB());
                     g.fill(midX, cy0, midX + 1, cy1, NodeRenderer.CSB());
+                    drawCustomText(g, CustomNodeText.pad(node.customId, pad.xParamKey(), pad.yParamKey()),
+                        cx0, cy0, cx1 - cx0, EditorTheme.get().text());
+                    // 两轴可以分别接线，逐轴显示接线标记和读数。
+                    // Each axis can be wired independently, so mark its readout separately.
+                    drawPadAxis(g, node.customId, pad.xParamKey(), "x", vx, xAuto, cx0, cy1 - 8, midX - cx0 - 2);
+                    drawPadAxis(g, node.customId, pad.yParamKey(), "y", vy, yAuto, midX + 2, cy1 - 8, cx1 - midX - 2);
                     int dotX = EditWidgetGeometry.padAxisCoord(pad.minX(), pad.maxX(), vx, cx0, cx1, false);
                     int dotY = EditWidgetGeometry.padAxisCoord(pad.minY(), pad.maxY(), vy, cy0, cy1, true);
                     g.fill(dotX - 2, dotY - 2, dotX + 3, dotY + 3,
-                        xAuto || yAuto ? NodeRenderer.CD : NodeRenderer.ACC());
-                    g.drawString(font, "x " + EditWidgetGeometry.formatValue(vx) + "  y "
-                            + EditWidgetGeometry.formatValue(vy), bx + 4, by + bh - 12,
-                        xAuto || yAuto ? NodeRenderer.CD : EditorTheme.get().textBright(), false);
+                        xAuto && yAuto ? NodeRenderer.CD : NodeRenderer.ACC());
                     row += io.github.y15173334444.create_schematic_compute.api.CustomPad.PAD_ROWS;
                 }
                 // CUSTOM 编辑区组件（步进/循环/滑块，公开 API 自绘套件）：参数绑定，点击/拖动
@@ -597,17 +615,24 @@ public class EditPanel {
                     g.fill(bx, by, bx + bw, by + bh, auto ? NodeRenderer.PINS() : NodeRenderer.HOV());
                     g.renderOutline(bx, by, bw, bh, NodeRenderer.CSB());
                     g.renderOutline(bx + 1, by + 1, bw - 2, bh - 2, NodeRenderer.PINS());
-                    int textColor = auto ? NodeRenderer.CD : EditorTheme.get().textBright();
-                    if (widget.kind() == io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.STEPPER) {
+                    int textColor = auto ? EditorTheme.get().textMuted() : EditorTheme.get().textBright();
+                    String key = widget.paramKey();
+                    String label = CustomNodeText.param(node.customId, key);
+                    String reading = EditWidgetGeometry.formatValue(value) + widgetUnit(spec, widget, auto);
+                    int labelX = bx + 4;
+                    if (auto) labelX += drawWireMark(g, labelX, by + 4);
+                    if (widget.kind() == CustomWidget.Kind.STEPPER) {
                         if (!auto) {
                             g.drawString(font, "§7−", bx + 5, by + 4, NodeRenderer.CD, false);
                             g.drawString(font, "§e+", bx + bw - 11, by + 4, NodeRenderer.CD, false);
                         }
-                        g.drawString(font, widget.paramKey() + ": " + EditWidgetGeometry.formatValue(value),
-                            bx + 18, by + 4, textColor, false);
-                    } else if (widget.kind() == io.github.y15173334444.create_schematic_compute.api.CustomWidget.Kind.CYCLER) {
-                        g.drawString(font, widget.paramKey() + ": " + EditWidgetGeometry.formatValue(value)
-                            + (auto ? "" : "  §8▸"), bx + 6, by + 4, textColor, false);
+                        drawCustomText(g, label + ": " + reading, bx + 18, by + 4, bw - 36, textColor);
+                    } else if (widget.kind() == CustomWidget.Kind.CYCLER) {
+                        int state = customOptionIndex(value, widget.states());
+                        String option = state < 0 ? "" : CustomNodeText.option(node.customId, key, state);
+                        String text = option.isEmpty() ? label + ": " + reading : option;
+                        drawCustomText(g, text + (auto ? "" : "  §8▸"),
+                            labelX + 2, by + 4, bx + bw - labelX - 6, textColor);
                     } else {
                         int tx0 = EditWidgetGeometry.sliderTrackX0(bx, bw);
                         int tx1 = EditWidgetGeometry.sliderTrackX1(bx, bw);
@@ -616,9 +641,10 @@ public class EditPanel {
                         int knob = EditWidgetGeometry.sliderKnobX(widget, value, tx0, tx1);
                         g.fill(knob - 2, midY - 4, knob + 3, midY + 5,
                             auto ? NodeRenderer.CD : NodeRenderer.ACC());
-                        g.drawString(font, widget.paramKey(), bx + 4, by + 4, NodeRenderer.CMN(), false);
-                        String vs = EditWidgetGeometry.formatValue(value);
-                        g.drawString(font, vs, bx + bw - 4 - font.width(vs), by + 4, textColor, false);
+                        drawCustomText(g, label, labelX, by + 4, tx0 - labelX - 4, EditorTheme.get().text());
+                        int right = bx + bw - 4;
+                        int valueX = Math.max(tx1 + 4, right - font.width(reading));
+                        drawCustomText(g, reading, valueX, by + 4, right - valueX, textColor);
                     }
                     row++;
                 }
@@ -1027,6 +1053,73 @@ public class EditPanel {
         for (var c : g.connections)
             if (c.fromId == nodeId && c.fromPin == pinIdx) return true;
         return false;
+    }
+
+    /** 绘制和命中共用同一条标签，保留 6px 间距和 18px 物品槽。
+     *  Drawing and hit-testing share the label, leaving a 6px gap and an 18px slot. */
+    static String customItemLabel(String id, String key, int rowWidth) {
+        String label = CustomNodeText.param(id, key) + ":";
+        return Minecraft.getInstance().font.plainSubstrByWidth(label, rowWidth - 24);
+    }
+
+    /** 二态按开关阈值显示。多态只给确切的状态编号取名，其他反馈保留原值。
+     *  Binary controls use the switch threshold. Only exact state numbers get multi-state labels. */
+    static int customOptionIndex(float value, int states) {
+        if (states == 2) return Float.isFinite(value) && value > 0.5f ? 1 : 0;
+        return value >= 0 && value < states && value == (int) value ? (int) value : -1;
+    }
+
+    /** 不同单位共用一个引脚时，接线后只显示原始读数，避免把油门等信号误标成转速。
+     *  When controls sharing a pin disagree on units, show raw feedback to avoid labelling throttle as RPM. */
+    private static String widgetUnit(CustomNodeType spec, CustomWidget widget, boolean wired) {
+        String unit = CustomNodeText.unit(spec.id(), widget.paramKey());
+        if (!wired || unit.isEmpty()) return unit;
+        for (var other : spec.ui().widgets())
+            if (other.pin() == widget.pin() && other != widget
+                && !unit.equals(CustomNodeText.unit(spec.id(), other.paramKey()))) return "";
+        return unit;
+    }
+
+    /** 复用输入引脚颜色，短线接方针。返回标记连同间距的宽度。
+     *  A wire and square in the input pin colour. Returns the mark width including its gap. */
+    private static int drawWireMark(GuiGraphics g, int x, int y) {
+        g.fill(x, y + 3, x + 5, y + 4, NodeRenderer.CPI());
+        g.fill(x + 4, y + 1, x + 9, y + 6, NodeRenderer.CPI());
+        return 11;
+    }
+
+    private static void drawPadAxis(GuiGraphics g, String id, String key, String fallback, float value,
+                                    boolean wired, int x, int y, int width) {
+        String label = CustomNodeText.param(id, key);
+        if (label.equals(key)) label = fallback;
+        String text = label + " " + EditWidgetGeometry.formatValue(value) + CustomNodeText.unit(id, key);
+        int inset = wired ? drawWireMark(g, x, y) : 0;
+        drawCustomText(g, text, x + inset, y, width - inset, wired ? EditorTheme.get().textMuted() : EditorTheme.get().textBright());
+    }
+
+    /** 长标签和带单位的读数在原有位置缩放，保留滑轨跨度及其可选值。
+     *  Fit longer labels and readings with units in place, preserving the track span and selectable values. */
+    private static void drawCustomText(GuiGraphics g, String text, int x, int y, int maxWidth, int color) {
+        if (text.isEmpty() || maxWidth <= 0) return;
+        var font = Minecraft.getInstance().font;
+        int width = font.width(text);
+        if (width <= maxWidth) {
+            g.drawString(font, text, x, y, color, false);
+            return;
+        }
+        float scaleX = (float) maxWidth / width;
+        // 带单位的负转速可能只有 28px 可用，保留数字高度。
+        // A negative RPM reading can have just 28px of space. Keep digits tall enough to read.
+        float scaleY = Math.max(0.8f, scaleX);
+        var pose = g.pose();
+        pose.pushPose();
+        try {
+            pose.translate(x, y + 4f * (1f - scaleY), 0);
+            pose.scale(scaleX, scaleY, 1f);
+            g.drawString(font, text, 0, 0, color, false);
+        } finally {
+            pose.popPose();
+        }
     }
 
     /** Manual EditBox rendering — draws bg, text, and cursor inline without

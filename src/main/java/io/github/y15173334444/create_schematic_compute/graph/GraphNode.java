@@ -941,11 +941,40 @@ public class GraphNode {
         }
     }
 
-    // 旧图和撤销快照缺失的自定义槽位仍为零。 / Missing custom slots on load or undo retain legacy zeros.
+    // 装载、导入、撤销共用。旧图缺失的自定义槽位保持为零，初值只用于新节点。
+    // Loading, importing and undoing share this path. Missing slots stay zero. Defaults apply on creation only.
     void restoreParams(CompoundTag tag) {
-        int count = Math.clamp(tag.getInt("pcount"), 0, params.length);
+        int savedCount = tag.getInt("pcount");
+        if (type == NodeType.CUSTOM) {
+            restoreCustomText(tag);
+            if (savedCount != params.length) {
+                var slots = CustomNodeRegistry.legacyParameterSlots(customId, savedCount);
+                if (slots != null) {
+                    for (int i = 0; i < params.length; i++) {
+                        int old = slots.get(i);
+                        params[i] = old < 0 ? 0f : tag.getFloat("p" + old);
+                    }
+                    return;
+                }
+            }
+        }
+        int count = Math.clamp(savedCount, 0, params.length);
         if (type == NodeType.CUSTOM) java.util.Arrays.fill(params, count, params.length, 0f);
         for (int i = 0; i < count; i++) params[i] = tag.getFloat("p" + i);
+    }
+
+    private void restoreCustomText(CompoundTag tag) {
+        if (!tag.contains("ctp", Tag.TAG_COMPOUND)) return;
+        var ctp = tag.getCompound("ctp");
+        customTextParams = new java.util.HashMap<>();
+        // 仅保留当前声明的文本键。缺少附属时保留原文，等提供方回归后再过滤。
+        // Keep declared text keys only. Preserve all keys until a missing provider returns.
+        var spec = CustomNodeRegistry.get(customId);
+        for (var key : ctp.getAllKeys()) {
+            if (spec == null || spec.params().stream().anyMatch(p ->
+                    p.kind() == CustomNodeType.CustomParam.ParamKind.TEXT && p.key().equals(key)))
+                customTextParams.put(key, ctp.getString(key));
+        }
     }
 
     // 保存到 NBT / Save to NBT
@@ -1109,28 +1138,6 @@ public class GraphNode {
             ItemStack[] expanded = new ItemStack[]{ItemStack.EMPTY, ItemStack.EMPTY};
             System.arraycopy(node.itemParams, 0, expanded, 0, node.itemParams.length);
             node.itemParams = expanded;
-        }
-        if (node.type == NodeType.CUSTOM && tag.contains("ctp", Tag.TAG_COMPOUND)) {
-            var ctp = tag.getCompound("ctp");
-            node.customTextParams = new java.util.HashMap<>();
-            // schema 已解析时按声明的 TEXT key 过滤（审查批 (a)3：陈旧 key——提供方改版
-            // 删掉的控件——不得永久 round-trip 膨胀存档；textParam 也只按声明 key 读取，
-            // 陈旧键是不可达死重）。schema 未解析（提供方缺席）= 原样保留（验收⑤：
-            // 身份与数据随档等提供方回归）。
-            // With the schema resolved, keys are filtered to the declared TEXT controls
-            // (review (a)3: stale keys — controls a provider revision dropped — must not
-            // round-trip forever; textParam only ever reads declared keys, so stale ones
-            // are unreachable dead weight). Schema unresolved (provider absent) = kept
-            // verbatim (acceptance 5: identity and data wait for the provider's return).
-            var spec = CustomNodeRegistry.get(node.customId);
-            for (var k : ctp.getAllKeys()) {
-                if (spec != null) {
-                    boolean declared = spec.params().stream().anyMatch(p ->
-                        p.key().equals(k) && p.kind() == CustomNodeType.CustomParam.ParamKind.TEXT);
-                    if (!declared) continue;
-                }
-                node.customTextParams.put(k, ctp.getString(k));
-            }
         }
         if (tag.contains("sig")) node.signalName = tag.getString("sig");
         if (tag.contains("bands")) {

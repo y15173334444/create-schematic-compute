@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.gui.Font;
@@ -28,8 +29,8 @@ final class TutorialController {
     boolean active() { return overlay != null; }
     TutorialLesson lesson() { return overlay.lesson; }
 
-    void open(boolean firstVisit) {
-        overlay = new TutorialOverlay(screen, firstVisit);
+    void open(boolean firstVisit, NodeTutorial course) {
+        overlay = new TutorialOverlay(screen, firstVisit, course);
         hintUntil = 0;
         hold.hover(null);
     }
@@ -87,11 +88,16 @@ final class TutorialController {
             if (!ed.sidebar.isNodesOpen()) return null;
             // 复用本帧绘制时的悬停命中，避免逐帧重算整个节点库布局。
             // Reuse the drawing pass instead of laying out the library twice per frame.
-            return ed.selectedMenuType == NodeType.ADD && ed.renderer.isMenuHit(mx, my)
-                ? new TutorialHold.Target(true, 0) : null;
+            return ed.renderer.isMenuHit(mx, my)
+                ? resolve(true, 0, ed.selectedMenuType, ed.renderer.lastCustomMenuId()) : null;
         }
         var node = ed.hits.hitNode(mx, my);
-        return node != null && node.type == NodeType.ADD ? new TutorialHold.Target(false, node.id) : null;
+        return node == null ? null : resolve(false, node.id, node.type, node.customId);
+    }
+
+    static TutorialHold.Target resolve(boolean library, int id, NodeType type, String customId) {
+        var course = TutorialRegistry.find(type, customId);
+        return course == null ? null : new TutorialHold.Target(library, id, course);
     }
 
     void cancelHold() { hold.hover(null); }
@@ -101,7 +107,7 @@ final class TutorialController {
         var hit = target(ed, mx, my);
         hold.hover(hit);
         if (hold.consume(now)) {
-            open(!TutorialPreferences.introSeen());
+            open(!TutorialPreferences.introSeen(), hit.course());
             return;
         }
         if (!TutorialPreferences.hintSeen()) {

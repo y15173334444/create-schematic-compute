@@ -222,7 +222,7 @@ public class NodeRenderer {
     static String nodeTitle(GraphNode node) {
         if (node.type == NodeType.CUSTOM) {
             var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(node.customId);
-            if (spec != null) return spec.title();
+            if (spec != null) return CustomNodeText.title(spec);
         }
         return I18n.get(node.type.getTitle());
     }
@@ -230,6 +230,7 @@ public class NodeRenderer {
     // 坐标转换接口
     public interface CoordMapper { float apply(float coord); }
     private final CoordMapper c2sX, c2sY;
+    final CustomNodeHints customHints = new CustomNodeHints();
     private final net.minecraft.client.gui.screens.Screen screen;
 
 
@@ -372,6 +373,7 @@ public class NodeRenderer {
                              float camX, float camY, float zoom, int mx, int my,
                              Map<Integer, Boolean> flipflopStates,
                              Map<Integer, String> lockedNodes) {
+        customHints.beginFrame();
         expandedNodeIds = editNodeIds != null ? editNodeIds : java.util.Collections.emptySet();
         nodeEditStatesById = editStates != null ? editStates : java.util.Collections.emptyMap();
         int w = screen.width, h = screen.height;
@@ -614,7 +616,7 @@ public class NodeRenderer {
         // Edit-area local geometry computed once: the frame's bottom edge is the edit
         // area's bottom edge, same source.
         var editSt = editing ? nodeEditStatesById.get(n.id) : null;
-        int editLocalY = (int)(nh(n) + 4/zoom); // nh(n) 含图表区域高度，编辑区在图表之后
+        int editLocalY = EditAreaGeometry.editAreaTopWithChart(n, zoom); // nh(n) 含图表区域高度，编辑区在图表之后
         int editLocalH = editing ? io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.calcRenderHeight(n, zoom, editSt) : 0;
         int localH = editing ? editLocalY + editLocalH : collapsedLocalHeight(n, zoom);
         // 编辑模式：各节点独立计算高度
@@ -624,6 +626,11 @@ public class NodeRenderer {
         // The rounded frame size shared by both edges (for decorations and feather
         // shoulders; the frame body itself is pose-local and scales with zoom).
         int iw = ScreenTransform.px(sw), ih = ScreenTransform.px(nh);
+        if (my >= sy && my < sy + ih && mx >= sx - (PR + PIN_BORDER) * zoom
+                && mx <= sx + iw + (PR + PIN_BORDER) * zoom) {
+            customHints.consider(n, (int) Math.floor((mx - sx) / zoom), (int) ((my - sy) / zoom),
+                nodeW, editLocalY, editSt, sx, sx + iw);
+        }
         // 发布频道冲突警告（BUS_OUT / PRIVATE_OUT 同徽章）— 在节点上方渲染
         if ((n.type == NodeType.BUS_OUT || n.type == NodeType.PRIVATE_OUT) && n.busConflict) {
             String warn = net.minecraft.client.resources.language.I18n.get("gui.create_schematic_compute.bus_conflict");
@@ -872,7 +879,12 @@ public class NodeRenderer {
                 // float keeps Val. BUS_OUT never goes through here (its text = the band name).
                 if (n.type == NodeType.PRIVATE_OUT)
                     inlbl = privateBandPinLabel(inlbl, inType);
-                drawStr(g, (n.type == NodeType.BUS_OUT || n.type == NodeType.FORMULA || n.type == NodeType.ENCAPSULATION) ? inlbl : I18n.get(inlbl), 10, py-3, CD);
+                String label = switch (n.type) {
+                    case CUSTOM -> CustomNodeText.pin(n.customId, true, inlbl);
+                    case BUS_OUT, FORMULA, ENCAPSULATION -> inlbl;
+                    default -> I18n.get(inlbl);
+                };
+                drawStr(g, label, 10, py-3, n.type == NodeType.CUSTOM ? EditorTheme.get().text() : CD);
             }
         }
         for(int i=0; i<n.outputs() && drawsOutputPins(n); i++) {
@@ -914,9 +926,13 @@ public class NodeRenderer {
                 // Val. BUS_IN never goes through here (its text = the band name).
                 if (n.type == NodeType.PRIVATE_IN)
                     rawOutLbl = privateBandPinLabel(rawOutLbl, outType);
-                String outlbl = (n.type == NodeType.BUS_IN || n.type == NodeType.ENCAPSULATION) ? rawOutLbl : I18n.get(rawOutLbl);
+                String outlbl = switch (n.type) {
+                    case CUSTOM -> CustomNodeText.pin(n.customId, false, rawOutLbl);
+                    case BUS_IN, ENCAPSULATION -> rawOutLbl;
+                    default -> I18n.get(rawOutLbl);
+                };
                 int olw = Minecraft.getInstance().font.width(outlbl);
-                drawStr(g, outlbl, nodeW - olw - 6, py-3, CD);
+                drawStr(g, outlbl, nodeW - olw - 6, py-3, n.type == NodeType.CUSTOM ? EditorTheme.get().text() : CD);
             }
         }
         pinPose.popPose();

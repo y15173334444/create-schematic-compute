@@ -204,6 +204,7 @@ final class TerminalPlaneView {
     private double camX, camZ;
     /** 选中的设备键；重扫后靠它重新对上。 / The selected device key; re-resolved after rescans. */
     private DeviceKey selected;
+    private boolean awaitingFirstMatch;
     private int hoverIdx = -1;
 
     private boolean pressOnEmpty, dragging;
@@ -279,12 +280,8 @@ final class TerminalPlaneView {
     // ── 派生量与搜索联动 / derived data and search coupling ──
 
     /**
-     * 设备列表 / 关键词 / 平面宽度变化时重算派生量，并执行搜索联动：关键词变了而当前选中不再命中，
-     * 就改选最近的命中（设备列表因重扫变化时不动选中——Sable 响应晚到一拍，选中靠键重新对上）。
-     * Rebuilds the derived data when the device list / query / plane width changes, and couples the
-     * search: if the query changed and the selection no longer matches, the nearest match is selected
-     * instead (a rescan alone never moves the selection — the Sable response arrives a beat later and
-     * the selection re-resolves by key).
+     * 搜索首个命中可能随 Sable 回包晚到。选中后，后续重扫保留玩家的选择。
+     * The first match can arrive with the Sable response. Later rescans preserve manual selection.
      */
     private void refreshDerived(Host h, List<DeviceEntry> devs, List<DeviceEntry> matches, int planeW) {
         boolean queryEdited = h.queryVersion() != cachedQueryVersion;
@@ -314,10 +311,11 @@ final class TerminalPlaneView {
                     if (devs.get(i).equals(matches.get(m))) { isMatch[i] = true; m++; }
             }
         }
-        if (!queryEdited || matches == null) return;
+        if (queryEdited) awaitingFirstMatch = matches != null;
+        if (!awaitingFirstMatch || matches == null || matches.isEmpty()) return;
+        awaitingFirstMatch = false;
         int sel = indexOfSelected(devs);
         if (sel >= 0 && isMatch[sel]) return;      // 仍命中：保持 / still a match: keep it
-        if (matches.isEmpty()) return;
         DeviceEntry first = matches.get(0);
         selected = first.key();
         ensureVisible(h, first);
@@ -878,7 +876,10 @@ final class TerminalPlaneView {
         boolean[] matchFlags = h.matches() != null ? isMatch : null;
         int target = TerminalPlane.cyclePick(mx, my, mxs, mys, visible, matchFlags, count,
             TerminalPlane.PICK_RADIUS, indexOfSelected(h.devices()));
-        if (target >= 0) selected = h.devices().get(target).key();
+        if (target >= 0) {
+            awaitingFirstMatch = false;
+            selected = h.devices().get(target).key();
+        }
         lastClickIdx = hit;
         lastClickTime = now;
         return true;
@@ -901,7 +902,10 @@ final class TerminalPlaneView {
     boolean mouseReleased() {
         if (!pressOnEmpty) return false;
         pressOnEmpty = false;
-        if (!dragging) selected = null;    // 空白处单击：取消选中 / a click on empty space deselects
+        if (!dragging) {
+            awaitingFirstMatch = false;
+            selected = null;    // 空白处单击：取消选中 / a click on empty space deselects
+        }
         dragging = false;
         return true;
     }
@@ -943,6 +947,7 @@ final class TerminalPlaneView {
         }
         // 无选中（或选中不在表内）时两个方向都从最近的开始 / with no selection both directions start at the nearest
         DeviceEntry d = list.get(cur < 0 ? 0 : Math.floorMod(cur + dir, list.size()));
+        awaitingFirstMatch = false;
         selected = d.key();
         ensureVisible(h, d);
     }

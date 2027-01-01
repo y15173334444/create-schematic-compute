@@ -20,6 +20,7 @@ import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import net.minecraft.client.Minecraft;
 import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.TextureAtlasStitchedEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
@@ -36,6 +37,11 @@ import net.minecraft.client.resources.model.ModelResourceLocation;
 @EventBusSubscriber(modid = SchematicCompute.MOD_ID, value = Dist.CLIENT)
 public class ClientSetup {
     public static final ModelResourceLocation SCANNER_MODEL = ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(SchematicCompute.MOD_ID, "block/radar_scanner"));
+
+    @net.neoforged.bus.api.SubscribeEvent
+    public static void onAtlasStitched(TextureAtlasStitchedEvent event) {
+        CreativeTabBanner.onAtlasStitched(event.getAtlas());
+    }
 
     @net.neoforged.bus.api.SubscribeEvent
     public static void registerModels(ModelEvent.RegisterAdditional event) {

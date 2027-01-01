@@ -10,24 +10,26 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * 创造横幅的绘制挂点：创造屏渲染尾部（网格内容与标签都画完后）若当前 tab 是自家 tab，
- * 把横幅 sprite 与标题标签画进网格第 0 行的垫行空位（见 {@link ItemPickerMenuMixin}）。
- * The creative banner's draw hook: at the tail of the creative screen's render — after
- * grid contents and labels — and only when our tab is selected, the banner sprite and
- * its title label are drawn into the padded empty row at grid row 0 (see
- * {@link ItemPickerMenuMixin}).
- */
+/** 在物品格之后、提示框之前绘制横幅。 / Draw after the slots and before the tooltips. */
 @Mixin(CreativeModeInventoryScreen.class)
 public class CreativeModeInventoryScreenMixin {
-
     @Shadow(remap = false)
     private static CreativeModeTab selectedTab;
 
-    @Inject(method = "render", at = @At("TAIL"), remap = false)
-    private void csc$renderBanner(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+    @Inject(method = "render", remap = false, at = @At(value = "INVOKE", shift = At.Shift.AFTER,
+            target = "Lnet/minecraft/client/gui/screens/inventory/EffectRenderingInventoryScreen;render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V"))
+    private void csc$renderBanners(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
         if (selectedTab == CreativeTabBanner.tab()) {
-            CreativeTabBanner.renderBanner((CreativeModeInventoryScreen) (Object) this, guiGraphics, mouseX, mouseY);
+            var screen = (CreativeModeInventoryScreen) (Object) this;
+            ((CreativeTabBanner.Holder) screen.getMenu()).csc$banners().render(screen, graphics, mouseX, mouseY);
+        }
+    }
+
+    @Inject(method = "removed", at = @At("HEAD"), remap = false)
+    private void csc$stopBanners(CallbackInfo ci) {
+        if (selectedTab == CreativeTabBanner.tab()) {
+            var screen = (CreativeModeInventoryScreen) (Object) this;
+            ((CreativeTabBanner.Holder) screen.getMenu()).csc$banners().stop();
         }
     }
 }

@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 同款手法；行为面已由 CustomNodeFoundationTest/CustomItemSlotK15Test 覆盖）。钉住七处
  * 接线，防回潮：
  * ① NodeRenderer CUSTOM 标题走 schema；② 工厂 CUSTOM 面板（NUMBER/TEXT 控件、不入
- * fieldParamIndices）；③ EditPanel CUSTOM BOOL 行与标签原文；④ GraphEditor 点击段
+ * fieldParamIndices）；③ EditPanel 字段标签、开关及轮选状态；④ GraphEditor 点击段
  * （TOGGLE_BOOL 带 paramIndex、ADD 发射带 customNodeId）；⑤ NodeAddMenu 注册表展开
  * （visibleCount/两类条目循环/hoveredCustomId）；⑥ 撤销（SET_CUSTOM_TEXT 逆 op +
  * REMOVE_NODE 逆 op 携 cid）；⑦ SpatialIndex.editHeight CUSTOM 行账 + BLUEPRINT 收编
@@ -41,10 +41,10 @@ class CustomNodeEditorFaceTest {
     private static final String ALLOWANCES = "src/main/java/io/github/y15173334444/create_schematic_compute/graph/BlockNodeAllowances.java";
 
     @Test
-    @DisplayName("① 渲染器标题：CUSTOM 走 schema.title，未解析回落哨兵 i18n 键")
+    @DisplayName("① 渲染器通过 CustomNodeText 读取附属节点标题")
     void rendererTitleFromSchema() throws Exception {
         String t = read(RENDERER);
-        assertTrue(t.contains("spec.title()"), "CUSTOM 标题必须读 schema");
+        assertTrue(t.contains("CustomNodeText.title(spec)"), "CUSTOM 标题查当前语言，缺译时回退到 schema");
         assertTrue(t.contains("lastCustomMenuId()"), "菜单 customId 门面经渲染器委托");
     }
 
@@ -60,11 +60,27 @@ class CustomNodeEditorFaceTest {
     }
 
     @Test
-    @DisplayName("③ EditPanel：CUSTOM BOOL 行 + 标签原文（不走 i18n 前缀）")
+    @DisplayName("③ EditPanel 按字段顺序取键，绘制本地化标签、占位文字和开关状态")
     void panelRowsAndLabels() throws Exception {
         String t = read(PANEL);
-        assertTrue(t.contains("CUSTOM BOOL 控件行"), "BOOL 行绘制在");
-        assertTrue(t.contains("st.fieldLabels.get(i) + \":\""), "CUSTOM 标签走字段序平行表（审查 (c)3）");
+        assertTrue(t.contains("st.fieldLabels.get(i)"), "CUSTOM 标签走字段序平行表（审查 (c)3）");
+        assertTrue(t.contains("CustomNodeText.param(node.customId, customKey)"));
+        assertTrue(t.contains("CustomNodeText.placeholder(node.customId, customKey)"));
+        assertTrue(t.contains("CustomNodeText.option(node.customId, key, on ? 1 : 0)"));
+    }
+
+    @Test
+    @DisplayName("轮选状态名遵循二态阈值，多态保留非整数或越界反馈")
+    void optionIndexForWireFeedback() {
+        assertEquals(0, EditPanel.customOptionIndex(0.5f, 2));
+        assertEquals(1, EditPanel.customOptionIndex(Math.nextUp(0.5f), 2));
+        assertEquals(1, EditPanel.customOptionIndex(15f, 2));
+        assertEquals(0, EditPanel.customOptionIndex(Float.POSITIVE_INFINITY, 2));
+        assertEquals(0, EditPanel.customOptionIndex(Float.NaN, 2));
+        assertEquals(2, EditPanel.customOptionIndex(2f, 3));
+        assertEquals(-1, EditPanel.customOptionIndex(1.5f, 3));
+        assertEquals(-1, EditPanel.customOptionIndex(-1f, 3));
+        assertEquals(-1, EditPanel.customOptionIndex(3f, 3));
     }
 
     @Test
@@ -85,14 +101,14 @@ class CustomNodeEditorFaceTest {
     }
 
     @Test
-    @DisplayName("⑤ 菜单：注册表展开（visibleCount CUSTOM 分支 + hoveredCustomId 贯穿两类循环）")
+    @DisplayName("⑤ 菜单：注册表展开（宿主名单 + 两种视图共用命中条目）")
     void menuExpandsRegistry() throws Exception {
         String t = read(MENU);
-        assertTrue(t.contains("cat == NodeCategory.CUSTOM"), "visibleCount/条目循环的 CUSTOM 分支在");
+        assertTrue(t.contains("cat == NodeCategory.CUSTOM"), "条目循环的 CUSTOM 分支在");
         // 预览磁贴批：浏览/搜索共用一条磁贴循环，CUSTOM 条目在循环内回填 id。
         // Preview-tile batch: browse/search share one tile loop; a CUSTOM entry backfills its id there.
         assertTrue(t.contains("hoveredCustomId = pe.customId();"), "磁贴循环回填 hoveredCustomId");
-        assertTrue(t.contains("registeredIds()"), "条目源 = 注册表");
+        assertTrue(t.contains("CustomNodeRegistry.get(id)"), "条目源 = 注册表");
     }
 
     @Test
@@ -101,44 +117,23 @@ class CustomNodeEditorFaceTest {
         String t = read(MENU);
         assertTrue(t.contains("if (cat == NodeCategory.CUSTOM) continue;"),
             "搜索收集循环必须跳过 CUSTOM 类（哨兵混入 = customIds 游标越界）");
-        assertTrue(t.contains("searchHitCustomIds(rawFilter)"), "自定义段走原始 filter 门（非 combined）");
+        assertTrue(t.contains("searchCustomEntries(rawFilter)"), "自定义段走原始 filter 门（非 combined）");
         assertFalse(t.contains("customCursor"), "游标复用形态退役（两段独立循环）");
         // 预览磁贴批：内置命中与自定义命中追加进同一 items 列表（布局单源 = 同一索引空间）。
         // Preview-tile batch: built-in and custom hits append into the same items list
         // (one layout source = one index space).
-        assertTrue(t.contains("items.add(new Entry(NodeType.CUSTOM, id"), "两段共享同一布局条目表");
+        assertTrue(t.contains("items.addAll(searchCustomEntries(rawFilter))"), "两段共享同一布局条目表");
     }
 
     @Test
-    @DisplayName("⑧ 批 D 菜单名单：三处 CUSTOM 计数/条目/搜索同源 rosteredCustomIds；宿主键注入链")
+    @DisplayName("⑧ 菜单从编辑器获得宿主键，浏览和搜索共用准入过滤")
     void menuRosterSingleSource() throws Exception {
         String m = read(MENU);
-        assertTrue(m.contains("rosteredCustomIds()"), "菜单 CUSTOM 计数/条目/搜索走同一名单快照");
-        // 审查修复（批 D）：浏览模式条目循环同样走单源——registeredIds() 全文件只许出现
-        // 在 rosteredCustomIds() 内（多于一处 = 有直连注册表的旁路，(c)1 家族回潮口）。
-        // Review fix (batch D): the browse entry loop rides the same source —
-        // registeredIds() may appear exactly once in the file (inside
-        // rosteredCustomIds()); more than one = a direct-registry bypass, the (c)1
-        // family's return path.
-        // 剥离 // 行注释后计数（注释里提及该名不算旁路）。
-        // Count after stripping // line comments (a mention in prose is not a bypass).
-        var codeOnly = new StringBuilder();
-        for (String ln : m.split("\n", -1)) {
-            int c = ln.indexOf("//");
-            codeOnly.append(c >= 0 ? ln.substring(0, c) : ln).append('\n');
-        }
-        assertEquals(1, codeOnly.toString().split("registeredIds()", -1).length - 1,
-            "registeredIds() must appear exactly once in code (inside rosteredCustomIds) — no direct-registry bypass");
-        assertTrue(m.contains("new ArrayList<>(rosteredCustomIds())"),
-            "the browse-mode entry list builds from the rostered snapshot");
         assertTrue(m.contains("CustomNodeRoster.forHost(rosterHost)"), "名单源 = CustomNodeRoster.forHost(宿主键)");
         assertTrue(m.contains("public void setRosterHost(String hostKey)"), "宿主键注入口在");
-        // 高度预计算与条目循环必须同源（(c)1 同型错位防线：高度数 ≠ 条目数 = 网格越界家族）。
-        // The height precompute and the entry loops must share one source (the (c)1 family
-        // of cursor misalignment: height count ≠ entry count = grid overrun).
-        int vc = m.indexOf("private int visibleCount");
-        int rci = m.indexOf("rosteredCustomIds().size()");
-        assertTrue(vc >= 0 && rci > vc, "visibleCount CUSTOM 分支按名单计数");
+        // 两种菜单的实际条目和类别隔离由 NodeAddMenuCategoryTest 验证。
+        // NodeAddMenuCategoryTest verifies the actual entries and category isolation in both views.
+        assertFalse(m.contains("registeredIds()"), "菜单不能绕过宿主名单直接枚举全体注册节点");
         String e = read(EDITOR);
         assertTrue(e.contains("renderer.setRosterHost(hostKey)"), "编辑器经渲染器门面下发宿主键");
         String scr = read("src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/AbstractGraphScreen.java");
@@ -155,6 +150,8 @@ class CustomNodeEditorFaceTest {
         String ed = read(EDITOR);
         String ea = read(EDITAREA);
         assertTrue(ea.contains("CUSTOM ITEM 槽位点击"), "ITEM 槽点击段在");
+        assertTrue(pn.contains("customItemLabel(node.customId") && ea.contains("EditPanel.customItemLabel(en.customId"),
+            "槽位的绘制和点击须使用相同的本地化标签宽度");
         assertTrue(ea.contains("st.freqSlotSelected = itemIdx;"), "选中态 = itemParams 序位（CUSTOM 语义）");
         String pu = read(POPUPS);
         assertTrue(pu.contains("int[] r = hotbarPopupRect();") && pu.contains("int[] r2 = hotbarPopupRect();"),

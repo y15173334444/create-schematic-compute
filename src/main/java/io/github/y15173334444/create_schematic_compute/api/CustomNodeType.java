@@ -17,8 +17,13 @@ import java.util.List;
  * api 门面对实现侧的委托（CustomNodes → CustomNodeRegistry）是门面实现边，不属于
  * 本类承载的签名面。</p>
  *
- * <p><b>引脚</b>：v1 只有 FLOAT 域，数量 = 标签列表长度，标签即引脚
- * 显示名（也作 pinId 的稳定编码输入，见 GraphNode 通用 pinId 路径）。空列表 = 无引脚。</p>
+ * <p><b>引脚</b>：v1 的引脚类型为 FLOAT，输入和输出数量分别由各自的标签列表长度决定。
+ * {@code pinId} 由类型和该方向内从零开始的声明序号组成。标签用于显示和查找译名。
+ * 为保留已有连线的含义，更新时应保持原有引脚的顺序。</p>
+ *
+ * <p>In v1, all pins are FLOAT. Each label list determines the pin count for its direction.
+ * A {@code pinId} combines the type with the zero-based position in that list. Labels supply
+ * display text and translation keys. Keep existing pins in order to preserve saved wiring.</p>
  *
  * <p><b>参数（控件，不产引脚）</b>：声明式参数是编辑器控件（数值/文本/布尔/物品槽四类），
  * 求值回调里由提供方按 key 自读——「参数即寻址」约定：提供方在
@@ -34,7 +39,7 @@ import java.util.List;
  * registry.</p>
  *
  * @param id 稳定字符串 id（{@code "modid:node_id"}，小写）/ stable string id ("modid:node_id", lowercase).
- * @param title 编辑器标题（字面量；experimental 期不做 i18n 键约定）/ editor title (literal; no i18n-key contract while experimental).
+ * @param title 缺少译名时显示的标题，菜单也按此标题搜索 / fallback editor title, also searchable in the menu.
  * @param inputLabels 输入引脚标签（有序，长度 = 输入引脚数，FLOAT 域）/ ordered input-pin labels (length = input count, FLOAT domain).
  * @param outputLabels 输出引脚标签（有序）/ ordered output-pin labels.
  * @param params 声明式参数（编辑器控件；不产生引脚）/ declarative params (editor controls; no pins).

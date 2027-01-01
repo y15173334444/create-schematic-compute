@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import static io.github.y15173334444.create_schematic_compute.client.editor.AddFixture.ADD;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 两次连接各自创建编辑器，只有视图可以跨越断线。
@@ -98,7 +99,7 @@ class TutorialReconnectTest {
         menu.putBoolean("columns", true);
         menu.putIntArray("categories", new int[]{0, 2});
         ed.renderer.addMenu.applyPanel(menu);
-        old.tutorial.open(false);
+        old.tutorial.open(false, ADD);
         var view = TutorialReconnect.capture(ed);
         old.removed();
 

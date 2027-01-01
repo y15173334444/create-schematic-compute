@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+import static io.github.y15173334444.create_schematic_compute.client.editor.AddFixture.*;
 import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Phase.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.lwjgl.glfw.GLFW.*;
@@ -70,7 +71,7 @@ class TutorialScreenTest {
     @Test
     void tutorialInterceptsInputAndHoldingEscapeCannotCloseEditor() {
         var s = new EditorScreen();
-        s.tutorial.open(false);
+        s.tutorial.open(false, ADD);
         assertTrue(s.tutorial.active());
         var lesson = s.tutorial.lesson();
         s.keyReleased(GLFW_KEY_W, 0, 0);
@@ -107,7 +108,7 @@ class TutorialScreenTest {
     void pinchBeforeFirstFrameMovesOnlyTheTutorialPinTargets() {
         var s = new EditorScreen();
         s.editor.zoom = 0.75f;
-        s.tutorial.open(false);
+        s.tutorial.open(false, ADD);
         s.editor.applyGestureZoom(0.5, 150, 140);
         var lesson = s.tutorial.lesson();
         lesson.advance();
@@ -118,12 +119,12 @@ class TutorialScreenTest {
 
         // 按捏合后的位置接线，验证手势确实传给了教程画布。
         // Wire at the zoomed positions to verify the pinch reached the lesson canvas.
-        var expected = new TutorialCanvas(s);
+        var expected = new TutorialCanvas(s, ADD);
         var view = new TutorialUi.Layout(s.width, s.height).canvas();
         expected.layout(view.x(), view.y(), view.w(), view.h());
         expected.pinch(0.5, 150, 140);
-        var from = expected.output(TutorialLesson.Source.FIVE);
-        var to = expected.input(TutorialLesson.Pin.A);
+        var from = expected.output(FIVE);
+        var to = expected.input(A);
         s.mouseClicked(from.x(), from.y(), 0);
         s.mouseReleased(to.x(), to.y(), 0);
         assertEquals(PASSED, lesson.phase());
@@ -149,7 +150,7 @@ class TutorialScreenTest {
         ed.zoom = 0.75f;
         ed.camX = -71;
         ed.camY = 45;
-        s.tutorial.open(false);
+        s.tutorial.open(false, ADD);
         // 事件在最后一帧之后到达，下一次消费已经回到原编辑器。
         // Events arrive after the last tutorial frame. The next drain belongs to the editor.
         var win = Win32GestureZoom.class.getDeclaredField("pendingScale");
@@ -180,7 +181,7 @@ class TutorialScreenTest {
         state.putInt("scroll", 37);
         s.editor.renderer.addMenu.applyPanel(state);
         var layout = new TutorialUi.Layout(s.width, s.height);
-        s.tutorial.open(false);
+        s.tutorial.open(false, ADD);
         var lesson = s.tutorial.lesson();
         var log = layout.log();
         s.mouseClicked(log.x() + 1, log.y() + 1, 0);
@@ -226,7 +227,7 @@ class TutorialScreenTest {
         assertTrue(ed.hasUnsentEdits());
         assertEquals(1, s.sent.size());
 
-        s.tutorial.open(false);
+        s.tutorial.open(false, ADD);
         var lesson = s.tutorial.lesson();
         lesson.advance();
         lesson.advance();
@@ -240,7 +241,7 @@ class TutorialScreenTest {
         assertFalse(ed.hasUnsentEdits());
         assertEquals(2, s.sent.size());
         assertEquals(42, s.sent.getLast().targetNodeId());
-        lesson.connect(TutorialLesson.Source.FIVE, TutorialLesson.Pin.A);
+        lesson.connect(FIVE, A);
         assertEquals(PASSED, lesson.phase());
         s.keyPressed(GLFW_KEY_ESCAPE, 0, 0);
 

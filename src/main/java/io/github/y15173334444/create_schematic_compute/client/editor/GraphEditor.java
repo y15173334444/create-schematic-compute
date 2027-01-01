@@ -2213,6 +2213,11 @@ public class GraphEditor {
         // ── A=5: Tooltips（公式报错报告框等延迟覆盖层——A/B/C 分层的工具提示层，节点与 A=4 覆盖层均无法遮挡）
         // ── A=5: Tooltips (deferred overlay such as the formula error report box — the layered-system
         //     tooltip tier; no node body or A=4 overlay can cover it)
+        renderer.customHints.render(g, mx, my, sidebar.flyoutLeftEdge(), !showMenu && !draggingWire && !panning && !boxSelecting
+            && !isNodeDragInProgress() && !nodeLibDrag.isPressed() && !perfBench.isRunning()
+            && customWidgetDragNodeId < 0 && customScrollDragNodeId < 0 && !sidebar.overFlyout(mx, my)
+            && !colorPicker.isVisible() && popups.hotbarNode == null && popups.editingCommentColorNode == null
+            && !viewBookmarks.panelVisible());
         renderer.flushPendingOverlay(g);
         // Comment color edit popup — fixed left-aligned, vertically centered
         popups.renderCommentColorPopup(g, mx, my);
