@@ -17,6 +17,7 @@ import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelVi
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.GraphEditCorrection;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -384,9 +385,12 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     @Override public void onRemoteOp(GraphOp op) {
         if (!readyForEditing()) return;
-        // 字段校正不应关闭同一节点上的媒体编辑器，也不需要整图刷新。
-        // A field correction must not close the same node's media editor or request a full snapshot.
-        if (op.type() == OpType.REJECT && op.editVersion() > 0) {
+        // 旧会话的回执在任何媒体或刷新副作用之前丢弃，不能先误关当前媒体再刷新。
+        // A receipt from an earlier session is dropped before any media or refresh side effect.
+        if (isEarlierSessionReceipt(op)) return;
+        // 字段校正不应关闭同一节点上的媒体编辑器，也不需要整图刷新。当前会话的无值回执没有可校正的字段，仍整图刷新。
+        // A field correction must not close the same node's media editor or request a full snapshot. A valueless receipt of the current session corrects nothing and still refreshes.
+        if (op.type() == OpType.REJECT && op.editVersion() > 0 && GraphEditCorrection.hasValue(op)) {
             super.onRemoteOp(op);
             return;
         }

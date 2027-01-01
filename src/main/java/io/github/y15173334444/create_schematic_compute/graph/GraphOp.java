@@ -200,11 +200,15 @@ public record GraphOp(
      * (GraphRemoteApplier) rolls back the local optimistic state per type — wires roll back as
      * wires, a rejected add clears the pending queue — and returns the pending-ACK count; a
      * silent drop would latch the counter and wedge the full-sync guard.
+     * <p>已标记的请求保留请求号（editVersion），并以负 tempId 显式表示无值 —— 丢掉请求号，
+     * 旧会话的无值回执就会被当成当前会话的拒绝。 / A tagged request keeps its request ID
+     * (editVersion) and marks "no value" with a negative tempId — dropping the ID would let a
+     * valueless receipt from a closed session pass as a refusal of the current one.</p>
      */
     public static GraphOp reject(GraphOp refused, UUID actor) {
         return new GraphOp(OpType.REJECT, refused.graphPos(), refused.ownerNodeId(), refused.targetNodeId(),
-            refused.tempId(), refused.nodeType(), 0f, 0f, refused.fromId(), refused.fromPin(), refused.toId(), refused.toPin(),
-            refused.type().ordinal(), 0f, null, 0, 0, 0, 0, null, 0, 0, 0, null, 0L, actor);
+            refused.editVersion() > 0 ? -1 : refused.tempId(), refused.nodeType(), 0f, 0f, refused.fromId(), refused.fromPin(), refused.toId(), refused.toPin(),
+            refused.type().ordinal(), 0f, null, 0, 0, 0, 0, null, 0, 0, 0, null, refused.editVersion(), actor);
     }
 
     /**

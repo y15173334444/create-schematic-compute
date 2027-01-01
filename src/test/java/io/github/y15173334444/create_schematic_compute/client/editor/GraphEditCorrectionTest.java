@@ -64,6 +64,17 @@ class GraphEditCorrectionTest {
         } finally { buf.release(); }
     }
 
+    /** 当前会话的无值拒绝：释放计数并提示，但不回显草稿、不拿零覆盖。
+     *  A valueless refusal of the current session releases the count and notifies without echoing the draft or overwriting with zeros. */
+    private void valueless(NodeGraph target, GraphOp op) {
+        var receipt = refuse(target, op);
+        assertTrue(receipt.editVersion() > 0);
+        assertNull(GraphEditCorrection.unpack(receipt));
+        screen.onRemoteOp(receipt);
+        assertEquals(0, screen.pending);
+        assertTrue(screen.editor.corrections.showNotice(System.nanoTime()));
+    }
+
     @Test
     void onlyLastWriteToTheSameSlotMayRollBack() {
         var local = screen.local.addNode(NodeType.IMAGE, 0, 0);
@@ -158,16 +169,50 @@ class GraphEditCorrectionTest {
         var local = screen.local.addNode(NodeType.CONST, 1, 2);
         var node = server.addNode(NodeType.CONST, 0, 0);
         var op = GraphOp.moveNode(POS, -1, node.id, 1, 2, ACTOR);
-        var old = refuse(server, op);
+        // 旧回执含有值与无值两种：有值的仍不得回写；无值的服务端没读到字段，只带回请求号。
+        // Old receipts come valued and valueless: a valued one must not restore; a valueless one only carries the request ID.
+        var valued = refuse(server, op);
+        var old = refuse(null, op);
+        var orphan = refuse(new NodeGraph(), op);
         screen.editor.corrections.clear();
         screen.pending = 0;
         var current = refuse(server, op);
-        screen.onRemoteOp(old);
-        assertEquals(1, screen.pending);
-        assertEquals(1, local.x);
+        for (var stale : List.of(valued, old, orphan)) {
+            assertTrue(screen.isEarlierSessionReceipt(stale));
+            screen.onRemoteOp(stale);
+            assertEquals(1, screen.pending);
+            assertEquals(1, local.x);
+            assertFalse(screen.editor.corrections.showNotice(System.nanoTime()));
+        }
+        // 当前会话的回执、无标记回执与普通 op 都不是旧回执。
+        // A current receipt, an untagged receipt and a plain op are none of them stale.
+        assertFalse(screen.isEarlierSessionReceipt(current));
+        assertFalse(screen.isEarlierSessionReceipt(GraphOp.reject(op, ACTOR)));
+        assertFalse(screen.isEarlierSessionReceipt(op));
         screen.onRemoteOp(current);
         assertEquals(0, screen.pending);
         assertEquals(0, local.x);
+    }
+
+    @Test
+    void valuelessRefusalInTheCurrentSessionOnlyReleasesTheCount() {
+        var local = screen.local.addNode(NodeType.CONST, 1, 2);
+        var node = server.addNode(NodeType.CONST, 0, 0);
+        local.params[0] = 7;
+        var param = GraphOp.setParam(POS, -1, node.id, 0, 7, "7.", ACTOR);
+        valueless(null, GraphOp.moveNode(POS, -1, node.id, 1, 2, ACTOR));
+        valueless(new NodeGraph(), param);
+        assertEquals(1, local.x);
+        assertEquals(2, local.y);
+        assertEquals(7, local.params[0]);
+        // 无标记回执不携带请求号，tempId 原样回显；已标记的保留请求号并以负 tempId 表示无值。
+        // Untagged receipts carry no request ID and echo tempId; tagged ones keep the ID and mark no value.
+        var untagged = GraphOp.reject(param, ACTOR);
+        assertEquals(0, untagged.editVersion());
+        assertEquals(param.tempId(), untagged.tempId());
+        var tagged = GraphOp.reject(GraphEditCorrection.tag(param, 42), ACTOR);
+        assertEquals(42, tagged.editVersion());
+        assertTrue(tagged.tempId() < 0);
     }
 
     @Test

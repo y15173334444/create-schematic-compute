@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.OpType;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditOpPacket;
@@ -619,6 +620,12 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         PacketDistributor.sendToServer(new GraphEditOpPacket(editor.corrections.track(op)));
     }
     @Override public void onRemoteOp(GraphOp op) { editor.onRemoteOp(op); }
+
+    /** 旧会话的 REJECT（含有值与无值）必须先于任何界面副作用丢弃；非 REJECT 一律放行。
+     *  A REJECT from an earlier session, valued or not, is dropped before any UI side effect; other ops always pass. */
+    protected final boolean isEarlierSessionReceipt(GraphOp op) {
+        return op.type() == OpType.REJECT && editor.corrections.fromEarlierSession(op);
+    }
 
     /**
      * 保存/编译：只向服务端发**保存请求**，由服务端在自己的权威图上落盘（环检测 +
