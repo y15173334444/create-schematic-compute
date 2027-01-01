@@ -206,10 +206,10 @@ public final class FormulaEval {
             }
             case ANGLE_UNWRAP -> {
                 // 双角度比对（无状态）：输出 = a-b 差角折进所选区间——mode 0 折入
-                // (-180,180]（双向有号差角），mode 1 折入 [0,360)（0~360 正向角）。
+                // [-180,180]（双向有号差角），mode 1 折入 [0,360)（0~360 正向角）。
                 // 不带逐 tick 累计（旧累计输出会一路涨到几千度，比对不稳定）。
                 // Two-angle compare (stateless): the output is the a-b delta folded into
-                // the picked range — mode 0 into (-180,180] (signed shortest delta),
+                // the picked range — mode 0 into [-180,180] (signed shortest delta),
                 // mode 1 into [0,360) (0~360 forward delta). No per-tick accumulation
                 // (the old accumulator ran away into the thousands and compared unstably).
                 float a = graph.getInputValue(node.id, 0, outputs);

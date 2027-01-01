@@ -12,12 +12,12 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 角度解绕双角度比对：输出 = a-b 差角折进所选区间——mode 0 折入 (-180,180]
+ * 角度解绕双角度比对：输出 = a-b 差角折进所选区间——mode 0 折入 [-180,180]
  * （双向有号差角），mode 1 折入 [0,360)（0~360 正向角）。无状态、输出有界
  * （旧逐 tick 累计形态已移除）。V6→V7 迁移为旧节点补 mode 槽（默认 0，不覆盖
  * 用户已设值）。
  * Angle Unwrap two-angle compare: the output is the a-b delta folded into the picked
- * range — mode 0 into (-180,180] (signed shortest delta), mode 1 into [0,360)
+ * range — mode 0 into [-180,180] (signed shortest delta), mode 1 into [0,360)
  * (0~360 forward delta). Stateless, bounded output (the old per-tick accumulator is
  * gone). V6→V7 migration fills the mode slot (default 0) on legacy nodes without
  * overwriting user-set values.
@@ -52,7 +52,7 @@ class AngleUnwrapModeTest {
     }
 
     @Test
-    @DisplayName("mode 0 (default): signed shortest delta folded into (-180,180]")
+    @DisplayName("mode 0 (default): signed shortest delta folded into [-180,180]")
     void signedShortestDeltaIsTheDefault() {
         Map<Integer, Float> st = new HashMap<>();
         GraphNode n = unwrapNode(10, 0f);
@@ -60,6 +60,16 @@ class AngleUnwrapModeTest {
         assertEquals(-20f, evalDelta(n, 350f, 10f, st), 1e-6f, "350-10 is -20 the short way");
         assertEquals(-2f, evalDelta(n, 359f, 1f, st), 1e-6f, "wrap seam 359 vs 1 gives -2");
         assertEquals(0f, evalDelta(n, 123f, 123f, st), 1e-6f);
+    }
+
+    @Test
+    void exactHalfTurnsRetainTheirSignOnlyInSignedMode() {
+        var signed = unwrapNode(10, 0f);
+        var forward = unwrapNode(20, 1f);
+        for (float delta : new float[]{-540, -180, 180, 540}) {
+            assertEquals(Math.copySign(180f, delta), evalDelta(signed, delta, 0f, new HashMap<>()));
+            assertEquals(180f, evalDelta(forward, delta, 0f, new HashMap<>()));
+        }
     }
 
     @Test

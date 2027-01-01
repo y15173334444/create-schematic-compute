@@ -61,11 +61,11 @@ public enum NodeType {
     CSC("csc", "node.create_schematic_compute.csc", 1, 1, ""),
     COT("cot", "node.create_schematic_compute.cot", 1, 1, ""),
     // 双角度比对：a、b 两路角度入 → 差角折返出（无状态、输出有界）。折返区间 = 可编辑
-    // 参数 mode（编辑区两段切换）：0 折入 (-180,180]（双向有号差角），1 折入 [0,360)
+    // 参数 mode（编辑区两段切换）：0 折入 [-180,180]（双向有号差角），1 折入 [0,360)
     // （0~360 正向角）。旧「逐 tick 累计」形态已移除（输出会涨到几千度，比对不稳定）。
     // Two-angle compare: angles a and b in → the folded delta out (stateless, bounded).
     // The fold range is the editable "mode" param (edit-panel segmented toggle): 0 folds
-    // into (-180,180] (signed shortest delta), 1 into [0,360) (0~360 forward delta). The
+    // into [-180,180] (signed shortest delta), 1 into [0,360) (0~360 forward delta). The
     // old per-tick accumulator is gone (it ran into the thousands and compared unstably).
     ANGLE_UNWRAP("angle_unwrap", "node.create_schematic_compute.angle_unwrap", 2, 1, "mode"),
     DIRECTION("direction", "node.create_schematic_compute.direction", 0, 3, "ax,ay,az,bx,by,bz"),
@@ -338,6 +338,8 @@ public enum NodeType {
         case CLAMP -> i==0?pk("in"):i==1?pk("min"):pk("max");
         case MAP -> i==0?pk("in"):i==1?pk("in_min"):i==2?pk("in_max"):i==3?pk("out_min"):pk("out_max");
         case CEIL, FLOOR, BOOL, ABS, ROUND -> pk("in");
+        // 与 atan2(y, x) 的实际接线顺序一致。 / Match the actual argument order of atan2(y, x).
+        case ATAN2 -> i==0?pk("y"):pk("x");
         case REDSTONE_OUT -> pk("in");
         case PRIVATE_OUT -> pk("val");
         case LATCH -> i==0?pk("s"):pk("r");
