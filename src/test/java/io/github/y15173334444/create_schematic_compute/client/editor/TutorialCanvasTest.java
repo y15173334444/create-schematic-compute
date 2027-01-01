@@ -1,19 +1,17 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
-import io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Pin;
-import io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Source;
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.Port;
 import io.github.y15173334444.create_schematic_compute.client.editor.WireGeometry.Pt;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import org.junit.jupiter.api.Test;
 
+import static io.github.y15173334444.create_schematic_compute.client.editor.AddFixture.*;
 import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Phase.*;
-import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Pin.*;
-import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Source.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TutorialCanvasTest {
-    private final TutorialCanvas canvas = new TutorialCanvas(null);
-    private final TutorialLesson lesson = new TutorialLesson();
+    private final TutorialCanvas canvas = new TutorialCanvas(null, ADD);
+    private final TutorialLesson lesson = new TutorialLesson(ADD);
 
     TutorialCanvasTest() {
         canvas.layout(10, 20, 170, 115);
@@ -27,7 +25,7 @@ class TutorialCanvasTest {
         lesson.practice();
     }
 
-    private void connect(Source source, Pin pin) {
+    private void connect(Port source, Port pin) {
         Pt from = canvas.output(source), to = canvas.input(pin);
         assertTrue(canvas.click(from.x(), from.y(), 0, lesson));
         assertTrue(canvas.dragging());
@@ -39,7 +37,7 @@ class TutorialCanvasTest {
         assertFalse(canvas.dragging());
     }
 
-    private boolean deleteWire(Source source, Pin pin) {
+    private boolean deleteWire(Port source, Port pin) {
         Pt from = canvas.output(source), to = canvas.input(pin);
         float x = WireGeometry.bezierX(from.x(), to.x(), 0.75f);
         float y = WireGeometry.bezierY(from.y(), to.y(), 0.75f);
@@ -98,13 +96,13 @@ class TutorialCanvasTest {
             float zoom = (canvas.input(B).y() - canvas.input(A).y()) / NodeRenderer.PH;
             NodeRenderer.CoordMapper mapX = x -> x * zoom + Math.round(10 + width / 2f);
             NodeRenderer.CoordMapper mapY = y -> y * zoom + Math.round(20 + 235 / 2f);
-            for (var source : new Source[]{FIVE, THREE}) {
+            for (var source : new Port[]{FIVE, THREE}) {
                 var node = source == FIVE ? five : three;
                 var point = WireGeometry.fromAnchor(node, node.outputPinIndex(source.pinId()), zoom);
                 assertEquals(ScreenTransform.anchorX(mapX, node, point, zoom), canvas.output(source).x(), 0.001);
                 assertEquals(ScreenTransform.anchorY(mapY, node, point, zoom), canvas.output(source).y(), 0.001);
             }
-            for (var pin : Pin.values()) {
+            for (var pin : new Port[]{A, B}) {
                 var point = WireGeometry.toAnchor(add, add.inputPinIndex(pin.pinId()), zoom);
                 assertEquals(ScreenTransform.anchorX(mapX, add, point, zoom), canvas.input(pin).x(), 0.001);
                 assertEquals(ScreenTransform.anchorY(mapY, add, point, zoom), canvas.input(pin).y(), 0.001);
@@ -171,7 +169,7 @@ class TutorialCanvasTest {
         assertTrue(lesson.lineKey().endsWith(".occupied_b"));
         connect(FIVE, A);
         assertEquals(PASSED, lesson.phase());
-        assertEquals(8, lesson.displayedValue());
+        assertEquals("5 + 3 = 8", lesson.readout());
         assertFalse(deleteWire(FIVE, A));
     }
 
@@ -251,7 +249,7 @@ class TutorialCanvasTest {
         assertEquals(FIVE, lesson.source(B));
         connect(FIVE, A);
         assertEquals(PASSED, lesson.phase());
-        assertEquals(10, lesson.displayedValue());
+        assertEquals("5 + 5 = 10", lesson.readout());
     }
 
     @Test

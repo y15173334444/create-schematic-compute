@@ -1,0 +1,188 @@
+package io.github.y15173334444.create_schematic_compute.client.editor;
+
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeType;
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeUi;
+import io.github.y15173334444.create_schematic_compute.api.CustomNodes;
+import io.github.y15173334444.create_schematic_compute.api.NodeBodySpec;
+import io.github.y15173334444.create_schematic_compute.api.client.CustomNodeTutorials;
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
+import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.Feedback.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class TutorialRegistryTest {
+    private static final CustomNodeType ROUTER = new CustomNodeType("lesson:router", "Router",
+        List.of("Level", "Enable"), List.of("Left", "Right"));
+    private static final Node TARGET = new Node("router", ROUTER.id(), 1);
+    private static final List<Node> NODES = List.of(Node.constant("level", 0, 7), Node.constant("enable", 0, 1), TARGET);
+    private static final Wire LEVEL = new Wire("level", "float:0", "router", "float:0");
+    private static final Wire ENABLE = new Wire("enable", "float:0", "router", "float:1");
+    private static final Line LINE = new Line("lesson.dialogue", "lesson.caption");
+    private static final Scene SOLVED = new Scene(List.of(LEVEL, ENABLE), "", CORRECT, "lesson.done");
+
+    @BeforeEach
+    void setup() {
+        TutorialModContext.activate("lesson");
+        CustomNodes.register(ROUTER, null);
+    }
+
+    @AfterEach
+    void clear() {
+        TutorialModContext.clear();
+        TutorialRegistry.clearForTests();
+        CustomNodeRegistry.clearForTests();
+    }
+
+    private static NodeTutorial narration(List<Node> nodes, List<Wire> initial) {
+        return new NodeTutorial("router", nodes, initial, List.of(LINE), List.of(), LINE, null, List.of());
+    }
+
+    private static NodeTutorial exercise(Scene... scenes) {
+        return new NodeTutorial("router", NODES, List.of(LEVEL), List.of(LINE), List.of(new Demo(ENABLE, LINE)),
+            LINE, new Practice(LINE, LINE, "lesson.invalid", "lesson.occupied"), List.of(scenes));
+    }
+
+    private static void reject(NodeTutorial course) {
+        assertThrows(IllegalArgumentException.class, () -> CustomNodeTutorials.register(ROUTER, course), course::toString);
+        assertNull(TutorialRegistry.find(NodeType.CUSTOM, ROUTER.id()));
+    }
+
+    @Test
+    void validatesBeforePublishingAndPreservesTheFirstRegistration() {
+        reject(exercise(SOLVED, new Scene(List.of(ENABLE, LEVEL), "", HINT, "lesson.duplicate")));
+        reject(exercise(SOLVED, new Scene(List.of(LEVEL), "", ALTERNATE, "lesson.already_done")));
+        reject(exercise(new Scene(SOLVED.wires(), "", ALTERNATE, "lesson.alternative")));
+        reject(exercise(new Scene(List.of(ENABLE), "", CORRECT, "lesson.other")));
+        reject(new NodeTutorial("router", NODES, List.of(LEVEL), List.of(LINE),
+            List.of(new Demo(new Wire(ENABLE.from(), LEVEL.to()), LINE)), LINE, null, List.of()));
+
+        var valid = exercise(SOLVED);
+        CustomNodeTutorials.register(ROUTER, valid);
+        assertThrows(IllegalStateException.class, () -> CustomNodeTutorials.register(ROUTER, narration(NODES, List.of())));
+        assertSame(valid, TutorialRegistry.find(NodeType.CUSTOM, ROUTER.id()));
+    }
+
+    @Test
+    void knowingTheOriginalPublicSchemaDoesNotGrantOwnership() {
+        var course = narration(NODES, List.of());
+        TutorialModContext.activate("lesson_extra");
+        reject(course);
+        TutorialModContext.activate("lesson");
+        CustomNodeTutorials.register(ROUTER, course);
+        assertSame(course, TutorialRegistry.find(NodeType.CUSTOM, ROUTER.id()));
+    }
+
+    @Test
+    void registrationFollowsTheOriginalSchemaInstanceEvenAfterReload() {
+        var copy = new CustomNodeType(ROUTER.id(), ROUTER.title(), ROUTER.inputLabels(), ROUTER.outputLabels());
+        assertEquals(ROUTER, copy);
+        var course = narration(NODES, List.of());
+        assertThrows(IllegalArgumentException.class, () -> CustomNodeTutorials.register(copy, course));
+        CustomNodeTutorials.register(ROUTER, course);
+        CustomNodeRegistry.clearForTests();
+        assertNull(TutorialRegistry.find(NodeType.CUSTOM, ROUTER.id()));
+        CustomNodes.register(copy, null);
+        assertNull(TutorialRegistry.find(NodeType.CUSTOM, ROUTER.id()));
+        CustomNodeTutorials.register(copy, course);
+        assertSame(course, TutorialRegistry.find(NodeType.CUSTOM, ROUTER.id()));
+    }
+
+    @Test
+    void onlyTheRegisteredOwnerCanBeTheTargetAndItsHelpersMustShareItsNamespace() {
+        var foreign = new CustomNodeType("lesson_extra:meter", "Meter", List.of(), List.of());
+        CustomNodes.register(foreign, null);
+        reject(narration(List.of(new Node("router", "add", 0)), List.of()));
+        reject(narration(List.of(TARGET, new Node("meter", foreign.id(), 2)), List.of()));
+        reject(narration(List.of(TARGET, new Node("meter", "lesson:missing", 2)), List.of()));
+        reject(narration(List.of(TARGET, TARGET), List.of()));
+        reject(narration(List.of(new Node("other", ROUTER.id(), 0)), List.of()));
+    }
+
+    @Test
+    void stableIdsMustMatchDirectionAndTypeAndCannotAddressReadOnlyFields() {
+        for (var invalid : List.of(
+                new Wire("level", "vec3:0", "router", "float:0"),
+                new Wire("level", "float:0", "router", "audio:0"),
+                new Wire("level", "float:0", "router", "float:2"),
+                new Wire("level", "float:0", "enable", "float:0"),
+                new Wire("router", "float:1", "router", "float:0"))) {
+            reject(narration(NODES, List.of(invalid)));
+            reject(exercise(SOLVED, new Scene(List.of(invalid), "", RETRY, "lesson.retry")));
+        }
+    }
+
+    @Test
+    void callerMutationsCannotRewriteRegisteredNodesOrNestedWires() {
+        var nodes = new ArrayList<>(NODES);
+        var wires = new ArrayList<>(List.of(LEVEL));
+        var course = new NodeTutorial("router", nodes, wires, List.of(LINE), List.of(), LINE, null,
+            List.of(new Scene(wires, "", HINT, "lesson.hint")));
+        CustomNodeTutorials.register(ROUTER, course);
+        nodes.clear();
+        wires.clear();
+        assertEquals(NODES, course.nodes());
+        assertEquals(List.of(LEVEL), course.initial());
+        assertEquals(List.of(LEVEL), course.scenes().getFirst().wires());
+        assertThrows(UnsupportedOperationException.class, () -> course.scenes().getFirst().wires().clear());
+    }
+
+    @Test
+    void narrationWithoutPinsFocusesTheNodeAndNeedsNoReplayOrPractice() {
+        var label = new CustomNodeType("lesson:label", "Label", List.of(), List.of());
+        CustomNodes.register(label, null);
+        var course = new NodeTutorial("label", List.of(new Node("label", label.id(), 0)),
+            List.of(), List.of(LINE), List.of(), LINE, null, List.of());
+        CustomNodeTutorials.register(label, course);
+        var lesson = new TutorialLesson(course);
+        var canvas = new TutorialCanvas(null, course);
+        canvas.layout(0, 0, 184, 115);
+        assertEquals("Label", canvas.title());
+        assertTrue(canvas.preview(lesson).connections.isEmpty());
+        assertNull(lesson.focusInput());
+        lesson.advance();
+        assertTrue(lesson.atEnd());
+        assertFalse(lesson.canReplay());
+        var focus = canvas.attention(lesson, 0, 0, true);
+        assertEquals(92, focus.x(), 1);
+        assertTrue(focus.y() > 0 && focus.y() < 115);
+    }
+
+    @Test
+    void sameNamespacePreviewFitsWideStackedNodesAndSeparatesBothOutputs() {
+        var meter = new CustomNodeType("lesson:meter", "Meter", List.of("Signal"), List.of(), List.of(),
+            new CustomNodeUi(new NodeBodySpec(96, 172), List.of()));
+        CustomNodes.register(meter, null);
+        var top = new Wire("router", "float:1", "top", "float:0");
+        var bottom = new Wire("router", "float:0", "bottom", "float:0");
+        var course = narration(List.of(new Node("top", meter.id(), 3), TARGET, new Node("bottom", meter.id(), 3),
+            Node.constant("level", 0, 7)), List.of(LEVEL, top, bottom));
+        CustomNodeTutorials.register(ROUTER, course);
+        var canvas = new TutorialCanvas(null, course);
+        var view = new TutorialUi.Box(10, 20, 184, 115);
+        canvas.layout(view.x(), view.y(), view.w(), view.h());
+        var graph = canvas.preview(new TutorialLesson(course));
+        assertEquals(3, graph.connections.size());
+        var first = graph.nodes.getFirst();
+        var last = graph.nodes.get(2);
+        assertTrue(first.y + NodeRenderer.nh(first) < last.y);
+        assertTrue(graph.connections.stream().anyMatch(c -> c.toId == first.id && top.from().pinId().equals(c.fromPinId)));
+        assertTrue(graph.connections.stream().anyMatch(c -> c.toId == last.id && bottom.from().pinId().equals(c.fromPinId)));
+        for (var wire : course.initial()) {
+            var from = canvas.output(wire.from());
+            var to = canvas.input(wire.to());
+            assertTrue(view.has(from.x(), from.y()) && view.has(to.x(), to.y()));
+            assertTrue(from.x() < to.x());
+        }
+        assertTrue(canvas.output(bottom.from()).y() < canvas.output(top.from()).y());
+        assertTrue(canvas.input(top.to()).y() < canvas.input(bottom.to()).y());
+    }
+}

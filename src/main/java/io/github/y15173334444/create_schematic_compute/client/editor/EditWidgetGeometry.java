@@ -177,7 +177,12 @@ final class EditWidgetGeometry {
         float t = (local - lo) / (float) span;
         t = t < 0f ? 0f : (t > 1f ? 1f : t);
         if (invert) t = 1f - t;
-        return quantize(min + t * (max - min), (max - min) / 100f, min, max);
+        return padAxisSnap(min, max, min + t * (max - min));
+    }
+
+    /** 拖动和教程演示共用轴的量化步长。 / Use the same axis step for dragging and tutorial playback. */
+    static float padAxisSnap(float min, float max, float value) {
+        return quantize(value, (max - min) / 100f, min, max);
     }
 
     /** 轴值在面板上的坐标（与 {@link #padAxisValue} 互逆）。/ the coordinate of an axis value

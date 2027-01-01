@@ -626,7 +626,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
-| [Add tutorial / 加法教程](docs/node-tutorial-design.md) | Hover over Add on the canvas or in the node library and hold `W`. Click the dialogue or press Space to advance, Esc to return. / 悬停画布或节点库中的加法节点并长按 `W`，点击对白或按空格推进，按 Esc 返回。 |
+| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | Hover over Add or an addon node with a lesson on the canvas or in the pinned node library. Hold `W` to start. Click the dialogue or press Space to advance, Esc to return. / 悬停画布或常驻节点库中的「加法」或有教程的附属节点，长按 `W` 开始。点击对白或按空格推进，按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |
@@ -665,7 +665,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | **Bookmark — Reorder / 拖拽排序** | Drag name area to new position / 拖拽名称区域到新位置 |
 | **Bookmark — Reset view / 重置视角** | `[↺]` in panel or `Home` key / 面板`[↺]`或`Home`键 |
 
-> All editor actions above are rebindable — editor settings (top-right button) → **Keys** tab. / 上表编辑器动作均可在编辑器设置（右上角按钮）→「键位」标签页重绑。
+> Configure shortcuts in editor settings → **Keys**. Binding an editor action to plain `W` takes priority over tutorials. / 在编辑器设置的「键位」页调整快捷键。若给图编辑操作绑定单独的 `W`，该操作优先于教程。
 
 ---
 
@@ -728,6 +728,7 @@ Uses Create's `IMergeableBE` + `SafeNbtWriter` / 采用 Create 官方接口
 | Feature / 特性 | Description / 说明 |
 |----------------|-------------------|
 | 👥 Multiplayer Collaboration / 多人协作 | Real-time editing, cursor tracking, node lock / 实时编辑、光标追踪、节点锁 |
+| [Addon tutorial API / 附属教程 API](docs/addon-node-kit-plan.md#14-附属节点教程) | Call `CustomNodeTutorials.register` at client setup to teach your own nodes. See Cyclic Pitch and Physics Bearing in the matching [CSC Aviation](https://github.com/y15173334444/csc-aviation) sources. Both use `NodeTutorial.Panel` for guided controls practice before wiring. / 在客户端初始化时调用 `CustomNodeTutorials.register` 为自有节点编写教程。可参考[航空附属](https://github.com/y15173334444/csc-aviation)配套源码中的「周期变距」和「物理轴承」。两课通过新版 CSC 的 `NodeTutorial.Panel` 先教编辑区手调，再教接线。 |
 | ⚡ Server-Authoritative Eval / 服务端权威评估 | Client receives `EvalSnapshot` — no local evaluator / 客户端接收快照，无本地评估器 |
 | ⚡ Topological Sort Eval / 拓扑排序求值 | O(1) input query cache / O(1) 输入查询缓存 |
 | 🚀 GC-Friendly / GC友好 | Reused evaluator instances / 重用求值器 |

@@ -1,8 +1,9 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.Port;
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.Wire;
 import io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Phase;
-import io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Pin;
-import io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Source;
 import io.github.y15173334444.create_schematic_compute.client.editor.WireGeometry.Pt;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -10,75 +11,122 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.resources.language.I18n;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /** 教程专用视角和手势。接线与读数均由课程提供。
  *  A private tutorial camera and gestures. The lesson owns both the wires and the readout. */
 final class TutorialCanvas {
-    private static final int GAP = 52, NO_MOUSE = -10_000;
+    private static final int GAP = 52, ROW_GAP = 24, NO_MOUSE = -10_000;
     private static final float MIN_ZOOM = 0.4f;
-    private static final Pin[] INPUTS = {Pin.A, Pin.B};
+
+    // 行号只用于固定示例图的几何定位。输入、输出可以共享同一个 pinId。
+    // Cache rows only for geometry in this fixed diagram. Input and output IDs can coincide.
+    private record Pin(GraphNode node, int row) {}
+    private final Map<Port, Pin> inputs = new LinkedHashMap<>(), outputs = new LinkedHashMap<>();
+    private Map<Port, Port> mirrored = Map.of();
     private final NodeGraph graph = new NodeGraph();
-    private final GraphNode five = graph.addNode(NodeType.CONST, 0, 0);
-    private final GraphNode three = graph.addNode(NodeType.CONST, 0, 0);
-    private final GraphNode add = graph.addNode(NodeType.ADD, 0, 0);
+    private final GraphNode subject;
     private final NodeRenderer renderer;
+    private final TutorialPanelView panel;
+    private boolean inPanel;
     private Map<Integer, GraphEditor.EditState> panels;
     private final float halfW, halfH;
     private int left, top, width, height;
     private float camX, camY, zoom = 1, fit = 1, relativeZoom = 1;
     private int panButton = -1;
-    private Source pending = Source.NONE;
-    private Pin attemptedPin;
-    private Source attemptedSource = Source.NONE;
+    private Port pending, attemptedPin, attemptedSource;
 
-    TutorialCanvas(Screen screen) {
+    TutorialCanvas(Screen screen, NodeTutorial course) {
         renderer = new NodeRenderer(this::screenX, this::screenY, screen);
-        five.params[0] = Source.FIVE.value();
-        three.params[0] = Source.THREE.value();
-        // 两个常量展开只读参数框，按编辑器的实际节点大小排版并留出间距。
-        // Fit the actual editor geometry, including the read-only parameter panels on both constants.
-        halfW = (NodeRenderer.nw(five) + GAP + NodeRenderer.nw(add)) / 2f;
-        halfH = NodeRenderer.nh(five) + EditPanel.expandedEditHeight(five, null) + 16;
-        five.x = three.x = -halfW;
-        five.y = -halfH;
-        three.y = 12;
-        add.x = halfW - NodeRenderer.nw(add);
-        add.y = -NodeRenderer.nh(add) / 2 - 10;
+        panel = course.panel() == null ? null : new TutorialPanelView(screen, course);
+        inPanel = panel != null;
+        var nodes = new HashMap<String, GraphNode>();
+        var columns = new TreeMap<Integer, List<GraphNode>>();
+        for (var spec : course.nodes()) {
+            var node = TutorialGraphs.add(graph, spec);
+            nodes.put(spec.key(), node);
+            columns.computeIfAbsent(spec.column(), ignored -> new ArrayList<>()).add(node);
+            for (int i = 0; i < node.functionalInputs(); i++)
+                inputs.put(new Port(spec.key(), node.inputPinId(i)), new Pin(node, i));
+            for (int i = 0; i < node.outputs(); i++)
+                outputs.put(new Port(spec.key(), node.outputPinId(i)), new Pin(node, i));
+        }
+        subject = nodes.get(course.target());
+
+        // 各列按声明顺序独立居中，计入常量的只读参数框、附属体部带和主节点下方的读数。
+        // Center each column in declaration order, including constant fields, addon bodies and the readout.
+        float x = 0, maxHeight = 0;
+        for (var column : columns.values()) {
+            float y = 0;
+            int columnWidth = 0;
+            for (var node : column) {
+                columnWidth = Math.max(columnWidth, NodeRenderer.nw(node));
+                node.y = y;
+                y += nodeHeight(node) + ROW_GAP;
+                if (node == subject) y += 20;
+            }
+            float columnHeight = y - ROW_GAP;
+            for (var node : column) {
+                node.x = x + (columnWidth - NodeRenderer.nw(node)) / 2f;
+                node.y -= columnHeight / 2;
+            }
+            maxHeight = Math.max(maxHeight, columnHeight);
+            x += columnWidth + GAP;
+        }
+        halfW = (x - GAP) / 2;
+        halfH = maxHeight / 2;
+        for (var node : graph.nodes) node.x -= halfW;
     }
+
+    private static float nodeHeight(GraphNode node) {
+        return NodeRenderer.nh(node) + (node.type == NodeType.CONST ? EditPanel.expandedEditHeight(node, null) + 4 : 0);
+    }
+
+    String title() { return NodeRenderer.nodeTitle(subject); }
 
     // 只把变化的接线映射到示例图。重播和进入练习时同样由课程决定接线。
     // Mirror only changed connections. The lesson also owns the wiring on replay and practice reset.
     NodeGraph preview(TutorialLesson lesson) {
-        for (Pin pin : INPUTS) {
-            Source source = lesson.source(pin);
-            GraphNode from = constant(source);
-            for (int i = 0; i < graph.connections.size(); i++) {
-                var wire = graph.connections.get(i);
-                if (!pin.pinId().equals(wire.toPinId)) continue;
-                if (from == null || wire.fromId != from.id)
-                    graph.removeConnectionByPinIds(wire.fromId, wire.fromPinId, add.id, pin.pinId());
-                break;
-            }
-            if (from != null && !graph.hasInputConnection(add.id, add.inputPinIndex(pin.pinId())))
-                graph.addConnectionWithPinIds(from.id, source.pinId(), add.id, pin.pinId());
+        if (lesson.showingPanel()) return panel.sync(lesson);
+        if (inPanel) {
+            panel.cancel();
+            inPanel = false;
         }
+        var next = lesson.connections();
+        if (mirrored.equals(next)) return graph;
+        mirrored.forEach((to, from) -> {
+            if (!from.equals(next.get(to)))
+                graph.removeConnectionByPinIds(outputs.get(from).node.id, from.pinId(), inputs.get(to).node.id, to.pinId());
+        });
+        next.forEach((to, from) -> {
+            if (!from.equals(mirrored.get(to)))
+                graph.addConnectionWithPinIds(outputs.get(from).node.id, from.pinId(), inputs.get(to).node.id, to.pinId());
+        });
+        mirrored = Map.copyOf(next);
         return graph;
     }
 
     void layout(int x, int y, int width, int height) {
+        if (inPanel) panel.layout(new TutorialUi.Box(x, y, width, height));
         left = x;
         top = y;
         if (this.width == width && this.height == height) return;
         this.width = width;
         this.height = height;
         if (width <= 0 || height <= 0) return;
-        // 尺寸变化只限制显示倍率，窗口恢复时仍用玩家选的相对倍率。
-        // Clamp the displayed zoom on resize without losing the user's zoom relative to fit.
-        fit = Math.min(1.65f, Math.min(width / (2f * halfW + 24), height / (2f * halfH + 24)));
-        zoom = Math.clamp(relativeZoom * fit, MIN_ZOOM, ScreenTransform.MAX_ZOOM);
+        // 大图允许缩到编辑器下限。窗口恢复时仍用玩家选的相对倍率。
+        // Allow larger diagrams to fit down to the editor floor. Preserve relative zoom across resizes.
+        fit = Math.clamp(Math.min(width / (2f * halfW + 24), height / (2f * halfH + 24)),
+            ScreenTransform.MIN_ZOOM, 1.65f);
+        zoom = Math.clamp(relativeZoom * fit, Math.min(MIN_ZOOM, fit), ScreenTransform.MAX_ZOOM);
         limitPan();
     }
 
@@ -101,31 +149,25 @@ final class TutorialCanvas {
 
     void scroll(double x, double y, double delta) {
         if (delta == 0 || !Double.isFinite(delta)) return;
-        zoomAt(x, y, ScreenTransform.zoomStep(zoom, delta));
+        if (inPanel) panel.zoom(x, y, delta, false);
+        else zoomAt(x, y, ScreenTransform.zoomStep(zoom, delta));
     }
 
     void pinch(double scale, double x, double y) {
         if (scale <= 0 || !Double.isFinite(scale)) return;
-        zoomAt(x, y, ScreenTransform.pinchStep(zoom, scale));
+        if (inPanel) panel.zoom(x, y, scale, true);
+        else zoomAt(x, y, ScreenTransform.pinchStep(zoom, scale));
     }
 
     private void zoomAt(double x, double y, float next) {
         if (dragging() || !contains(x, y)) return;
-        next = Math.max(MIN_ZOOM, next);
+        next = Math.max(Math.min(MIN_ZOOM, fit), next);
         if (next == zoom) return;
         camX = ScreenTransform.anchorPanX(camX, x - left, width, zoom, next);
         camY = ScreenTransform.anchorPanY(camY, y - top, height, zoom, next);
         zoom = next;
         relativeZoom = zoom / fit;
         limitPan();
-    }
-
-    private GraphNode constant(Source source) {
-        return switch (source) {
-            case FIVE -> five;
-            case THREE -> three;
-            case NONE -> null;
-        };
     }
 
     // 命中、引导框和连线跟随同一个像素吸附后的引脚锚点。
@@ -135,50 +177,56 @@ final class TutorialCanvas {
             ScreenTransform.anchorY(this::screenY, node, point, zoom));
     }
 
-    Pt input(Pin pin) {
-        return anchor(add, WireGeometry.toAnchor(add, add.inputPinIndex(pin.pinId()), zoom));
+    Pt input(Port port) {
+        Pin pin = inputs.get(port);
+        return anchor(pin.node, WireGeometry.toAnchor(pin.node, pin.row, zoom));
     }
 
-    Pt output(Source source) {
-        GraphNode node = constant(source);
-        return anchor(node, WireGeometry.fromAnchor(node, node.outputPinIndex(source.pinId()), zoom));
+    Pt output(Port port) {
+        Pin pin = outputs.get(port);
+        return anchor(pin.node, WireGeometry.fromAnchor(pin.node, pin.row, zoom));
     }
 
-    private Pt result() { return anchor(add, WireGeometry.fromAnchor(add, 0, zoom)); }
-
-    private boolean near(Pt point, double x, double y) {
-        return Math.abs(x - point.x()) <= Math.max(7, 8 * zoom)
-            && Math.abs(y - point.y()) <= NodeRenderer.PH * zoom / 2 + 2;
+    // 多输出或没有输出时指向节点整体。 / Refer to the whole node if there is no single result pin.
+    private Pt result() {
+        if (subject.outputs() == 1) return anchor(subject, WireGeometry.fromAnchor(subject, 0, zoom));
+        return new Pt(ScreenTransform.nodeX(this::screenX, subject) + NodeRenderer.nw(subject) * zoom / 2,
+            ScreenTransform.nodeY(this::screenY, subject) + NodeRenderer.nh(subject) * zoom / 2);
     }
 
-    private Source sourceAt(double x, double y) {
-        if (near(output(Source.FIVE), x, y)) return Source.FIVE;
-        if (near(output(Source.THREE), x, y)) return Source.THREE;
-        return Source.NONE;
-    }
-
-    private boolean resultAt(double x, double y) {
-        return near(result(), x, y);
-    }
-
-    private Pin targetAt(double x, double y) {
-        Pt a = input(Pin.A), b = input(Pin.B);
-        if (Math.abs(a.x() - x) > Math.min(20, GAP * zoom / 2)) return null;
-        double da = Math.abs(a.y() - y), db = Math.abs(b.y() - y);
-        if (Math.min(da, db) > NodeRenderer.PH * zoom / 2 + 2) return null;
-        return da <= db ? Pin.A : Pin.B;
+    // 小倍率下相邻行的命中范围有重叠，选最近的真实引脚。
+    // At small scales adjacent rows overlap in hit space. Prefer the nearest real pin.
+    private Port portAt(double x, double y, boolean input) {
+        double radius = input ? Math.min(20, GAP * zoom / 2) : Math.min(GAP * zoom / 2, Math.max(7, 8 * zoom));
+        double best = Double.POSITIVE_INFINITY;
+        Port hit = null;
+        for (var port : (input ? inputs : outputs).keySet()) {
+            Pt p = input ? input(port) : output(port);
+            double dx = Math.abs(p.x() - x), dy = Math.abs(p.y() - y);
+            if (dx > radius || dy > NodeRenderer.PH * zoom / 2 + 2) continue;
+            double distance = dx * dx + dy * dy;
+            if (distance < best) {
+                best = distance;
+                hit = port;
+            }
+        }
+        return hit;
     }
 
     boolean click(double x, double y, int button, TutorialLesson lesson) {
         if (!contains(x, y)) return false;
+        if (lesson.showingPanel()) {
+            panel.sync(lesson);
+            panel.click(x, y, button, lesson);
+            return true;
+        }
         if (dragging() || panButton >= 0) return true;
         if (button == 0 && lesson.phase() == Phase.PRACTICE) {
-            pending = sourceAt(x, y);
+            pending = portAt(x, y, false);
             if (dragging()) return true;
-            Pin pin = targetAt(x, y);
-            if (pin != null || resultAt(x, y)) {
+            Port pin = portAt(x, y, true);
+            if (pin != null) {
                 attemptedPin = pin;
-                attemptedSource = Source.NONE;
                 lesson.invalidWire();
                 return true;
             }
@@ -188,6 +236,10 @@ final class TutorialCanvas {
     }
 
     void drag(double x, double y, int button, double dx, double dy) {
+        if (inPanel) {
+            panel.drag(x, y, button, dx, dy);
+            return;
+        }
         if (button != panButton) return;
         camX += (float) dx / zoom;
         camY += (float) dy / zoom;
@@ -195,18 +247,22 @@ final class TutorialCanvas {
     }
 
     void release(double x, double y, int button, TutorialLesson lesson) {
+        if (lesson.showingPanel()) {
+            panel.release(x, y, button, lesson);
+            return;
+        }
         if (button == panButton) panButton = -1;
         if (button != 0 || !dragging()) return;
-        Source source = pending;
+        Port source = pending;
         cancelDrag();
         if (!contains(x, y) || lesson.phase() != Phase.PRACTICE) return;
-        Pin pin = targetAt(x, y);
+        Port pin = portAt(x, y, true);
         if (pin != null) {
             attemptedPin = pin;
             lesson.connect(source, pin);
         } else {
-            Source other = sourceAt(x, y);
-            if ((other != Source.NONE && other != source) || resultAt(x, y)) {
+            Port other = portAt(x, y, false);
+            if (other != null && !other.equals(source)) {
                 attemptedPin = null;
                 attemptedSource = other;
                 lesson.invalidWire();
@@ -214,39 +270,40 @@ final class TutorialCanvas {
         }
     }
 
-    boolean dragging() { return pending != Source.NONE; }
+    boolean dragging() { return inPanel ? panel.dragging() : pending != null; }
 
     void cancelDrag() {
-        pending = Source.NONE;
+        if (inPanel) panel.cancel();
+        pending = null;
         panButton = -1;
     }
 
     boolean deleteHovered(double x, double y, TutorialLesson lesson) {
         if (dragging() || panButton >= 0 || lesson.phase() != Phase.PRACTICE || !contains(x, y)) return false;
-        Pin pin = wireAt((float) x, (float) y, lesson);
+        Port pin = wireAt((float) x, (float) y, lesson);
         if (pin == null) return false;
+        attemptedPin = pin;
         lesson.disconnect(pin);
         return true;
     }
 
     // 两条线可能交叉或共用输出，找鼠标最近的已画曲线。 / Shared sources and crossings need the nearest drawn curve.
-    private Pin wireAt(float x, float y, TutorialLesson lesson) {
-        Pin best = null;
+    private Port wireAt(float x, float y, TutorialLesson lesson) {
+        Port best = null;
         float distance = Math.max(4, 6 * zoom);
         float[] closest = new float[2];
-        for (Pin pin : INPUTS) {
-            Source source = lesson.source(pin);
-            if (source == Source.NONE) continue;
-            Pt from = output(source), to = input(pin);
+        for (var wire : lesson.connections().entrySet()) {
+            Pt from = output(wire.getValue()), to = input(wire.getKey());
+            if (y < Math.min(from.y(), to.y()) - distance || y > Math.max(from.y(), to.y()) + distance) continue;
             float px = from.x(), py = from.y();
-            int steps = Math.max(10, (int) (Math.hypot(to.x() - px, to.y() - py) * 0.3));
+            int steps = Math.clamp((int) (Math.hypot(to.x() - px, to.y() - py) * 0.3), 10, 96);
             for (int i = 1; i <= steps; i++) {
                 float t = i / (float) steps;
                 float nx = WireGeometry.bezierX(from.x(), to.x(), t);
                 float ny = WireGeometry.bezierY(from.y(), to.y(), t);
                 float d = GraphHitTester.closestOnSegment(x, y, px, py, nx, ny, closest);
                 if (d <= distance) {
-                    best = pin;
+                    best = wire.getKey();
                     distance = d;
                 }
                 px = nx;
@@ -262,26 +319,27 @@ final class TutorialCanvas {
         return Math.clamp(((float) lesson.demoProgress() - 0.18f) / 0.82f, 0, 1);
     }
 
-    private Pt demoTip(float t) {
-        Pt start = output(Source.FIVE), end = input(Pin.A);
+    private Pt demoTip(Wire wire, float t) {
+        Pt start = output(wire.from()), end = input(wire.to());
         return new Pt(WireGeometry.bezierX(start.x(), end.x(), t), WireGeometry.bezierY(start.y(), end.y(), t));
     }
 
-    private Pt dragTip(Pin target, int mx, int my) {
+    private Pt dragTip(Port target, int mx, int my) {
         return target == null ? new Pt(mx, my) : input(target);
     }
 
     Pt attention(TutorialLesson lesson, int mx, int my, boolean responding) {
-        if (dragging()) return dragTip(contains(mx, my) ? targetAt(mx, my) : null, mx, my);
-        if (lesson.phase() == Phase.DEMO) return demoTip(demoT(lesson));
+        if (lesson.showingPanel()) return panel.attention();
+        if (dragging()) return dragTip(contains(mx, my) ? portAt(mx, my, true) : null, mx, my);
+        Wire demo = lesson.demoWire();
+        if (demo != null) return demoTip(demo, demoT(lesson));
         if (!responding) return null;
         if (lesson.motion() == TutorialMotion.RETRY) {
             if (attemptedPin != null) return input(attemptedPin);
-            return attemptedSource == Source.NONE ? result() : output(attemptedSource);
+            if (attemptedSource != null) return output(attemptedSource);
         }
         return switch (lesson.phase()) {
-            case INTRO -> input(Pin.B);
-            case PREDICT -> input(Pin.A);
+            case INTRO, PREDICT -> lesson.focusInput() == null ? result() : input(lesson.focusInput());
             case RESULT -> result();
             default -> null;
         };
@@ -293,65 +351,88 @@ final class TutorialCanvas {
         try {
             // 与待机演示共用编辑器的完整绘制流程。只读字段需要客户端字体，仅首次绘制时创建。
             // Use the idle demo's native editor passes. Preview fields need the client font, so build them on first draw.
+            if (lesson.showingPanel()) {
+                panel.render(g, lesson, mx, my);
+                return;
+            }
             preview(lesson);
-            if (panels == null) panels = Map.of(
-                five.id, NodeEditStateFactory.createIdlePreview(graph, five),
-                three.id, NodeEditStateFactory.createIdlePreview(graph, three));
+            if (panels == null) {
+                panels = new HashMap<>();
+                for (var node : graph.nodes) {
+                    if (node.type == NodeType.CONST) panels.put(node.id, NodeEditStateFactory.createIdlePreview(graph, node));
+                }
+            }
             renderer.renderGrid(g, camX, camY, zoom, left + width, top + height);
             renderer.renderConnections(g, graph, camX, camY, zoom);
             Phase phase = lesson.phase();
             boolean interactive = phase == Phase.PRACTICE && contains(mx, my) && panButton < 0;
-            Pin hovered = interactive && !dragging() ? wireAt(mx, my, lesson) : null;
+            Port hovered = interactive && !dragging() ? wireAt(mx, my, lesson) : null;
             if (hovered != null) dragWire(g, lesson.source(hovered), input(hovered));
-            Pin target = interactive ? targetAt(mx, my) : null;
-            if (phase == Phase.DEMO) {
+            Port target = interactive ? portAt(mx, my, true) : null;
+            Wire demo = lesson.demoWire();
+            Port focus = null;
+            if (demo != null) {
                 float t = demoT(lesson);
-                Pt tip = demoTip(t);
-                dragWire(g, Source.FIVE, tip);
+                Pt tip = demoTip(demo, t);
+                focus = demo.from();
+                dragWire(g, focus, tip);
                 if (t > 0 && t < 1) {
                     int x = ScreenTransform.px(tip.x()), y = ScreenTransform.px(tip.y());
                     g.fill(x - 2, y - 2, x + 2, y + 2, NodeRenderer.CWD());
                 }
-                if (t > 0.35f) target = Pin.A;
+                if (t > 0.35f) target = demo.to();
             } else if (dragging()) {
+                focus = pending;
                 dragWire(g, pending, dragTip(target, mx, my));
-            } else if (phase == Phase.INTRO) {
-                target = Pin.B;
-            } else if (phase == Phase.PREDICT) {
-                target = Pin.A;
-            } else if (phase == Phase.PRACTICE && target == null && hovered == null) {
-                // 只指示唯一的空位，两个输入都空时保留玩家的选择。
-                // Guide the player to the only free input. Leave both choices open when neither is wired.
-                boolean freeA = lesson.source(Pin.A) == Source.NONE;
-                boolean freeB = lesson.source(Pin.B) == Source.NONE;
-                if (freeA != freeB) target = freeA ? Pin.A : Pin.B;
+            } else {
+                if (interactive) focus = portAt(mx, my, false);
+                if (target == null && hovered == null) target = lesson.focusInput();
             }
-            Source focus = phase == Phase.DEMO ? Source.FIVE : dragging() ? pending
-                : interactive ? sourceAt(mx, my) : Source.NONE;
             // 先画引导框，再画节点，避免小倍率下外框盖住引脚标签。
             // Paint guidance behind the nodes so it cannot overlap pin labels at small zoom levels.
-            if (focus != Source.NONE) highlight(g, output(focus), NodeRenderer.CWD());
+            if (focus != null) highlight(g, output(focus), NodeRenderer.CWD());
             if (target != null) highlight(g, input(target),
-                dragging() && lesson.source(target) != Source.NONE ? NodeRenderer.ERR() : NodeRenderer.CWD());
+                dragging() && lesson.source(target) != null ? NodeRenderer.ERR() : NodeRenderer.CWD());
             boolean showResult = phase == Phase.RESULT || phase == Phase.INVITE || phase == Phase.PASSED;
-            if (showResult) highlight(g, result(), NodeRenderer.CWD());
+            if (showResult) {
+                if (subject.outputs() == 1) highlight(g, result(), NodeRenderer.CWD());
+                else g.renderOutline(ScreenTransform.nodeX(this::screenX, subject) - 3,
+                    ScreenTransform.nodeY(this::screenY, subject) - 3,
+                    ScreenTransform.px(NodeRenderer.nw(subject) * zoom) + 6,
+                    ScreenTransform.px(nodeHeight(subject) * zoom) + 10, NodeRenderer.CWD());
+            }
             renderer.renderNodes(g, graph, graph.nodes, Set.of(), null, panels.keySet(), panels,
                 camX, camY, zoom, NO_MOUSE, NO_MOUSE, null, Map.of());
-
-            String equation = lesson.source(Pin.A).value() + " + " + lesson.source(Pin.B).value()
-                + " = " + lesson.displayedValue();
-            int x = ScreenTransform.nodeX(this::screenX, add) + ScreenTransform.px(NodeRenderer.nw(add) * zoom / 2);
-            int y = ScreenTransform.nodeY(this::screenY, add) + ScreenTransform.px(NodeRenderer.nh(add) * zoom) + 11;
-            g.drawString(font, equation, x - font.width(equation) / 2, y,
-                showResult ? NodeRenderer.CWD() : NodeRenderer.CT, true);
+            drawReadout(g, font, lesson.readout(), showResult);
         } finally {
             g.disableScissor();
         }
     }
 
-    private void dragWire(GuiGraphics g, Source source, Pt tip) {
-        GraphNode node = constant(source);
-        renderer.renderDraggingWire(g, graph, node.id, node.outputPinIndex(source.pinId()),
+    private void drawReadout(GuiGraphics g, Font font, String key, boolean showResult) {
+        if (key.isEmpty() || width < 12) return;
+        String text = I18n.exists(key) ? I18n.get(key) : key;
+        int w = font.width(text);
+        int x = ScreenTransform.nodeX(this::screenX, subject) + ScreenTransform.px(NodeRenderer.nw(subject) * zoom / 2);
+        int y = ScreenTransform.nodeY(this::screenY, subject) + ScreenTransform.px(nodeHeight(subject) * zoom) + 9;
+        // 长译文或缩略图改用画布底边，避免覆盖同列下一个节点。
+        // Move long translations or zoomed-out labels to the footer instead of covering the next node.
+        if (w > (NodeRenderer.nw(subject) + GAP) * zoom || (ROW_GAP + 20) * zoom < font.lineHeight + 10
+                || x - w / 2 < left || x + w / 2 > left + width || y + font.lineHeight > top + height) {
+            if (w > width - 8) {
+                text = font.plainSubstrByWidth(text, Math.max(0, width - 8 - font.width("…"))) + "…";
+                w = font.width(text);
+            }
+            x = left + width / 2;
+            y = top + height - font.lineHeight - 4;
+            g.fill(x - w / 2 - 3, y - 2, x + w / 2 + 3, y + font.lineHeight + 2, NodeRenderer.PBG());
+        }
+        g.drawString(font, text, x - w / 2, y, showResult ? NodeRenderer.CWD() : NodeRenderer.CT, true);
+    }
+
+    private void dragWire(GuiGraphics g, Port source, Pt tip) {
+        Pin pin = outputs.get(source);
+        renderer.renderDraggingWire(g, graph, pin.node.id, pin.row,
             (tip.x() - screenX(0)) / zoom, (tip.y() - screenY(0)) / zoom, camX, camY, zoom);
     }
 

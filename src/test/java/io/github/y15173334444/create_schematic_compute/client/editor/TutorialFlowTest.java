@@ -1,7 +1,11 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
+import static io.github.y15173334444.create_schematic_compute.client.editor.AddFixture.ADD;
 import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialMotion.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -11,11 +15,11 @@ class TutorialFlowTest {
 
     @Test void holdIsBoundToOneTargetUntilRelease() {
         var h = new TutorialHold();
-        var card = new TutorialHold.Target(true, 0);
+        var card = new TutorialHold.Target(true, 0, ADD);
         h.hover(card);
         assertTrue(h.press(0));
         assertEquals(0.5, h.progress(DELAY / 2), 0.0001);
-        h.hover(new TutorialHold.Target(false, 0));
+        h.hover(new TutorialHold.Target(false, 0, ADD));
         h.hover(card);
         h.press(DELAY);
         assertFalse(h.consume(DELAY * 3));
@@ -28,18 +32,39 @@ class TutorialFlowTest {
         assertFalse(h.press(DELAY * 7));
     }
 
+    @Test void switchingBetweenAddonTilesCancelsTheHoldEvenWithTheSameLibraryId() {
+        var h = new TutorialHold();
+        var first = new TutorialHold.Target(true, 0, explanation("demo:first"));
+        var second = new TutorialHold.Target(true, 0, explanation("demo:second"));
+        h.hover(first);
+        assertTrue(h.press(0));
+        h.hover(second);
+        assertEquals(0, h.progress(DELAY));
+        assertFalse(h.consume(DELAY));
+        assertTrue(h.release());
+        assertTrue(h.press(DELAY));
+        assertTrue(h.consume(2 * DELAY));
+    }
+
+    private static NodeTutorial explanation(String typeId) {
+        var line = new NodeTutorial.Line("demo.intro", "demo.caption");
+        return new NodeTutorial("subject", List.of(new NodeTutorial.Node("subject", typeId, 0)),
+            List.of(), List.of(line), List.of(), new NodeTutorial.Line("demo.end", "demo.caption"),
+            null, List.of());
+    }
+
     @Test void keyRepeatDoesNotRestartOrReopenTheLesson() {
         var h = new TutorialHold();
-        h.hover(new TutorialHold.Target(false, 7));
+        h.hover(new TutorialHold.Target(false, 7, ADD));
         h.press(1);
-        h.hover(new TutorialHold.Target(false, 7));
+        h.hover(new TutorialHold.Target(false, 7, ADD));
         h.press(DELAY - 1);
         assertFalse(h.consume(DELAY));
         assertTrue(h.consume(DELAY + 1));
         assertFalse(h.consume(DELAY * 2));
         assertTrue(h.release());
         h.press(DELAY * 3);
-        h.hover(new TutorialHold.Target(false, 8));
+        h.hover(new TutorialHold.Target(false, 8, ADD));
         assertFalse(h.consume(DELAY * 5));
     }
 
@@ -137,7 +162,7 @@ class TutorialFlowTest {
 
     @Test void clockAccumulatesSubmillisecondFramesAndPausesAcrossHistory() {
         for (int fps : new int[]{24, 60, 144, 240}) {
-            var overlay = new TutorialOverlay(null, false);
+            var overlay = new TutorialOverlay(null, false, ADD);
             overlay.layout(640, 360);
             long total = 0;
             for (int i = 0; i <= fps; i++) total += overlay.frameDelta(i * 1_000_000_000L / fps);

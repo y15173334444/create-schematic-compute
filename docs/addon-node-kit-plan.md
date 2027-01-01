@@ -501,7 +501,8 @@ CustomNodes.admitToHost("csc_aviation:physics_bearing", "csc_aviation:physics_be
 自动隐藏空分类，搜索仍按节点标题匹配。
 
 旧附属无需改动，未分组节点仍在「自定义」中。使用此接口的新版航空附属在编译和运行时都需要
-包含 `registerCategory` 和 `registerLegacyParameters` 的 CSC 构建。实验期 API 版本仍为 `0.1.0`。
+包含 `registerCategory`、`registerLegacyParameters` 和[节点教程 API](#14-附属节点教程) 的 CSC 构建。
+实验期 API 版本仍为 `0.1.0`。
 
 ## 12. 附属节点本地化
 
@@ -541,3 +542,100 @@ CustomNodes.registerLegacyParameters("planes:control", "x", "y", "target", "yaw"
 每个旧版本的参数数量必须在 1 至 32 之间。同一节点每个长度只能登记一次，且不能与当前长度相同。
 更新时避免复用已登记的旧长度，否则启动时会拒绝登记。未匹配到任何旧声明时按原下标读取。
 重新保存时使用当前参数顺序，文件格式保持不变。
+
+## 14. 附属节点教程
+
+> ✅ CSC 内置「加法」一课。[航空附属](https://github.com/y15173334444/csc-aviation)的配套源码在
+> `client/AviationTutorials.java` 注册「周期变距」与「物理轴承」两课。玩家操作见[节点教程](node-tutorial-design.md)。
+
+航空附属编译和运行时都需要带 `api.client.CustomNodeTutorials` 和 `NodeTutorial.Panel` 的新版 CSC。
+多个实验期构建共用 API 版本号 `0.1.0`，请核对依赖包中是否包含这两个类。CSC 本身可独立使用。
+
+### 在接线前教手调
+
+附属在 `NodeTutorial` 构造器末尾传入可选的 `Panel`。保留原来的八参数构造器，省略面板时直接进入原先的讲解。
+演示与练习各从主讲节点的默认值开始，不带连线。玩家在开场或邀请时可点「进入接线」，练习途中也能跳过。
+进入接线段时使用原有的 `nodes` 和 `initial`，手调值不会带过去。
+
+| 教学项 | 脚本设置 | 播放与判定 |
+| --- | --- | --- |
+| 展开 | `open` | 高亮右上角 ▶。点击三角或推进对白进入演示，练习时由玩家点击 ▶。 |
+| 分步演示 | `Adjustment(key, value, line)` | 按参数键指向真实控件。滑杆与摇杆沿途显示量化读数，按钮切换档位，后一步保留前一步的值。 |
+| 总结 | `result` | 等待玩家重播或继续。跳至结果会补齐剩余设置，跳过的对白不进入记录。 |
+| 手调练习 | `invite`、`Goal(key, value, tolerance, task, retry)`、`success` | 每次只操作高亮控件，松手后按绝对误差判定。摇杆会同时更新两轴，只检查声明的那一轴。 |
+| 仅演示 | `goals = List.of()` | `invite` 和 `success` 均传 `null`，总结后直接进入接线段。 |
+
+参数键来自 `CustomNodeType.params()`。开关用 0 和 1，循环按钮从 0 编号。步进按钮从默认值按步长增减。
+注册时会核对键、控件类型、范围与量化，并用真实轨道的逻辑像素检查练习目标能否选中。文本框和物品槽不能作为手调步骤。
+同一个键可在不同步骤重复出现。请给细滑杆留下合理容差，例如油门 0.25 允许 ±0.03，角度 90° 允许 ±3°。
+
+### 航空课程的接线
+
+| 节点 | 第一步 | 第二步 | 课程使用的设置 |
+| --- | --- | --- | --- |
+| 周期变距 `csc_aviation:cyclic_pitch` | 0.25 → 油门/转速 `float:4` | 10 → 基础桨距 `float:3` | 默认油门模式，目标转速 128 RPM |
+| 物理轴承 `csc_aviation:physics_bearing` | 1 → 工作模式 `float:0` | 90 → 目标角度 `float:2` | 默认舵机限速 30 RPM |
+
+在对应方块的编辑器中，将鼠标停在常驻节点库或画布的节点上，长按 `W`。练习时可调换接线顺序。
+转速和角度是示例的目标值，临时图不会控制世界中的设备。
+
+### 给自己的节点注册课程
+
+1. 在模组构造期调用 `CustomNodes.register` 并保留传入的 `CustomNodeType` 实例。节点的宿主准入仍由
+   [`CustomNodes.admitToHost`](#11-附属节点菜单分类) 管理。
+2. 仅在本模组的客户端初始化事件 `FMLClientSetupEvent` 中注册课程。当前模组 ID 必须与节点命名空间一致，
+   `owner` 必须是第一步的原实例。每个自有节点限一课。
+3. 在 `assets/<modid>/lang/zh_cn.json` 和 `en_us.json` 中填写对白、画布提示和反馈。下例用
+   `line("drive")` 配对 `tutorial.csc_aviation.cyclic_pitch.drive` 和
+   `tutorial.csc_aviation.cyclic_pitch.drive.caption`，分别提供对白和画布下方的「0.25 → 油门/转速」提示。
+
+下面用周期变距的实际参数和引脚演示手调油门、右推摇杆，再接油门和基础桨距。将类放入附属的客户端包，在上述事件中调用
+`event.enqueueWork(() -> PitchLesson.register(CyclicPitchNodes.schema()))`。
+改写到自己的附属时，替换节点声明、引脚 ID 和译键。完整航空课程已注册该节点，避免重复调用。
+
+```java
+import io.github.y15173334444.create_schematic_compute.api.CustomNodeType;
+import io.github.y15173334444.create_schematic_compute.api.client.CustomNodeTutorials;
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
+import java.util.List;
+
+final class PitchLesson {
+    private static final String KEY = "tutorial.csc_aviation.cyclic_pitch.";
+
+    private static Line line(String step) {
+        return new Line(KEY + step, KEY + step + ".caption");
+    }
+
+    static void register(CustomNodeType owner) {
+        var nodes = List.of(Node.constant("pitch", 0, 10), Node.constant("throttle", 0, 0.25f),
+            new Node("rotor", owner.id(), 1));
+        var drive = new Wire("throttle", "float:0", "rotor", "float:4");
+        var pitch = new Wire("pitch", "float:0", "rotor", "float:3");
+        var demo = List.of(new Demo(drive, line("drive")), new Demo(pitch, line("pitch")));
+        var practice = new Practice(line("invite"), line("task"),
+            "tutorial.csc_aviation.invalid", "tutorial.csc_aviation.occupied");
+        var solved = new Scene(List.of(drive, pitch), KEY + "readout.target", Feedback.CORRECT, KEY + "correct");
+        var panel = new Panel(line("panel.open"),
+            List.of(new Adjustment("throttle", 0.25f, line("panel.throttle")),
+                new Adjustment("x", 1, line("panel.right"))),
+            line("panel.result"), line("panel.invite"),
+            List.of(new Goal("throttle", 0.25f, 0.03f, line("panel.task.throttle"), KEY + "panel.task.throttle.retry"),
+                new Goal("x", 1, 0.1f, line("panel.task.x"), KEY + "panel.task.x.retry")),
+            line("panel.success"));
+        CustomNodeTutorials.register(owner, new NodeTutorial("rotor", nodes, List.of(),
+            List.of(line("intro")), demo, line("result"), practice, List.of(solved), panel));
+    }
+}
+```
+
+- **摆放节点。** `rotor` 是主讲节点在本图内的局部键，`owner.id()` 是注册的节点类型 ID。可搭配已注册的同命名空间
+  自定义节点及 `const/add/sub/mul/div`。列号从左向右递增，同列按声明顺序自上而下排列。
+  连线端点使用局部键与稳定引脚 ID。输入和输出各自从 `float:0` 开始编号。
+- **安排节奏。** `intro` 至少一句，`initial` 是开始、重播和练习时已有的连线。
+  每个 `Demo` 追加一根线，最后显示 `result`。纯讲解可将 `demo` 留空，跳过练习则将 `practice` 设为 `null`。
+- **设置反馈。** 每个 `Scene` 列出当前全部连线，顺序不限。有练习时，初始接线必须尚未通过，演示终点须对应
+  `CORRECT`。其他有效解用 `ALTERNATE`，下一步提示用 `HINT`，纠错用 `RETRY`。
+  未匹配的组合隐藏读数，玩家仍可调整。轴承课允许 90 同接模式和角度。该接法满足模式输入大于 0.5、目标角度为 90° 两个条件，使用 `ALTERNATE`。
+- **核对读数。** `Scene.readout` 接受译键、数字算式或空串。客户端使用预设读数，教程不会调用服务端求值行为。
+  自定义画笔没有服务端快照，节点下方的读数不会回填到画笔的引脚值。调整算法后请一并复核读数和对白。

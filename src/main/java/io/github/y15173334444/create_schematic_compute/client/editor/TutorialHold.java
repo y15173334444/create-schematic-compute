@@ -1,9 +1,11 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
+
 /** 按住期间必须始终命中同一目标。 / A hold is bound to one node or one library tile. */
 final class TutorialHold {
     static final long DURATION_NS = 650_000_000L;
-    record Target(boolean library, int nodeId) {}
+    record Target(boolean library, int nodeId, NodeTutorial course) {}
 
     private Target hovered, pending;
     private long since;
