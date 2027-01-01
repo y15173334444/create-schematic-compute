@@ -146,11 +146,13 @@ public final class HostEvalPass {
      *  pass). */
     public static Map<TopoStats.HostId, Integer> evalOrdinals() { return evalOrdinals; }
 
-    /** 仅测试用：清空登记面与序号面（生产面靠每 tick 自然消费——arm 在 BE tick、消费在
-     *  Post，同一 tick 内一进一出）。
-     *  Test-only: clear the arm and ordinal faces (production needs none — arms land in the
-     *  BE tick and are consumed in Post, one in / one out per tick). */
-    static void resetForTest() {
+    /** 清空登记面与序号面（服务端停止面的清理，与 {@code SignalBus.clear} 同一监听器；
+     * 亦是测试复位口。生产面另有每 tick 的自然消费——arm 在 BE tick、消费在 Post，同一 tick
+     *  内一进一出）。
+     *  Clear the arm and ordinal faces (the server-stop cleanup, the same listener as
+     *  {@code SignalBus.clear}; also the test reset). Production additionally consumes naturally
+     *  every tick — arms land in the BE tick and are consumed in Post, one in / one out per tick). */
+    public static void clearServerState() {
         ARMED.clear();
         evalOrdinals = Map.of();
     }
@@ -179,6 +181,14 @@ public final class HostEvalPass {
 
         if (ARMED.isEmpty()) {
             evalOrdinals = Map.of();
+            // 空遍不残留：本 tick 没有求值遍在施——切边计划面回落空方案（展示面不再标上一遍的被切边），
+            // 快照面清空（没有遍末捕获 = 下一遍没有「上一 tick 末提交值」可读，缺省 0/缺席）。
+            // An empty pass leaves nothing behind: no evaluation pass is in force this tick — the
+            // cut-plan face falls back to the empty plan (the display face stops marking the previous
+            // pass's cut edges) and the snapshot face clears (no pass-tail capture = the next pass
+            // has no "last-tick committed value" to read, default 0/absent).
+            ChannelCuts.beginPass(CutEdgePlanner.CutPlan.EMPTY);
+            ChannelCuts.installSnapshot(Map.of());
             return;
         }
         // 同宿主重复登记按首条保留（防御面）。/ Duplicate arms keep the first (guard face).
@@ -236,7 +246,15 @@ public final class HostEvalPass {
         // an empty slot, no behaviour): cut audio reads never ride this snapshot — the
         // AudioBands table carries its own last-publish semantics, zero new machinery on the
         // read side (the 2026-11-20 audio-plane widening note).
-        if (!cutPlan.isEmpty()) {
+        if (cutPlan.isEmpty()) {
+            // 无环遍不监视任何通道：不采样（零开销），但上一遍的快照必须作废——否则隔一拍环恢复
+            // 时会读到隔拍旧值；下一遍的被切读按「无可用快照」缺省 0/缺席。
+            // An acyclic pass watches no channel: nothing is sampled (zero cost), but the previous
+            // pass's snapshot must be voided — otherwise a ring returning after a separated tick
+            // would read the stale value; the next pass's cut reads then take the no-snapshot
+            // default 0 / absent.
+            ChannelCuts.installSnapshot(Map.of());
+        } else {
             var snap = new java.util.TreeMap<String, ChannelCuts.CutSample>();
             for (TopoStats.ChannelEdge e : cutPlan.cutEdges())
                 snap.putIfAbsent(e.channel(),
