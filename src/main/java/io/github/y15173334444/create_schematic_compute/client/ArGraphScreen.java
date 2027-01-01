@@ -207,7 +207,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     // 仅在有观众时构造快照。独立画布不携带背后的侧栏或草稿。
     // Sample only with an audience. Child canvases omit hidden graph drafts.
-    ArPanelPresentation capturePresentation() {
+    ArPanelPresentation capturePresentation(long now) {
         if (childScreen instanceof EditorSettingsScreen settings) {
             // 复用图模式的可选详情，旧客户端仍能解码并回退到只读图。
             // An optional graph detail keeps older viewers able to decode and fall back to the graph.
@@ -219,6 +219,9 @@ public class ArGraphScreen extends AbstractGraphScreen {
             childScreen instanceof NbsEditorScreen ? Kind.NBS : Kind.PIXEL, ArPanelMediaView.capture(childScreen));
         if (isPerfTestRunning()) return new ArPanelPresentation(Kind.BENCHMARK, ArPanelBenchmarkView.capture(editor));
         var state = new CompoundTag();
+        // 待机沿用图模式和真实视角。露出编辑器之前只发送演示时钟。
+        // Keep graph mode and the real camera. Only the demo clock is visible before the reveal.
+        if (captureIdle(state, now)) return new ArPanelPresentation(Kind.GRAPH, state);
         var display = layout();
         state.put("graph", display == null ? ArGraphPresentation.capture(editor)
             : ArGraphPresentation.captureDisplay(editor));

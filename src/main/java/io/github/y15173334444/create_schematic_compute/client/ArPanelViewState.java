@@ -15,8 +15,11 @@ final class ArPanelViewState {
     private CompoundTag state;
     private int revision;
     private long lastUpdate;
+    // 只随详情版本更新。光标包会延长有效期，但不能把动画拨回上一帧。
+    // Cursor packets refresh liveness without moving the animation's time origin.
+    private long detailsAt;
 
-    record Active(long epoch, View view, CompoundTag state) {}
+    record Active(long epoch, View view, CompoundTag state, long detailsAt) {}
 
     // 服务端重新请求或观众归零时保留序号，防止同一轮中迟到的旧数据覆盖新草稿。
     // Keep the sequence across a resync or an empty audience to reject late drafts in the same epoch.
@@ -31,7 +34,7 @@ final class ArPanelViewState {
                 || height < 1 || height > ArPanelViewPacket.MAX_DIMENSION) return null;
         if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) u = v = -1;
         boolean changed = view == null || view.kind() != next.kind()
-            || width != view.width() || height != view.height() || !next.state().equals(state);
+            || width != view.width() || height != view.height() || !next.reuses(state, now - detailsAt);
         if (!changed && !moved && u == view.u() && v == view.v() && now - lastUpdate < 1_000_000_000L)
             return null;
         byte[] details = REUSE;
@@ -40,6 +43,7 @@ final class ArPanelViewState {
             if (details == null) return null;
             ++revision;
             state = next.state();
+            detailsAt = now;
         }
         lastUpdate = now;
         return view = new View(width, height, u, v, next.kind(), revision, details);
@@ -53,6 +57,7 @@ final class ArPanelViewState {
             CompoundTag decoded = ArPanelPresentation.decode(next.details());
             if (decoded == null || (view != null && next.revision() == revision
                     && (!view.sameContent(next) || !state.equals(decoded)))) return false;
+            if (view == null || next.revision() != revision) detailsAt = now;
             state = decoded;
         }
         view = next;
@@ -66,6 +71,6 @@ final class ArPanelViewState {
     }
 
     @Nullable Active active(long epoch, long now) {
-        return fresh(now) ? new Active(epoch, view, state) : null;
+        return fresh(now) ? new Active(epoch, view, state, detailsAt) : null;
     }
 }

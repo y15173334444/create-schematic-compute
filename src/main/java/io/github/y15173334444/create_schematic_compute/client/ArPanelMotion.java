@@ -47,6 +47,10 @@ final class ArPanelMotion {
         if (a.active.epoch() != b.active.epoch() || a.camera.ownerNodeId() != b.camera.ownerNodeId()
                 || x.kind() != y.kind() || x.width() != y.width() || x.height() != y.height()) return false;
         if (a.active.state() == b.active.state()) return true;
+        // 演示镜头独立于图视角，进出时指针不能跨画面滑动。
+        // The demo has its own camera. Snap the pointer across the screen change.
+        if (x.kind() == Kind.GRAPH && a.active.state().contains("idle") != b.active.state().contains("idle"))
+            return false;
         // 只在同一设置页内插值光标，不让指针从旧画面滑过来。
         // Smooth the pointer within a settings page, never across page or replay transitions.
         if (x.kind() == Kind.GRAPH && (a.active.state().contains("settings") || b.active.state().contains("settings"))) {
@@ -91,12 +95,13 @@ final class ArPanelMotion {
             view = new View(end.width(), end.height(), lerp(start.u(), end.u(), t), lerp(start.v(), end.v(), t),
                 end.kind(), end.revision(), end.details());
         var state = preview(from.active.state(), active.state(), end.kind(), t, graphT);
-        if (view != end || state != active.state()) active = new Active(active.epoch(), view, state);
+        if (view != end || state != active.state()) active = new Active(active.epoch(), view, state, active.detailsAt());
         return active == target.active && camera == b ? target : new Sample(active, camera);
     }
 
     private CompoundTag preview(CompoundTag old, CompoundTag next, Kind kind, float t, float graphT) {
-        if (old == next || kind == Kind.NBS || kind == Kind.PIXEL || next.contains("settings")) return next;
+        if (old == next || kind == Kind.NBS || kind == Kind.PIXEL || next.contains("settings")
+                || next.contains("idle")) return next;
         if (kind == Kind.BENCHMARK) {
             var result = blend(old, next, t, "zoom");
             float zoom = result.getFloat("zoom");

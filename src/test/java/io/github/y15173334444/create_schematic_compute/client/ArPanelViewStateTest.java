@@ -44,6 +44,53 @@ class ArPanelViewStateTest {
         assertNull(in.active(27, SECOND + 2 + ArPanelViewPacket.STALE_NS));
     }
 
+    @Test void lateViewersGetProgressWhilePointerUpdatesKeepTheOriginalClock() {
+        var out = new ArPanelViewState();
+        var in = new ArPanelViewState();
+        var first = new CompoundTag();
+        first.putInt("idle", 23_125);
+        var initial = out.publish(640, 480, 0, 0, new ArPanelPresentation(Kind.GRAPH, first), false, 0);
+        assertTrue(initial.details().length < 32);
+        assertTrue(in.receive(initial, 5 * SECOND));
+        var next = first.copy();
+        next.putInt("idle", 23_225);
+        var progress = new ArPanelPresentation(Kind.GRAPH, next);
+        assertNull(out.publish(640, 480, 0, 0, progress, false, SECOND / 10));
+        var pointer = out.publish(640, 480, .5f, .2f, progress, false, SECOND / 10);
+        assertEquals(0, pointer.details().length);
+        assertTrue(in.receive(pointer, 5 * SECOND + SECOND / 10));
+        assertEquals(5 * SECOND, in.active(1, 5 * SECOND + SECOND / 10).detailsAt());
+        next.putInt("idle", 23_325);
+        var refreshed = out.publish(640, 480, .5f, .2f, progress, false, SECOND / 5);
+        var joining = new ArPanelViewState();
+        assertTrue(joining.receive(refreshed, 9 * SECOND));
+        assertEquals(23_325, joining.active(1, 9 * SECOND).state().getInt("idle"));
+        assertEquals(9 * SECOND, joining.active(1, 9 * SECOND).detailsAt());
+        assertNull(joining.active(1, 9 * SECOND + ArPanelViewPacket.STALE_NS));
+        var dip = next.copy();
+        dip.putInt("wake", 0);
+        var wake = out.publish(640, 480, .5f, .2f, new ArPanelPresentation(Kind.GRAPH, dip), false, SECOND / 5 + 1);
+        assertTrue(wake.revision() > refreshed.revision());
+    }
+
+    @Test void revealingTheGraphSendsEditsButDoesNotRepeatDraftsForEveryFadeFrame() {
+        var sender = new ArPanelViewState();
+        var state = new CompoundTag();
+        state.putInt("wake", 250);
+        state.put("graph", draft("hello").state());
+        var reveal = new ArPanelPresentation(Kind.GRAPH, state);
+        var first = sender.publish(640, 480, -1, -1, reveal, false, 0);
+        var later = new ArPanelPresentation(Kind.GRAPH, state.copy());
+        later.state().putInt("wake", 350);
+        assertNull(sender.publish(640, 480, -1, -1, later, false, SECOND / 10));
+        later.state().put("graph", draft("edit").state());
+        var changed = sender.publish(640, 480, -1, -1, later, false, SECOND / 10 + 1);
+        assertTrue(changed.revision() > first.revision());
+        var normal = new ArPanelPresentation(Kind.GRAPH, later.state().copy());
+        normal.state().remove("wake");
+        assertTrue(sender.publish(640, 480, -1, -1, normal, false, SECOND).revision() > changed.revision());
+    }
+
     @Test void draftsResizesAndResubscriptionsRequireNewFullDetails() {
         var out = new ArPanelViewState();
         var in = new ArPanelViewState();

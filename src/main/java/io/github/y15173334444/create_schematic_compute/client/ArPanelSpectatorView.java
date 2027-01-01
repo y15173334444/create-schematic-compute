@@ -4,6 +4,7 @@ import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.client.editor.AmplifierMonitorSource;
 import io.github.y15173334444.create_schematic_compute.client.editor.ArGraphPresentation;
 import io.github.y15173334444.create_schematic_compute.client.editor.ArPanelBenchmarkView;
+import io.github.y15173334444.create_schematic_compute.client.editor.ArPanelIdleView;
 import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
 import io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsScreen;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
@@ -19,6 +20,7 @@ import io.github.y15173334444.create_schematic_compute.network.ArPanelViewPacket
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
@@ -46,6 +48,7 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
     private ArGraphPresentation graph;
     private ArPanelMediaView media;
     private ArPanelBenchmarkView benchmark;
+    private ArPanelIdleView idle;
     private EditorSettingsScreen.Preview settings;
     private ArPanelDevices devices;
     private Kind kind;
@@ -66,6 +69,7 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
         graph = new ArGraphPresentation();
         media = new ArPanelMediaView();
         benchmark = new ArPanelBenchmarkView();
+        idle = null;
         settings = null;
         devices = new ArPanelDevices(host, ignored -> {});
         this.editor = new GraphEditor(host, screen, true);
@@ -110,10 +114,13 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
             var camera = sample.camera();
             var view = active.view();
             boolean inSettings = view.kind() == Kind.GRAPH && active.state().contains("settings");
+            boolean inIdle = !inSettings && (view.kind() == Kind.GRAPH || view.kind() == Kind.DISPLAY)
+                && (active.state().contains("idle") || active.state().contains("wake"));
             if (kind != view.kind() || epoch != active.epoch() || owner != camera.ownerNodeId()
-                    || inSettings != (settings != null)) {
+                    || inSettings != (settings != null) || inIdle != (idle != null)) {
                 reset(view.kind(), active.epoch(), camera.ownerNodeId());
                 if (inSettings) settings = new EditorSettingsScreen.Preview();
+                if (inIdle) idle = new ArPanelIdleView();
             }
             screen.width = view.width();
             screen.height = view.height();
@@ -146,24 +153,9 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
             : new FittedGraphics(mc, target, width, height, screen.width, screen.height);
         g.enableScissor(0, 0, screen.width, screen.height);
         try {
-            if (settings == null && (kind == Kind.GRAPH || kind == Kind.DISPLAY))
-                devices.restorePreview(state.getCompound("devices"));
-            boolean drawn = switch (kind) {
-                case GRAPH -> settings == null ? graph.render(state.getCompound("graph"), editor, g, mx, my)
-                    : settings.render(state.getCompound("settings"), mc, g, screen.width, screen.height, mx, my);
-                case DISPLAY -> {
-                    var display = devices.display();
-                    var sidebar = state.getCompound("graph");
-                    if (display == null || !state.contains("display")
-                            || sidebar.getInt("owner") != editor.ownerNodeId()) yield false;
-                    display.enterDisplayMode();
-                    graph.applyDisplay(sidebar, editor);
-                    display.renderPresentation(state.getCompound("display"), g, mx, my);
-                    yield true;
-                }
-                case NBS, PIXEL -> media.render(state, host.getGraph(), owner, g, screen.width, screen.height, mx, my);
-                case BENCHMARK -> benchmark.render(state, editor, g, screen.width, screen.height);
-            };
+            boolean drawn = idle == null ? drawContent(g, mc, state, mx, my)
+                : idle.render(state, System.nanoTime() - active.detailsAt(), screen, mc.font, g,
+                    () -> drawContent(g, mc, state, mx, my));
             if (drawn && mx >= 0 && my >= 0) ArPanelCursor.draw(g, mx, my);
             return drawn;
         } catch (RuntimeException invalid) {
@@ -172,6 +164,33 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
         } finally {
             g.disableScissor();
         }
+    }
+
+    private boolean drawContent(GuiGraphics g, Minecraft mc, CompoundTag state, int mx, int my) {
+        // 揭黑详情还在路上时先露出当前视角的只读图，不恢复待机前的草稿。
+        // If the reveal packet is still in flight, show the current graph without pre-idle drafts.
+        if (idle != null && state.contains("idle")) {
+            editor.renderBg(g, -1000, -1000);
+            return true;
+        }
+        if (settings == null && (kind == Kind.GRAPH || kind == Kind.DISPLAY))
+            devices.restorePreview(state.getCompound("devices"));
+        return switch (kind) {
+            case GRAPH -> settings == null ? graph.render(state.getCompound("graph"), editor, g, mx, my)
+                : settings.render(state.getCompound("settings"), mc, g, screen.width, screen.height, mx, my);
+            case DISPLAY -> {
+                var display = devices.display();
+                var sidebar = state.getCompound("graph");
+                if (display == null || !state.contains("display")
+                        || sidebar.getInt("owner") != editor.ownerNodeId()) yield false;
+                display.enterDisplayMode();
+                graph.applyDisplay(sidebar, editor);
+                display.renderPresentation(state.getCompound("display"), g, mx, my);
+                yield true;
+            }
+            case NBS, PIXEL -> media.render(state, host.getGraph(), owner, g, screen.width, screen.height, mx, my);
+            case BENCHMARK -> benchmark.render(state, editor, g, screen.width, screen.height);
+        };
     }
 
     // 1.21.1 的 GUI 裁剪不读取 PoseStack。内容、控件裁剪和指针必须共用同一个等比变换。

@@ -1,11 +1,39 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorPickerWidget;
+import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class GraphIdleShowcaseTest {
+    private static Matrix4f orbit() {
+        return new Matrix4f().translate(400, 188, 300).mul(new Matrix4f().m23(-1f / 620))
+                .rotateX(0.14f).rotateY(-0.22f).translate(-182, -200, 0);
+    }
+
+    @Test
+    void identityPosePreservesTheOriginalEditorProjection() {
+        var projection = new Matrix4f().setOrtho(0, 800, 400, 0, 1000, 21000);
+        var modelView = new Matrix4f().translation(0, 0, -11000);
+        var camera = orbit();
+        var original = new Matrix4f(projection).mul(modelView).mul(camera).mul(new Matrix4f(modelView).invert());
+        assertEquals(original, GraphIdleShowcase.cameraProjection(projection, modelView, new Matrix4f(), camera));
+    }
+
+    @Test
+    void spectatorFitsTheCanvasAfterTheCameraMovesInSourceCoordinates() {
+        // 800 × 400 的原画布缩至 400 × 200，上下各留 100 像素。
+        // Fit the 800 × 400 source into a square, leaving 100 pixels above and below.
+        var projection = new Matrix4f().setOrtho(0, 400, 400, 0, 1000, 21000);
+        var modelView = new Matrix4f().translation(0, 0, -11000);
+        var fit = new Matrix4f().translate(0, 100, 0).scale(0.5f, 0.5f, 1);
+        var camera = orbit();
+        var expected = new Matrix4f(projection).mul(modelView).mul(fit).mul(camera);
+        var actual = GraphIdleShowcase.cameraProjection(projection, modelView, fit, camera).mul(modelView).mul(fit);
+        assertArrayEquals(expected.get(new float[16]), actual.get(new float[16]), 1e-5f);
+    }
+
     @Test
     void bothSceneHandoffsReachTheSameDarkFrame() {
         for (double boundary : new double[] {22, 36}) {

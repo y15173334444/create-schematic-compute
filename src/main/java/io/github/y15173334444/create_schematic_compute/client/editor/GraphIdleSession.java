@@ -59,14 +59,25 @@ final class GraphIdleSession {
     record WakeFade(double alpha, boolean overShowcase, double showcaseSeconds) {}
 
     WakeFade wakeFade(long now) {
-        if (!fadeActive(now)) {
-            fading = false;
-            return null;
-        }
-        double t = (now - wokeAt) / 1e9;
-        double dip = DIP_NS / 1e9, reveal = REVEAL_NS / 1e9;
-        if (t < dip) return new WakeFade(t / dip, true, (now - startedAt) / 1e9);
-        return new WakeFade(1 - (t - dip) / reveal, false, -1);
+        var fade = fadeAt(wakeNanos(now), (now - startedAt) / 1e9);
+        if (fade == null) fading = false;
+        return fade;
+    }
+
+    // 旁观采样只读时钟，不能再次执行 frame() 触发待机或改写活动时间。
+    // Sampling must not run frame() again, trigger idle or update the last input time.
+    long wakeNanos(long now) { return fadeActive(now) ? now - wokeAt : -1; }
+
+    long showcaseNanos(long now) {
+        boolean visible = showing || (fadeActive(now) && now - wokeAt < DIP_NS);
+        return visible ? now - startedAt : -1;
+    }
+
+    /** 操作者与旁观画笔使用同一条唤醒曲线。 / Both painters use the same wake curve. */
+    static WakeFade fadeAt(long elapsedNs, double seconds) {
+        if (elapsedNs < 0 || elapsedNs >= DIP_NS + REVEAL_NS) return null;
+        if (elapsedNs < DIP_NS) return new WakeFade((double) elapsedNs / DIP_NS, true, seconds);
+        return new WakeFade(1 - (double) (elapsedNs - DIP_NS) / REVEAL_NS, false, -1);
     }
 
     /** 淡出是否仍在进行（按时刻判断，不依赖渲染帧来清过期——否则两帧之间的 toggle

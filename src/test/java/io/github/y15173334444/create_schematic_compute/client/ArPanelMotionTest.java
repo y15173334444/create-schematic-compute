@@ -19,7 +19,7 @@ class ArPanelMotionTest {
     private final ArPanelMotion motion = new ArPanelMotion();
 
     private static Active active(Kind kind, float u, CompoundTag state) {
-        return new Active(1, new View(640, 360, u, u < 0 ? -1 : 1 - u, kind, 2, new byte[0]), state);
+        return new Active(1, new View(640, 360, u, u < 0 ? -1 : 1 - u, kind, 2, new byte[0]), state, 0);
     }
 
     private static Active graph(CompoundTag graph) {
@@ -45,6 +45,25 @@ class ArPanelMotionTest {
         assertEquals(0f, motion.sample(3 * FRAME).active().view().u());
         motion.accept(graph, CAMERA, 4 * FRAME);
         assertSame(graph, motion.sample(4 * FRAME).active());
+    }
+
+    @Test void idleKeepsTheCursorAndClockButNeverInterpolatesAcrossTheGraphBoundary() {
+        var state = new CompoundTag();
+        state.putInt("idle", 1500);
+        var editor = graph(new CompoundTag());
+        motion.accept(editor, CAMERA, 0);
+        var start = new Active(1, active(Kind.GRAPH, 0, state).view(), state, FRAME);
+        motion.accept(start, CAMERA, FRAME);
+        assertSame(start, motion.sample(FRAME).active());
+        var move = new Active(1, active(Kind.GRAPH, 1, state).view(), state, FRAME);
+        motion.accept(move, CAMERA, FRAME * 2);
+        var middle = motion.sample(FRAME * 2 + HALF).active();
+        assertEquals(.5f, middle.view().u(), .0001f);
+        assertEquals(FRAME, middle.detailsAt());
+        motion.accept(editor, CAMERA, 3 * FRAME);
+        assertSame(editor, motion.sample(3 * FRAME).active());
+        motion.clear();
+        assertNull(motion.sample(4 * FRAME));
     }
 
     @Test void a120FpsSpectatorSeesFourIntermediateFramesBetweenNetworkUpdates() {
@@ -114,7 +133,7 @@ class ArPanelMotionTest {
             var draft = new CompoundTag();
             draft.putByteArray("draft", new byte[]{1, 2, 3});
             var next = new View(640, 360, 1, 1, kind, 3, new byte[]{4});
-            motion.accept(new Active(1, next, draft), CAMERA, 2 * FRAME);
+            motion.accept(new Active(1, next, draft, 2 * FRAME), CAMERA, 2 * FRAME);
             var mid = motion.sample(2 * FRAME + HALF).active();
             assertSame(draft, mid.state());
             assertEquals(.5f, mid.view().u());
@@ -129,7 +148,7 @@ class ArPanelMotionTest {
         var first = active(Kind.GRAPH, 0, state);
         var next = active(Kind.GRAPH, 1, state);
         var resized = new View(800, 360, 1, 0, Kind.GRAPH, 3, new byte[0]);
-        for (var changed : new Active[]{new Active(2, next.view(), state), new Active(1, resized, state),
+        for (var changed : new Active[]{new Active(2, next.view(), state, 0), new Active(1, resized, state, 0),
                 active(Kind.DISPLAY, 1, state)}) {
             motion.clear();
             motion.accept(first, CAMERA, 0);

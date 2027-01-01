@@ -86,7 +86,7 @@ public final class ArPanelStreams {
             // A widget may disappear on a page change. A bad sample must not interrupt gameplay.
             ArPanelPresentation captured;
             try {
-                captured = ar.capturePresentation();
+                captured = ar.capturePresentation(now);
                 sampleFailed = false;
             } catch (RuntimeException invalid) {
                 if (!sampleFailed) SchematicCompute.LOGGER.warn("Cannot sample AR panel {}", feed.panelId(), invalid);

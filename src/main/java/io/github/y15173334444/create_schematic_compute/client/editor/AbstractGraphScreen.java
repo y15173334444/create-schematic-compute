@@ -15,6 +15,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -261,7 +262,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
             editor.sendPresenceIfNeeded();
             if (idleShowcase == null) idleShowcase = new GraphIdleShowcase(this);
             idleShowcase.render(g, font, width, height, wake.showcaseSeconds(), perfStatsOn);
-            drawWakeOverlay(g, wake);
+            drawWakeOverlay(g, width, height, wake);
             return;
         }
         this.renderBackground(g, mx, my, pt);     // 背景层 / background layer
@@ -286,7 +287,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         // Feed the sample after rendering: a finished round restores the user graph / camera
         // / zoom (restore happens on finish and on cancel alike).
         if (bench) editor.perfBench.afterRender(perfNow, frameDelta, perfCanvasNs);
-        drawWakeOverlay(g, bench ? null : wake);
+        drawWakeOverlay(g, width, height, bench ? null : wake);
         if (closeWait.waiting()) drawEditNotice(g, "close_waiting", true);
         else if (closeWait.timedOut()) drawEditNotice(g, "close_timeout", false);
         else if (editor.corrections.showNotice(System.nanoTime())) drawEditNotice(g, "edit_rejected", false);
@@ -319,7 +320,7 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     /** 唤醒淡出的黑罩：纯黑、无深度测试，phase A 罩演示、phase B 罩编辑器。
      *  The wake fade's black overlay: pure black, no depth test; phase A covers the
      *  showcase, phase B covers the editor. */
-    private void drawWakeOverlay(GuiGraphics g, GraphIdleSession.WakeFade wake) {
+    static void drawWakeOverlay(GuiGraphics g, int width, int height, GraphIdleSession.WakeFade wake) {
         if (wake == null) return;
         int alpha = (int) Math.round(wake.alpha() * 255);
         if (alpha > 0) g.fill(RenderType.guiOverlay(), 0, 0, width, height, alpha << 24);
@@ -423,6 +424,11 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     //    either guard.
     /** 操作期间可禁用待机及其快捷键。 / Let modal gestures suppress idle mode and its shortcuts. */
     protected boolean allowsIdleMode() { return getPresenceMode() == 0; }
+
+    /** 演示盖住画布时跳过草稿采集。 / Omit drafts while the showcase covers the canvas. */
+    protected final boolean captureIdle(CompoundTag state, long now) {
+        return ArPanelIdleView.capture(idle, state, now);
+    }
 
     @Override public final boolean mouseClicked(double mx, double my, int btn) {
         interacted = true;

@@ -16,7 +16,7 @@ import org.joml.Matrix4f;
 final class GraphIdleShowcase {
     private static final String KEY = "gui.create_schematic_compute.idle.";
     private static final double GRAPH_SECONDS = 22;
-    private static final double LOOP_SECONDS = GRAPH_SECONDS + GraphIdlePalette.SECONDS;
+    static final double LOOP_SECONDS = GRAPH_SECONDS + GraphIdlePalette.SECONDS;
     private static final double TRANSITION_SECONDS = 1.35;
     // ── 跟拍窗（第 6 拍：镜头贴住信号脉冲穿过两段连线）──
     // Follow window (beat 6: the camera hugs the signal pulse across both wires).
@@ -118,12 +118,8 @@ final class GraphIdleShowcase {
         float fit = Math.min(1.35f, Math.min(width / (palette ? 300f : 620f), height / 290f));
         var original = RenderSystem.getProjectionMatrix();
         var sorting = RenderSystem.getVertexSorting();
-        var modelView = RenderSystem.getModelViewMatrix();
-        // Shader order is P × M × vertex; cancel the existing M on the right so it runs once, after the orbit.
-        // 着色器按 P × M × 顶点 运算；右侧消去已有的 M，确保它只在运镜后作用一次。
-        var projection = new Matrix4f(original).mul(modelView)
-                .mul(cameraTransform(width, height, fit, camera, scene.visibility))
-                .mul(new Matrix4f(modelView).invert());
+        var projection = cameraProjection(original, RenderSystem.getModelViewMatrix(), g.pose().last().pose(),
+                cameraTransform(width, height, fit, camera, scene.visibility));
         // 场景深度钉在裁剪体正中央（z 行清零 ⇒ clip_z=0，NDC z=0/w=0，窗口深度恒 0.5）：
         // 光栅器对深度做屏幕空间仿射插值，同一平面点上不同剖分的重叠四边形算出的深度
         // 有微小差异——节点体与内部面板字段互相蚀斑、随运镜闪烁。钉到中央后所有比较恒
@@ -189,6 +185,13 @@ final class GraphIdleShowcase {
         } finally {
             pose.popPose();
         }
+    }
+
+    // 旁观画布的等比缩放与居中已写入顶点。抵消 M × F，再按原画布运镜、最后适配旁观尺寸。
+    // Spectator vertices already include the canvas fit F. Cancel M × F so the shader applies P × M × F × camera.
+    static Matrix4f cameraProjection(Matrix4f projection, Matrix4f modelView, Matrix4f pose, Matrix4f camera) {
+        var canvas = new Matrix4f(modelView).mul(pose);
+        return new Matrix4f(projection).mul(canvas).mul(camera).mul(canvas.invert());
     }
 
     private static Matrix4f cameraTransform(int width, int height, float fit, Shot camera, double visibility) {
