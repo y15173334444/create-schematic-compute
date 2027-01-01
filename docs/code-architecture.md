@@ -11,7 +11,8 @@
 io.github.y15173334444.create_schematic_compute/
 ├── SchematicCompute.java          ← @Mod 入口 / @Mod entry point
 ├── Config.java                    ← 服务端配置定义 / Server config spec
-├── api/            (5 files)      ← 公开 API 门面（1.3.0 波 1：自定义节点注册/行为/上下文/结果值类型；签名零图域类型，实现委托 graph）/ Public API facade (1.3.0 wave 1: custom-node registration/behavior/context/result value types; zero graph-domain types in signatures, implementation delegated to graph)
+├── api/                          ← 公开 API 门面，含节点、宿主与创造页分区 / Public API for nodes, hosts and creative sections
+├── creative/                     ← 创造物品栏分区注册表 / Creative tab section registry
 ├── graph/          (65 files)     ← 节点图核心引擎 + 音频纯类（零非平台依赖，平台能力经端口注入）/ Node graph core engine + audio pure classes (zero non-platform dependencies; platform capabilities arrive via injected ports)
 ├── blocks/         (44 files)     ← 方块·BE·宿主 Screen·图引擎 / Blocks, BEs, host Screens, graph engine
 ├── network/        (79 files)     ← 网络包·BUS 总线·音频频段表·编辑会话注册表 / Packets, BUS, audio bands, edit-session registry
@@ -21,7 +22,7 @@ io.github.y15173334444.create_schematic_compute/
 ├── radar/           (1 file)      ← 雷达目标管理 / Radar target management
 ├── entity/          (2 files)     ← 控制座椅实体 + AR 图面板实体 / Control seat + AR graph panel entities
 ├── items/           (1 file)      ← 便携终端物品 / Portable terminal item
-└── mixin/           (13 files + duck/ ×2) ← Mixin 注入 / Mixin injection
+└── mixin/                        ← Mixin 注入，配合 duck/ 接口 / Mixin injection with duck/ interfaces
 ```
 
 ### `api/` — 公开 API 门面（1.3.0 公开 API 波 1）/ Public API facade
@@ -32,11 +33,33 @@ io.github.y15173334444.create_schematic_compute/
 - `CustomNodeType.CustomParam.defaultNumber` 仅用于新建节点。服务端、发起编辑的客户端和协作者按相同的参数顺序读取声明。旧图缺失的参数沿用零值。顶层和封装内节点的复制都要保留显式零值。 / The server, the originating editor and peers apply `CustomNodeType.CustomParam.defaultNumber` in schema order when creating a new node. Missing parameters in legacy saves remain zero. Copies preserve explicit zeros at the top level and inside subgraphs.
 - `CustomNodeBehavior` / `CustomNodeContext` / `CustomNodeResult` — 求值行为契约（服务端主线程回调、值级交付、`sliceExpired()` 检查点、done/suspended 形态）。 / The evaluation contract: server-main-thread callbacks, value-level delivery, the sliceExpired() checkpoint, and the done/suspended result shapes.
 - `CustomNodes` — 注册门面（api → graph 委托是门面实现边；**结构规则 = api 签名零图域类型**，非禁止委托边）。javadoc 自足（批 E：内部探索稿锚全数内联为语义本体）。 / The registration facade (the api → graph delegation is the facade's implementation edge; the structural rule is zero graph-domain types in api signatures, not a ban on delegation). The javadoc is self-contained (batch E: every internal exploration-doc anchor rewritten into its semantics) and doclint-clean (0 errors, 0 warnings).
+- [`CreativeTabSections.register`](#creative-tab-sections) 在模组构造期接收分区 ID、顺序、横幅和物品 ID。`creative/CreativeSectionRegistry` 将并行登记结果按顺序和 ID 排好，供主创造页和客户端共用。 / Register sections during mod construction. The creative tab and client layout share one snapshot sorted by order and ID.
 - [`CustomNodes.registerCategory`](addon-node-kit-plan.md#11-附属节点菜单分类) 接受分类 ID、翻译键和一组已注册的同命名空间节点 ID。`CustomNodeRegistry` 在整组校验通过后一次发布分组映射，保留求值状态。 / Addons pass a category ID, a translation key and registered node IDs in the same namespace. `CustomNodeRegistry` publishes the mapping after validating every member and preserves evaluation state.
 - [`CustomNodes.registerLegacyParameters`](addon-node-kit-plan.md#13-兼容旧版参数顺序) 按节点 ID 和旧参数总数登记旧键顺序。`GraphNode.restoreParams` 在装载、导入和撤销时按键恢复数值和开关，过滤已删除的文本键。 / Addons register previous key orders by node ID and saved parameter count. Loading, importing and undoing share `GraphNode.restoreParams` to remap numeric values and toggles and filter obsolete text keys.
 - **观测面（批 E）**：`GraphEvaluator` 在 `evalExt` 分派外圈对全节点做墙钟 EMA（覆盖「default 落 eval 档」与「七类时序直转 TimingEval.evalState」两条路径；transient 表，随求值器存亡）→ `GraphBlockEntity.evaluatorView()`（default null = 诊断面缺数据非错误；当前交出活求值器引用、只读为消费约定，收敛见 known-open-issues 条目「观测面 evaluatorView 交出活求值器 + 探针每 tick 装箱」）→ 指令 `/cscperf`（OP，按 `BlockHitResult.getBlockPos()` 取视线所指宿主，打 top-20，CUSTOM 行带 modid+id）。格式化纯函数 = `SchematicComputeCommands.formatPerfSummary`（headless 锚 NodePerfProbeTest）。/ The observability face: GraphEvaluator times every node at evalExt's dispatch outer ring (both the eval fall-through and the seven timing types' direct turn) into a transient EMA table living with the evaluator → GraphBlockEntity.evaluatorView() (null = no diagnostics, not an error; it currently hands out the live evaluator, read-only by consumer convention — see the registry entry named above) → the OP command /cscperf (the host under the crosshair via BlockHitResult.getBlockPos(), top-20, CUSTOM lines carry modid + id); the pure formatter SchematicComputeCommands.formatPerfSummary is anchored headless in NodePerfProbeTest.
 - **示例模组（批 E，验收①载体；2026-11-22 迁出主仓）**：独立仓 `csc-example-addon`（原 `tools/example-addon/`，与主仓、电推仓兄弟目录并列；对主工程产物 jar 编译 = api 签名逐字验证）——provider 直连节点 + 可恢复重节点 + admitToHost 全链；主仓第一方附属的动力类（舵机 / 周期变距）形态在该仓 README 路线节登记，设备形态待拍板。 / The example addon (batch E, the acceptance-1 carrier; moved out of the main repo on 2026-11-22): the standalone csc-example-addon repo (formerly tools/example-addon), sibling to the main repo and the electric-push addon, compiled against the main repo's jar (a verbatim check of every api signature) — a provider-direct node, a resumable heavy node and the full admitToHost chain (the mod range keeps only the [1.3.0,) floor, while API compatibility is indexed by ApiVersion — 0.x experimental until the first breaking change bumps it to 1.0.0); the main repo's power-class first-party addon shape (servo / cyclic pitch) is noted in that repo's roadmap, the device shape pending.
-- 实现侧住 `graph/`：`CustomNodeRegistry`（注册表+世代号）、`CustomNodeCompute`（独立预算池）、`CustomNodeEval`（分类处理器+处置梯子）、`CustomNodeRunState`（transient 运行态）。 / The implementation lives in graph/: CustomNodeRegistry (registry + generation counter), CustomNodeCompute (independent budget pool), CustomNodeEval (category handler + escalation ladder), CustomNodeRunState (transient run state).
+- 自定义节点实现侧住 `graph/`：`CustomNodeRegistry`（注册表+世代号）、`CustomNodeCompute`（独立预算池）、`CustomNodeEval`（分类处理器+处置梯子）、`CustomNodeRunState`（transient 运行态）。 / The custom node implementation lives in graph/: CustomNodeRegistry (registry + generation counter), CustomNodeCompute (independent budget pool), CustomNodeEval (category handler + escalation ladder), CustomNodeRunState (transient run state).
+
+<a id="creative-tab-sections"></a>
+#### 创造物品栏分区 / Creative tab sections
+
+附属在模组构造时调用公开接口。下例的三个物品均为 `DeferredItem`，此时只取 ID。主分区始终在前，附属按顺序值从小到大排列，同值按分区 ID 字符串排序。分区、横幅和物品均不能重复登记。CSC 的分区 ID、物品 ID 及主横幅均为保留项。
+
+Register from the addon constructor using deferred item IDs. The base section comes first, followed by ascending order and then section ID. Section IDs, dedicated banner sprites and item IDs must be unique. CSC reserves its own section IDs, items and main banner.
+
+```java
+import io.github.y15173334444.create_schematic_compute.api.CreativeTabSections;
+import net.minecraft.resources.ResourceLocation;
+
+// 在附属构造函数中调用。 / Call from the addon constructor.
+CreativeTabSections.register(ResourceLocation.parse("csc_aviation:aviation"), 100,
+        ResourceLocation.parse("csc_aviation:banner"),
+        CYCLIC_ROTOR_ITEM.getId(), COAXIAL_ROTOR_ITEM.getId(), PHYSICS_BEARING_ITEM.getId());
+```
+
+`csc_aviation:banner` 对应 `assets/csc_aviation/textures/gui/sprites/banner.png`。每帧 162×18，动画竖排并在相邻的 `banner.png.mcmeta` 中指定帧高 18。`TAB_MAIN` 只输出注册表中存在的真实物品，由原版过滤功能开关。横幅与填充空格只写入客户端菜单副本，不进入全局搜索或其他页。没有可见物品的分区不占行。
+
+Use a 162×18 GUI sprite. For animation, stack frames vertically and set the frame height to 18 in `banner.png.mcmeta`. The tab publishes registered items for vanilla feature filtering. Only the client menu copy gets banner rows and padding, so search and other tabs keep their original contents. Empty sections take no space.
 
 ---
 
@@ -624,7 +647,8 @@ Sable 子层级兼容工具 / Sable sub-level compat utilities.
 | `ArPanelRenderer` / `ArPanelBasis` / `ArPanelViewMath` | HUD 绘制与点击共用面板坐标系。裁剪和鼠标映射使用 GUI 逻辑尺寸。观看和占用消息按面板在本机绘制，共享世界深度，独立于内容纹理和旁观数据。 / HUD drawing and picking share one panel basis. Clipping and pointer mapping use logical GUI dimensions. Local viewing and occupancy notices use world depth and stay separate from content textures and shared state. |
 | `ArPanelPoseTracker` / `ArPanelSmoother` | 抓取时逐帧预测，放置后最多等 500 ms 确认。结构跟随直接使用帧间插值，世界坐标修正单独平滑。 / Predict locally while carrying and wait up to 500 ms for placement confirmation. Interpolate structure motion directly and smooth world-space corrections separately. |
 | `ControlSeatInputHandler.java` | 座椅 GLFW 原始输入；原始→归一化摇杆缩放常量（JOYSTICK_SCALE/ABS_SCALE）随快照类型住 `graph.SeatInputState`（预备者与消费者的契约） / Raw GLFW input bypassing MC keybindings; the raw→normalized stick scaling constants (JOYSTICK_SCALE/ABS_SCALE) live on the snapshot type `graph.SeatInputState` — the preparer↔consumer contract |
-| `CreativeTabBanner.java` | 创造栏横幅（机制对齐 Create: Aeronautics 的 creative_tab_sections，简化到单 section）：自家 tab 物品列表顶部垫一整行空格作地皮（`ItemPickerMenu.scrollTo` 前垫 9 × `ItemStack.EMPTY`，首格已空=垫过，幂等），创造屏渲染尾部把 GUI 图集动画 sprite（`banner.png` 图标+节点连线合成：用户像素字标题图居中、两侧同色系节点/连线/脉冲，12 帧，源图/合成脚本在 assets-src/creative_tab_banner/）blit 进空行、跟滚动行号对齐；悬停在横幅上才播放帧动画（Ticker duck + frame 写入门控）；标题画进贴图本体（drawAuraText 标签已退役）；不注册假物品，非自家 tab（含搜索态）零介入 / The creative tab banner (mechanism follows Create: Aeronautics' creative_tab_sections, reduced to a single section): pads one full empty row on top of our tab's item list as ground (9 × `ItemStack.EMPTY` before `ItemPickerMenu.scrollTo`, first-slot-empty = already padded, idempotent); at the creative screen's render tail the animated GUI-atlas sprite (`banner.png`, a title-art-plus-node-wires composite: the user's pixel-letter title art centered with same-palette nodes/wires/pulses on both sides, 12 frames; source + compose script under assets-src/creative_tab_banner/) is blitted into the row, aligned with the scrolled row; frames play only while hovered (ticker duck + a frame-write gate); the title lives in the art itself (the drawAuraText label retired); no fake items registered, other tabs (search included) untouched |
+| `CreativeTabLayout.java` | 按实际物品分组，跳过空分区，在各组前对齐到新行并留出 9 格横幅。 / Groups actual stacks and reserves one full row before each populated section. |
+| `CreativeTabBanner.java` | 菜单各自记录首行，绘制 9×5 可见窗口内的横幅。悬停播放，切页、关闭或滚走即停。 / Each menu tracks its first visible row. Banners play on hover within the nine-by-five viewport and pause on exit. |
 | `FormulaCompletion.java` | FORMULA 编辑器自动补全候选构建 / Autocomplete candidate builder |
 | `FormulaSuggestPopup.java` | 自动补全浮层（光标附近，z 层 C=5.5）/ Suggestion dropdown overlay |
 | `GeometryConstants.java` | 统一布局常量 / Unified layout constants |
@@ -798,10 +822,9 @@ P2-19 起 `SableReflection` 已退役，全仓统一为**编译期直连 + `ModL
 | `LocalPlayerMixin.java` | `Entity.turn()` | 摇杆抑制 + 鼠标增量导出（HEAD 拦截）/ Joystick suppression + raw mouse delta export | `create_schematic_compute.mixins.json` (client) |
 | `SoundManagerAccessor.java` | `SoundManager` | accessor：直取 `SoundEngine`（音频引擎通道自愈链入口）/ Accessor: reach the `SoundEngine` | `create_schematic_compute.mixins.json` (client) |
 | `SoundEngineAccessor.java` | `SoundEngine` | accessor：直取 `ChannelAccess`（STREAMING 声部挂 `CscAudioStream`）/ Accessor: reach `ChannelAccess` to attach `CscAudioStream` to a STREAMING voice | `create_schematic_compute.mixins.json` (client) |
-| `AbstractContainerScreenAccessor.java` | `AbstractContainerScreen` | accessor：取 `leftPos`/`topPos`（创造横幅的网格区屏幕锚点）/ Accessor: reach `leftPos`/`topPos` (screen-space anchor of the creative grid) | `create_schematic_compute.mixins.json` (client) |
 | `CreativeModeInventoryScreenAccessor.java` | `CreativeModeInventoryScreen` | accessor：读静态 `selectedTab`（搜索态原版切到全局搜索 tab，兼作非搜索守卫）/ Accessor: read the static `selectedTab` (vanilla swaps it to the global search tab in search mode — doubles as the not-searching guard) | `create_schematic_compute.mixins.json` (client) |
-| `CreativeModeInventoryScreenMixin.java` | `CreativeModeInventoryScreen.render()` | 创造横幅绘制：TAIL 把横幅 sprite 画进网格第 0 行垫行（仅自家 tab）/ Creative banner draw: at TAIL blits the banner sprite into the padded grid row 0 (our tab only) | `create_schematic_compute.mixins.json` (client) |
-| `ItemPickerMenuMixin.java` | `CreativeModeInventoryScreen$ItemPickerMenu.scrollTo()` | 创造横幅地皮：HEAD 垫 9 × `EMPTY` 幂等空行 + 记滚动行号；非自家 tab 不动 / Creative banner ground: pads an idempotent 9 × `EMPTY` row at HEAD + records the scrolled row; other tabs untouched | `create_schematic_compute.mixins.json` (client) |
+| `CreativeModeInventoryScreenMixin.java` | `CreativeModeInventoryScreen.render()`, `removed()` | 物品格之后、提示框之前绘制，关屏暂停。 / Draw between the grid and tooltips and pause on close. | `create_schematic_compute.mixins.json` (client) |
+| `ItemPickerMenuMixin.java` | `ItemPickerMenu.scrollTo()`, `getScrollForRowIndex()` | 只给 CSC 页的菜单副本垫行，刷新时先排版再换算滚动位置。 / Pad only CSC's menu copy before calculating scroll positions. | `create_schematic_compute.mixins.json` (client) |
 | `SpriteContentsMixin.java` | `SpriteContents.createTicker()` | 捕获动画 Ticker 进 duck 字段（以公开 `SpriteTicker` 接口持有，包私有的 `$Ticker` 不出 mixin 层）/ Captures the animation ticker into a duck field (held as the public `SpriteTicker` — the package-private `$Ticker` never leaves the mixin layer) | `create_schematic_compute.mixins.json` (client) |
 | `SpriteContentsTickerMixin.java` | `SpriteContents$Ticker.tickAndUpload()` | HEAD 可取消注入：暂停 = 整个 tick 跳过（帧停原地，省无谓重传）；不用 WrapOperation 包 `frame` 写——MixinExtras 要求字段写处理器显式捕获 owner 实例，而 `SpriteContents$Ticker` 包私有不可引用（实机实证：validateParams 拒载 → 渲染线程死于资源重载 → 窗口永久冻结）/ Cancellable HEAD injection: pause skips the whole tick (frame frozen, no wasteful re-upload); deliberately not a WrapOperation over the `frame` write — MixinExtras demands the field-write handler capture the owner instance explicitly, and `SpriteContents$Ticker` is package-private/unreferencable (live-verified: validateParams refuses → render thread died mid resource-reload → window froze forever) | `create_schematic_compute.mixins.json` (client) |
 | `RotationPropagatorMixin.java` | Create `RotationPropagator` | 变速器 `getConveyedSpeed` 语义接入转速传播链 / Lets the transmission's conveyed-speed semantics ride kinetic propagation | `create_schematic_compute.mixins.json` (common) |

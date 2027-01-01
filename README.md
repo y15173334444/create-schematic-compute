@@ -48,6 +48,10 @@
 
 **🇨🇳** **机械动力：蓝图计算机** 是一个机械动力附属模组，添加了**十二种可编程方块和一个便携终端**，采用**可视化节点图编程系统**。无需搭建复杂红石电路，只需拖拽连接节点即可构建逻辑——就像虚幻引擎的蓝图系统或 Blender 的几何节点一样直观。每台设备拥有独立的节点图，以 **20Hz（每游戏刻）** 的频率运行，适合实时控制应用。**全部 12 种方块支持多人实时协作编辑**，带实时光标追踪和节点锁定保护。**FORMULA 公式脚本编辑器** 支持语法高亮（9 种词法颜色）、智能自动补全（函数、变量、`@output`）、实时校验与错误徽章、以及命名常量 `(PI)`/`(E)`。
 
+**🇨🇳** 打开创造物品栏的「机械动力：蓝图计算机」页，兼容附属的物品会列在各自的横幅下。悬停可播放横幅动画。开发者可查阅[分区 API](docs/code-architecture.md#creative-tab-sections)。
+
+**🇬🇧** Open the Create: Schematic Compute creative tab to find compatible addons under their own banners. Hover over a banner to play its animation. See the [section API](docs/code-architecture.md#creative-tab-sections) for addon development.
+
 ---
 
 <a id="blocks--方块"></a>

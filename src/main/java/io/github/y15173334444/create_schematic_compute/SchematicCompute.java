@@ -1,11 +1,13 @@
 package io.github.y15173334444.create_schematic_compute;
 
 import io.github.y15173334444.create_schematic_compute.blocks.*;
+import io.github.y15173334444.create_schematic_compute.creative.CreativeSectionRegistry;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import io.github.y15173334444.create_schematic_compute.entity.ControlSeatEntity;
 import io.github.y15173334444.create_schematic_compute.items.PortableTerminalItem;
 import com.simibubi.create.api.schematic.nbt.SafeNbtWriterRegistry;
 import com.simibubi.create.api.schematic.nbt.SafeNbtWriterRegistry.SafeNbtWriter;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EntityType;
@@ -21,7 +23,6 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
-import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.slf4j.Logger;
@@ -171,6 +172,14 @@ public class SchematicCompute {
                         output.accept(AMPLIFIER_COMPUTER_ITEM.get());
                         output.accept(SPEAKER_ITEM.get());
                         output.accept(PORTABLE_TERMINAL.get());
+
+                        // 只把真实物品交给原版和搜索，横幅空行由客户端排版。
+                        // Only real items enter the tab and search. Banner rows belong to the client.
+                        for (var section : CreativeSectionRegistry.INSTANCE.sections()) {
+                            for (var id : section.items()) {
+                                BuiltInRegistries.ITEM.getOptional(id).ifPresent(output::accept);
+                            }
+                        }
                     }).build());
 
     public SchematicCompute(IEventBus modEventBus, ModContainer container) {
