@@ -9,9 +9,9 @@ import java.util.Map;
  * switch 逐字搬迁（§三-2：方法体不改写，只改接收者/归属）；本类是静态函数包，不建继承
  * 体系（§三-3）。<b>唯一获批改写：</b>子求值器创建块的 11 个 {@code subEval.setXxx(...)}
  * 注入清单收敛为一处 {@code subEval.ctx.inheritPortsFrom(ctx)}（EvalContext §四端口族
- * 继承，语义 = 该 11 项）；其后的每 tick {@code setAudioTickStamp} 刷新、
- * {@code setCompletedNodeId} 镜像、{@code restoreSubState} 挂接、debugTime 恢复保持
- * 原语义。
+ * 继承，语义 = 该 11 项）；其后的每 tick {@code setAudioTickStamp} 刷新、信号总线端口继承
+ * （{@code ctx.signalBus}——与父求值器本 tick 的切边包装同一引用）、{@code setCompletedNodeId}
+ * 镜像、{@code restoreSubState} 挂接、debugTime 恢复保持原语义。
  * <p>Structure-domain handler (decision doc §四): STRUCTURE — ENCAPSULATION only
  * (ENCAP_INPUT / ENCAP_OUTPUT have no case and stay no-op, as before). Case bodies
  * are relocated verbatim from {@link GraphEvaluator}'s eval() switch (§三-2: bodies
@@ -20,8 +20,9 @@ import java.util.Map;
  * sub-evaluator creation block's 11 {@code subEval.setXxx(...)} injections converge to
  * a single {@code subEval.ctx.inheritPortsFrom(ctx)} (EvalContext §四 port-family
  * inheritance, semantically those 11 items); the per-tick {@code setAudioTickStamp}
- * refresh, {@code setCompletedNodeId} mirror, {@code restoreSubState} attach and
- * debugTime restore keep their original semantics.</p>
+ * refresh, the signal-bus port inheritance ({@code ctx.signalBus} — the very reference
+ * of the parent's cut wrapper of the tick), {@code setCompletedNodeId} mirror,
+ * {@code restoreSubState} attach and debugTime restore keep their original semantics.</p>
  */
 public final class EncapEval {
 
@@ -112,6 +113,18 @@ public final class EncapEval {
                 // encapsulated consumers never see staleness (ghost notes). Refresh per tick,
                 // same as the top level.
                 subEval.setAudioTickStamp(ctx.audioTickStamp);
+                // 信号总线端口同理只在初建继承会冻结：父求值器每 tick 按本 tick 的切边计划重新接线
+                //（GraphHost.evalSegment ⑨ 的 ChannelCuts.wrap——无切边 = 原端口，有切边 = 快照感知
+                // 包装），缓存复用的子求值器若仍持初建那一 tick 的端口，无环→切边之后子图内的被切读
+                // 会绕过快照直读实时值。每 tick 直接取父端口引用（父侧已按需包装，这里不再包装）。
+                // The signal-bus port equally freezes if inherited only at creation: the parent
+                // re-wires it per tick from this tick's cut plan (GraphHost.evalSegment ⑨'s
+                // ChannelCuts.wrap — no cuts = the bare port, cuts = the snapshot-aware wrapper), so
+                // a cached sub-evaluator still holding its creation tick's port would, once cuts
+                // appear after an acyclic stretch, read the live value inside the sub-graph instead
+                // of the snapshot. Take the parent's port reference every tick (the parent already
+                // wraps as needed; no wrapping here).
+                subEval.ctx.signalBus = ctx.signalBus;
                 // 运行时状态接入：子求值器的 MOVE/ROTATE/WAIT/MUSIC 边沿记忆（nodeEdge）与
                 // MUSIC seek 槽位（pidState 辅助键）必须落在权威 SubState 表上（共享映射，
                 // 求值即持久化）。缺此接入时封装内常高触发每 tick 被误判为新上升沿 → 指令
