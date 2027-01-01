@@ -39,7 +39,8 @@ import java.util.TreeSet;
  *     {@code GraphHost.evalSegment}（⑧buildInputs→⑨evaluate→⑩write→⑪broadcast→⑫频段
  *     同步→⑬触发器差分→尾段）。不在图内的已登记宿主（空普查——不读不写通道，求值序无
  *     语义）按 HostId 全序追加在队尾，求值面一个不丢。</li>
- * <li><b>求值序号登记</b>（{@link #evalOrdinals}）：本遍按求值顺序给每宿主记 1..N 序号——
+ * <li><b>求值序号登记</b>（{@link #evalOrdinals}）：本遍按求值顺序给<b>真正走 ⑧–⑬</b> 的宿主记
+ *     1..N 序号——停机但仍登记的宿主（CncGearbox / PT 的 ⑤ if/else 形态）只跑尾段、不占号；
  *     登记册条目 31.1 的 {@code hosts} 求值序号列就此接线（控制台读上一已完成遍的序号：
  *     查询包在 tick 前段处理，先于本遍）。</li>
  * </ol>
@@ -79,10 +80,12 @@ import java.util.TreeSet;
  *     → the tail). Armed hosts outside the graph (an empty census — they neither read nor
  *     write channels, so their order position carries no semantics) append at the tail in
  *     HostId total order — not one evaluation lost.</li>
- * <li><b>Eval-ordinal registration</b> ({@link #evalOrdinals}): the pass stamps each host
- *     1..N in evaluation order — register entry 31.1's {@code hosts} evaluation-ordinal
- *     column wires up here (the console reads the last completed pass's ordinals: query
- *     packets are processed in the tick's prologue, ahead of this pass).</li>
+ * <li><b>Eval-ordinal registration</b> ({@link #evalOrdinals}): the pass stamps the hosts
+ *     that <b>genuinely run ⑧–⑬</b> 1..N in evaluation order — a host that is stopped but
+ *     still armed (the CncGearbox / PT ⑤ if/else shape) runs the tail only and takes no
+ *     number; register entry 31.1's {@code hosts} evaluation-ordinal column wires up here
+ *     (the console reads the last completed pass's ordinals: query packets are processed in
+ *     the tick's prologue, ahead of this pass).</li>
  * </ol>
  *
  * <p><b>The MC-decoupling boundary</b>: the order core (SCC + condensation + Kahn + cut-edge
@@ -228,7 +231,15 @@ public final class HostEvalPass {
         for (TopoStats.HostId id : fullOrder) {
             Armed a = byId.get(id);
             if (a == null) continue;   // 图内宿主本 tick 未走过前段（未 tick）：跳过 / an in-graph host that never ran its prologue this tick: skip
-            ordinals.put(id, i++);
+            // 求值序号只记真正走 ⑧–⑬ 的宿主（判定与 evalSegment 的 running 分叉同源）：CncGearbox /
+            // PT 停机时仍登记（⑤ if/else 形态落穿），求值段只跑尾段——不占号，hosts 列显示「—」。
+            // 不按普查是否为空过滤：运行中但普查为空的宿主照常求值、照常占号。
+            // The eval ordinal records only hosts that genuinely run ⑧–⑬ (the same criterion as
+            // evalSegment's running fork): a stopped CncGearbox / PT still arms (the ⑤ if/else
+            // fall-through) but its segment runs the tail only — no number, the hosts column shows
+            // "—". Never filtered on an empty census: a running host with an empty census still
+            // evaluates and still takes a number.
+            if (a.host.running) ordinals.put(id, i++);
             a.host.evalSegment(a.hooks, a.dimensionId);
         }
         evalOrdinals = Collections.unmodifiableSortedMap(ordinals);
