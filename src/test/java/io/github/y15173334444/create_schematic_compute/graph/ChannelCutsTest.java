@@ -199,7 +199,6 @@ class ChannelCutsTest {
         in.signalName = "busCh";
         in.signalBands = new java.util.ArrayList<>(List.of("b0"));
         var ev = new GraphEvaluator(g);
-        ev.setSignalBus(SignalBus.PORT);
 
         var m = new HashMap<HostId, ChannelCensus>();
         m.put(HA, rw(Set.of("busCh"), Set.of("busCh")));
@@ -217,10 +216,20 @@ class ChannelCutsTest {
                 ? (out.busInternalMap = new java.util.HashMap<>()) : out.busInternalMap,
             new ChannelOwner(null, out.id)), "手工注册 busCh");
 
+        // 生产次序：先 beginPass（求值遍起点）后 wrap（求值段内）。反过来的话此刻计划面还是空方案，
+        // wrap 原样返回裸端口——用例只能靠同图内 BUS_IN 在 Kahn 序上先于 BUS_OUT 求值（读到上一拍
+        // 写入的现值，恰与快照同值）通过，从未压到 SnapshotPort。
+        // Production order: beginPass (the pass head) before wrap (inside the segment). The other
+        // way round the plan face is still the empty plan and wrap returns the bare port as-is — the
+        // test would then pass only because BUS_IN evaluates ahead of BUS_OUT in the same graph's
+        // Kahn order (reading the previous tick's live write, coincidentally equal to the snapshot)
+        // and never reach the SnapshotPort.
+        ChannelCuts.beginPass(plan);
         ev.setSignalBus(ChannelCuts.wrap(SignalBus.PORT));
+        assertNotSame(SignalBus.PORT, ev.ctx.signalBus,
+            "有切边 = 快照感知包装已装进求值器 / with cuts the snapshot-aware wrapper is installed");
         // tick 1：被切读 = 快照缺席 → 0；写 b0=11；遍末快照捕获 busCh。
         // tick 1: the cut read = a snapshot miss → 0; writes b0=11; the pass-tail capture.
-        ChannelCuts.beginPass(plan);
         TopoStats.beginEvalContext(HA);
         try { ev.evaluate(List.of(), Map.of(), 0.05f, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0)); }
         finally { TopoStats.endEvalContext(null); }
@@ -229,15 +238,18 @@ class ChannelCutsTest {
         for (var e : plan.cutEdges()) snap.putIfAbsent(e.channel(), SignalBus.sampleForSnapshot(e.channel()));
         ChannelCuts.installSnapshot(snap);
 
-        // tick 2：CONST → 22；被切 BUS_IN 读 tick1 频段快照 b0=11（活跃表已是 22）。
-        // tick 2: CONST → 22; the cut BUS_IN reads tick 1's band snapshot b0=11 (the live
-        // table already carries 22).
+        // tick 2：CONST → 22；遍前把活跃表拨成快照里没有的 99（模拟同 tick 内先于 BUS_IN 的写入）——
+        // 被切 BUS_IN 必须读 tick1 频段快照 b0=11（裸端口会读到 99）。
+        // tick 2: CONST → 22; before the pass the live table is dialed to 99 (absent from the
+        // snapshot, standing in for a same-tick write ahead of BUS_IN) — the cut BUS_IN must read
+        // tick 1's band snapshot b0=11 (the bare port would read 99).
         src.params[0] = 22f;
+        out.busInternalMap.put("b0", 99f);
         ChannelCuts.beginPass(plan);
         TopoStats.beginEvalContext(HA);
         try { ev.evaluate(List.of(), Map.of(), 0.05f, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0)); }
         finally { TopoStats.endEvalContext(null); }
-        assertEquals(11f, ev.getNodeOutput(in.id, 0), 1e-4, "被切 BUS 读 = 上 tick 频段快照 11");
+        assertEquals(11f, ev.getNodeOutput(in.id, 0), 1e-4, "被切 BUS 读 = 上 tick 频段快照 11（非活跃表 99）");
         assertEquals(22f, SignalBus.getChannel("busCh").internalMap.get("b0"), 1e-4, "活跃表 = 22");
     }
 
