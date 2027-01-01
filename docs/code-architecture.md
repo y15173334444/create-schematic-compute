@@ -518,6 +518,7 @@ joiners have no pending ops and always load the authoritative graph.
 / Graph edits, blob uploads and AR panel moves require both proximity and an active editor session.
 - `ArPanelMoveRules` 在服务端检查拖动所有权和落点。`ArPanelOpRelay` 将图操作转给追踪面板的旁观者，排除已收到会话广播的编辑者。 / The server checks drag ownership and drop positions. Observers receive incremental edits once, excluding editors already served by the session.
 - `ArPanelSessions` 按维度与图坐标维护追踪者。普通编辑须靠近设备，远程编辑须打开同图的具体面板且距离 ≤16 格。服务端只用已加载的设备，卸载即撤权，重载后恢复旁观。 / The server tracks viewers per dimension and graph position. Remote edits require an open, matching panel within 16 blocks. Host unload revokes editing without forcing chunks. Reload restores spectator access.
+- `ArPanelEntity` 在服务端逐块面板检查图绑定。坐标无效，或已加载的区块内连续 100 tick 没有图宿主时，服务端回收面板。设备恢复或区块卸载会清零计时，计时不写入存档。 / The server removes a panel after 100 consecutive ticks with an invalid address or a confirmed missing host in a loaded chunk. Host recovery and chunk unload reset the timer. The timer is never persisted.
 - `ArPanelSessions` 按面板互斥，图编辑会话仍允许多人协作。`ArPanelBroadcast` 按面板和当前开屏核验订阅、限制流量。 / One operator per panel, with graph collaboration intact. `ArPanelBroadcast` validates the opening, viewer tracking and traffic budgets.
 - `ArPanelGraphSnapshot` 仅在追踪、加入或整图变化时发送。`ArPanelLiveSync` 将实时增量送达设备和面板的追踪者，每人一份。 / Send graph snapshots on tracking, join and full replacements. Live updates reach each device or panel watcher once.
 - `ControlSeatInputPacket` / `RadarLockPacket` — 仅距离检查 / distance only
