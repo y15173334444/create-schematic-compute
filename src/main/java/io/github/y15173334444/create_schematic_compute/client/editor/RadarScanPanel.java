@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.client.renderer.RadarBlockEntityRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -122,7 +123,7 @@ public final class RadarScanPanel {
             ? "gui.create_schematic_compute.radar.scan_radius_offscreen"
             : "gui.create_schematic_compute.radar.scan_sample_targets").getString();
         g.drawCenteredString(font, font.plainSubstrByWidth(caption, contentW), x + contentW / 2,
-            previewBaseY + PREVIEW_H + 3, NodeRenderer.CT);
+            previewBaseY + PREVIEW_H + 3, EditorTheme.get().textBright());
         drawLegendOverlay(g, font);
         g.enableScissor(x, viewportTop, x + w, viewportBottom);
         try {
@@ -153,7 +154,7 @@ public final class RadarScanPanel {
         for (int i = 0; i < LEGEND_KEYS.length; i++) {
             int ly = by + 2 + i * 10;
             g.fill(bx + 4, ly + 1, bx + 9, ly + 6, LEGEND_COLORS[i]);
-            g.drawString(font, font.plainSubstrByWidth(labels[i], maxW), bx + 12, ly, NodeRenderer.CT, false);
+            g.drawString(font, font.plainSubstrByWidth(labels[i], maxW), bx + 12, ly, EditorTheme.get().textBright(), false);
         }
     }
 
