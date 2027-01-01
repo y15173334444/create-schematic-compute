@@ -33,30 +33,47 @@ class AudioMixerShapingPerfTest {
     private static final int VOICES = 800;
     private static final int BLOCK = CscAudioStream.BUFFER_FRAMES;   // 3528 = 80 ms
     private static final int WARMUP = 3, MEASURE = 10, ROUNDS = 3;
+    /**
+     * 满载样本长度 = 一轮 WARMUP+MEASURE 块 + 2：{@code render} 插值要读 idx+1，
+     * {@code idx >= len-1} 即断音、块末 {@code pos >= len-1} 即移除。
+     * <p>Full-load sample length = one round of WARMUP+MEASURE blocks + 2: {@code render}
+     * interpolates against idx+1, goes silent at {@code idx >= len-1}, and removes the voice
+     * at block end once {@code pos >= len-1}.</p>
+     */
+    private static final int FULL_LOAD_FRAMES = (WARMUP + MEASURE) * BLOCK + 2;
 
-    /** 1 秒正弦样本（音符盒采样的现实长度），幅度 0.5。 */
-    private static float[] sample() {
-        float[] s = new float[AudioMixer.SAMPLE_RATE];
+    /** 正弦样本，幅度 0.5；长度由调用方定（1 s 或满载）。 / Sine sample at amplitude 0.5; the caller picks the length (1 s or full-load). */
+    private static float[] sample(int frames) {
+        float[] s = new float[frames];
         for (int i = 0; i < s.length; i++)
             s[i] = 0.5f * (float) Math.sin(2 * Math.PI * 220 * i / AudioMixer.SAMPLE_RATE);
         return s;
     }
 
-    private static AudioMixer build(float[] lut) {
+    private static AudioMixer build(float[] lut, int frames) {
         AudioMixer m = new AudioMixer();
-        float[] s = sample();
+        float[] s = sample(frames);
         for (int i = 0; i < VOICES; i++)
             m.scheduleAtFrame(0, s, AudioMixer.SAMPLE_RATE, 1.0, 0.3f, 0.3f, i, false, lut);
         return m;
     }
 
-    /** 渲染 MEASURE 块，返回每块平均毫秒（单轮）。 / Renders MEASURE blocks, returns the per-block mean in ms (one round). */
+    /**
+     * 渲染 MEASURE 块，返回每块平均毫秒（单轮）；停表后断言声部全程满载。
+     * <p>Renders MEASURE blocks and returns the per-block mean in ms (one round);
+     * asserts the voices stayed at full load after the clock has stopped.</p>
+     */
     private static double msPerBlockOnce(AudioMixer m) {
         float[] out = new float[BLOCK * 2];
         for (int i = 0; i < WARMUP; i++) m.render(out, BLOCK);
         long t0 = System.nanoTime();
         for (int i = 0; i < MEASURE; i++) m.render(out, BLOCK);
-        return (System.nanoTime() - t0) / 1e6 / MEASURE;
+        long ns = System.nanoTime() - t0;
+        // 满载守卫：计时窗内声部耗尽 = 测的是静音成本。断言在停表之后，不进计时。
+        // Full-load guard: voices exhausted inside the timed window would time silence.
+        // Asserted after the clock stops — kept out of the timing.
+        assertEquals(VOICES, m.activeVoices());
+        return ns / 1e6 / MEASURE;
     }
 
     /** 轮中位（拷贝后排序——不污染原数组，打印保持轮次原序）。 / Round median (sorts a copy — the printed rounds keep their true order). */
@@ -72,13 +89,16 @@ class AudioMixerShapingPerfTest {
         float[] lut = AudioCurve.buildLut(new float[]{0f, 0.5f, 1f}, new float[]{0f, 0.6f, 1.2f});
         double[] plainRounds = new double[ROUNDS], shapedRounds = new double[ROUNDS];
         for (int r = 0; r < ROUNDS; r++) {
-            // 每轮重建混音器：800 声部的 1 s 样本在 13 块（≈1.04 s）内播完即被移除——
-            // 复用混音器的第二三轮测的是静音成本，中位会挑中它 = 钉子变空气。
-            // Rebuild per round: the 800 one-second voices are exhausted and removed
-            // within 13 blocks (~1.04 s), so rounds 2+ on a reused mixer measure
-            // silence — and the median would pick exactly that (the pin turns to air).
-            AudioMixer plainMixer = build(null);
-            AudioMixer shapedMixer = build(lut);
+            // 每轮重建：满载样本只够一轮（WARMUP+MEASURE 块），复用混音器的下一轮从首块起
+            // 就是静音，中位会挑中它 = 钉子变空气。（旧版 1 s 样本短于一轮：13 块 ≈ 1.04 s，
+            // 每轮末块断音 1765 帧、声部归零。）
+            // Rebuild per round: the full-load sample covers exactly one round (WARMUP+MEASURE
+            // blocks), so the next round on a reused mixer times silence from its first block —
+            // and the median would pick exactly that (the pin turns to air). (The old 1 s sample
+            // was shorter than a round: 13 blocks ≈ 1.04 s, so each round's last block went
+            // silent for 1765 frames and the voices dropped to zero.)
+            AudioMixer plainMixer = build(null, FULL_LOAD_FRAMES);
+            AudioMixer shapedMixer = build(lut, FULL_LOAD_FRAMES);
             plainRounds[r] = msPerBlockOnce(plainMixer);   // 交错 = plain/shaped 同窗采样 / interleaved = same-window sampling
             shapedRounds[r] = msPerBlockOnce(shapedMixer);
         }
@@ -108,7 +128,10 @@ class AudioMixerShapingPerfTest {
     void scheduleCacheHits() {
         float[] lut = AudioCurve.buildLut(new float[]{0f, 0.5f, 1f}, new float[]{0f, 0.6f, 1.2f});
         long t0 = System.nanoTime();
-        build(lut);   // 800 声部共享同一 (样本, LUT) → 一次烘焙 / one bake for the shared pair
+        // 1 s 样本（音符盒采样的现实长度），800 声部共享同一 (样本, LUT) → 一次烘焙。
+        // 1 s sample (a realistic note-block length); 800 voices share one (sample, LUT) pair,
+        // so a single bake must serve them all.
+        build(lut, AudioMixer.SAMPLE_RATE);
         double ms = (System.nanoTime() - t0) / 1e6;
         System.out.printf("[perf] schedule %d shaped voices = %.2f ms%n", VOICES, ms);
         // 60 ms = 慢机 2× 余量；逐音符重烘信号（~100+ ms 且随主机同比例缩放）仍在牙下。
