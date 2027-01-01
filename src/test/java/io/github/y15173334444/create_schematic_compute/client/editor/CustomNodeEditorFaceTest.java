@@ -85,14 +85,14 @@ class CustomNodeEditorFaceTest {
     }
 
     @Test
-    @DisplayName("⑤ 菜单：注册表展开（visibleCount CUSTOM 分支 + hoveredCustomId 贯穿两类循环）")
+    @DisplayName("⑤ 菜单：注册表展开（宿主名单 + 两种视图共用命中条目）")
     void menuExpandsRegistry() throws Exception {
         String t = read(MENU);
-        assertTrue(t.contains("cat == NodeCategory.CUSTOM"), "visibleCount/条目循环的 CUSTOM 分支在");
+        assertTrue(t.contains("cat == NodeCategory.CUSTOM"), "条目循环的 CUSTOM 分支在");
         // 预览磁贴批：浏览/搜索共用一条磁贴循环，CUSTOM 条目在循环内回填 id。
         // Preview-tile batch: browse/search share one tile loop; a CUSTOM entry backfills its id there.
         assertTrue(t.contains("hoveredCustomId = pe.customId();"), "磁贴循环回填 hoveredCustomId");
-        assertTrue(t.contains("registeredIds()"), "条目源 = 注册表");
+        assertTrue(t.contains("CustomNodeRegistry.get(id)"), "条目源 = 注册表");
     }
 
     @Test
@@ -101,44 +101,23 @@ class CustomNodeEditorFaceTest {
         String t = read(MENU);
         assertTrue(t.contains("if (cat == NodeCategory.CUSTOM) continue;"),
             "搜索收集循环必须跳过 CUSTOM 类（哨兵混入 = customIds 游标越界）");
-        assertTrue(t.contains("searchHitCustomIds(rawFilter)"), "自定义段走原始 filter 门（非 combined）");
+        assertTrue(t.contains("searchCustomEntries(rawFilter)"), "自定义段走原始 filter 门（非 combined）");
         assertFalse(t.contains("customCursor"), "游标复用形态退役（两段独立循环）");
         // 预览磁贴批：内置命中与自定义命中追加进同一 items 列表（布局单源 = 同一索引空间）。
         // Preview-tile batch: built-in and custom hits append into the same items list
         // (one layout source = one index space).
-        assertTrue(t.contains("items.add(new Entry(NodeType.CUSTOM, id"), "两段共享同一布局条目表");
+        assertTrue(t.contains("items.addAll(searchCustomEntries(rawFilter))"), "两段共享同一布局条目表");
     }
 
     @Test
-    @DisplayName("⑧ 批 D 菜单名单：三处 CUSTOM 计数/条目/搜索同源 rosteredCustomIds；宿主键注入链")
+    @DisplayName("⑧ 菜单从编辑器获得宿主键，浏览和搜索共用准入过滤")
     void menuRosterSingleSource() throws Exception {
         String m = read(MENU);
-        assertTrue(m.contains("rosteredCustomIds()"), "菜单 CUSTOM 计数/条目/搜索走同一名单快照");
-        // 审查修复（批 D）：浏览模式条目循环同样走单源——registeredIds() 全文件只许出现
-        // 在 rosteredCustomIds() 内（多于一处 = 有直连注册表的旁路，(c)1 家族回潮口）。
-        // Review fix (batch D): the browse entry loop rides the same source —
-        // registeredIds() may appear exactly once in the file (inside
-        // rosteredCustomIds()); more than one = a direct-registry bypass, the (c)1
-        // family's return path.
-        // 剥离 // 行注释后计数（注释里提及该名不算旁路）。
-        // Count after stripping // line comments (a mention in prose is not a bypass).
-        var codeOnly = new StringBuilder();
-        for (String ln : m.split("\n", -1)) {
-            int c = ln.indexOf("//");
-            codeOnly.append(c >= 0 ? ln.substring(0, c) : ln).append('\n');
-        }
-        assertEquals(1, codeOnly.toString().split("registeredIds()", -1).length - 1,
-            "registeredIds() must appear exactly once in code (inside rosteredCustomIds) — no direct-registry bypass");
-        assertTrue(m.contains("new ArrayList<>(rosteredCustomIds())"),
-            "the browse-mode entry list builds from the rostered snapshot");
         assertTrue(m.contains("CustomNodeRoster.forHost(rosterHost)"), "名单源 = CustomNodeRoster.forHost(宿主键)");
         assertTrue(m.contains("public void setRosterHost(String hostKey)"), "宿主键注入口在");
-        // 高度预计算与条目循环必须同源（(c)1 同型错位防线：高度数 ≠ 条目数 = 网格越界家族）。
-        // The height precompute and the entry loops must share one source (the (c)1 family
-        // of cursor misalignment: height count ≠ entry count = grid overrun).
-        int vc = m.indexOf("private int visibleCount");
-        int rci = m.indexOf("rosteredCustomIds().size()");
-        assertTrue(vc >= 0 && rci > vc, "visibleCount CUSTOM 分支按名单计数");
+        // 两种菜单的实际条目和类别隔离由 NodeAddMenuCategoryTest 验证。
+        // NodeAddMenuCategoryTest verifies the actual entries and category isolation in both views.
+        assertFalse(m.contains("registeredIds()"), "菜单不能绕过宿主名单直接枚举全体注册节点");
         String e = read(EDITOR);
         assertTrue(e.contains("renderer.setRosterHost(hostKey)"), "编辑器经渲染器门面下发宿主键");
         String scr = read("src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/AbstractGraphScreen.java");

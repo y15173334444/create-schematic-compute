@@ -57,6 +57,32 @@ public final class CustomNodes {
     }
 
     /**
+     * 在提供方模组构造期，先用 {@link #register} 注册节点，再一次性声明节点库中的一个
+     * 独立分类及其全部成员。同一模组可声明多个分类，每个节点最多属于一个分类。
+     * 未指定分类的节点仍显示在「自定义」下。分类只影响展示，宿主准入仍需逐个调用
+     * {@link #admitToHost}。登记失败时不会更改任何分类。
+     *
+     * <p>During mod construction, call {@link #register} for each node, then declare a
+     * node library category with all its members in one call. A mod may declare multiple
+     * categories. Each node belongs to at most one and defaults to “Custom”. Categories
+     * only affect presentation. Call {@link #admitToHost} separately for each node.
+     * A failed registration leaves all categories unchanged.</p>
+     *
+     * @param categoryId 稳定的小写分类 ID（{@code modid:path}）/ stable lowercase category ID
+     *                   ({@code modid:path})
+     * @param translationKey 附属语言文件中的分类标题键 / category title key in the addon's language files
+     * @param nodeIds 同命名空间下至少一个已注册节点的 ID / one or more registered node IDs in the same namespace
+     * @throws IllegalArgumentException 分类 ID 无效、翻译键为空、成员列表为空或含重复、未注册或
+     *         跨命名空间的节点 / invalid category ID, blank translation key, empty member list,
+     *         duplicate member, unregistered node or namespace mismatch
+     * @throws IllegalStateException 分类 ID 已登记或节点已有分类 / the category ID is taken or
+     *         a node already has a category
+     */
+    public static void registerCategory(String categoryId, String translationKey, String... nodeIds) {
+        CustomNodeRegistry.registerCategory(categoryId, translationKey, nodeIds);
+    }
+
+    /**
      * 把已注册的节点 id 登记进目标宿主的准入名单（名单制：默认拒绝、显式登记）。
      * 在提供方模组构造期、{@link #register} 之后调用；重复登记幂等。id 未注册抛
      * {@link IllegalArgumentException}（防手误：名单里躺一个不存在的形状是提供方 bug）。
