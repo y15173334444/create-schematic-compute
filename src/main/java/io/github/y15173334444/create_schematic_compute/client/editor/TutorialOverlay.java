@@ -21,8 +21,9 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Tuto
 /** 一次教程拥有自己的画布、对白与播放时钟。渲染器只从屏幕读取视口尺寸。
  *  Each lesson owns its canvas, dialogue and clock. The renderer uses the screen for viewport bounds only. */
 final class TutorialOverlay {
-    final TutorialLesson lesson;
-    private final TutorialCanvas canvas;
+    TutorialLesson lesson;
+    private TutorialCanvas canvas;
+    private final Screen screen;
     private final TutorialPortrait portrait = new TutorialPortrait();
     private final TutorialSpeech dialogue = new TutorialSpeech();
     private TutorialEntrance entrance;
@@ -36,6 +37,7 @@ final class TutorialOverlay {
     private double mouseX, mouseY;
 
     TutorialOverlay(Screen screen, boolean first, NodeTutorial course) {
+        this.screen = screen;
         lesson = new TutorialLesson(course);
         current = lesson.lineKey();
         canvas = new TutorialCanvas(screen, course);
@@ -159,15 +161,17 @@ final class TutorialOverlay {
             case PANEL_START, PANEL_PRACTICE -> "panel.skip";
             case RESULT -> !dialogue.revealed() ? "reveal" : lesson.atEnd() ? "finish" : "next";
             case PANEL_INVITE, INVITE -> "try";
-            case PASSED -> "finish";
+            case PASSED -> continueLabel();
             case PRACTICE -> null;
             default -> dialogue.revealed() ? "next" : "reveal";
         };
         if (lesson.phase() == PANEL_OPEN || lesson.phase() == PANEL_INVITE)
-            layout.first().button(g, font, text("panel.wiring"), mx, my, false);
+            layout.first().button(g, font, text(lesson.course().demo().isEmpty() ? "panel.preview" : "panel.wiring"),
+                mx, my, false);
+        if (lesson.writingFormula()) layout.first().button(g, font, text("formula.check"), mx, my, true);
         if (lesson.canReplay()) layout.first().button(g, font, text("again"), mx, my, false);
-        if (lesson.phase() == INVITE) layout.first().button(g, font, text("finish"), mx, my, false);
-        if (primary != null) layout.last().button(g, font, text(primary), mx, my, true);
+        if (lesson.phase() == INVITE) layout.first().button(g, font, text(continueLabel()), mx, my, false);
+        if (primary != null) layout.last().button(g, font, text(primary), mx, my, !lesson.writingFormula());
     }
 
     // 目标与操作各自成行或并排，切换步骤不改变画布，也不拆散按键序列。
@@ -176,13 +180,12 @@ final class TutorialOverlay {
         var t = EditorTheme.get();
         Box box = layout.caption();
         String fullGoal = I18n.get(lesson.captionKey());
-        if (lesson.phase() == PANEL_DEMO || lesson.phase() == PANEL_PRACTICE) {
-            var panel = lesson.course().panel();
-            int count = lesson.phase() == PANEL_DEMO ? panel.demo().size() : panel.goals().size();
+        if (lesson.phase() == PANEL_DEMO || lesson.phase() == PANEL_PRACTICE && !lesson.writingFormula()) {
+            int count = lesson.panelSteps();
             fullGoal = (lesson.panelStep() + 1) + "/" + count + "  " + fullGoal;
         }
         String goal = fit(font, fullGoal, box.w());
-        String hint = "";
+        String hint = lesson.writingFormula() ? text("formula.shortcut") : "";
         if (lesson.phase() == INTRO || lesson.phase() == PREDICT || lesson.phase() == PANEL_OPEN)
             hint = text("observe");
         if (lesson.phase() == PRACTICE) {
@@ -269,6 +272,23 @@ final class TutorialOverlay {
         }
     }
 
+    private String continueLabel() {
+        return SignalTutorials.next(lesson.course()) == null ? "finish" : "signal.next";
+    }
+
+    private boolean nextOrFinish() {
+        var next = lesson.nextExample();
+        if (next == null) return true;
+        lesson = next;
+        canvas = new TutorialCanvas(screen, lesson.course());
+        var area = layout.canvas();
+        canvas.layout(area.x(), area.y(), area.w(), area.h());
+        previous = Long.MIN_VALUE;
+        remainder = step = historyOffset = 0;
+        syncLine();
+        return false;
+    }
+
     private void advance() {
         if (!dialogue.revealed()) dialogue.reveal();
         else lesson.advance();
@@ -277,6 +297,10 @@ final class TutorialOverlay {
 
     boolean key(int key, int mods) {
         if (entrance != null || history) return false;
+        if (lesson.phase() == PANEL_PRACTICE && canvas.panelKey(key, mods, lesson)) {
+            syncLine();
+            return false;
+        }
         if (key == GLFW.GLFW_KEY_SPACE && !canvas.dragging()) {
             advance();
             return false;
@@ -288,6 +312,11 @@ final class TutorialOverlay {
             deleteStep(key, mask, mouseX, mouseY);
         }
         return false;
+    }
+
+    void typed(char ch) {
+        if (entrance == null && !history && lesson.phase() == PANEL_PRACTICE)
+            canvas.panelTyped(ch, lesson);
     }
 
     // 仅匹配本课的删线操作，不能向真实编辑器的快捷键缓冲写入按键。
@@ -326,14 +355,16 @@ final class TutorialOverlay {
         }
         if (history) return false;
         if (x < layout.left()) {
-            if (lesson.phase() == PRACTICE && deleteStep(EditorKeys.mouseStepKey(button), 0, x, y)) return false;
+            if (lesson.phase() == PRACTICE && !canvas.overSampleTable(x, y, lesson)
+                    && deleteStep(EditorKeys.mouseStepKey(button), 0, x, y)) return false;
             canvas.click(x, y, button, lesson);
             syncLine();
         } else if (button == 0 && !canvas.dragging()) {
             if (layout.speech().has(x, y)) advance();
             else if (layout.first().has(x, y)) {
-                if (lesson.phase() == INVITE) return true;
-                if (lesson.phase() == PANEL_OPEN || lesson.phase() == PANEL_INVITE) lesson.skipPanel();
+                if (lesson.phase() == INVITE) return nextOrFinish();
+                if (lesson.writingFormula()) canvas.submitFormula(lesson);
+                else if (lesson.phase() == PANEL_OPEN || lesson.phase() == PANEL_INVITE) lesson.skipPanel();
                 else lesson.replay();
             } else if (lesson.phase() != PRACTICE && layout.last().has(x, y)) {
                 switch (lesson.phase()) {
@@ -344,7 +375,7 @@ final class TutorialOverlay {
                         if (lesson.atEnd() && dialogue.revealed()) return true;
                         advance();
                     }
-                    case PASSED -> { return true; }
+                    case PASSED -> { return nextOrFinish(); }
                     default -> advance();
                 }
             }

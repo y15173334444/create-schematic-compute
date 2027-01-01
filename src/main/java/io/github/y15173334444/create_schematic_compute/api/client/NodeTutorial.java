@@ -55,8 +55,9 @@ public record NodeTutorial(String target, List<Node> nodes, List<Wire> initial, 
      * 同列节点按声明顺序从上到下排列。自定义节点使用已注册的默认参数。
      * Nodes in a column stack in declaration order. Custom nodes use registered defaults.
      * @param key 示例图内唯一的节点名 / unique local node key
-     * @param typeId 同命名空间的自定义节点 ID 或 {@code const/add/sub/mul/div}
-     *               / a custom node ID in the same namespace or one of those built-ins
+     * @param typeId 同命名空间的自定义节点 ID，或下列内置示例节点之一
+     *               / a custom node ID in the same namespace, or one of these built-in helpers
+     *               {@code const/add/sub/mul/div/mod/pow/root/abs/interp/ceil/floor/gt/lt/eq/ge/le}
      * @param column 非负列号，左小右大 / non-negative column, increasing to the right
      * @param value 常量的有限值，其他节点传 0 / finite constant value, zero for other nodes
      */

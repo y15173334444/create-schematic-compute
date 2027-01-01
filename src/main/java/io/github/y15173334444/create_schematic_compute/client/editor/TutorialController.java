@@ -10,6 +10,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialUi.*;
 
@@ -89,10 +90,19 @@ final class TutorialController {
             // 复用本帧绘制时的悬停命中，避免逐帧重算整个节点库布局。
             // Reuse the drawing pass instead of laying out the library twice per frame.
             return ed.renderer.isMenuHit(mx, my)
-                ? resolve(true, 0, ed.selectedMenuType, ed.renderer.lastCustomMenuId()) : null;
+                ? resolve(true, 0, ed.selectedMenuType, ed.renderer.lastCustomMenuId(), ed.nodeFilter) : null;
         }
         var node = ed.hits.hitNode(mx, my);
-        return node == null ? null : resolve(false, node.id, node.type, node.customId);
+        return node == null ? null : resolve(false, node.id, node.type, node.customId, ed.nodeFilter);
+    }
+
+    // 设备专用课遵守当前图的过滤器，包括旧图中残留的节点。
+    // Enforce host-specific admission even for nodes left in legacy graphs.
+    static TutorialHold.Target resolve(boolean library, int id, NodeType type, String customId, Predicate<NodeType> filter) {
+        if ((type == NodeType.SPEED_CTRL || type == NodeType.POSITION || InputTutorials.course(type) != null
+                || DisplayTutorials.course(type) != null)
+                && (filter == null || !filter.test(type))) return null;
+        return resolve(library, id, type, customId);
     }
 
     static TutorialHold.Target resolve(boolean library, int id, NodeType type, String customId) {
@@ -152,7 +162,12 @@ final class TutorialController {
         return keys.remove(key) || active();
     }
 
-    boolean typed(char ch) { return active() || hold.held() && (ch == 'w' || ch == 'W'); }
+    boolean typed(char ch) {
+        if (!active()) return hold.held() && (ch == 'w' || ch == 'W');
+        // 未聚焦或输入无效也由教程吞掉字符。 / Capture even unfocused or invalid input here.
+        overlay.typed(ch);
+        return true;
+    }
 
     boolean click(double mx, double my, int button, int width, int height) {
         cancelHold();

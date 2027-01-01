@@ -2,6 +2,8 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
+import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -22,6 +24,14 @@ final class TutorialLesson {
     static final long DEMO_MS = 2400;
 
     private final NodeTutorial course;
+    // 公式、标签和颜色练习不依赖浮点参数。 / Script, label and color exercises need no float slots.
+    record Setup(List<Line> lines, Line invite, Line task, Line success) {}
+    private final Setup exercise;
+    private final List<Line> setup;
+    private String label = DisplayTutorials.TEXT_SAMPLE;
+    private final String fixedWireHint;
+    private final boolean scriptedPaths;
+    private final TutorialTiming timing;
     private final List<Wire> example = new ArrayList<>();
     private final Map<Map<Port, Port>, Scene> scenes = new HashMap<>();
     private final Map<Port, Port> wires = new LinkedHashMap<>();
@@ -35,12 +45,41 @@ final class TutorialLesson {
     private Scene scene;
 
     TutorialLesson(NodeTutorial course) {
+        this(course, null);
+    }
+
+    private TutorialLesson(NodeTutorial course, TutorialLesson previous) {
         this.course = course;
+        timing = TimingTutorials.playback(course);
+        var part = SignalTutorials.example(course);
+        fixedWireHint = part != null ? "line.signal.fixed" : timing != null ? "line.timing.fixed"
+            : course == InputTutorials.course(NodeType.SPLIT) ? "line.split.fixed"
+            : course == SpatialTutorials.POSE_CONVERT ? "line.pose_convert.fixed" : null;
+        scriptedPaths = fixedWireHint != null || course == AngleTutorials.DIRECTION
+            || course == SpatialTutorials.POSITION || InputTutorials.contains(course) || DisplayTutorials.contains(course);
+        exercise = course == FormulaTutorial.COURSE
+            ? new Setup(FormulaTutorial.SETUP, FormulaTutorial.INVITE, FormulaTutorial.TASK, FormulaTutorial.SUCCESS)
+            : DisplayTutorials.setup(course);
+        setup = exercise != null ? exercise.lines()
+            : part != null && part.hasSetup() ? TutorialSignalSetup.lines(part.type()) : List.of();
+        if (previous != null) {
+            lines.addAll(previous.history());
+            cue = previous.cue;
+        }
         example.addAll(course.initial());
         for (var demo : course.demo()) example.add(demo.wire());
         for (Scene item : course.scenes()) scenes.put(TutorialGraphs.wiring(item.wires()), item);
-        if (course.panel() == null) startGraph();
+        if (!setup.isEmpty()) show(Phase.PANEL_OPEN, setup.getFirst(), EXPLAIN);
+        else if (course.panel() == null) startGraph();
         else show(Phase.PANEL_OPEN, course.panel().open(), EXPLAIN);
+    }
+
+    // 切换示例保留对白和动作序号，接线与相机重新开始。
+    // Carry history and animation cues across examples, leaving wiring and camera behind.
+    TutorialLesson nextExample() {
+        if (phase != Phase.INVITE && phase != Phase.PASSED) return null;
+        var next = SignalTutorials.next(course);
+        return next == null ? null : new TutorialLesson(next, this);
     }
 
     private void startGraph() {
@@ -52,7 +91,11 @@ final class TutorialLesson {
     Phase phase() { return phase; }
     Map<Port, Port> connections() { return connections; }
     Port source(Port input) { return wires.get(input); }
-    String readout() { return scene == null ? "" : scene.readout(); }
+    TutorialTiming timing() { return timing; }
+    String readout() {
+        if (timing != null && timing.active()) return Integer.toString(timing.output());
+        return scene == null ? "" : scene.readout();
+    }
     String captionKey() { return caption; }
     String lineKey() { return lines.getLast(); }
     List<String> history() { return Collections.unmodifiableList(lines); }
@@ -66,6 +109,13 @@ final class TutorialLesson {
         };
     }
     int panelStep() { return step; }
+    boolean writingFormula() { return course == FormulaTutorial.COURSE && phase == Phase.PANEL_PRACTICE; }
+
+    int panelSteps() {
+        if (exercise != null && phase == Phase.PANEL_PRACTICE) return 1;
+        if (!setup.isEmpty()) return setup.size() - 2;
+        return phase == Phase.PANEL_PRACTICE ? course.panel().goals().size() : course.panel().demo().size();
+    }
     boolean demonstrating() { return phase == Phase.DEMO || phase == Phase.PANEL_DEMO; }
     void fitNarration(long speechMs) {
         if (demonstrating()) durationMs = Math.max(DEMO_MS, speechMs + 120);
@@ -91,6 +141,7 @@ final class TutorialLesson {
     }
 
     private void resetGraph() {
+        if (timing != null) timing.select(null);
         wires.clear();
         for (Wire wire : course.initial()) wires.put(wire.to(), wire.from());
         scene = scenes.get(wires);
@@ -115,7 +166,8 @@ final class TutorialLesson {
         switch (phase) {
             case PANEL_OPEN -> startPanelDemo();
             case PANEL_RESULT -> {
-                if (course.panel().goals().isEmpty()) startGraph();
+                if (exercise != null) show(Phase.PANEL_INVITE, exercise.invite(), LISTEN);
+                else if (!setup.isEmpty() || course.panel().goals().isEmpty()) startGraph();
                 else show(Phase.PANEL_INVITE, course.panel().invite(), LISTEN);
             }
             case PANEL_PASSED -> startGraph();
@@ -142,13 +194,13 @@ final class TutorialLesson {
     private void panelAdjustment() {
         demoMs = 0;
         durationMs = DEMO_MS;
-        show(Phase.PANEL_DEMO, course.panel().demo().get(step).line(), EXPLAIN);
+        show(Phase.PANEL_DEMO, setup.isEmpty() ? course.panel().demo().get(step).line() : setup.get(step + 1), EXPLAIN);
     }
 
     private void finishPanelDemo() {
-        step = course.panel().demo().size();
+        step = panelSteps();
         demoMs = durationMs;
-        show(Phase.PANEL_RESULT, course.panel().result(), EXPLAIN);
+        show(Phase.PANEL_RESULT, setup.isEmpty() ? course.panel().result() : setup.getLast(), EXPLAIN);
     }
 
     void skipPanel() {
@@ -158,11 +210,32 @@ final class TutorialLesson {
     void expandPanel() {
         if (phase == Phase.PANEL_OPEN) startPanelDemo();
         else if (phase == Phase.PANEL_START)
-            show(Phase.PANEL_PRACTICE, course.panel().goals().getFirst().task(), LISTEN);
+            show(Phase.PANEL_PRACTICE, exercise != null
+                ? exercise.task() : course.panel().goals().getFirst().task(), LISTEN);
     }
 
-    // 松手时才判定。拖过目标刻度不算完成，允许作者按滑轨精度设置容差。
-    // Check on release, not while crossing a target. Each goal can allow for track precision.
+    void checkFormula(GraphNode draft) {
+        if (!writingFormula()) return;
+        String error = FormulaTutorial.problem(draft);
+        if (error == null) show(Phase.PANEL_PASSED, exercise.success(), CORRECT);
+        else speak(phase, error, RETRY);
+    }
+
+    String label() { return label; }
+
+    void checkDisplay(GraphNode draft) {
+        if (phase != Phase.PANEL_PRACTICE || exercise == null || !DisplayTutorials.contains(course)
+                || !draft.type.id.equals(course.target())) return;
+        if (draft.type == NodeType.TEXT ? draft.displayText.isBlank() : draft.textColor != DisplayTutorials.GOLD) {
+            speak(phase, TutorialUi.PREFIX + "line." + course.target() + ".retry", RETRY);
+            return;
+        }
+        if (draft.type == NodeType.TEXT) label = draft.displayText;
+        show(Phase.PANEL_PASSED, exercise.success(), CORRECT);
+    }
+
+    // 数字框按回车确认，其他控件松手后判定。拖过目标刻度不算完成。
+    // Check numbers on Enter and other controls on release. Crossing a tick alone does not count.
     void checkPanel(float value) {
         if (phase != Phase.PANEL_PRACTICE) return;
         var goals = course.panel().goals();
@@ -182,11 +255,12 @@ final class TutorialLesson {
     }
 
     void tick(long deltaMs) {
+        if (timing != null) timing.tick(deltaMs);
         if (!demonstrating() || deltaMs <= 0) return;
         while (deltaMs >= durationMs - demoMs) {
             deltaMs -= durationMs - demoMs;
             if (phase == Phase.DEMO) landWire();
-            else if (++step < course.panel().demo().size()) panelAdjustment();
+            else if (++step < panelSteps()) panelAdjustment();
             else finishPanelDemo();
             if (!demonstrating()) return;
         }
@@ -199,6 +273,7 @@ final class TutorialLesson {
         scene = scenes.get(wires);
         if (++step == course.demo().size()) {
             demoMs = durationMs;
+            if (timing != null) timing.select(scene);
             show(Phase.RESULT, course.result(), EXPLAIN);
         } else {
             demoMs = 0;
@@ -245,23 +320,38 @@ final class TutorialLesson {
 
     void connect(Port from, Port to) {
         if (phase != Phase.PRACTICE || from == null || to == null) return;
-        if (from.node().equals(to.node())) {
+        // 保护上游，坐标课只接受指定的行。附属课程仍可声明稀疏的部分解。
+        // Protect upstream routes and limit coordinate exercises to the named rows. Addons can use sparse scenes.
+        if (from.node().equals(to.node()) || scriptedPaths
+                && scenes.keySet().stream().noneMatch(s -> from.equals(s.get(to)))) {
             invalidWire();
+        } else if (fixedInput(to)) {
+            speak(phase, TutorialUi.PREFIX + fixedWireHint, RETRY);
         } else if (wires.containsKey(to)) {
             String key = scene != null && !scene.occupied().isEmpty() ? scene.occupied() : course.practice().occupied();
             speak(phase, key, RETRY);
+        } else if (!wires.isEmpty() && DisplayTutorials.singleWire(course)) {
+            speak(phase, TutorialUi.PREFIX + "line.display.single", RETRY);
         } else {
             wires.put(to, from);
             react();
         }
     }
 
+    private boolean fixedInput(Port input) {
+        return fixedWireHint != null && course.initial().stream().anyMatch(w -> w.to().equals(input));
+    }
+
     void disconnect(Port input) {
-        if (phase == Phase.PRACTICE && wires.remove(input) != null) react();
+        if (phase != Phase.PRACTICE) return;
+        if (fixedInput(input)) {
+            speak(phase, TutorialUi.PREFIX + fixedWireHint, RETRY);
+        } else if (wires.remove(input) != null) react();
     }
 
     private void react() {
         scene = scenes.get(wires);
+        if (timing != null) timing.select(scene);
         if (scene == null) {
             // 作者不必枚举全部排列。未列出的部分解仍可继续，错误的线可随时删除。
             // Sparse scripts need not enumerate every permutation. Keep partial attempts editable.

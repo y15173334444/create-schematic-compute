@@ -8,7 +8,9 @@ import io.github.y15173334444.create_schematic_compute.client.editor.WireGeometr
 import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.SpatialIndex;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -20,7 +22,11 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Edit
 final class TutorialPanelControls {
     // 开关直接绑定参数，摇杆的两轴共享一个命中框。
     // Toggles use the parameter alone. Both axes of a pad share its hit box.
-    record Control(int row, int slot, CustomWidget widget, CustomPad pad) {}
+    record Control(int row, int slot, CustomWidget widget, CustomPad pad, boolean numeric) {
+        Control(int row, int slot, CustomWidget widget, CustomPad pad) {
+            this(row, slot, widget, pad, false);
+        }
+    }
 
     private final GraphNode node;
     private final CustomNodeType spec;
@@ -28,15 +34,40 @@ final class TutorialPanelControls {
     private final int width, viewHeight, contentHeight;
     private SpectatorEditState preview;
     private Control active;
+    private Control editing;
+    private String draft;
+    private int caret;
     private boolean scrolling;
     private int scroll, lastY;
 
     TutorialPanelControls(GraphNode node) {
         this.node = node;
-        spec = CustomNodeRegistry.get(node.customId);
+        spec = node.type == NodeType.CUSTOM ? CustomNodeRegistry.get(node.customId) : null;
         width = NodeRenderer.nw(node);
-        viewHeight = SpatialIndex.customEditViewHeight(spec);
-        contentHeight = SpatialIndex.customEditContentHeight(spec);
+        viewHeight = SpatialIndex.editHeight(node);
+        contentHeight = spec == null ? viewHeight : SpatialIndex.customEditContentHeight(spec);
+        if (spec == null) {
+            switch (node.type) {
+                case PID, PID_POWER, CLAMP, MAP, DELAY, PULSE_EXTEND, LOOP, FUSE, ROUND, DIRECTION,
+                        POSITION, ACCUMULATOR, INTEGRATOR -> {
+                    for (int i = 0; i < node.type.editableParamCount(); i++)
+                        controls.put(node.type.paramNames[i], new Control(i, i, null, null, true));
+                }
+                // 图像三行数字框不带参数引脚，后两行切换方向。俯仰梯只有两行步进器。
+                // The three image fields have no pins and precede two toggles. Both ladder rows are steppers.
+                case IMAGE, IMAGE_SEQUENCE, HUD_PITCH_LADDER -> {
+                    for (int i = 0; i < node.type.paramNames.length; i++)
+                        controls.put(node.type.paramNames[i], new Control(i, i, null, null, image() && i < 3));
+                }
+                case BOOL, SPEED_CTRL, ANGLE_UNWRAP, MOUSE_JOYSTICK, KEYBOARD, GAMEPAD_BUTTON ->
+                    controls.put(node.type.paramNames[0], new Control(0, 0, null, null));
+                // 闸门、锁存器和 T 触发器的首行切换当前态，旧 default 槽不参与操作。
+                // The gate, latch and T flip-flop toggle the current state, leaving the legacy default slot alone.
+                case GATE, LATCH, T_FLIPFLOP -> controls.put("current", new Control(0, 1, null, null));
+                default -> { }
+            }
+            return;
+        }
         int row = SpatialIndex.customRowCounts(spec)[0];
         for (int i = 0; i < spec.paramCount(); i++) {
             var param = spec.params().get(i);
@@ -61,14 +92,32 @@ final class TutorialPanelControls {
     GraphEditor.EditState state(NodeGraph graph) {
         if (preview == null || !preview.matches(graph, node)) preview = new SpectatorEditState(graph, node);
         preview.customScroll = scroll;
+        if (editing != null) {
+            // 保留旁观框的只读属性，只镜像教程草稿与光标，不绑定真实编辑器。
+            // Mirror the local draft and caret in the read-only preview without attaching an editor.
+            var field = preview.fields.get(editing.row);
+            if (!field.getValue().equals(draft)) field.setValue(draft);
+            field.setFocused(true);
+            field.setCursorPosition(caret);
+        }
         return preview;
     }
 
     Control control(String key) { return controls.get(key); }
     int scroll() { return scroll; }
 
+    private boolean image() { return node.type == NodeType.IMAGE || node.type == NodeType.IMAGE_SEQUENCE; }
+
+    // 只允许从默认值逐格点到的数，拒绝越界或位于两档之间的目标。
+    // Accept only reachable ticks within the native range, even for goals with a tolerance.
+    static boolean validLadder(int slot, float value) {
+        return (slot == 0 || slot == 1) && value == EditAreaGeometry.clampLadder(slot, (int) value)
+            && value % EditAreaGeometry.ladderStep(slot) == 0;
+    }
+
     void reset() {
         cancel();
+        blur();
         scroll = 0;
     }
 
@@ -86,14 +135,43 @@ final class TutorialPanelControls {
         return control == null ? null : bounds(control);
     }
 
+    // 俯仰梯只指向朝目标走的一侧，抵达后让玩家看整行读数。角度比对直接选区间。
+    // Point at the ladder arrow leading to the goal, then show the whole value. Angle Compare selects a range.
+    Box targetBounds(String key, float value) {
+        Box row = bounds(key);
+        if (row == null) return null;
+        if (node.type == NodeType.HUD_PITCH_LADDER) {
+            int dir = Float.compare(value, node.params[controls.get(key).slot]);
+            if (dir == 0) return row;
+            return new Box(EditAreaGeometry.ladderArrowX(width, dir), row.y(), EditAreaGeometry.LADDER_ARROW_W, row.h());
+        }
+        if (node.type != NodeType.ANGLE_UNWRAP) return row;
+        int left = EditAreaGeometry.angleModeX(width, value > .5f ? 1 : 0);
+        return new Box(left, row.y(), EditAreaGeometry.angleModeWidth(width), row.h());
+    }
+
     private Box bounds(Control control) {
         int top = EditAreaGeometry.rowY(rowBase(0, scroll), control.row);
-        return new Box(4, top, rowWidth(contentRight(spec, width)), control.pad == null ? 16 : padBlockH());
+        if (control.numeric) {
+            // EditPanel 绘制时按译名宽度摆放数字框。首帧前仅以引脚和右边距划出可用区。
+            // EditPanel lays out each box after its translated label. Before first draw reserve pin and margin.
+            if (preview != null) {
+                var field = preview.fields.get(control.row);
+                if (field.getX() > 0) return new Box(field.getX(), top, field.getWidth(), 16);
+            }
+            return new Box(22, top, width - 28, 16);
+        }
+        int height = image() ? EditAreaGeometry.IMAGE_TOGGLE_H : control.pad == null ? 16 : padBlockH();
+        return new Box(4, top, rowWidth(contentRight(spec, width)), height);
     }
 
     float snap(String key, float value) {
         Control control = controls.get(key);
         if (control == null) return value;
+        if (node.type == NodeType.HUD_PITCH_LADDER) {
+            int step = EditAreaGeometry.ladderStep(control.slot);
+            return EditAreaGeometry.clampLadder(control.slot, Math.round(value / step) * step);
+        }
         var pad = control.pad;
         if (pad != null) return key.equals(pad.xParamKey())
             ? padAxisSnap(pad.minX(), pad.maxX(), value) : padAxisSnap(pad.minY(), pad.maxY(), value);
@@ -105,7 +183,7 @@ final class TutorialPanelControls {
     Pt target(String key, float value) {
         Control control = controls.get(key);
         if (control == null) return null;
-        Box box = bounds(control);
+        Box box = targetBounds(key, value);
         var pad = control.pad;
         if (pad != null) {
             float x = key.equals(pad.xParamKey()) ? value : node.params[paramIndex(spec, pad.xParamKey())];
@@ -123,7 +201,9 @@ final class TutorialPanelControls {
     }
 
     boolean press(int x, int y, String key) {
-        if (dragging() || !rowVisibleAt(spec, 0, y)) return false;
+        // 改绑由模拟键面板处理，不能用通用开关在 A、B 之间切换。
+        // Bindings use the simulated keys, never the generic A/B toggle.
+        if (InputTutorials.binding(node.type) || dragging() || spec != null && !rowVisibleAt(spec, 0, y)) return false;
         if (contentHeight > viewHeight && x >= railX0(width) && x <= railX1(width)
                 && y >= railY0(0) && y <= railY1(0, viewHeight)) {
             int top = railY0(0), bottom = railY1(0, viewHeight);
@@ -138,7 +218,32 @@ final class TutorialPanelControls {
         Control control = controls.get(key);
         if (control == null) return false;
         Box box = bounds(control);
+        if (control.numeric) {
+            if (!box.has(x, y)) return false;
+            // 点击替换，鼠标松开不提交。 / Start a replacement, without committing on mouse-up.
+            edit(control, "");
+            return true;
+        }
         if (x < box.x() || x > box.right() || y < box.y() || y > box.bottom()) return false;
+        if (node.type == NodeType.HUD_PITCH_LADDER) {
+            int dir = EditAreaGeometry.ladderDirection(width, x);
+            if (dir == 0) return false;
+            active = control;
+            int slot = control.slot;
+            int next = (int) node.params[slot] + dir * EditAreaGeometry.ladderStep(slot);
+            node.params[slot] = EditAreaGeometry.clampLadder(slot, next);
+            return true;
+        }
+        if (node.type == NodeType.ANGLE_UNWRAP) {
+            for (int mode = 0; mode < 2; mode++) {
+                Box button = targetBounds(key, mode);
+                if (x < button.x() || x > button.right()) continue;
+                active = control;
+                node.params[control.slot] = mode;
+                return true;
+            }
+            return false;
+        }
         active = control;
         var widget = control.widget;
         int slot = control.slot;
@@ -148,6 +253,68 @@ final class TutorialPanelControls {
         else if (widget.kind() == CustomWidget.Kind.CYCLER) node.params[slot] = cycleNext(current, widget.states());
         else node.params[slot] = stepNext(current, x < box.x() + box.w() / 2 ? -widget.step() : widget.step());
         return true;
+    }
+
+    private void edit(Control control, String text) {
+        editing = control;
+        draft = text;
+        caret = text.length();
+    }
+
+    void blur() {
+        if (editing == null) return;
+        editing = null;
+        draft = null;
+        // 即使值没变，也要丢掉旧框里的半截文字和焦点。
+        // Discard the focused preview and any partial text even if the value never changed.
+        preview = null;
+    }
+
+    // 演示与练习都只在回车时落值，逐字显示期间参数不变。
+    // In the demo and practice, the parameter stays unchanged until Enter.
+    void demonstrateNumber(String key, float value, float progress) {
+        if (progress <= 0 || progress >= 1) {
+            blur();
+            return;
+        }
+        String text = GraphEditor.ff3Faithful(value);
+        edit(controls.get(key), text.substring(0, (int) (progress * (text.length() + 1))));
+    }
+
+    boolean editing() { return editing != null; }
+
+    void typed(char ch) {
+        // 图像数字框限 8 字符，其余限 12。 / Image fields accept eight characters, other fields twelve.
+        if (editing == null || draft.length() >= (image() ? 8 : 12) || "0123456789.+-eE".indexOf(ch) < 0) return;
+        draft = draft.substring(0, caret) + ch + draft.substring(caret);
+        caret++;
+    }
+
+    void editKey(int key, int mods) {
+        switch (key) {
+            case GLFW.GLFW_KEY_BACKSPACE -> {
+                if (caret > 0) {
+                    draft = draft.substring(0, caret - 1) + draft.substring(caret);
+                    caret--;
+                }
+            }
+            case GLFW.GLFW_KEY_DELETE -> {
+                if (caret < draft.length()) draft = draft.substring(0, caret) + draft.substring(caret + 1);
+            }
+            case GLFW.GLFW_KEY_LEFT -> caret = Math.max(0, caret - 1);
+            case GLFW.GLFW_KEY_RIGHT -> caret = Math.min(draft.length(), caret + 1);
+            case GLFW.GLFW_KEY_HOME -> caret = 0;
+            case GLFW.GLFW_KEY_END -> caret = draft.length();
+            case GLFW.GLFW_KEY_A -> {
+                if ((mods & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) != 0) edit(editing, "");
+            }
+        }
+    }
+
+    float submit() {
+        float value = NodeEditStateFactory.resolveParamDraftValue(draft, Float.NaN);
+        if (Float.isFinite(value)) node.params[editing.slot] = value;
+        return value;
     }
 
     void drag(int x, int y) {

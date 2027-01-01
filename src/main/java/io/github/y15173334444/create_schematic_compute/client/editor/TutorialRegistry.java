@@ -32,9 +32,71 @@ public final class TutorialRegistry {
         });
     }
 
+    // 课程按指南顺序列出。附属可用的示例助手另由 TutorialGraphs 限定。
+    // Lessons follow the guide. TutorialGraphs limits the helpers available to addons separately.
+    static NodeTutorial builtIn(NodeType type) {
+        if (type == null) return null;
+        return switch (type) {
+            case ADD -> ArithmeticTutorials.ADD;
+            case SUB -> ArithmeticTutorials.SUB;
+            case MUL -> ArithmeticTutorials.MUL;
+            case DIV -> ArithmeticTutorials.DIV;
+            case MOD -> ArithmeticTutorials.MOD;
+            case POW -> ArithmeticTutorials.POW;
+            case ROOT -> ArithmeticTutorials.ROOT;
+            case ABS -> UnaryTutorials.ABS;
+            case INTERP -> ArithmeticTutorials.INTERP;
+            case CEIL -> UnaryTutorials.CEIL;
+            case FLOOR -> UnaryTutorials.FLOOR;
+            case GT -> ComparisonTutorials.GT;
+            case LT -> ComparisonTutorials.LT;
+            case EQ -> ComparisonTutorials.EQ;
+            case GE -> ComparisonTutorials.GE;
+            case LE -> ComparisonTutorials.LE;
+            case PID -> ControlTutorials.PID;
+            case PID_POWER -> ControlTutorials.PID_POWER;
+            case CLAMP -> ControlTutorials.CLAMP;
+            case MAP -> ControlTutorials.MAP;
+            case SPEED_CTRL -> SwitchTutorials.SPEED_CTRL;
+            case BOOL -> SwitchTutorials.BOOL;
+            case GATE -> SwitchTutorials.GATE;
+            case OR -> SwitchTutorials.OR;
+            case PRIVATE_IN, PRIVATE_OUT, BUS_IN, BUS_OUT -> SignalTutorials.first(type);
+            case DELAY, LATCH, T_FLIPFLOP, PULSE_EXTEND, LOOP, FUSE -> TimingTutorials.course(type);
+            case ROUND -> UnaryTutorials.ROUND;
+            case SIN -> UnaryTutorials.SIN;
+            case COS -> UnaryTutorials.COS;
+            case TAN -> UnaryTutorials.TAN;
+            case ASIN -> UnaryTutorials.ASIN;
+            case ACOS -> UnaryTutorials.ACOS;
+            case ATAN2 -> AngleTutorials.ATAN2;
+            case SINH -> UnaryTutorials.SINH;
+            case COSH -> UnaryTutorials.COSH;
+            case SQRT -> UnaryTutorials.SQRT;
+            case LN -> UnaryTutorials.LN;
+            case LOG -> UnaryTutorials.LOG;
+            case EXP -> UnaryTutorials.EXP;
+            case SEC -> UnaryTutorials.SEC;
+            case CSC -> UnaryTutorials.CSC;
+            case COT -> UnaryTutorials.COT;
+            case ANGLE_UNWRAP -> AngleTutorials.ANGLE_UNWRAP;
+            case DIRECTION -> AngleTutorials.DIRECTION;
+            case POSITION -> SpatialTutorials.POSITION;
+            case ACCUMULATOR, INTEGRATOR -> TimingTutorials.course(type);
+            case FORMULA -> FormulaTutorial.COURSE;
+            case POSE_CONVERT -> SpatialTutorials.POSE_CONVERT;
+            case KEYBOARD, MOUSE_JOYSTICK, VIEW_ANGLE, MOUSE_BUTTON, GAMEPAD_JOYSTICK, GAMEPAD_BUTTON, GAMEPAD_TRIGGER ->
+                InputTutorials.course(type);
+            case WORLD_VIEW, ATTITUDE, FORWARD, ACCELERATION, VELOCITY -> InputTutorials.course(type);
+            case SPLIT -> InputTutorials.course(type);
+            case TEXT, DATA, IMAGE, IMAGE_SEQUENCE, HUD_PITCH_LADDER -> DisplayTutorials.course(type);
+            default -> null;
+        };
+    }
+
     static NodeTutorial find(NodeType type, String customId) {
-        if (type == NodeType.ADD) return AddTutorial.COURSE;
-        if (type != NodeType.CUSTOM || customId == null) return null;
+        if (type != NodeType.CUSTOM) return builtIn(type);
+        if (customId == null) return null;
         Entry entry = CUSTOM.get(customId);
         // 提供方卸载或重新注册后，旧脚本不能套用到同名新节点上。
         // Do not reuse a stale lesson after its provider is removed or replaced.

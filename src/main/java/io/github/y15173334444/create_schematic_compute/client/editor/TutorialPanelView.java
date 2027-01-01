@@ -4,30 +4,21 @@ import io.github.y15173334444.create_schematic_compute.api.CustomWidget;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.client.editor.TutorialUi.Box;
 import io.github.y15173334444.create_schematic_compute.client.editor.WireGeometry.Pt;
-import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-
-import java.util.Map;
-import java.util.Set;
+import org.lwjgl.glfw.GLFW;
 
 import static io.github.y15173334444.create_schematic_compute.client.editor.ScreenTransform.px;
 import static io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Phase.*;
 
 /** 手调段独占一个未接线的主讲节点。只渲染它，不持有宿主或真实编辑器。
  *  A single unwired node for the controls lesson. No host, editor or live state is retained. */
-final class TutorialPanelView {
-    private final NodeGraph graph = new NodeGraph();
-    private final GraphNode node;
+final class TutorialPanelView extends TutorialPanelStage {
     private final float[] defaults;
     private final TutorialPanelControls controls;
     private final NodeTutorial.Panel panel;
-    private final NodeRenderer renderer;
-    private Box view = new Box(0, 0, 0, 0);
-    private boolean expanded;
-    private float x, y, zoom = 1;
-    private int pan = -1;
     private TutorialLesson.Phase last;
     private int index = -1;
     private String focus;
@@ -35,27 +26,16 @@ final class TutorialPanelView {
     private boolean discrete;
 
     TutorialPanelView(Screen screen, NodeTutorial course) {
+        super(screen, course.nodes().stream().filter(n -> n.key().equals(course.target())).findFirst().orElseThrow());
         panel = course.panel();
-        node = TutorialGraphs.add(graph, course.nodes().stream()
-            .filter(n -> n.key().equals(course.target())).findFirst().orElseThrow());
         defaults = node.params.clone();
         controls = new TutorialPanelControls(node);
-        renderer = new NodeRenderer(v -> px(x) + v * zoom, v -> px(y) + v * zoom, screen);
     }
-
-    void layout(Box area) {
-        if (view.equals(area)) return;
-        view = area;
-        cancel();
-        fit();
-    }
-
-    private int editTop() { return EditAreaGeometry.editAreaTopWithChart(node, zoom); }
-    private int width() { return NodeRenderer.nw(node); }
 
     // 小窗口优先保证正在教的行能读、能点，避免把整条长节点强缩进画布。
     // On a short canvas keep the active row legible instead of shrinking a tall node to fit.
-    private void fit() {
+    @Override
+    void fit() {
         float h = NodeRenderer.nh(node);
         int edit = expanded ? EditPanel.expandedEditHeight(node, null) : 0;
         float available = Math.max(1, view.h() - 12);
@@ -74,7 +54,7 @@ final class TutorialPanelView {
     private void reveal() {
         if (focus == null) return;
         controls.reveal(focus);
-        Box b = controls.bounds(focus);
+        Box b = controls.targetBounds(focus, goal);
         float top = px(y) + (editTop() + b.y()) * zoom;
         float bottom = top + b.h() * zoom;
         if (top < view.y() + 5) y += view.y() + 5 - top;
@@ -107,12 +87,14 @@ final class TutorialPanelView {
         goal = step.value();
         int p = param(focus);
         start = node.params[p];
-        discrete = isButton(focus);
+        discrete = isDiscrete(focus);
     }
 
+    @Override
     NodeGraph sync(TutorialLesson lesson) {
         var phase = lesson.phase();
         if (last != phase || index != lesson.panelStep()) {
+            controls.blur();
             boolean showControls = phase != PANEL_OPEN && phase != PANEL_START;
             boolean refit = last == null || showControls != expanded || phase == PANEL_DEMO && last == PANEL_RESULT;
             last = phase;
@@ -122,6 +104,8 @@ final class TutorialPanelView {
             if (!expanded) restore();
             else if (phase == PANEL_DEMO || phase == PANEL_RESULT) demonstrate(index);
             else if (phase == PANEL_PRACTICE) {
+                // 展开与第一次输入之间可能没有渲染帧。 / Expansion may precede the first input without a frame.
+                if (index == 0) restore();
                 var task = panel.goals().get(index);
                 focus = task.key();
                 goal = task.value();
@@ -131,8 +115,16 @@ final class TutorialPanelView {
         }
         if (phase == PANEL_DEMO) {
             float t = Math.clamp(((float) lesson.demoProgress() - .18f) / .52f, 0, 1);
-            t = discrete ? (t < .5f ? 0 : 1) : t * t * (3 - 2 * t);
-            node.params[param(focus)] = t == 1 ? goal : t == 0 ? start : controls.snap(focus, start + (goal - start) * t);
+            if (controls.control(focus).numeric()) {
+                controls.demonstrateNumber(focus, goal, t);
+                node.params[param(focus)] = t == 1 ? goal : start;
+            } else if (node.type == NodeType.HUD_PITCH_LADDER) {
+                // 演示逐档走过每一个可点的数值。 / Show each reachable tick along the way.
+                node.params[param(focus)] = controls.snap(focus, start + (goal - start) * t);
+            } else {
+                t = discrete ? (t < .5f ? 0 : 1) : t * t * (3 - 2 * t);
+                node.params[param(focus)] = t == 1 ? goal : t == 0 ? start : controls.snap(focus, start + (goal - start) * t);
+            }
         }
         return graph;
     }
@@ -140,90 +132,87 @@ final class TutorialPanelView {
     private int localX(double mx) { return (int) Math.floor((mx - px(x)) / zoom); }
     private int localY(double my) { return (int) Math.floor((my - px(y)) / zoom) - editTop(); }
 
-    // 和 GraphHitTester 使用同一标题三角命中框。 / Use the editor's title triangle hit box.
-    private Box arrow() {
-        return new Box(px(x) + px((width() - 22) * zoom), px(y) + px(2 * zoom), px(12 * zoom), px(12 * zoom));
-    }
-
     Pt target(String key, float value) {
         Pt p = controls.target(key, value);
         return new Pt(px(x) + p.x() * zoom, px(y) + (editTop() + p.y()) * zoom);
     }
 
+    @Override
     Pt attention() {
         if (!expanded) {
             var a = arrow();
             return new Pt(a.x() + a.w() / 2f, a.y() + a.h() / 2f);
         }
-        return focus == null ? null : target(focus, node.params[param(focus)]);
+        // 分段按钮与步进器看向要点的一侧，滑杆与摇杆继续跟随当前位置。
+        // Look at the requested segment or arrow, and follow current slider and pad positions.
+        boolean directional = node.type == NodeType.ANGLE_UNWRAP || node.type == NodeType.HUD_PITCH_LADDER;
+        return focus == null ? null : target(focus, directional ? goal : node.params[param(focus)]);
     }
 
+    @Override
     boolean dragging() { return controls.dragging(); }
-    void cancel() { pan = -1; controls.cancel(); }
+    @Override
+    void cancel() { super.cancel(); controls.cancel(); }
 
-    void click(double mx, double my, int button, TutorialLesson lesson) {
-        if (dragging() || pan >= 0) return;
-        if (button == 0) {
-            if (!expanded && arrow().has(mx, my)) {
-                lesson.expandPanel();
-                sync(lesson);
-                return;
-            }
-            if (lesson.phase() == PANEL_PRACTICE && controls.press(localX(mx), localY(my), focus)) return;
+    @Override
+    boolean pressControl(double mx, double my, TutorialLesson lesson) {
+        if (lesson.phase() == PANEL_PRACTICE) {
+            if (node.type == NodeType.HUD_PITCH_LADDER) start = node.params[param(focus)];
+            if (controls.press(localX(mx), localY(my), focus)) return true;
         }
-        if (button == 0 || button == EditorKeys.panMouseButton()) pan = button;
+        controls.blur();
+        return false;
     }
 
+    @Override
+    boolean key(int key, int mods, TutorialLesson lesson) {
+        if (lesson.phase() != PANEL_PRACTICE || !controls.editing()) return false;
+        if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+            lesson.checkPanel(controls.submit());
+            sync(lesson);
+        } else controls.editKey(key, mods);
+        return true;
+    }
+
+    @Override
+    void typed(char ch, TutorialLesson lesson) {
+        if (lesson.phase() == PANEL_PRACTICE) controls.typed(ch);
+    }
+
+    @Override
     void release(double mx, double my, int button, TutorialLesson lesson) {
-        if (pan == button) pan = -1;
+        super.release(mx, my, button, lesson);
         if (button == 0 && lesson.phase() == PANEL_PRACTICE && controls.release(localX(mx), localY(my))) {
-            lesson.checkPanel(node.params[param(focus)]);
+            // 正向中间步无需纠错，按反方向或抵达目标才给反馈。
+            // Keep approaching ticks silent. Give feedback on a wrong turn or arrival.
+            float value = node.params[param(focus)];
+            if (node.type == NodeType.HUD_PITCH_LADDER && Math.abs(goal - value) < Math.abs(goal - start)
+                    && !panel.goals().get(index).accepts(value)) return;
+            lesson.checkPanel(value);
             sync(lesson);
         }
     }
 
+    @Override
     void drag(double mx, double my, int button, double dx, double dy) {
         if (button == 0 && dragging()) controls.drag(localX(mx), localY(my));
-        else if (pan == button) {
-            x += (float) dx;
-            y += (float) dy;
-            limit();
-        }
+        else super.drag(mx, my, button, dx, dy);
     }
 
-    void zoom(double mx, double my, double amount, boolean pinch) {
-        if (dragging() || !view.has(mx, my)) return;
-        float next = Math.max(.4f, pinch ? ScreenTransform.pinchStep(zoom, amount) : ScreenTransform.zoomStep(zoom, amount));
-        x = (float) (mx - (mx - x) * next / zoom);
-        y = (float) (my - (my - y) * next / zoom);
-        zoom = next;
-        limit();
-    }
+    @Override
+    GraphEditor.EditState editState() { return controls.state(graph); }
 
-    private void limit() {
-        int h = editTop() + (expanded ? EditPanel.expandedEditHeight(node, null) : 0);
-        x = Math.clamp(x, view.x() + 12 - width() * zoom, view.right() - 12f);
-        y = Math.clamp(y, view.y() + 12 - h * zoom, view.bottom() - 12f);
-    }
-
-    void render(GuiGraphics g, TutorialLesson lesson, int mx, int my) {
-        sync(lesson);
-        renderer.renderGrid(g, 0, 0, zoom, view.right(), view.bottom());
-        Map<Integer, GraphEditor.EditState> states = expanded ? Map.of(node.id, controls.state(graph)) : Map.of();
-        renderer.renderNodes(g, graph, graph.nodes, Set.of(), null, states.keySet(), states,
-            0, 0, zoom, mx, my, null, Map.of());
+    @Override
+    void highlight(GuiGraphics g) {
         int accent = NodeRenderer.CWD();
-        if (!expanded) {
-            var a = arrow();
-            g.renderOutline(a.x() - 2, a.y() - 2, a.w() + 4, a.h() + 4, accent);
-        } else if (focus != null) {
-            var b = controls.bounds(focus);
+        if (focus != null) {
+            var b = controls.targetBounds(focus, goal);
             int base = px(y) + px(editTop() * zoom);
             g.enableScissor(view.x(), base + px(3 * zoom), view.right(), base + px(EditPanel.expandedEditHeight(node, null) * zoom));
             try {
                 int left = px(x) + px(b.x() * zoom), top = base + px(b.y() * zoom);
                 g.renderOutline(left - 1, top - 1, px(b.w() * zoom) + 2, px(b.h() * zoom) + 2, accent);
-                if (!isButton(focus)) {
+                if (!isDiscrete(focus)) {
                     var p = target(focus, goal);
                     int u = px(p.x()), v = px(p.y());
                     // 标记目标刻度，留出中心以免遮住手柄。 / Mark the target without obscuring the handle.
@@ -239,7 +228,7 @@ final class TutorialPanelView {
         }
     }
 
-    private boolean isButton(String key) {
+    private boolean isDiscrete(String key) {
         var c = controls.control(key);
         return c.pad() == null && (c.widget() == null || c.widget().kind() != CustomWidget.Kind.SLIDER);
     }

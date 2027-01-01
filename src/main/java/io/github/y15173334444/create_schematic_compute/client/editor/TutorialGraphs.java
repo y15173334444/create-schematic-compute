@@ -7,6 +7,7 @@ import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.PinId;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,15 +21,61 @@ final class TutorialGraphs {
     private TutorialGraphs() {}
 
     static GraphNode add(NodeGraph graph, Node spec) {
+        return add(graph, spec, null);
+    }
+
+    static GraphNode add(NodeGraph graph, Node spec, NodeTutorial course) {
+        var signal = course == null ? null : SignalTutorials.example(course);
         if (CustomNodeRegistry.isRegistered(spec.typeId()))
             return graph.addNode(NodeType.CUSTOM, spec.typeId(), 0, 0);
-        NodeType type = switch (spec.typeId()) {
-            case "const", "add", "sub", "mul", "div" -> NodeType.BY_ID.get(spec.typeId());
-            default -> throw new IllegalArgumentException("Unsupported or unknown tutorial node " + spec.typeId());
-        };
+        NodeType type = NodeType.BY_ID.get(spec.typeId());
+        if (type == null || signal == null && type != NodeType.CONST && TutorialRegistry.builtIn(type) == null
+                && !InputTutorials.helper(course, spec))
+            throw new IllegalArgumentException("Unsupported or unknown tutorial node " + spec.typeId());
         GraphNode node = graph.addNode(type, 0, 0);
         if (type == NodeType.CONST) node.params[0] = spec.value();
+        if (signal != null) signal.configure(node);
+        InputTutorials.configure(course, node);
+        // 解析后再收集动态引脚。单节点演示从默认公式开始，接线图使用示范终稿。
+        // Resolve dynamic pins before indexing. The panel starts at the default, wiring at the finished example.
+        if (course == FormulaTutorial.COURSE && type == NodeType.FORMULA)
+            FormulaTutorial.update(node, FormulaTutorial.SCRIPT);
         return node;
+    }
+
+    // 课程覆盖范围可以扩大，附属 API 的内置助手名单仍与 NodeTutorial.Node 一致。
+    // Adding a course must not implicitly expand the addon helper list documented on NodeTutorial.Node.
+    private static boolean helper(NodeType type) {
+        return switch (type) {
+            case CUSTOM, CONST, ADD, SUB, MUL, DIV, MOD, POW, ROOT, ABS, INTERP, CEIL, FLOOR,
+                GT, LT, EQ, GE, LE -> true;
+            default -> false;
+        };
+    }
+
+    // 两门坐标课都在编辑区接参数引脚。校验、命中和高亮使用同一规则。
+    // Both coordinate lessons wire panel parameters. Validation, hit testing and highlighting agree.
+    static boolean coordinateInputs(GraphNode node) {
+        return node.type == NodeType.DIRECTION || node.type == NodeType.POSITION;
+    }
+
+    static int visibleInputs(GraphNode node) {
+        if (node.type == NodeType.BUS_OUT) return node.bandCount();
+        return coordinateInputs(node) ? node.inputs() : node.functionalInputs();
+    }
+
+    static int visibleOutputs(GraphNode node) {
+        if (node.type == NodeType.BUS_IN) return node.bandCount();
+        return NodeRenderer.drawsOutputPins(node) ? node.outputs() : 0;
+    }
+
+    // 内置课的接线图总从演示终值开始，跳过或改错手调都不影响读数。附属沿用注册默认值。
+    // Seed built-in wiring from the scripted final settings, independent of skips or edits.
+    // Addon diagrams continue to use registered defaults.
+    static void preset(GraphNode node, Panel panel) {
+        if (panel == null || node.type == NodeType.CUSTOM) return;
+        var controls = new TutorialPanelControls(node);
+        for (var step : panel.demo()) node.params[controls.control(step.key()).slot()] = step.value();
     }
 
     // 每个输入最多一条线。按输入匹配，忽略作者与玩家的接线顺序。
@@ -43,7 +90,8 @@ final class TutorialGraphs {
     }
 
     static void validate(NodeTutorial course, String ownerId) {
-        var graph = new NodeGraph();
+        var graph = NodeGraph.isolatedPreview();
+        var signal = SignalTutorials.example(course);
         Set<String> keys = new HashSet<>();
         Set<Port> inputs = new HashSet<>(), outputs = new HashSet<>();
         String namespace = ownerId.substring(0, ownerId.indexOf(':') + 1);
@@ -52,15 +100,19 @@ final class TutorialGraphs {
                 throw new IllegalArgumentException("Repeated tutorial node key " + spec.key());
             if (spec.key().equals(course.target()) && !spec.typeId().equals(ownerId))
                 throw new IllegalArgumentException("The tutorial target must be " + ownerId);
-            var node = add(graph, spec);
+            var node = add(graph, spec, course);
+            boolean clock = TimingTutorials.contains(course) && spec.equals(TimingTutorials.CLOCK);
+            if (signal == null && !clock && !spec.key().equals(course.target()) && !helper(node.type)
+                    && !InputTutorials.helper(course, spec))
+                throw new IllegalArgumentException("Unsupported tutorial helper " + spec.typeId());
             if (node.type == NodeType.CUSTOM && !spec.typeId().startsWith(namespace))
                 throw new IllegalArgumentException("Foreign tutorial node " + spec.typeId());
             if (course.panel() != null && spec.key().equals(course.target()))
                 validatePanel(course.panel(), node);
-            // 只认当前 schema 的精确 ID，排除常量只读参数及旧存档的宽松引脚匹配。
-            // Accept only canonical body pin IDs, excluding read-only parameters and save migration aliases.
-            for (int i = 0; i < node.functionalInputs(); i++) inputs.add(new Port(spec.key(), node.inputPinId(i)));
-            for (int i = 0; i < node.outputs(); i++) outputs.add(new Port(spec.key(), node.outputPinId(i)));
+            // 只认当前定义的精确 ID，排除只读参数及旧存档的宽松引脚匹配。
+            // Accept canonical pin IDs only, excluding read-only parameters and save migration aliases.
+            for (int i = 0; i < visibleInputs(node); i++) inputs.add(new Port(spec.key(), node.inputPinId(i)));
+            for (int i = 0; i < visibleOutputs(node); i++) outputs.add(new Port(spec.key(), node.outputPinId(i)));
         }
         if (!keys.contains(course.target()))
             throw new IllegalArgumentException("Unknown tutorial target " + course.target());
@@ -90,8 +142,6 @@ final class TutorialGraphs {
     // 面板先于接线课，使用主讲节点的默认值。播放与校验共用同一份控件表和量化规则。
     // The panel precedes wiring and uses the target's defaults. Share controls and snapping with playback.
     private static void validatePanel(Panel panel, GraphNode node) {
-        if (node.type != NodeType.CUSTOM)
-            throw new IllegalArgumentException("A tutorial panel requires a custom target");
         var controls = new TutorialPanelControls(node);
         for (var step : panel.demo()) {
             if (!canSet(controls, node, step.key(), step.value(), null))
@@ -108,6 +158,9 @@ final class TutorialGraphs {
     private static boolean canSet(TutorialPanelControls controls, GraphNode node, String key, float value, Goal goal) {
         var control = controls.control(key);
         if (control == null) return false;
+        if (control.numeric()) return Float.isFinite(value);
+        if (node.type == NodeType.HUD_PITCH_LADDER) return TutorialPanelControls.validLadder(control.slot(), value);
+        if (InputTutorials.binding(node.type)) return TutorialBindingPanel.offers(node.type, value);
         var pad = control.pad();
         var widget = control.widget();
         if (pad == null && widget == null) return value == 0 || value == 1;
@@ -142,6 +195,8 @@ final class TutorialGraphs {
     private static void validatePorts(List<Wire> wires, Set<Port> inputs, Set<Port> outputs) {
         for (Wire wire : wires) {
             if (!outputs.contains(wire.from()) || !inputs.contains(wire.to())
+                || PinId.typeOf(wire.from().pinId())
+                    != PinId.typeOf(wire.to().pinId())
                 || wire.from().node().equals(wire.to().node()))
                 throw new IllegalArgumentException("Invalid tutorial wire " + wire);
         }
