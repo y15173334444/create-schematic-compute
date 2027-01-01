@@ -1,4 +1,5 @@
 {
+  "gui.create_schematic_compute.custom.wire_priority": "A wire overrides the manual value until disconnected.",
   "gui.create_schematic_compute.tutorial.name": "StarryNight",
   "gui.create_schematic_compute.tutorial.hint": "Hover over Add and hold W to learn with StarryNight",
   "gui.create_schematic_compute.tutorial.hold": "Add · Hold W for tutorial",

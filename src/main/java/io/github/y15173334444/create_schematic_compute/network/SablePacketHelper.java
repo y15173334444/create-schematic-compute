@@ -145,10 +145,9 @@ public class SablePacketHelper {
      *
      * @param localPos   the block position within the sub-level's own coordinate space
      *                   子层级本地坐标空间中的方块位置
-     * @param name       the display name of the block (from its BlockState)
-     *                   方块的显示名称（来自 BlockState）
-     * @param beClassName the simple class name of the BlockEntity
-     *                   方块实体的简单类名
+     * @param name       built-in display name or addon custom name / 内置设备显示名或附属自定义名
+     * @param beClassName built-in BE simple name or a tagged host translation key
+     *                    内置方块实体简单类名，或带标记的附属宿主翻译键
      * @param distance   Euclidean distance from the scanning origin (player position)
      *                   距扫描原点（玩家位置）的欧几里得距离
      * @param subLevelId a deterministic ID derived from the sub-level's world-space origin
@@ -159,7 +158,23 @@ public class SablePacketHelper {
      *                   设备在世界中的方块坐标（本地坐标经子层级位姿换算）——终端平面据此落点
      */
     public record SableDeviceEntry(BlockPos localPos, String name, String beClassName,
-                                   float distance, long subLevelId, BlockPos worldPos) {}
+                                   float distance, long subLevelId, BlockPos worldPos) {
+        // 冒号不会出现在 Java 简单类名中。两个原有字符串分别携带类型翻译键和自定义名。
+        // A colon cannot occur in a Java simple name. Use the two existing strings for the key and custom name.
+        private static final String HOST_PREFIX = "host:";
+
+        static SableDeviceEntry host(BlockPos local, String descriptionId, String customName,
+                                     float distance, long subLevelId, BlockPos world) {
+            return new SableDeviceEntry(local, customName == null ? "" : customName, HOST_PREFIX + descriptionId,
+                distance, subLevelId, world);
+        }
+
+        /** 附属宿主由客户端翻译。 / The client translates addon host names. */
+        public String hostDescriptionId() {
+            return beClassName != null && beClassName.startsWith(HOST_PREFIX) && beClassName.length() > HOST_PREFIX.length()
+                ? beClassName.substring(HOST_PREFIX.length()) : null;
+        }
+    }
 
     /**
      * Scans all Sable sub-levels for graph-block-entity devices within a given range
@@ -270,7 +285,8 @@ public class SablePacketHelper {
                         BlockEntity be = e.getValue();
                         // Only interested in graph-connected block entities.
                         // 只关注图连接的方块实体。
-                        if (!isGraphBlockEntity(be)) continue;
+                        var graph = GraphBlockEntities.resolve(be);
+                        if (graph == null && findGraphInterface(be.getClass()) == null) continue;
 
                         // 本地坐标：取方块中心，距离更精确；经位姿库换到世界空间。
                         // Local block centre (accurate distance), carried into world space by the pose.
@@ -287,10 +303,17 @@ public class SablePacketHelper {
                         // 世界方块 = 方块中心点所在的格（中心恒为 k+0.5，舍入不会跨格）。
                         // The world block is the one holding the block-centre point (a centre is
                         // always k+0.5, so flooring never lands on a neighbour).
-                        results.add(new SableDeviceEntry(owPos.immutable(),
-                            deviceDisplayName(be),
-                            be.getClass().getSimpleName(), (float)Math.sqrt(ds), subLevelId,
-                            BlockPos.containing(w.x, w.y, w.z)));
+                        var worldPos = BlockPos.containing(w.x, w.y, w.z);
+                        float distance = (float) Math.sqrt(ds);
+                        // 仅已绑定的附属宿主使用泛用路由。跨加载器的内置设备仍按原类名识别。
+                        // Only bound addon hosts use the generic route. Cross-loader built-ins keep their class names.
+                        if (graph != null && graph != be) {
+                            results.add(SableDeviceEntry.host(owPos.immutable(), be.getBlockState().getBlock().getDescriptionId(),
+                                graph.getCustomName(), distance, subLevelId, worldPos));
+                        } else {
+                            results.add(new SableDeviceEntry(owPos.immutable(), deviceDisplayName(be),
+                                be.getClass().getSimpleName(), distance, subLevelId, worldPos));
+                        }
                         found++;
                     }
                 }
@@ -342,12 +365,12 @@ public class SablePacketHelper {
     /** 跨类加载器安全的自定义名读取（详见 {@link #findGraphInterface(Class)} 的背景）。
      *  快路径：同加载器 instanceof（本地扫描 / 普通方块）。
      *  慢路径：Sable 拷贝 —— 接口同 FQN 不同 Class，instanceof 恒 false，此处按
-     *  {@link #isGraphBlockEntity} 相同的 FQN 遍历定位接口后反射调用 getCustomName；
+     *  扫描时相同的 FQN 遍历定位接口后反射调用 getCustomName；
      *  默认方法执行在拷贝自己的加载器里，返回的 String 全局共享，值可正常互通。
      *  Cross-classloader-safe custom-name read. Fast path: same-loader instanceof
      *  (local scan / ordinary blocks). Slow path: Sable copies — the interface has the
      *  same FQN but is a different Class, so instanceof is always false; locate the
-     *  interface via the same FQN walk {@link #isGraphBlockEntity} uses and invoke
+     *  interface via the same FQN walk as the scanner and invoke
      *  getCustomName reflectively. The default method runs in the copy's own loader
      *  and the returned String is globally shared, so the value crosses safely. */
     static String resolveCustomName(Object be) {
@@ -380,34 +403,6 @@ public class SablePacketHelper {
             }
         }
         return "";
-    }
-
-    /**
-     * Checks if a BlockEntity implements {@link GraphBlockEntity}, handling
-     * cross-classloader scenarios (e.g. when Sable copies block entities into
-     * its assembly, the classloader differs from the mod's own classloader).
-     * 检查方块实体是否实现了 GraphBlockEntity 接口，兼容跨类加载器场景
-     * （例如 Sable 将方块实体拷贝到其 assembly 中时，类加载器与模组自身的类加载器不同）。
-     *
-     * <p>Strategy:
-     * <ol>
-     *   <li><b>Fast path:</b> direct {@code instanceof} for same-classloader BEs.</li>
-     *   <li><b>Slow path:</b> walk the interface list by FQN string comparison.</li>
-     *   <li><b>Fallback:</b> walk the superclass chain (and each superclass's interfaces)
-     *       stopping at the first non-mod package to avoid unnecessary deep traversal.</li>
-     * </ol>
-     *
-     * @param be the block entity to test / 要检查的方块实体
-     * @return true if it is / implements GraphBlockEntity / 如果是 GraphBlockEntity 则返回 true
-     */
-    private static boolean isGraphBlockEntity(BlockEntity be) {
-        // Fast path: direct instanceof works for same-classloader BEs
-        // 快速路径：同 ClassLoader 下的 BE 直接 instanceof 即可
-        if (be instanceof GraphBlockEntity) return true;
-        if (be instanceof BlockEntity suiteBe && GraphBlockEntities.resolve(suiteBe) != null) return true;
-        // Slow path: check by interface name for cross-classloader BEs
-        // 慢速路径：通过接口全限定名比较来匹配跨 ClassLoader 的 BE
-        return findGraphInterface(be.getClass()) != null;
     }
 
     /** GraphBlockEntity 接口的 FQN（跨类加载器匹配只认字符串，Class 对象不可比）。 */

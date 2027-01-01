@@ -61,6 +61,9 @@
 
 ### 附属模组编辑控件 / Addon editor controls
 
+- 附属可用 [`CustomNodes.registerCategory`](../docs/addon-node-kit-plan.md#11-附属节点菜单分类) 在右键添加菜单和侧栏节点库中创建独立分类。分类名随游戏语言切换，未分组的节点仍在「自定义」中。 / Addons can use `CustomNodes.registerCategory` to create localized categories in the right-click menu and sidebar node library. Ungrouped nodes stay under Custom Nodes.
+- 附属可为[节点标题、引脚和编辑控件](../docs/addon-node-kit-plan.md#12-附属节点本地化)提供译名、悬停说明、单位和状态文字。菜单可用原题或译名搜索。未提供译文的项目照旧显示。 / Addons can translate node titles, pins and controls and add hover hints, units and state labels. Search accepts both original and translated titles. Missing translations retain the original text.
+- 附属可用 [`CustomNodes.registerLegacyParameters`](../docs/addon-node-kit-plan.md#13-兼容旧版参数顺序) 登记旧参数顺序。删除中间的控件后，读取旧图、导入或撤销仍能恢复后续参数的值。 / Addons can register prior parameter layouts with `CustomNodes.registerLegacyParameters` to preserve later values when loading, importing or undoing after removing a control.
 - 附属模组可以用 `CustomParam.defaultNumber` 为新建节点指定数值初值。读取旧图、复制或撤销删除时保留原值，包括手动设定的零。 / Addons can set an initial value for numeric parameters on new nodes through `CustomParam.defaultNumber`. Loading a graph, copying a node or undoing a deletion preserves saved values, including zero.
 - 打开附属的方块设置页时，仍可在画布中使用退格、回车和节点快捷键。侧栏文本框聚焦时才会接管键盘。 / Backspace, Enter and node shortcuts keep working on the canvas with addon settings open. Sidebar text fields take keyboard input only when focused.
 - 附属可用 `BlockSettingsUi.widget` 在方块设置页加入可点击的自绘控件。控件随页面滚动，鼠标拖出控件后仍能收到释放事件。 / Addons can use `BlockSettingsUi.widget` to add clickable custom controls to block settings. Controls scroll with the page and receive mouse releases even after a drag leaves the control.
@@ -85,6 +88,8 @@
 - 在游戏或服务端的 JVM 启动参数中添加 `-Dcsc.disableFormulaNative` 可强制使用 Java 公式解释器。移除参数并重启即可恢复自动检测。 / Add `-Dcsc.disableFormulaNative` to the game or server JVM options to force the Java formula interpreter. Remove the flag and restart to restore automatic detection.
 
 ### ✨ 便携终端：2D 平面搜索 / Portable Terminal: 2D Plane Search
+
+- 修复便携终端漏掉 Sable 结构上附属设备的问题。现在可按游戏语言下的方块名称、自定义名或世界坐标搜索，并从终端直接编辑设备的节点图。先输入关键词时，扫描结果到达后会自动选中首个匹配项。连续返回终端时，重扫期间保留上次的结构结果。 / The portable terminal now finds addon devices on Sable structures by localized block name, custom name or world coordinates and opens their graphs for editing. If a search is already active, the first match is selected when results arrive. Returning from the editor keeps previous Sable results visible during a refresh.
 
 - 便携终端的设备列表改为**以玩家为中心的 2D 俯视平面**：每台设备是落在其世界坐标上的标记（按设备类型着色，底部图例只列当前出现的类型；Sable 结构上的设备为紫描边菱形），玩家处画朝向箭头，世界对齐网格带坐标刻度、扫描区画边界方框。滚轮以光标为锚缩放，空白处拖动平移，「回到玩家」钮复位；朝向可在北朝上与朝向朝上之间切换（本次游戏内记住）。单击标记选中并在平面下方显示详情卡（名称、坐标、距离、高差），双击或回车打开设备界面；多处设备重叠时带数量角标，重复点击在同一叠里循环；高差超过 8 格的设备变暗并带 ▲/▼ 角标。从设备编辑器返回后缩放、平移、朝向、搜索词与选中项全部保持。 / The portable terminal's device list is replaced by a **2D top-down plane centred on the player**: every device is a marker at its world position (coloured by device type, with a legend listing only the types present; devices on Sable structures are purple-ringed diamonds), a heading arrow marks the player, and a world-aligned grid with coordinate ticks plus the scan-area border give the scale. The wheel zooms about the cursor, dragging empty space pans, and the back-to-player button resets the view; the heading toggles between north-up and heading-up (remembered for the session). Clicking a marker selects it and shows a detail card under the plane (name, coordinates, distance, height gap); double-click or Enter opens the device. Overlapping devices carry a count badge and repeated clicks cycle through the stack; devices more than 8 blocks above or below dim and get a ▲/▼ chevron. Zoom, pan, heading, query and selection all survive returning from a device editor.
 

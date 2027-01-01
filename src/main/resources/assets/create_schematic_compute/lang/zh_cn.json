@@ -1,4 +1,5 @@
 {
+  "gui.create_schematic_compute.custom.wire_priority": "接线优先，断开后恢复手动值。",
   "gui.create_schematic_compute.tutorial.name": "洛星遥",
   "gui.create_schematic_compute.tutorial.hint": "悬停加法节点，长按 W 跟洛星遥学接线",
   "gui.create_schematic_compute.tutorial.hold": "加法 · 长按 W 查看教程",

@@ -18,10 +18,12 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.*;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.y15173334444.create_schematic_compute.client.editor.AbstractGraphScreen;
 import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphScreen;
+import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
 import io.github.y15173334444.create_schematic_compute.client.editor.NodeRenderer;
 
 /**
@@ -176,6 +178,27 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
     /** Whether a re-scan is needed (triggered by movement or range change) /
      *  是否需要重新扫描（由移动或范围变化触发） */
     private boolean needsRescan = true;
+    private boolean pendingSableScan;
+    // 跨多次打开终端共用额度，给网络抖动预留一个突发名额。服务端限流仍独立生效。
+    // Share the budget across terminal openings, reserving one burst slot for jitter. The server still enforces its limit.
+    private static final ScanBudget SCAN_BUDGET = new ScanBudget();
+
+    static final class ScanBudget {
+        private static final C2SPacketRateGuard.Policy POLICY = C2SPacketRateGuard.SCAN_SABLE;
+        private static final int CAPACITY = Math.max(1, POLICY.burstTokens() - 1);
+        private double tokens = CAPACITY;
+        private long lastNanos;
+
+        boolean tryAcquire(long now) {
+            double elapsed = Math.max(0L, now - lastNanos) / 1_000_000_000.0;
+            lastNanos = now;
+            tokens = Math.min(CAPACITY, tokens + elapsed * POLICY.refillPerSecond());
+            if (tokens < 1.0) return false;
+            tokens--;
+            return true;
+        }
+    }
+
     /** Player's position at the last scan, used to detect movement /
      *  上次扫描时玩家的位置，用于检测移动 */
     private double lastScanX, lastScanY, lastScanZ;
@@ -208,7 +231,7 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
      *                    in the sub-level's own coordinate space (what the device screens take)
      *                    本地设备为世界坐标；Sable 设备为子层级本地坐标（打开设备界面用）
      * @param name         display name (localized) / 显示名称（已本地化）
-     * @param beClass      concrete BlockEntity class / 具体的 BlockEntity 类
+     * @param beClass      built-in BE class or HostGraphView for addons / 内置方块实体类或附属的 HostGraphView
      * @param sable        whether discovered via Sable network (wireless) /
      *                     是否通过 Sable 网络（无线）发现
      * @param sableDistance distance in meters if Sable, -1 otherwise /
@@ -318,10 +341,12 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
         double dy = Math.abs(player.getY() - lastScanY);
         double dz = Math.abs(player.getZ() - lastScanZ);
         if (dx + dy + dz > MOVE_THRESHOLD) needsRescan = true;
-        if (needsRescan) {
-            scanNearbyBlocks();
-            needsRescan = false;
-            lastScanX = player.getX(); lastScanY = player.getY(); lastScanZ = player.getZ();
+        if (needsRescan) scanNearbyBlocks();
+        // 移动、改范围和返回编辑器可能连续触发重扫，只发最新一次。
+        // Coalesce movement, range edits and returning from the editor into the latest request.
+        if (pendingSableScan && SCAN_BUDGET.tryAcquire(System.nanoTime())) {
+            PacketDistributor.sendToServer(new ScanSablePacket(player.blockPosition(), scanRange));
+            pendingSableScan = false;
         }
     }
 
@@ -329,7 +354,7 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
     // ── 扫描逻辑 ──
 
     /**
-     * Performs a local block scan within the configured range, then sends a
+     * Performs a local block scan within the configured range, then queues a
      * {@link ScanSablePacket} to the server to discover wireless devices.
      *
      * <p>The local scan enumerates the loaded chunks overlapping the scan
@@ -338,7 +363,7 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
      * Results are sorted with Sable devices first (by distance), then local
      * devices by squared distance.
      *
-     * 在配置范围内执行本地方块扫描，然后向服务器发送
+     * 在配置范围内执行本地方块扫描，然后排队发送
      * {@link ScanSablePacket} 以发现无线设备。
      *
      * <p>本地扫描枚举与扫描立方体相交的已加载区块并遍历其方块实体表，
@@ -346,7 +371,12 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
      * 结果按 Sable 设备优先（按距离排序），然后按本地设备的距离平方排序。
      */
     private void scanNearbyBlocks() {
-        devices.clear();
+        // init 与首个 tick 共用一次扫描。结构结果由新回包整批替换，等待期间保留上次命中。
+        // Share one scan between init and the first tick. Keep Sable hits until the new response replaces them.
+        needsRescan = false;
+        lastScanX = player.getX(); lastScanY = player.getY(); lastScanZ = player.getZ();
+        pendingSableScan = true;
+        devices.removeIf(d -> !d.sable);
         Level level = player.level();
         BlockPos playerPos = player.blockPosition();
         int r = scanRange;
@@ -371,10 +401,8 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
                         || Math.abs(p.getY() - playerPos.getY()) > r
                         || Math.abs(p.getZ() - playerPos.getZ()) > r) continue;
                     BlockEntity be = e.getValue();
-                    // Only GraphBlockEntity subclasses participate in the terminal ecosystem
-                    // 只有 GraphBlockEntity 子类参与终端生态系统
                     var gbe = GraphBlockEntities.resolve(be);
-            if (gbe != null) {
+                    if (gbe != null) {
                         // 类型名恒显示（其他玩家据此知道设备原本是什么方块），
                         // 自定义名（编辑器顶栏设置）跟在后面；类型名去掉格式化代码（§.）。
                         // 格式必须与服务端 Sable 扫描（SablePacketHelper.deviceDisplayName）一致。
@@ -385,13 +413,12 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
                         String custom = gbe.getCustomName();
                         String type = I18n.get(be.getBlockState().getBlock().getDescriptionId()).replaceAll("§.", "");
                         String name = SablePacketHelper.formatDeviceDisplay(type, custom);
-                        devices.add(new DeviceEntry(p.immutable(), name, be.getClass()));
+                        // 附属的类名可能含 Sensor 等内置路由关键字。
+                        // An addon's class name may contain a built-in route key such as Sensor.
+                        devices.add(new DeviceEntry(p.immutable(), name, gbe == be ? be.getClass() : HostGraphView.class));
                     }
                 }
             }
-        // Fire-and-forget network request for Sable (wireless/cross-dim) devices
-        // 发送即发即忘的网络请求，获取 Sable（无线/跨维度）设备
-        PacketDistributor.sendToServer(new ScanSablePacket(playerPos, scanRange));
         // Sort: Sable devices first (by distance), local devices by squared distance.
         // Sable distances are synthesized by the server and may be -1 for local entries.
         // 排序：Sable 设备优先（按距离），本地设备按距离平方排序。
@@ -455,15 +482,13 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
         // 服务器总是发送完整集合，而非增量更新。
         devices.removeIf(d -> d.sable);
         for (var se : results) {
-            Class<?> cls = resolveBeClass(se.beClassName());
-            if (cls != null) {
-                // subLevelId != 0 indicates this is a genuine Sable (wireless) entry
-                // subLevelId != 0 表示这是一个真正的 Sable（无线）条目
-                boolean isSable = se.subLevelId() != 0;
-                // 平面按包里的世界坐标落点；pos 保持子层级本地坐标（打开设备界面用）
-                // The plane plots the packet's world position; pos stays plot-local (the device screens use it)
-                devices.add(new DeviceEntry(se.localPos(), se.name(), cls, isSable, se.distance(), se.subLevelId(),
-                    se.worldPos()));
+            DeviceEntry device = fromSable(se, pos -> {
+                var be = player.level().getBlockEntity(pos);
+                return be != null && be.getClass().getSimpleName().equals(se.beClassName())
+                    && !(be instanceof GraphBlockEntity) && GraphBlockEntities.resolve(be) != null;
+            });
+            if (device != null) {
+                devices.add(device);
             } else {
                 // 未识别的设备类不得静默丢弃 —— 服务端明明扫到了，列表却没有，排查成本极高
                 // （变速器/齿轮箱就因此从结构列表里消失了很久）。
@@ -478,6 +503,26 @@ public class PortableTerminalScreen extends Screen implements TerminalPlaneView.
         devices.sort(Comparator.comparingDouble(d ->
             d.sable ? d.sableDistance * d.sableDistance : d.pos.distSqr(playerPos)));
         devicesVersion++;
+    }
+
+    /** 按结构坐标识别设备，按世界坐标定位。 / Resolve devices in the plot, place them in the world. */
+    static DeviceEntry fromSable(SablePacketHelper.SableDeviceEntry se, Predicate<BlockPos> boundHost) {
+        String name = se.name();
+        String hostType = se.hostDescriptionId();
+        Class<?> cls;
+        if (hostType != null) {
+            // 服务端已确认绑定，不必等待结构区块到达。编辑时仍按实际方块复核。
+            // The server verified the binding. List it before plot chunks arrive and recheck on edit.
+            cls = HostGraphView.class;
+            name = SablePacketHelper.formatDeviceDisplay(I18n.get(hostType).replaceAll("§.", ""), name);
+        } else {
+            cls = resolveBeClass(se.beClassName());
+            // 仅有类名的回包须能在结构坐标找到已绑定宿主，绝不按包内类名加载类。
+            // Class-only replies need a bound host at the plot address. Never load a class by packet name.
+            if (cls == null && boundHost.test(se.localPos())) cls = HostGraphView.class;
+            if (cls == null) return null;
+        }
+        return new DeviceEntry(se.localPos(), name, cls, true, se.distance(), se.subLevelId(), se.worldPos());
     }
 
     /**

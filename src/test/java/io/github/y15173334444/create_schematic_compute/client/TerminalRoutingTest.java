@@ -1,5 +1,10 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
+import io.github.y15173334444.create_schematic_compute.network.C2SPacketRateGuard;
+import io.github.y15173334444.create_schematic_compute.network.SablePacketHelper.SableDeviceEntry;
+import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
+import net.minecraft.client.resources.language.I18n;
+import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -119,5 +124,70 @@ class TerminalRoutingTest {
     void resolveBeClassUnknownYieldsNull() {
         assertNull(PortableTerminalScreen.resolveBeClass("ChestBlockEntity"));
         assertNull(PortableTerminalScreen.resolveBeClass("NotADeviceSable"));
+    }
+
+    @Test
+    @DisplayName("Sable 结构上的附属宿主可按名称和世界坐标搜索，编辑保留结构地址")
+    void sableAddonIsSearchableAtWorldPositionButEditsThePlot() {
+        var plot = new BlockPos(25_000_003, 64, -21_000_007);
+        var world = new BlockPos(7, 83, -5);
+        for (String type : new String[]{"CyclicRotorBlockEntity", "PhysicsBearingBlockEntity", "AddonSensorBlockEntity"}) {
+            var packet = new SableDeviceEntry(plot, "轴承 · 左翼", type, 4.5f, 12L, world);
+            var device = PortableTerminalScreen.fromSable(packet, plot::equals);
+            assertNotNull(device, type + " disappeared from the terminal");
+            assertTrue(device.sable());
+            assertTrue(device.matches("轴承"));
+            assertTrue(device.matches("左翼"));
+            assertTrue(device.matches("7 83 -5"));
+            assertFalse(device.matches("25000003"));
+            assertEquals(plot, device.pos());
+            assertEquals(12L, device.subLevelId());
+            assertEquals(4.5f, device.sableDistance());
+            assertNull(PortableTerminalScreen.routeKey(device.beClass().getSimpleName()));
+            assertNull(PortableTerminalScreen.fromSable(packet, pos -> false));
+        }
+    }
+
+    @Test
+    @DisplayName("附属宿主在客户端区块加载前即可按本地化类型及服务端自定义名搜索")
+    void taggedHostIsSearchableBeforeItsPlotLoads() {
+        var type = "block.minecraft.stone";
+        var packet = new SableDeviceEntry(new BlockPos(25_000_002, 65, 0), "左翼 · A", "host:" + type,
+            3.0f, 0L, new BlockPos(3, 65, 0));
+        var device = PortableTerminalScreen.fromSable(packet, pos -> fail("must not require a loaded plot"));
+        assertNotNull(device);
+        assertTrue(device.sable());
+        assertSame(HostGraphView.class, device.beClass());
+        assertEquals(I18n.get(type) + " · 左翼 · A", device.name());
+        assertTrue(device.matches("左翼 · a"));
+        assertTrue(device.matches("3, 65, 0"));
+    }
+
+    @Test
+    @DisplayName("内置设备仍按专用界面打开，不依赖客户端结构区块")
+    void builtInRouteSurvivesMissingPlot() {
+        var packet = new SableDeviceEntry(BlockPos.ZERO, "蓝图计算机", "BlueprintBlockEntity",
+            5.0f, 42L, new BlockPos(5, 0, 0));
+        var device = PortableTerminalScreen.fromSable(packet, pos -> fail("must not require a loaded plot"));
+        assertEquals("Blueprint", PortableTerminalScreen.routeKey(device.beClass().getSimpleName()));
+        assertEquals(packet.name(), device.name());
+    }
+
+    @Test
+    @DisplayName("连续返回终端和飞行时的重扫遵守服务端额度，耗尽后能恢复")
+    void repeatedScansStayWithinServerBudget() {
+        var client = new PortableTerminalScreen.ScanBudget();
+        var time = new java.util.concurrent.atomic.AtomicLong();
+        var server = new C2SPacketRateGuard(time::get);
+        int sent = 0;
+        for (int tick = 0; tick < 400; tick++) {
+            time.set(tick * 50_000_000L);
+            if (!client.tryAcquire(time.get())) continue;
+            sent++;
+            assertEquals(C2SPacketRateGuard.Verdict.ALLOWED,
+                server.check("pilot", "scan_sable", C2SPacketRateGuard.SCAN_SABLE));
+        }
+        assertTrue(sent >= 10, "pending scans must resume after refill");
+        assertTrue(sent <= 12, "rapid movement must not flood the server");
     }
 }

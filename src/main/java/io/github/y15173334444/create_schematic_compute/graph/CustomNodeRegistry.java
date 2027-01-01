@@ -3,6 +3,8 @@ package io.github.y15173334444.create_schematic_compute.graph;
 import io.github.y15173334444.create_schematic_compute.api.CustomNodeBehavior;
 import io.github.y15173334444.create_schematic_compute.api.CustomNodeType;
 
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -12,22 +14,22 @@ import java.util.concurrent.ConcurrentHashMap;
  * 枚举共存）。字符串 id 寻址（{@code "modid:node_id"}）；{@code NodeType.CUSTOM} 是
  * 唯一的枚举哨兵，实际形状由本表的 {@link CustomNodeType} schema 决定。
  *
- * <p><b>注册时机与线程口径</b>：提供方模组在自身构造期（mod init，单线程）注册；
- * 服务端线程/客户端线程此后只读——ConcurrentHashMap 保证发布安全。重复 id 注册
+ * <p><b>注册时机与线程口径</b>：提供方模组在自身构造期注册，所有写入共用类锁；
+ * 服务端线程/客户端线程此后只读。重复 id 注册
  * 抛 {@link IllegalStateException}（与 {@link NodeType#BY_ID} 静态块同款纪律：
  * id 冲突 = 提供方 bug，启动即炸比静默覆盖诚实）。</p>
  *
  * <p><b>与准入的关系</b>（D5，批 D 落地）：注册 ≠ 准入——名单制默认拒绝，第三方还须
  * 把自己的节点 id 登记进目标宿主的准入名单（自己宿主套件随便登记；本模组方块走本模组
- * 提供的登记口）。本表只回答「形状是否存在」；「能否进图」由 {@link NodeAdmission} 裁定。</p>
+ * 提供的登记口）。展示分类不影响准入，「能否进图」由 {@link NodeAdmission} 裁定。</p>
  *
  * <p>The dynamic registry for third-party custom nodes (public-API wave 1; ruling D2:
  * coexists with the {@link NodeType} enum). Addressed by string id ("modid:node_id");
  * {@code NodeType.CUSTOM} is the single enum sentinel whose actual shape comes from the
- * {@link CustomNodeType} schema here. Registered at provider mod-init (single-threaded),
- * read-only afterwards on server/client threads (ConcurrentHashMap for safe publication).
- * Registering ≠ admitting (D5 roster discipline lands in batch D): this table answers
- * "does the shape exist"; {@link NodeAdmission} rules whether it may enter a graph.</p>
+ * {@link CustomNodeType} schema here. Providers register during mod construction. All
+ * writes share the class lock, with read-only access on server/client threads afterwards.
+ * Display categories do not affect admission. {@link NodeAdmission} rules whether
+ * a node may enter a graph.</p>
  */
 public final class CustomNodeRegistry {
 
@@ -43,6 +45,19 @@ public final class CustomNodeRegistry {
 
     /** modid → 该提供方注册的全部 id（提供方在线校验与卸载清理的底账）/ modid → ids owned by that provider (provider-online checks and unload cleanup). */
     private static final Map<String, Set<String>> BY_PROVIDER = new ConcurrentHashMap<>();
+
+    // 旧存档只携带参数数量和按序号排列的值。登记时预先算好每个新槽对应的旧序号。
+    // Saves carry only a count and positional values. Precompute each current slot's old index.
+    private record LegacyKey(String nodeId, int count) {}
+    private static final Map<LegacyKey, List<Integer>> LEGACY_PARAMETERS = new ConcurrentHashMap<>();
+
+    /** 节点库展示分类，标题由客户端翻译。 / Node library category with a client-localized title. */
+    public record Category(String id, String translationKey) {}
+
+    /** 按节点 ID 查询的不可变快照，整组校验通过后一次发布，菜单读取无需加锁。
+     *  Immutable snapshot keyed by node ID. Publish only after validating the whole group
+     *  so menu reads stay lock-free. */
+    private static volatile Map<String, Category> categoryByNode = Map.of();
 
     /** 注册表世代号：每次 register/unregister 递增 —— 自定义节点运行态（处置梯子的
      *  熔断/降频）以它检测「提供方已变」并在下一 tick 整体重置（审查批 (c)6：
@@ -64,7 +79,7 @@ public final class CustomNodeRegistry {
      *  <p>Register a schema with its evaluation behavior (the full form): a null behavior
      *  keeps the shape addable in the editor while evaluation idles (batch A's schema-only
      *  form retained for shape tests and progressive bring-up).</p> */
-    public static void register(CustomNodeType spec, CustomNodeBehavior behavior) {
+    public static synchronized void register(CustomNodeType spec, CustomNodeBehavior behavior) {
         CustomNodeType prev = BY_ID.putIfAbsent(spec.id(), spec);
         if (prev != null)
             throw new IllegalStateException("Duplicate custom node id: " + spec.id());
@@ -72,6 +87,66 @@ public final class CustomNodeRegistry {
         BY_PROVIDER.computeIfAbsent(modid, k -> ConcurrentHashMap.newKeySet()).add(spec.id());
         if (behavior != null) BEHAVIORS.put(spec.id(), behavior);
         generation++;
+    }
+
+    /** 旧参数表只能按数量区分，拒绝与当前声明或另一旧声明重叠。
+     *  Legacy layouts are distinguished by count. Reject collisions with current or other legacy layouts. */
+    public static synchronized void registerLegacyParameters(String nodeId, String... oldKeys) {
+        var spec = get(nodeId);
+        if (spec == null) throw new IllegalArgumentException("Unregistered custom node: " + nodeId);
+        if (oldKeys == null || oldKeys.length == 0 || oldKeys.length > CustomNodeType.MAX_SCHEMA_PARAMS
+                || oldKeys.length == spec.paramCount())
+            throw new IllegalArgumentException("Invalid or current legacy parameter count for " + nodeId);
+        var indices = new HashMap<String, Integer>();
+        for (int i = 0; i < oldKeys.length; i++) {
+            String key = oldKeys[i];
+            if (key == null || key.isBlank() || indices.put(key, i) != null)
+                throw new IllegalArgumentException("Missing or duplicate legacy parameter key for " + nodeId + ": " + key);
+        }
+        var slots = spec.params().stream().map(p -> indices.getOrDefault(p.key(), -1)).toList();
+        if (LEGACY_PARAMETERS.putIfAbsent(new LegacyKey(nodeId, oldKeys.length), slots) != null)
+            throw new IllegalStateException("Duplicate legacy parameter count for " + nodeId + ": " + oldKeys.length);
+    }
+
+    /** 未登记返回 null，保持既有按序号读取规则。 / Null preserves positional loading for unregistered layouts. */
+    static List<Integer> legacyParameterSlots(String nodeId, int count) {
+        return LEGACY_PARAMETERS.get(new LegacyKey(nodeId, count));
+    }
+
+    /** 声明完整的展示分类，不改变求值世代号。每组至少一个成员，故成员表也能判定分类 ID 是否已用。
+     *  Declare a complete display category without resetting evaluation state. Every group
+     *  has a member, so the membership map also identifies all occupied category IDs. */
+    public static synchronized void registerCategory(String categoryId, String translationKey, String... nodeIds) {
+        if (categoryId == null || !categoryId.matches("[a-z0-9_.-]+:[a-z0-9_/.-]+"))
+            throw new IllegalArgumentException("Custom category id must be lowercase modid:path: " + categoryId);
+        if (translationKey == null || translationKey.isBlank())
+            throw new IllegalArgumentException("Missing translation key for custom category: " + categoryId);
+        if (nodeIds == null || nodeIds.length == 0)
+            throw new IllegalArgumentException("Custom category needs at least one node: " + categoryId);
+        if (categoryByNode.values().stream().anyMatch(c -> c.id().equals(categoryId)))
+            throw new IllegalStateException("Duplicate custom category id: " + categoryId);
+
+        String prefix = categoryId.substring(0, categoryId.indexOf(':') + 1);
+        Category category = new Category(categoryId, translationKey);
+        var next = new HashMap<>(categoryByNode);
+        for (String nodeId : nodeIds) {
+            if (!isRegistered(nodeId))
+                throw new IllegalArgumentException("Unregistered custom node in " + categoryId + ": " + nodeId);
+            if (!nodeId.startsWith(prefix))
+                throw new IllegalArgumentException("Custom node outside the namespace of " + categoryId + ": " + nodeId);
+            Category previous = next.putIfAbsent(nodeId, category);
+            if (previous == category)
+                throw new IllegalArgumentException("Duplicate custom node in " + categoryId + ": " + nodeId);
+            if (previous != null)
+                throw new IllegalStateException("Custom node " + nodeId + " already belongs to " + previous.id());
+        }
+        categoryByNode = Map.copyOf(next);
+    }
+
+    /** 未分组或未注册返回 null，已准入的未分组节点仍归「自定义」。
+     *  Null for ungrouped or unknown nodes. Admitted ungrouped nodes stay under “Custom”. */
+    public static Category categoryOf(String nodeId) {
+        return nodeId == null ? null : categoryByNode.get(nodeId);
     }
 
     /** 按 id 查求值行为；未注册返回 null（调用方降级空转）。/ Look up the evaluation
@@ -117,9 +192,13 @@ public final class CustomNodeRegistry {
      *  see api.CustomNodes.register, so there is no production unregister path (review
      *  (b)4 guardrail); the generation bumps so live run states (fuses etc.) reset
      *  wholesale next tick.</p> */
-    static void unregisterProvider(String modid) {
+    static synchronized void unregisterProvider(String modid) {
         Set<String> ids = BY_PROVIDER.remove(modid);
         if (ids != null) {
+            var remaining = new HashMap<>(categoryByNode);
+            remaining.keySet().removeAll(ids);
+            categoryByNode = Map.copyOf(remaining);
+            LEGACY_PARAMETERS.keySet().removeIf(key -> ids.contains(key.nodeId()));
             ids.forEach(BY_ID::remove);
             ids.forEach(BEHAVIORS::remove);
         }
@@ -127,7 +206,9 @@ public final class CustomNodeRegistry {
     }
 
     /** 清空注册表（仅测试隔离用）/ clear everything (test isolation only). */
-    public static void clearForTests() {
+    public static synchronized void clearForTests() {
+        categoryByNode = Map.of();
+        LEGACY_PARAMETERS.clear();
         BY_ID.clear();
         BEHAVIORS.clear();
         BY_PROVIDER.clear();

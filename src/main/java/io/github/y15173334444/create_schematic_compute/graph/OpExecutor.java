@@ -983,16 +983,6 @@ public final class OpExecutor {
 
     private static void restoreNodeFromNbt(GraphNode node, net.minecraft.nbt.CompoundTag tag) {
         node.restoreParams(tag);
-        // TEXT 参数存储（公开 API 波 1 批 C，审查批 (c)2）：撤销删除后回填——否则 Ctrl+Z
-        // 看似成功而 TEXT 控件全部清空（P2-6 同族数据丢失面）。
-        // TEXT param storage (wave 1 batch C, review (c)2): restored on undo-delete —
-        // otherwise Ctrl+Z looks fine while every TEXT control comes back empty (the
-        // P2-6 data-loss family).
-        if (node.type == NodeType.CUSTOM && tag.contains("ctp", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
-            var ctp = tag.getCompound("ctp");
-            node.customTextParams = new java.util.HashMap<>();
-            for (var k : ctp.getAllKeys()) node.customTextParams.put(k, ctp.getString(k));
-        }
         // itemParams 回填（先在病的同刀：restore 清单一直缺 icount/i{i}，REDSTONE 频率
         // 槽撤销后清空）。registryAccess 未接线（headless）= 跳过（空壳语义不变）。
         // itemParams restore (the same sweep over the pre-existing gap: the restore list

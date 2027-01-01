@@ -29,7 +29,9 @@ class ScanSableResponseCodecTest {
             new SablePacketHelper.SableDeviceEntry(new BlockPos(1, 2, 3), NAME, CLS, 4.5f, 7L,
                 new BlockPos(-9, 8, 70)),
             new SablePacketHelper.SableDeviceEntry(new BlockPos(-40, -5, 600), "sensor", "SensorBlockEntitySable",
-                12.25f, -99L, new BlockPos(3000, 12, -2)));
+                12.25f, -99L, new BlockPos(3000, 12, -2)),
+            SablePacketHelper.SableDeviceEntry.host(new BlockPos(25_000_001, 10, 5),
+                "block.demo.bearing", "左翼 · A", 8.25f, 42L, new BlockPos(3, 74, 5)));
     }
 
     @Test
