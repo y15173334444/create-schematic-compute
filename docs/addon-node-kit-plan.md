@@ -342,14 +342,14 @@ public final class CustomNodePainters {
 
 ## 6. 实施波次 / Waves
 
-> 下表保留最初的实施计划。波 2 的 `signal` 节点属于当时的示例工程。当前附属及接入示例见[主仓与附属索引](../README.md#repository-index)。
+> 当前附属见[主仓与附属索引](../README.md#repository-index)。波 2 需要专用测试节点，波 3 可用电推实测。
 
 | 波 | 内容 | 触及面 | 交付判据 |
 |---|---|---|---|
 | 0 | 本稿定稿 + 决策拍板 | `docs/` | 拍板记录回写本文件 |
 | 1 | **主仓自绘缝**：`CustomNodeUi`/`NodeBodySpec`/`CustomWidget` + `api.client` 四件 + `NodeRenderer` 画笔接线 + `SpatialIndex` 几何 + **编辑区组件**（滚动条/步进/循环 + 工具类 + 三方差账）+ 性能开关/耗时桶 + dist 守卫 | `api/`、`api/client/`、`client/editor/`（NodeRenderer、EditPanel、GraphEditor、GraphEditAreaClicks、EditorPerfSettings、GraphPerfScene）、`graph/SpatialIndex` | 通用节点外观与交互零变化；无画笔时逐帧零调用；专用服务器可启动；单测绿；API 保持 0.1.0 |
-| 2 | **附属示范**：示例仓自绘画笔 + 步进/循环按钮 + 多参数滚动条演示 + README | `csc-example-addon` | 实机闭环：signal 节点带实时信号条；一个 20+ 参数节点可滚动、按钮可步进 |
-| 3 | **真实附属迁移**：电推仓按需换用组件（无新 API 依赖则仅文档对齐） | `csc-electric-push` | 实机：电推节点行为不变 |
+| 2 | **自绘与编辑组件** | 专用测试节点（待准备） | 显示实时信号条，20 个以上参数可滚动，步进和循环按钮可操作 |
+| 3 | **电推接入** | [csc-electric-push](https://github.com/y15173334444/csc-electric-push) | 验证「最大推力」设置页和「推进比例」节点的读写闭环 |
 | 4（可选） | 动作按钮（V11）与更丰富原语（sprite 等），按真实需求另批 | `api/` | 另立批 |
 
 ### 波 1 实施注记（2026-12-06，工作树 `csc-addon-node-api`）
@@ -417,11 +417,11 @@ public final class CustomNodePainters {
     「方块」；页内滚动、滚轮不缩放画布、输入框焦点与 Enter 结束输入可用。
 15. **值域归附属**：控件回调只到附属（无新 op、无 NBT 写入）；关页/重开重建控件树。
 
-**附属（示例仓）**
+**附属接入**
 
-16. 演示节点：画笔 + 步进/循环按钮 + 滚动条在同一节点共存；实机可操作。
-17. 演示面板：示例仓为某方块登记一个设置页（滑块/开关/按钮），实机可调。
-18. 缺席语义：去掉附属后旧档可加载、节点降级为通用外观、图不损。
+16. 在同一个测试节点上验证自绘画笔、步进和循环按钮及滚动条。电推的「推进比例」节点只提供坐标文本框。
+17. 打开电推的「方块 → 最大推力」页，调整滑块后重开，确认设置保留。开关和按钮另用测试面板验证。
+18. 按[回归清单 H5](1.3.0-game-regression-checklist.md#h5) 在存档副本验证附属缺席与重装，分别记录节点、参数和连线。
 
 ---
 
