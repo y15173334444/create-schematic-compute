@@ -1,12 +1,11 @@
 package io.github.y15173334444.create_schematic_compute.api;
 
 /**
- * 宿主可通过 {@link HostAdmission} 选择的节点类目。每个类目对应添加节点菜单中的一个分组。
- * 宿主按类目准入，也可排除其中的个别节点类型。
+ * 宿主通过 {@link HostAdmission} 按类目准入，也可排除其中的个别节点类型。
+ * 附属注册的菜单分组共用 {@link #CUSTOM} 准入类目。
  *
- * <p>Node categories a host can select through {@link HostAdmission}. Each category
- * corresponds to a group in the add-node menu. A host can admit a category and exclude
- * individual node types within it.</p>
+ * <p>Hosts use {@link HostAdmission} to admit categories and exclude individual node types.
+ * All addon menu groups share the {@link #CUSTOM} admission category.</p>
  */
 public enum HostCategory {
     /** 常量及红石、私有信号和总线输入。 / Constants and redstone, private signal and bus inputs. */
@@ -56,8 +55,10 @@ public enum HostCategory {
     STRUCTURE,
     /** 信号发生器、信号探针和注释。 / Signal generators, probes and comments. */
     DEBUG,
-    /** 自定义节点。还需通过 {@link CustomNodes#admitToHost} 按 ID 加入宿主名单。
-     *  / Custom nodes. Add each ID to the host's roster via {@link CustomNodes#admitToHost}. */
+    /** 自定义节点。使用 {@link CustomNodes#registerCategory} 分组后，仍须通过
+     *  {@link CustomNodes#admitToHost} 将每个节点 ID 加入宿主名单。
+     *  / Custom nodes. Even when grouped via {@link CustomNodes#registerCategory}, each node ID
+     *  must be added to the host roster via {@link CustomNodes#admitToHost}. */
     CUSTOM,
     /** 三维向量的构造、拆分和运算。
      *  / Construction, decomposition and arithmetic for three-dimensional vectors. */

@@ -265,8 +265,8 @@ public final class CustomNodePainters {
   增高），滚动只改变内容偏移，不改变节点尺寸。
 - 视口状态：`nodeId → scrollOffset` 的客户端瞬态表（打开编辑器时建、关闭时清），**不持久化、
   不参与协作同步**——滚动是观察行为，不是图数据。
-- 标签：`STEPPER`/`CYCLER` 的显示名 = 参数键（与字段行同口径，实验期不做 i18n 键约定）；数值
-  居中显示，点击半区判定按行矩形均分。
+- `STEPPER` 和 `CYCLER` 与字段行共用[参数译名](#12-附属节点本地化)，缺省显示参数键。
+  步进按钮按行矩形均分左右点击区。
 
 ### 4.3 工具类 / Utility classes
 
@@ -474,3 +474,70 @@ public final class CustomNodePainters {
 字段/BOOL/ITEM 行之后、widget 行之前）与 `widgetRowWithPads` 同时被 `EditPanel` 绘制、
 `GraphEditAreaClicks` 命中、`GraphEditor` 拖拽三处引用。锚：`WidgetKitExtensionTest`
 （声明面/拒绝面/跨字段）、`WidgetKitGeometryTest`（账本/映射/互逆/量化守卫）。
+
+## 11. 附属节点菜单分类
+
+在模组构造期用 `CustomNodes.register` 注册节点后，调用
+`CustomNodes.registerCategory(String categoryId, String translationKey, String... nodeIds)`
+一次声明一个分类的全部成员。分类 ID 采用小写 `modid:path`，至少传入一个同命名空间的节点 ID。
+一个附属可声明多个分类，每个节点最多加入一类。
+
+航空附属在构造期将两个已注册节点归入「航空」。各自的方块实体通过 `HostGraphs.bind` 声明宿主后，
+再将对应节点加入本机的准入名单。
+
+```java
+CustomNodes.registerCategory("csc_aviation:aviation", "category.csc_aviation.aviation",
+    "csc_aviation:cyclic_pitch", "csc_aviation:physics_bearing");
+
+// 旋翼核心完成宿主绑定后
+CustomNodes.admitToHost("csc_aviation:cyclic_pitch", "csc_aviation:cyclic_rotor");
+
+// 物理轴承完成宿主绑定后
+CustomNodes.admitToHost("csc_aviation:physics_bearing", "csc_aviation:physics_bearing");
+```
+
+在附属的 `assets/csc_aviation/lang/` 下为 `category.csc_aviation.aviation` 提供译名，
+`zh_cn.json` 用「航空」，`en_us.json` 用 “Aviation”。右键菜单和侧栏节点库只显示当前宿主允许的节点，
+自动隐藏空分类，搜索仍按节点标题匹配。
+
+旧附属无需改动，未分组节点仍在「自定义」中。使用此接口的新版航空附属在编译和运行时都需要
+包含 `registerCategory` 和 `registerLegacyParameters` 的 CSC 构建。实验期 API 版本仍为 `0.1.0`。
+
+## 12. 附属节点本地化
+
+附属可在 `assets/<namespace>/lang/` 的语言文件中逐项提供译文。标题键格式为 `node.<namespace>.<path>`。
+CSC 客户端将节点 ID 中的冒号换成点，保留路径内的斜杠。例如 `planes:rotor/pitch` 的标题键为
+`node.planes.rotor/pitch`。右键菜单和侧栏节点库都能用原始标题或译名搜索。
+
+| 在标题键后追加的内容 | 显示位置 |
+|---|---|
+| `.input.<原始标签>`、`.output.<原始标签>` | 输入、输出引脚 |
+| `.param.<key>` | 编辑区控件，使用声明中的原始参数键 |
+| `.pad.<xKey>.<yKey>` | 二维面板，按横轴、纵轴顺序填写参数键 |
+
+标题键和表中各项都可再加 `.hint` 提供悬停说明。参数还支持以下后缀。
+
+- `.param.<key>.unit` 原样追加单位。需要空格时写在译文中，如 `" rpm"`。
+- `.param.<key>.placeholder` 在文本框为空时显示，提示文字不会写入参数。
+- `.param.<key>.value.<序号>` 提供完整状态文字。`BOOL` 用 `0`、`1` 表示关、开，
+  `CYCLER` 从 `0` 开始编号。例如开关的两种状态可分别写为「已关闭自动调节」和「已开启自动调节」。
+
+缺少翻译键的项目沿用原显示。译文只影响客户端界面，接线、存档和服务端求值保持不变。
+
+## 13. 兼容旧版参数顺序
+
+自定义节点的 `pcount` 记录全部参数的数量，包括文本和物品槽。数值和开关按下标保存在 `p0`、`p1` 等键中。
+删除中间的参数会使后面的值错位。附属可以在 `CustomNodes.register` 之后登记旧版的完整键序列。
+
+```java
+// 当前顺序为 x、y、yaw。旧版将一个文本字段放在 yaw 之前。
+CustomNodes.registerLegacyParameters("planes:control", "x", "y", "target", "yaw");
+```
+
+读取存档、导入图或撤销删除时，CSC 按节点 ID 和旧参数总数选择声明。示例中，原先的 `p3` 会
+填入当前 `yaw` 对应的 `p2`。已删除的键会跳过，旧图缺少的值补零。文本本身按键读写，
+只恢复仍声明为文本的字段。引脚与物品槽须分别保持原顺序。
+
+每个旧版本的参数数量必须在 1 至 32 之间。同一节点每个长度只能登记一次，且不能与当前长度相同。
+更新时避免复用已登记的旧长度，否则启动时会拒绝登记。未匹配到任何旧声明时按原下标读取。
+重新保存时使用当前参数顺序，文件格式保持不变。

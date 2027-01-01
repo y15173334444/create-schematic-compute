@@ -7,14 +7,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 节点分类：菜单分组的唯一真相源，每个 {@link NodeType} 恰好属于一类。
- * Node categories: the single source of truth for add-menu grouping. Each
- * {@link NodeType} belongs to exactly one category.
+ * 节点准入与求值分派共用的分类。每个 {@link NodeType} 恰好属于一类。
+ * Each {@link NodeType} belongs to exactly one category for admission and evaluation dispatch.
  *
- * <p>分类边界原则：一个方块要么整类接受，要么整类不接受；做不到就拆类
- * （见 docs/node-category-allowance-plan.md）。</p>
- * <p>Boundary rule: a block accepts a category whole or not at all; otherwise
- * the category is split (see docs/node-category-allowance-plan.md).</p>
+ * <p>内置菜单按此顺序分组。宿主通过 {@link NodeAllowance} 选择类目并排除个别节点类型。</p>
+ * <p>The built-in menu follows this order. Hosts select categories and exclude individual
+ * node types through {@link NodeAllowance}.</p>
  */
 public enum NodeCategory {
     VALUES("category.create_schematic_compute.values",
@@ -72,13 +70,10 @@ public enum NodeCategory {
         NodeType.ENCAPSULATION, NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT),
     DEBUG("category.create_schematic_compute.debug",
         NodeType.DEBUG_SIGNAL_GEN, NodeType.DEBUG_PROBE, NodeType.COMMENT),
-    /** 第三方自定义节点（公开 API 波 1，D2/D5）：唯一成员是 CUSTOM 哨兵——具体形状
-     *  每节点各异（由 CustomNodeRegistry 的 schema 决定），分类面统一归此，菜单分组与
-     *  「整类接受」的准入边界都落在这一类上（批 D 名单制在类别之下再按字符串 id 细分）。
-     *  Third-party custom nodes (public-API wave 1, D2/D5): the CUSTOM sentinel is the sole
-     *  member — per-node shapes vary via CustomNodeRegistry schemas, while the category face
-     *  (add-menu grouping and the whole-category admission boundary) stays unified here; the
-     *  batch-D roster subdivides below the category by string id. */
+    /** 所有附属节点共用 {@link NodeType#CUSTOM}，宿主名单按节点 ID 细分。
+     *  附属可另设菜单分组，未分组的节点仍显示在「自定义」中。
+     *  All addon nodes share {@link NodeType#CUSTOM}. Host rosters select individual node IDs.
+     *  Addons may register separate menu groups. Ungrouped nodes remain under Custom Nodes. */
     CUSTOM("category.create_schematic_compute.custom", NodeType.CUSTOM),
     /** 向量核心运算集（v1.3.0，PinType.VEC3 载荷）：常数/合拆/加减缩放点叉长度归一。
      *  Vector core math (v1.3.0, the PinType.VEC3 payload): const/join-split/add-sub-scale/

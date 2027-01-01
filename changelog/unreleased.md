@@ -61,6 +61,9 @@
 
 ### 附属模组编辑控件 / Addon editor controls
 
+- 附属可用 [`CustomNodes.registerCategory`](../docs/addon-node-kit-plan.md#11-附属节点菜单分类) 在右键添加菜单和侧栏节点库中创建独立分类。分类名随游戏语言切换，未分组的节点仍在「自定义」中。 / Addons can use `CustomNodes.registerCategory` to create localized categories in the right-click menu and sidebar node library. Ungrouped nodes stay under Custom Nodes.
+- 附属可为[节点标题、引脚和编辑控件](../docs/addon-node-kit-plan.md#12-附属节点本地化)提供译名、悬停说明、单位和状态文字。菜单可用原题或译名搜索。未提供译文的项目照旧显示。 / Addons can translate node titles, pins and controls and add hover hints, units and state labels. Search accepts both original and translated titles. Missing translations retain the original text.
+- 附属可用 [`CustomNodes.registerLegacyParameters`](../docs/addon-node-kit-plan.md#13-兼容旧版参数顺序) 登记旧参数顺序。删除中间的控件后，读取旧图、导入或撤销仍能恢复后续参数的值。 / Addons can register prior parameter layouts with `CustomNodes.registerLegacyParameters` to preserve later values when loading, importing or undoing after removing a control.
 - 附属模组可以用 `CustomParam.defaultNumber` 为新建节点指定数值初值。读取旧图、复制或撤销删除时保留原值，包括手动设定的零。 / Addons can set an initial value for numeric parameters on new nodes through `CustomParam.defaultNumber`. Loading a graph, copying a node or undoing a deletion preserves saved values, including zero.
 - 打开附属的方块设置页时，仍可在画布中使用退格、回车和节点快捷键。侧栏文本框聚焦时才会接管键盘。 / Backspace, Enter and node shortcuts keep working on the canvas with addon settings open. Sidebar text fields take keyboard input only when focused.
 - 附属可用 `BlockSettingsUi.widget` 在方块设置页加入可点击的自绘控件。控件随页面滚动，鼠标拖出控件后仍能收到释放事件。 / Addons can use `BlockSettingsUi.widget` to add clickable custom controls to block settings. Controls scroll with the page and receive mouse releases even after a drag leaves the control.
