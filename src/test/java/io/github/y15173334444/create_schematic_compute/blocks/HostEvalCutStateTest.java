@@ -21,7 +21,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * 登记册条目 32/33 的同源缺口（被切读快照的生命周期），沿<b>真实</b> {@code runPostPass}：
  * 被切读只能取「上一 tick 求值遍末监视的快照」；没有可用快照时 PRIVATE 缺省 0、BUS 缺席。
  * <ul>
- *   <li><b>连续有切边</b>（对照）：第 n 遍读第 n−1 遍末提交值。</li>
+ *   <li><b>连续有切边</b>（对照）：第 n 遍读第 n−1 遍末快照——被切读者 B 先于 A 求值，遍前把实时值
+ *       拨成负哨兵，才能把快照路由与裸端口区分开。</li>
  *   <li><b>无环遍后同名环恢复</b>：中间那一遍不监视任何通道，环恢复的第一遍没有「上一 tick
  *       末提交值」可读 → 缺省 0，不得读到隔拍的旧快照。</li>
  *   <li><b>空 ARMED 遍</b>：没有求值遍在施 → 计划面与序号面都不残留上一遍。</li>
@@ -34,7 +35,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * the <b>real</b> {@code runPostPass}: a cut read may only take "the snapshot the previous tick's
  * pass tail watched"; with no usable snapshot PRIVATE defaults to 0 and BUS is absent.
  * <ul>
- *   <li><b>Consecutive cut passes</b> (the control): pass n reads pass n−1's committed value.</li>
+ *   <li><b>Consecutive cut passes</b> (the control): pass n reads pass n−1's snapshot — the cut
+ *       reader B evaluates ahead of A, so the live value is dialed to the negative sentinel
+ *       before the pass to tell snapshot routing from the bare port.</li>
  *   <li><b>A same-named ring restored after an acyclic pass</b>: the pass in between watches no
  *       channel, so the first pass after the ring returns has no "last-tick committed value" to
  *       read → default 0, never the stale snapshot of a separated tick.</li>
@@ -52,13 +55,16 @@ class HostEvalCutStateTest {
     private static final String CH_A = "chA";
     private static final String CH_B = "chB";
 
-    /** A ↔ B 环装置：A 写 chA（读 chB），B 写 chB（读 chA）。切 (chA, A, B) → B 是 chA 的被切
-     *  读者；余边 (chA, A, B) 使 B 依赖 A → 拓扑序 A 先于 B（A 本遍写的实时值对 B 可见，
-     *  被切读必须绕开它取快照）。
-     *  The A ↔ B ring rig: A writes chA (reads chB), B writes chB (reads chA). (chA, A, B) is cut
-     *  → B is chA's cut reader; the remaining edge (chA, A, B) makes B depend on A → the
-     *  topological order runs A ahead of B (A's same-pass live write is visible to B, and the cut
-     *  read must bypass it for the snapshot). */
+    /** A ↔ B 环装置：A 写 chA（读 chB），B 写 chB（读 chA）。切掉 (chA, A, B) → B 是 chA 的被切读者，
+     *  只剩 (chB, B, A)：A 依赖 B → 拓扑序 <b>B 先于 A</b>（HostEvalOrdinalTest 锁定）。于是 B 读取时
+     *  chA 的实时值恰等于上一遍末提交值——被切读走快照还是走实时值在数值上分不开；凡断言被切读的
+     *  遍，遍前都用 {@link HostEvalPassRig#poisonLive} 把实时值拨成负哨兵让两者分叉。
+     *  The A ↔ B ring rig: A writes chA (reads chB), B writes chB (reads chA). With (chA, A, B)
+     *  cut, B is chA's cut reader and only (chB, B, A) remains: A depends on B → the topological
+     *  order runs <b>B ahead of A</b> (pinned by HostEvalOrdinalTest). So when B reads, chA's live
+     *  value equals the previous pass's committed value — a snapshot read and a live read are
+     *  numerically indistinguishable; every pass asserting a cut read first dials the live value
+     *  to the negative sentinel via {@link HostEvalPassRig#poisonLive} to split them. */
     private record Ring(HostEvalPassRig.FakeHost a, HostEvalPassRig.FakeHost b,
                         GraphNode aConst, GraphNode bReadsA, NodeGraph ringGraphA) { }
 
@@ -83,21 +89,30 @@ class HostEvalCutStateTest {
     // ══════════ 对照：连续有切边 ══════════ / the control: consecutive cut passes ══════════
 
     @Test
-    @DisplayName("连续有切边：第 2 遍读第 1 遍末提交值，不读本遍实时值")
+    @DisplayName("连续有切边：第 2 遍读第 1 遍末快照（正 5），不读遍前拨负的实时值")
     void consecutiveCutPassesReadThePreviousPassTail() {
         var r = ring(5f);
         arm(r);
         HostEvalPassRig.postPass();
         assertEquals(0f, HostEvalPassRig.out(r.b(), r.bReadsA()), 1e-4f,
             "第 1 遍：无快照 → 缺省 0 / pass 1: no snapshot → default 0");
-        assertEquals(5f, HostEvalPassRig.live(CH_A), 1e-4f);
+        assertEquals(5f, HostEvalPassRig.live(CH_A), 1e-4f, "第 1 遍 A 写入 5 / pass 1: A writes 5");
 
         r.aConst().params[0] = 9f;
+        // 遍前拨负：B 先于 A 求值，不拨负的话它读到的实时值恰等于快照 5，快照路由与裸端口分不开。
+        // Dial the live value negative before the pass: B evaluates ahead of A, so otherwise the
+        // live value it reads equals the snapshot 5 and snapshot routing is indistinguishable
+        // from the bare port.
+        HostEvalPassRig.poisonLive(CH_A);
+        assertEquals(HostEvalPassRig.POISON, HostEvalPassRig.live(CH_A), 1e-4f,
+            "遍前实时值 = 负哨兵 / the live value before the pass = the negative sentinel");
         arm(r);
         HostEvalPassRig.postPass();
-        assertEquals(9f, HostEvalPassRig.live(CH_A), 1e-4f, "实时值已是 9 / the live value is already 9");
         assertEquals(5f, HostEvalPassRig.out(r.b(), r.bReadsA()), 1e-4f,
-            "第 2 遍被切读 = 第 1 遍末提交值 5 / pass 2's cut read = pass 1's committed 5");
+            "第 2 遍被切读 = 第 1 遍末快照 5（正），不是实时哨兵 -99 / pass 2's cut read = pass 1's snapshot "
+                + "5 (positive), not the live sentinel -99");
+        assertEquals(9f, HostEvalPassRig.live(CH_A), 1e-4f,
+            "A 在 B 之后照常写入 / A still writes as usual after B");
     }
 
     // ══════════ 无环遍后同名环恢复 ══════════ / a same-named ring restored after an acyclic pass ══════════

@@ -3,6 +3,7 @@ package io.github.y15173334444.create_schematic_compute.blocks;
 import io.github.y15173334444.create_schematic_compute.graph.ChannelCuts;
 import io.github.y15173334444.create_schematic_compute.graph.CustomNodeCompute;
 import io.github.y15173334444.create_schematic_compute.graph.FormulaCompute;
+import io.github.y15173334444.create_schematic_compute.graph.FormulaNativeSession;
 import io.github.y15173334444.create_schematic_compute.graph.GraphEvaluator;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -197,17 +198,45 @@ final class HostEvalPassRig {
         return SignalBus.runInDimension(DIM, () -> SignalBus.get(logical));
     }
 
-    /** 复位全部进程级静态面（装置、切边两面、注册表/采集、总线、两个预算池）。
+    /** 实时负哨兵。 / The negative live sentinel. */
+    static final float POISON = -99f;
+
+    /** 遍前把某通道的实时值拨成负哨兵。A ↔ B 环切掉 (chA, A, B) 后只剩 (chB, B, A)——被切读者 B 在
+     *  拓扑序上<b>先于</b> A 求值（HostEvalOrdinalTest 锁定），它读时 chA 的实时值恰等于上一遍末提交值，
+     *  被切读走快照还是走实时在数值上分不开；拨负之后两者分叉：走快照得正的上遍值，走实时得负哨兵。
+     *  下一遍 A 照常在 B 之后写入，遍末快照仍是 A 的正值。
+     *  Dials a channel's live value to the negative sentinel before the pass. Once (chA, A, B)
+     *  is cut from the A ↔ B ring only (chB, B, A) remains — the cut reader B evaluates <b>ahead
+     *  of</b> A (pinned by HostEvalOrdinalTest) — so when it reads, chA's live value equals the
+     *  previous pass's committed value and a snapshot read is numerically indistinguishable from
+     *  a live read; the negative sentinel splits them: the snapshot read yields the positive
+     *  previous value, a live read yields the sentinel. A still writes after B in the same pass,
+     *  so the pass-tail snapshot stays A's positive value. */
+    static void poisonLive(String logical) {
+        SignalBus.runInDimension(DIM, () -> SignalBus.put(logical, POISON));
+    }
+
+    /** 复位全部进程级静态面（装置、切边两面、注册表/采集、总线、两个预算池与 native 会话）。
      *  Reset every process-level static face (the rig, both cut faces, registry/collection,
-     *  the bus, both budget pools). */
+     *  the bus, both budget pools and the native session). */
     static void reset() {
         HostEvalPass.clearServerState();
         ChannelCuts.clearServerState();
         CALLS.clear();
         TopoStats.clearRegistry();
+        // 注册表清空后推进 tick 戳，让上一用例 tick 的缓存依赖图失效（ConsoleQueryCache 按 tick 缓存；
+        // postPass 自身也推进，这里让复位自洽）。/ Advance the tick stamp after clearing the registry
+        // so the previous test's tick-cached dependency graph is void (ConsoleQueryCache caches per
+        // tick; postPass advances too — this keeps the reset self-contained).
+        ConsoleQueryCache.advanceTick();
         TopoStats.clearCollection();
         SignalBus.clear();
         FormulaCompute.clearAll();
+        // 与生产停服面成对（SchematicCompute 的 ServerStoppingEvent 在 clearAll 之外还撤 native 会话
+        // 与程序缓存）：无头下同样成对回落。/ Paired with the production server-stop face
+        // (SchematicCompute's ServerStoppingEvent withdraws the native session and program cache
+        // besides clearAll): the headless reset falls back in the same pair.
+        FormulaNativeSession.clear();
         CustomNodeCompute.clearAll();
     }
 }
