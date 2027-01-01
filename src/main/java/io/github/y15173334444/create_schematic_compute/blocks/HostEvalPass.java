@@ -39,7 +39,8 @@ import java.util.TreeSet;
  *     {@code GraphHost.evalSegment}（⑧buildInputs→⑨evaluate→⑩write→⑪broadcast→⑫频段
  *     同步→⑬触发器差分→尾段）。不在图内的已登记宿主（空普查——不读不写通道，求值序无
  *     语义）按 HostId 全序追加在队尾，求值面一个不丢。</li>
- * <li><b>求值序号登记</b>（{@link #evalOrdinals}）：本遍按求值顺序给每宿主记 1..N 序号——
+ * <li><b>求值序号登记</b>（{@link #evalOrdinals}）：本遍按求值顺序给<b>真正走 ⑧–⑬</b> 的宿主记
+ *     1..N 序号——停机但仍登记的宿主（CncGearbox / PT 的 ⑤ if/else 形态）只跑尾段、不占号；
  *     登记册条目 31.1 的 {@code hosts} 求值序号列就此接线（控制台读上一已完成遍的序号：
  *     查询包在 tick 前段处理，先于本遍）。</li>
  * </ol>
@@ -79,10 +80,12 @@ import java.util.TreeSet;
  *     → the tail). Armed hosts outside the graph (an empty census — they neither read nor
  *     write channels, so their order position carries no semantics) append at the tail in
  *     HostId total order — not one evaluation lost.</li>
- * <li><b>Eval-ordinal registration</b> ({@link #evalOrdinals}): the pass stamps each host
- *     1..N in evaluation order — register entry 31.1's {@code hosts} evaluation-ordinal
- *     column wires up here (the console reads the last completed pass's ordinals: query
- *     packets are processed in the tick's prologue, ahead of this pass).</li>
+ * <li><b>Eval-ordinal registration</b> ({@link #evalOrdinals}): the pass stamps the hosts
+ *     that <b>genuinely run ⑧–⑬</b> 1..N in evaluation order — a host that is stopped but
+ *     still armed (the CncGearbox / PT ⑤ if/else shape) runs the tail only and takes no
+ *     number; register entry 31.1's {@code hosts} evaluation-ordinal column wires up here
+ *     (the console reads the last completed pass's ordinals: query packets are processed in
+ *     the tick's prologue, ahead of this pass).</li>
  * </ol>
  *
  * <p><b>The MC-decoupling boundary</b>: the order core (SCC + condensation + Kahn + cut-edge
@@ -146,11 +149,13 @@ public final class HostEvalPass {
      *  pass). */
     public static Map<TopoStats.HostId, Integer> evalOrdinals() { return evalOrdinals; }
 
-    /** 仅测试用：清空登记面与序号面（生产面靠每 tick 自然消费——arm 在 BE tick、消费在
-     *  Post，同一 tick 内一进一出）。
-     *  Test-only: clear the arm and ordinal faces (production needs none — arms land in the
-     *  BE tick and are consumed in Post, one in / one out per tick). */
-    static void resetForTest() {
+    /** 清空登记面与序号面（服务端停止面的清理，与 {@code SignalBus.clear} 同一监听器；
+     * 亦是测试复位口。生产面另有每 tick 的自然消费——arm 在 BE tick、消费在 Post，同一 tick
+     *  内一进一出）。
+     *  Clear the arm and ordinal faces (the server-stop cleanup, the same listener as
+     *  {@code SignalBus.clear}; also the test reset). Production additionally consumes naturally
+     *  every tick — arms land in the BE tick and are consumed in Post, one in / one out per tick). */
+    public static void clearServerState() {
         ARMED.clear();
         evalOrdinals = Map.of();
     }
@@ -179,6 +184,14 @@ public final class HostEvalPass {
 
         if (ARMED.isEmpty()) {
             evalOrdinals = Map.of();
+            // 空遍不残留：本 tick 没有求值遍在施——切边计划面回落空方案（展示面不再标上一遍的被切边），
+            // 快照面清空（没有遍末捕获 = 下一遍没有「上一 tick 末提交值」可读，缺省 0/缺席）。
+            // An empty pass leaves nothing behind: no evaluation pass is in force this tick — the
+            // cut-plan face falls back to the empty plan (the display face stops marking the previous
+            // pass's cut edges) and the snapshot face clears (no pass-tail capture = the next pass
+            // has no "last-tick committed value" to read, default 0/absent).
+            ChannelCuts.beginPass(CutEdgePlanner.CutPlan.EMPTY);
+            ChannelCuts.installSnapshot(Map.of());
             return;
         }
         // 同宿主重复登记按首条保留（防御面）。/ Duplicate arms keep the first (guard face).
@@ -218,7 +231,15 @@ public final class HostEvalPass {
         for (TopoStats.HostId id : fullOrder) {
             Armed a = byId.get(id);
             if (a == null) continue;   // 图内宿主本 tick 未走过前段（未 tick）：跳过 / an in-graph host that never ran its prologue this tick: skip
-            ordinals.put(id, i++);
+            // 求值序号只记真正走 ⑧–⑬ 的宿主（判定与 evalSegment 的 running 分叉同源）：CncGearbox /
+            // PT 停机时仍登记（⑤ if/else 形态落穿），求值段只跑尾段——不占号，hosts 列显示「—」。
+            // 不按普查是否为空过滤：运行中但普查为空的宿主照常求值、照常占号。
+            // The eval ordinal records only hosts that genuinely run ⑧–⑬ (the same criterion as
+            // evalSegment's running fork): a stopped CncGearbox / PT still arms (the ⑤ if/else
+            // fall-through) but its segment runs the tail only — no number, the hosts column shows
+            // "—". Never filtered on an empty census: a running host with an empty census still
+            // evaluates and still takes a number.
+            if (a.host.running) ordinals.put(id, i++);
             a.host.evalSegment(a.hooks, a.dimensionId);
         }
         evalOrdinals = Collections.unmodifiableSortedMap(ordinals);
@@ -236,7 +257,15 @@ public final class HostEvalPass {
         // an empty slot, no behaviour): cut audio reads never ride this snapshot — the
         // AudioBands table carries its own last-publish semantics, zero new machinery on the
         // read side (the 2026-11-20 audio-plane widening note).
-        if (!cutPlan.isEmpty()) {
+        if (cutPlan.isEmpty()) {
+            // 无环遍不监视任何通道：不采样（零开销），但上一遍的快照必须作废——否则隔一拍环恢复
+            // 时会读到隔拍旧值；下一遍的被切读按「无可用快照」缺省 0/缺席。
+            // An acyclic pass watches no channel: nothing is sampled (zero cost), but the previous
+            // pass's snapshot must be voided — otherwise a ring returning after a separated tick
+            // would read the stale value; the next pass's cut reads then take the no-snapshot
+            // default 0 / absent.
+            ChannelCuts.installSnapshot(Map.of());
+        } else {
             var snap = new java.util.TreeMap<String, ChannelCuts.CutSample>();
             for (TopoStats.ChannelEdge e : cutPlan.cutEdges())
                 snap.putIfAbsent(e.channel(),

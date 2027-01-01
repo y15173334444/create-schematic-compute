@@ -64,9 +64,15 @@ public final class GraphEditCorrection {
             : repack(value, OpType.REJECT, value.paramIndex(), value.type().ordinal(), refused.editVersion(), actor);
     }
 
-    /** 旧回执没有请求号。 / Legacy receipts carry no request ID. */
+    /** 有值回执在 tempId 携带原参数下标；无值回执以负值显式区分。 / A valued receipt carries the slot in tempId; a valueless one is marked negative. */
+    public static boolean hasValue(GraphOp receipt) {
+        return receipt.tempId() >= 0;
+    }
+
+    /** 旧回执没有请求号，无值回执没有可校正的字段 —— 不回显草稿，也不拿零覆盖。
+     *  Legacy receipts carry no request ID and valueless ones carry no field — never echo the draft or overwrite with zeros. */
     public static GraphOp unpack(GraphOp receipt) {
-        if (receipt.type() != OpType.REJECT || receipt.editVersion() <= 0
+        if (receipt.type() != OpType.REJECT || receipt.editVersion() <= 0 || !hasValue(receipt)
             || receipt.paramIndex() < 0 || receipt.paramIndex() >= OpType.values().length) return null;
         var value = repack(receipt, OpType.values()[receipt.paramIndex()], 0, receipt.tempId(), 0, receipt.actor());
         return fieldOf(value) != null ? value : null;

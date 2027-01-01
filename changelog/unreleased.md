@@ -34,6 +34,18 @@
 - Ctrl+D 复制时，总线输入和私有输入保留频道名，两种输出都清空频道名和旧冲突提示。频段与引脚类型随副本同步，复制封装后撤销再重做也会恢复子图和连线。频道数据超出传输上限时，编辑器会提示并保留原选区。 / Ctrl+D keeps channel names on BUS and PRIVATE inputs and clears names and stale conflict indicators on both outputs. Copies retain band names and pin types. Redo also restores copied subgraphs and wires. If channel data exceeds the transfer limit, the editor warns you and leaves the selection unchanged.
 - `bus` 分行显示同名的 BUS 和 PRIVATE 频道，分别统计订阅设备。停机后仍列出本设备持有的频道，没有值时显示「—」。 / `bus` lists same-name BUS and PRIVATE channels separately with their own subscriber counts. Stopped devices still list channels they own, with a dash when no value is available.
 - 终端首次输入提示和 `help` 跟随玩家的游戏语言，支持简体中文与英文。命令名保持英文。 / The terminal hint and `help` follow each player's language, with Simplified Chinese and English available. Command names stay in English.
+- `hosts` 只给本轮实际求值的设备编号。停机的数控齿轮箱和可编程传动仍执行收尾逻辑，序号显示「—」。 / `hosts` numbers only devices evaluated in the last pass. Stopped CNC gearboxes and programmable transmissions still run their final steps and show a dash.
+- `topo` 和 `ring` 将音频频道显示为 `[AUDIO] 频道 / 频段`，私有音频显示为 `[AUDIO] 名称`，不再混入内部控制字符。 / `topo` and `ring` show readable audio labels such as `[AUDIO] channel / band` and `[AUDIO] name` for private audio.
+- 修复跨设备环路恢复后可能读到旧快照的问题。空轮、无切边的轮次和停服都会清掉失效的快照，封装子图也会跟随父图切换读取方式。 / Channel cycles no longer reuse stale snapshots after an empty pass, a pass without cuts or a server restart. Nested graphs follow their parent's current signal route.
+
+### 方块设置与显示器 / Block settings and monitor
+
+- 数字输入框、滑块标题、雷达预览说明和图例文字随主题变色，月光主题下更易读。输入错误提示和图例色块保持原色。 / Number fields, slider labels, radar captions and legend text now follow the theme for better contrast in Moonlight. Error colours and radar swatches stay unchanged.
+- 显示布局编辑器把未选中和队友占用提示放在标题行，避免缩放滑块遮挡。英文未选中提示也已缩短。 / The display layout editor shows selection and teammate lock hints above the scale slider. The shorter English prompt fits the standard panel.
+
+### 音频性能测试 / Audio performance tests
+
+- 混音基准每轮计时结束时检查 800 个声部仍在播放，避免把末段静音计入耗时。游戏混音逻辑与性能阈值不变。 / The mixer benchmark checks that all 800 voices remain active through each timed run. Game audio and performance thresholds are unchanged.
 
 ### 多人图编辑 / Collaborative graph editing
 
@@ -41,6 +53,7 @@
 - 修复整图同步后，已展开的数值框可能继续修改旧节点的问题。收到协作者更新的常量后再编辑并撤销，输入框和节点都会恢复到协作者的值。 / Numeric fields that stay open across a full sync now edit the current node. Undoing a subsequent change to a teammate’s constant restores their value in both the node and its field.
 - 刚建点就关闭图编辑器时，若还有参数、连线或复制内容等待节点 ID，编辑器会先补发再关闭。等待超过 5 秒会提示，玩家可继续等待或再次关闭放弃未发出的改动。 / When edits or copies still need a new node ID, the editor sends them before closing. After five seconds you can keep waiting or close again to discard unsent changes.
 - 多人编辑中，服务器拒绝移动、参数或自定义文本等修改时，编辑器会短暂提示并校正对应字段，保留之后的新输入。超出节点文本总量的写入不再误报成功。 / The editor briefly reports rejected moves, parameter changes and custom text edits. It restores affected fields without overwriting newer input. Writes above the node text limit no longer report success.
+- 重新打开设备后，上一轮编辑中迟到的无值拒绝回执不再扣减新请求的待确认数，也不会打断 AR 面板的媒体编辑。 / Reopening a device now isolates pending edits and AR media sessions from late rejections that carry no field value.
 - 服务端按包类型统计限流拒绝与断开次数，修复首次限流日志可能缺失的问题。 / Servers now count rate-limit rejections and disconnects by packet type and log the first rejection correctly.
 - 普通图编辑器和显示布局中的队友光标改用 AR 面板同款 14 像素圆角箭头，保留彩色姓名。本机系统鼠标不变。 / Teammates in the graph and display layout editors now use the AR panel’s 14-pixel rounded arrow with color-coded names. Your system cursor stays unchanged.
 - 光标、拖线端点、节点、批注和显示组件的拖动预览每秒最多同步 24 次，接收端按本地帧率逐帧插值。大选区自动降频、分批发送，松手位置由服务端确认。 / Pointers, wire tips and drag previews for nodes, comments and display elements sync up to 24 times per second and interpolate at the viewer’s frame rate. Large selections use slower, batched updates. The server confirms final positions on release.

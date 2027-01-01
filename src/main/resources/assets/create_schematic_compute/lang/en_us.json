@@ -605,7 +605,7 @@
   "gui.create_schematic_compute.monitor.layers": "Layers",
   "gui.create_schematic_compute.monitor.layers_empty": "No displayable elements in the graph",
   "gui.create_schematic_compute.monitor.selected_element": "Selected element",
-  "gui.create_schematic_compute.monitor.selected_none": "Click the canvas or a layer to select an element",
+  "gui.create_schematic_compute.monitor.selected_none": "Click the canvas or a layer",
   "gui.create_schematic_compute.monitor.selected_locked": "A teammate is editing this element",
   "gui.create_schematic_compute.monitor.scale": "Scale",
   "gui.create_schematic_compute.monitor.rotation": "Rotation",

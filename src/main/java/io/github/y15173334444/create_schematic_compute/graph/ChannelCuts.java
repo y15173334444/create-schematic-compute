@@ -13,8 +13,10 @@ import java.util.Map;
  *     ——读者宿主 → 被切通道键集。快照面<b>不动</b>（还是上一 tick 遍末捕获的）。</li>
  * <li><b>快照面</b>（{@link #installSnapshot}）：求值遍终点整体换发——通道键（
  *     {@code SignalBus.key()} 前缀形态，与 epoch/采集同一键空间，严禁复刻前缀格式）→
- *     双载体采样（PRIVATE 浮点 + BUS 频段映射副本）。无上一 tick 提交值（首 tick /
- *     通道缺席）= 读缺省 0/缺席，与活跃读的缺席语义一致。</li>
+ *     双载体采样（PRIVATE 浮点 + BUS 频段映射副本）。无上一 tick 提交值（首 tick / 通道缺席 /
+ *     上一遍无环或为空——{@code HostEvalPass} 遍末作废旧快照）= 读缺省 0/缺席，与活跃读的
+ *     缺席语义一致。被切读因此只会读到<b>紧邻上一遍</b>末的值，隔拍旧快照不可达；服务端停止时
+ *     两面一并回落（{@link #clearServerState}）。</li>
  * <li><b>读侧路由</b>（{@link #wrap}）：被切读者的求值端口经 {@link SnapshotPort} 包装——
  *     {@code get}/{@code channelMap} 命中「当前读者 × 被切通道」时改读快照，其余一律
  *     透传。读者身份复用 {@link TopoStats#currentEvalHost()} 求值宿主上下文（ENCAP 子求值
@@ -44,8 +46,11 @@ import java.util.Map;
  *     tail — channel key (the {@code SignalBus.key()} prefixed form, the same keyspace as
  *     epochs/collection; the prefix format is never replicated) → the dual-carrier sample
  *     (the PRIVATE float + a BUS band-map copy). No last-tick committed value (the first
- *     tick / an absent channel) = read the default 0/absent — consistent with the live
- *     read's absent semantics.</li>
+ *     tick / an absent channel / an acyclic or empty previous pass — {@code HostEvalPass}
+ *     voids the old snapshot at the pass tail) = read the default 0/absent — consistent
+ *     with the live read's absent semantics. A cut read therefore only ever sees the value
+ *     of the <b>immediately preceding</b> pass's tail (a separated-tick stale snapshot is
+ *     unreachable); server stop falls both faces back ({@link #clearServerState}).</li>
  * <li><b>The read-side routing</b> ({@link #wrap}): a cut reader's evaluation port rides the
  *     {@link SnapshotPort} wrapper — {@code get}/{@code channelMap} switch to the snapshot
  *     when the "current reader × cut channel" pair hits, everything else delegates
@@ -122,7 +127,14 @@ public final class ChannelCuts {
     }
 
     /** 仅测试用：清空计划与快照两面。 / Test-only: clear both the plan and snapshot faces. */
-    static void resetForTest() {
+    static void resetForTest() { clearServerState(); }
+
+    /** 服务端停止面的清理（跨存档防污染，与 {@code SignalBus.clear} 同一监听器）：计划与快照两面
+     *  一并回落——两面的生命周期与总线表同步，随世界回收。
+     *  Server-stop cleanup (the cross-world pollution guard, the same listener as
+     *  {@code SignalBus.clear}): both faces fall back together — their life cycle tracks the bus
+     *  tables and recycles with the world. */
+    public static void clearServerState() {
         plan = CutEdgePlanner.CutPlan.EMPTY;
         snapshot = Map.of();
     }

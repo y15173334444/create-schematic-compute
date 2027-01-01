@@ -284,6 +284,16 @@ public class SchematicCompute {
                 // both faces join SignalBus et al. above on the cross-world pollution guard.
                 io.github.y15173334444.create_schematic_compute.graph.TopoStats.clearRegistry();
                 io.github.y15173334444.create_schematic_compute.graph.TopoStats.clearCollection();
+                // 求值遍的跨遍态同属跨存档防污染面：切边计划 + 上一 tick 末快照（ChannelCuts）与
+                // hosts 求值序号（HostEvalPass）都是 tick 态，停服随世界一并撤——同 JVM 再进世界
+                // 不得读到上一世界的旧快照 / 旧序号。
+                // The evaluation pass's cross-pass state joins the cross-world pollution guard: the
+                // cut plan + the last-tick snapshot (ChannelCuts) and the hosts eval ordinals
+                // (HostEvalPass) are tick state and withdraw with the world at server stop —
+                // re-entering a world in the same JVM must never read the previous world's stale
+                // snapshot / ordinals.
+                io.github.y15173334444.create_schematic_compute.graph.ChannelCuts.clearServerState();
+                io.github.y15173334444.create_schematic_compute.blocks.HostEvalPass.clearServerState();
                 LOGGER.info("{} cleared static state for server shutdown", MOD_ID);
             });
         // 玩家断开时清理其残留输入、协作会话与进行中的面板拖动锁（防止下次重连时泄漏/幽灵编辑者）

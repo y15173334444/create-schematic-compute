@@ -11,6 +11,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntPredicate;
 
 /**
  * 「方块」页里的显示布局工具段：显示布局模式进行中时，同一页换装成这块面板，自上而下四段——
@@ -31,7 +32,7 @@ final class DisplayToolsPanel {
     private static final String PREFIX = "gui.create_schematic_compute.monitor.";
     private static final int ACTION_H = 18;
     private static final int ROW_H = 24;
-    private static final int HEADER_H = 16;
+    static final int HEADER_H = 16;
     /** 页底「选中元素」段的高：小标题 + 两行 + 下留白。 / The foot section's height: heading,
      *  two rows, bottom padding. */
     private static final int SELECTED_H = HEADER_H + 2 * ROW_H + 2;
@@ -93,6 +94,34 @@ final class DisplayToolsPanel {
         widgets.add(rotation.field);
     }
 
+    /** 标题行的 y：复用原「选中元素」小标题那一行（selectedY + 4）。
+     *  The heading row's y: reuses the original Selected-element title row (selectedY + 4). */
+    static int selectionHintY(int selectedY) {
+        return selectedY + 4;
+    }
+
+    /** 选中段标题行这一帧的内容：文案键与两行控件是否可用出自同一个判断，置灰不会与标题分叉；
+     *  负 id 不查锁。
+     *  What the Selected heading paints this frame: the text key and whether the two rows are
+     *  enabled come from one decision, so the grey wash never disagrees with the heading;
+     *  a negative id never asks the lock. */
+    enum SelectionHint {
+        NONE("selected_none", false), LOCKED("selected_locked", false), ELEMENT("selected_element", true);
+
+        final String key;
+        final boolean enabled;
+
+        SelectionHint(String key, boolean enabled) {
+            this.key = key;
+            this.enabled = enabled;
+        }
+
+        static SelectionHint of(int id, IntPredicate locked) {
+            if (id < 0) return NONE;
+            return locked.test(id) ? LOCKED : ELEMENT;
+        }
+    }
+
     void render(GuiGraphics g, Font font, int x, int y, int width, int height,
                 double mx, double my, float pt) {
         if (width != laidOutW || height != laidOutH || x != laidOutX || y != laidOutY) layout(x, y, width, height);
@@ -119,17 +148,19 @@ final class DisplayToolsPanel {
                 x + w / 2, listY + Math.max(0, listH / 2 - 4), NodeRenderer.CD);
         }
 
-        g.drawString(font, I18n.get(PREFIX + "selected_element"), x, selectedY + 4, NodeRenderer.CMN(), false);
-        int id = shownId;
-        if (id < 0) {
-            g.drawString(font, font.plainSubstrByWidth(I18n.get(PREFIX + "selected_none"), Math.max(0, w - 4)),
-                x, selectedY + HEADER_H + 6, NodeRenderer.CD, false);
-        } else if (source.layerLocked(id)) {
-            g.drawString(font, I18n.get(PREFIX + "selected_locked"), x, selectedY + HEADER_H + 6, NodeRenderer.ERR(), false);
-        }
-        boolean enabled = id >= 0 && !source.layerLocked(id);
+        // 标题行每帧只画一条（无选中 / 队友占用 / 正常三选一）：往下画会落进 selectedY + HEADER_H
+        // 起的滑块行与置灰罩底下。
+        // The heading paints exactly one line per frame (none selected / held by a teammate /
+        // the element): anything lower lands under the slider rows and grey wash below HEADER_H.
+        SelectionHint hint = SelectionHint.of(shownId, source::layerLocked);
+        g.drawString(font, font.plainSubstrByWidth(I18n.get(PREFIX + hint.key), Math.max(0, w - 4)),
+            x, selectionHintY(selectedY), switch (hint) {
+                case LOCKED -> NodeRenderer.ERR();
+                case NONE -> NodeRenderer.CD;
+                case ELEMENT -> NodeRenderer.CMN();
+            }, false);
         for (int i = 2; i < widgets.size(); i++) widgets.get(i).render(g, (int) mx, (int) my, pt);
-        if (!enabled) {
+        if (!hint.enabled) {
             // 置灰：滑块本身没有禁用态画法，罩一层半透明面板底。
             // Disabled: the slider has no disabled paint, so a translucent panel wash goes over it.
             g.fill(x, selectedY + HEADER_H, x + w, selectedY + HEADER_H + 2 * ROW_H - 6,
