@@ -172,6 +172,37 @@ public final class ConsoleDataPlane {
         return out;
     }
 
+    // ── 通道键的最终显示形 / a channel key's final display form ─────────────────────
+
+    /** 音频身份键前缀（单一源 {@link HostChannelCensus#audioCensusKey}）：前缀之后是 PRIVATE
+     *  信号名，或 {@link AudioBands#bandKey} 的 {@code 频道\0频段}。
+     *  The audio-identity prefix (single source {@link HostChannelCensus#audioCensusKey}): what
+     *  follows is a PRIVATE signal name or {@link AudioBands#bandKey}'s {@code channel\0band}. */
+    private static final String AUDIO_CENSUS_PREFIX = HostChannelCensus.audioCensusKey("");
+
+    /**
+     * 通道键的显示名：普通通道 = 逻辑名（原样）；音频身份键 = {@code [AUDIO] 信号名}（PRIVATE）
+     * 或 {@code [AUDIO] 频道 / 频段}（BUS 频段），不再泄漏 {@code \u0002}/{@code \0} 控制字符。
+     * <b>只在最终显示处调用</b>——去重、计数、排序与切边标注一律仍用原键，格式化后的名字不得
+     * 回流为键。入参可为带维度前缀的键，也可为已剥前缀的逻辑名（{@link SignalBus#logicalName}
+     * 对无分隔符输入原样返回）。
+     * <p>The display name of a channel key: an ordinary channel = its logical name (unchanged);
+     * an audio-identity key = {@code [AUDIO] signal} (PRIVATE) or {@code [AUDIO] channel / band}
+     * (a BUS band), leaking no {@code \u0002}/{@code \0} control characters. <b>Call it at the
+     * final display point only</b> — deduplication, counting, ordering and the cut-edge annotation
+     * all stay on the raw key; a formatted name never flows back as a key. The argument may be a
+     * dimension-prefixed key or an already-stripped logical name ({@link SignalBus#logicalName}
+     * returns separator-free input unchanged).</p>
+     */
+    static String channelLabel(String key) {
+        String logical = SignalBus.logicalName(key);
+        if (!logical.startsWith(AUDIO_CENSUS_PREFIX)) return logical;
+        String tableKey = logical.substring(AUDIO_CENSUS_PREFIX.length());
+        int sep = tableKey.indexOf('\0');
+        return sep < 0 ? "[AUDIO] " + tableKey
+                       : "[AUDIO] " + tableKey.substring(0, sep) + " / " + tableKey.substring(sep + 1);
+    }
+
     // ── topo（读写集 + 上下游，§4.3） / topo (read-write set + upstream/downstream, §4.3) ──
 
     /**
@@ -209,7 +240,7 @@ public final class ConsoleDataPlane {
             var writers = new TreeSet<String>();
             for (var e : g.edges())
                 if (e.reader().equals(target) && e.channel().equals(ch)) writers.add(e.writer().toString());
-            out.add("    " + SignalBus.logicalName(ch) + " ← "
+            out.add("    " + channelLabel(ch) + " ← "
                 + (writers.isEmpty() ? "（无写者 / no writer）" : String.join("；", writers)));
         }
         out.add("  写集 (" + census.writes().size() + ") / writes:");
@@ -217,7 +248,7 @@ public final class ConsoleDataPlane {
             var readers = new TreeSet<String>();
             for (var e : g.edges())
                 if (e.writer().equals(target) && e.channel().equals(ch)) readers.add(e.reader().toString());
-            out.add("    " + SignalBus.logicalName(ch) + " → "
+            out.add("    " + channelLabel(ch) + " → "
                 + (readers.isEmpty() ? "（无读者 / no reader）" : String.join("；", readers)));
         }
         if (g.hasSelfLoop(target)) {
@@ -270,10 +301,12 @@ public final class ConsoleDataPlane {
                 channels.add(logical);
                 if (cutEdges.contains(e)) cutChannels.add(logical);
             }
+            // 去重 / 计数 / 排序 / 切边标注都在原逻辑名上做，只在拼行时转显示名——格式化后的
+            // 名字不回流为键。 / Dedup, count, order and the cut mark all ride the raw logical
+            // name; only the line assembly converts to the display name — it never flows back as a key.
             var marked = new ArrayList<String>();
             for (var ch : channels)
-                marked.add(cutChannels.contains(ch)
-                    ? ch + "〔跨tick / cross-tick〕" : ch);
+                marked.add(channelLabel(ch) + (cutChannels.contains(ch) ? "〔跨tick / cross-tick〕" : ""));
             out.add("    环上通道 (" + channels.size() + ") / on-ring channels: "
                 + String.join("，", marked));
             k++;
