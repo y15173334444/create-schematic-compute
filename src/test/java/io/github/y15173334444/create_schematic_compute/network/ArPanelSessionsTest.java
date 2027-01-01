@@ -1,5 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.network;
 
+import io.github.y15173334444.create_schematic_compute.blocks.StubSableDevice;
+import io.github.y15173334444.create_schematic_compute.graph.EditSessionTargets;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMoveRules.MoveRules;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelSessions.Binding;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelSessions.Opening;
@@ -11,6 +13,8 @@ import net.minecraft.core.GlobalPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -30,6 +34,49 @@ class ArPanelSessionsTest {
     private static GlobalPos graph(String dimension, BlockPos pos) {
         return GlobalPos.of(ResourceKey.create(Registries.DIMENSION,
             ResourceLocation.fromNamespaceAndPath("csc_test", dimension)), pos);
+    }
+
+    // 跳过需要游戏注册表的构造器，保留实际的宿主解析与移除检查。
+    // Skip registry-dependent constructors but exercise real host resolution and removal checks.
+    private static final class TestChunk extends LevelChunk {
+        BlockEntity device;
+        boolean placeholder;
+        TestChunk() { super(null, null); }
+        @Override public boolean isEmpty() { return placeholder; }
+        @Override public BlockEntity getBlockEntity(BlockPos pos) { return POS.equals(pos) ? device : null; }
+    }
+
+    private static final class TestDevice extends BlockEntity {
+        boolean removed;
+        TestDevice() { super(null, BlockPos.ZERO, null); }
+        @Override public boolean isRemoved() { return removed; }
+    }
+
+    @Test
+    void onlyLoadedChunksWithoutALiveGraphHostCountTowardsReclamation() throws ReflectiveOperationException {
+        var field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        var unsafe = (sun.misc.Unsafe) field.get(null);
+        var chunk = (TestChunk) unsafe.allocateInstance(TestChunk.class);
+        assertFalse(ArPanelSessions.missingInLoadedChunk(null, POS), "unloaded");
+        chunk.placeholder = true;
+        assertFalse(ArPanelSessions.missingInLoadedChunk(chunk, POS), "placeholder chunk");
+        chunk.placeholder = false;
+        assertTrue(ArPanelSessions.missingInLoadedChunk(chunk, POS), "device broken");
+        var device = (TestDevice) unsafe.allocateInstance(TestDevice.class);
+        chunk.device = device;
+        assertTrue(ArPanelSessions.missingInLoadedChunk(chunk, POS), "unrelated replacement");
+        var host = new StubSableDevice();
+        assertTrue(host.getNodeGraph().nodes.isEmpty());
+        EditSessionTargets.registerAdapter(device, host);
+        try {
+            assertFalse(ArPanelSessions.missingInLoadedChunk(chunk, POS), "an empty graph is bound");
+            assertTrue(ArPanelSessions.missingInLoadedChunk(chunk, POS.above()), "wrong coordinate");
+            device.removed = true;
+            assertTrue(ArPanelSessions.missingInLoadedChunk(chunk, POS), "stale block entity");
+        } finally {
+            EditSessionTargets.unregisterAdapter(device);
+        }
     }
 
     @Test
@@ -184,6 +231,23 @@ class ArPanelSessionsTest {
     private static String source(String name) throws IOException {
         return Files.readString(Path.of("src/main/java/io/github/y15173334444/create_schematic_compute",
             name + ".java")).replaceAll("(?s)/\\*.*?\\*/|//[^\\n]*", "");
+    }
+
+    @Test
+    void serverReclaimsUnboundPanelsEvenWithoutAnAnchorOrAViewer() throws IOException {
+        String src = source("entity/ArPanelEntity");
+        String tick = src.substring(src.indexOf("void tickServerSableFollow("), src.indexOf("void onSableSubLevelRemoved("));
+        int live = tick.indexOf("java.util.List.copyOf(LIVE)");
+        int level = tick.indexOf("p.level() != sw || !p.isAlive()");
+        int check = tick.indexOf("p.binding.shouldDiscard(ArPanelSessions.isHostMissing(sw, p.getGraphPos()))");
+        int remove = tick.indexOf("p.discard()");
+        assertTrue(live >= 0 && level > live && check > level && remove > check);
+        assertTrue(tick.indexOf("p.serverAnchor == null") > remove, "world panels must also be checked");
+        assertFalse(tick.contains("hasBoundGraph()"), "a client-side lookup cannot establish removal");
+        String command = source("SchematicComputeCommands");
+        String spike = command.substring(command.indexOf("Commands.literal(\"cscarspike\")"),
+            command.indexOf("addFreshEntity(panel)"));
+        assertFalse(spike.contains("BlockPos.ZERO"), "missing the target must not bind the origin");
     }
 
     @Test

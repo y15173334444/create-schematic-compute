@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
@@ -99,12 +100,30 @@ public final class ArPanelSessions {
 
     /** 只读已加载区块。Sable 也接管 getChunkNow，可直接查绘图网格坐标。
      * Read only loaded chunks. Sable also supplies plot chunks via getChunkNow. */
-    public static @Nullable BlockEntity loadedHost(ServerLevel level, BlockPos pos) {
-        var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-        if (chunk == null) return null;
+    private static @Nullable LevelChunk loadedChunk(ServerLevel level, BlockPos pos) {
+        return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+    }
+
+    private static @Nullable BlockEntity graphHost(LevelChunk chunk, BlockPos pos) {
         var be = chunk.getBlockEntity(pos);
         if (be == null || be.isRemoved()) return null;
         return graphOf(be) != null ? be : null;
+    }
+
+    public static @Nullable BlockEntity loadedHost(ServerLevel level, BlockPos pos) {
+        if (!level.isInWorldBounds(pos)) return null;
+        var chunk = loadedChunk(level, pos);
+        return chunk == null ? null : graphHost(chunk, pos);
+    }
+
+    /** 区块卸载只能撤销编辑权限，不能证明设备已拆除。空图仍有宿主。
+     * An unloaded chunk revokes edits but cannot prove removal. An empty graph still has a host. */
+    public static boolean isHostMissing(ServerLevel level, BlockPos pos) {
+        return !level.isInWorldBounds(pos) || missingInLoadedChunk(loadedChunk(level, pos), pos);
+    }
+
+    static boolean missingInLoadedChunk(@Nullable LevelChunk chunk, BlockPos pos) {
+        return chunk != null && !chunk.isEmpty() && graphHost(chunk, pos) == null;
     }
 
     /** 同图追踪者（去重只读视图）。 / Unique trackers of this graph's panels (read-only). */

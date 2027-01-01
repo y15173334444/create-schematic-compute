@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelSessions;
 import io.github.y15173334444.create_schematic_compute.network.BudgetSetPacket;
 import io.github.y15173334444.create_schematic_compute.network.BudgetSyncPacket;
 import io.github.y15173334444.create_schematic_compute.network.OpenSettingsPacket;
@@ -134,20 +135,14 @@ public final class SchematicComputeCommands {
                     panel.setYRot(sp.getYRot() + 180f);
                     panel.setXRot(-sp.getXRot());
                 }
-                // 绑定准星下的图宿主（6 格内）——让 spike 面板可直接右键开编辑器测；
-                // 没看图宿主则维持 ZERO（右键会提示未绑定）。
-                // Bind the graph host under the crosshair (within 6 blocks) so the spike
-                // panel can be right-clicked straight into the editor; otherwise stays
-                // ZERO (right-click hints "unbound").
+                // 只绑定准星下 6 格内的图宿主，未命中时保持未绑定，交由服务端回收。
+                // Bind only a targeted graph host within six blocks. A miss leaves the panel unbound.
                 var hit = sp.pick(6.0, 1.0f, false);
-                net.minecraft.core.BlockPos bind = net.minecraft.core.BlockPos.ZERO;
                 if (hit instanceof net.minecraft.world.phys.BlockHitResult bhr2
                     && hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK
-                    && io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities
-                        .resolve(sp.level().getBlockEntity(bhr2.getBlockPos())) != null) {
-                    bind = bhr2.getBlockPos();
+                    && ArPanelSessions.loadedHost(sp.serverLevel(), bhr2.getBlockPos()) != null) {
+                    panel.setGraphPos(bhr2.getBlockPos());
                 }
-                panel.setGraphPos(bind);
                 sp.level().addFreshEntity(panel);
                 ctx.getSource().sendSuccess(() -> Component.translatable(
                     "commands.create_schematic_compute.cscarspike.spawned",

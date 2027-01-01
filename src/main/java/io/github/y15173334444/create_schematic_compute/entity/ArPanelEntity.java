@@ -12,6 +12,7 @@ import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.W
 import io.github.y15173334444.create_schematic_compute.network.ArPanelCamera;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelMovePacket;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelPoseSyncPacket;
+import io.github.y15173334444.create_schematic_compute.network.ArPanelSessions;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -97,6 +98,7 @@ public class ArPanelEntity extends Entity {
     // 服务器只保留实体存续期间的图视角，不保存操作者画面或未提交的内容。
     // Retain only the graph camera for this entity's lifetime, never the operator's pixels or drafts.
     public ArPanelCamera arLastCamera = ArPanelCamera.DEFAULT;
+    private final GraphBinding binding = new GraphBinding();
     private @Nullable LocalAnchor serverAnchor;
     private final ArPanelAnchorStateMachine anchorState = new ArPanelAnchorStateMachine(false);
     private Quaternionf serverWorldOrient = new Quaternionf();
@@ -110,6 +112,36 @@ public class ArPanelEntity extends Entity {
     public ArPanelEntity(EntityType<?> type, Level level) {
         super(type, level);
         this.noPhysics = true;
+        // 保留旧版同步默认值 ZERO，只有服务端在尚未绑定时显式标记空地址。
+        // Retain the legacy sync default ZERO. Only the server marks an unassigned address.
+        if (!level.isClientSide) this.entityData.set(GRAPH_POS, GraphBinding.UNBOUND);
+    }
+
+    /** 图坐标随实体存档，缺失计时仅在服务端连续确认无宿主时累积。
+     * Persist the address, but count only consecutive server ticks of confirmed absence. */
+    static final class GraphBinding {
+        // 原点是合法地址。BlockPos 可传输的最低 Y（-2048）低于所有维度的建造下限。
+        // The origin is valid. The lowest encodable Y (-2048) lies below every build limit.
+        static final BlockPos UNBOUND = new BlockPos(0, -(1 << (BlockPos.PACKED_Y_LENGTH - 1)), 0);
+        static final int GRACE_TICKS = 100;
+        private int missingTicks;
+
+        static BlockPos readPosition(CompoundTag tag) {
+            int[] a = tag.getIntArray(TAG_GRAPH_POS);
+            if (a.length != 3) return UNBOUND;
+            var pos = new BlockPos(a[0], a[1], a[2]);
+            // 拒绝发包时会截断成其他坐标的坏存档。 / Reject corrupt positions that would wrap on the wire.
+            return pos.equals(BlockPos.of(pos.asLong())) ? pos : UNBOUND;
+        }
+
+        void reset() {
+            missingTicks = 0;
+        }
+
+        boolean shouldDiscard(boolean missing) {
+            missingTicks = missing ? missingTicks + 1 : 0;
+            return missingTicks >= GRACE_TICKS;
+        }
     }
 
     /** 宿主图方块坐标（图身份的一半）/ the host graph block position (half the identity). */
@@ -119,6 +151,7 @@ public class ArPanelEntity extends Entity {
 
     /** 服务端设置宿主图方块坐标 / server-side setter for the host graph block position. */
     public void setGraphPos(BlockPos pos) {
+        binding.reset();
         if (!pos.equals(getGraphPos())) arLastCamera = ArPanelCamera.DEFAULT;
         this.entityData.set(GRAPH_POS, pos);
     }
@@ -160,6 +193,7 @@ public class ArPanelEntity extends Entity {
     @Override
     public void onAddedToLevel() {
         super.onAddedToLevel();
+        binding.reset();
         if (level() != null) (level().isClientSide ? CLIENT_PANELS : LIVE).add(this);
     }
 
@@ -175,8 +209,8 @@ public class ArPanelEntity extends Entity {
     }
 
     /**
-     * 服务端每 tick 驱动全部在场面板的 Sable 跟随与本维度拖动超时收口（O(面板数) UUID 查表，绝不扫全场子级）。
-     * Server per-tick Sable follow and per-level drag-timeout sweep for all live panels.
+     * 服务端每 tick 检查全部在场面板的图绑定、Sable 跟随和本维度拖动超时。
+     * Check graph bindings, Sable follow and drag timeouts for all live panels on the server.
      */
     public static void tickServerSableFollow(ServerLevel sw) {
         if (sw == null || sw.isClientSide) return;
@@ -185,7 +219,15 @@ public class ArPanelEntity extends Entity {
         ArPanelMovePacket.tickExpiredDrags(sw, nowMs);
         if (LIVE.isEmpty()) return;
         for (ArPanelEntity p : java.util.List.copyOf(LIVE)) {
-            if (p.level() != sw || !p.isAlive() || p.serverAnchor == null) continue;
+            if (p.level() != sw || !p.isAlive()) continue;
+            // 图绑定与面板的落点、锚定和观看人数无关。移除会触发原版停止追踪。
+            // Binding is independent of placement, anchor and viewers. Removal stops tracking.
+            if (p.binding.shouldDiscard(ArPanelSessions.isHostMissing(sw, p.getGraphPos()))) {
+                ArPanelMovePacket.cancelDrag(p.getId());
+                p.discard();
+                continue;
+            }
+            if (p.serverAnchor == null) continue;
             boolean dragging = ArPanelMovePacket.isBeingDragged(p.getId(), nowMs);
             LookupStatus status = dragging
                 ? LookupStatus.PRESENT // 拖动中跳过查询与缺席计数 / skip lookup & missing count while dragging
@@ -507,10 +549,7 @@ public class ArPanelEntity extends Entity {
 
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
-        if (tag.contains(TAG_GRAPH_POS, CompoundTag.TAG_INT_ARRAY)) {
-            int[] a = tag.getIntArray(TAG_GRAPH_POS);
-            if (a.length == 3) setGraphPos(new BlockPos(a[0], a[1], a[2]));
-        }
+        setGraphPos(GraphBinding.readPosition(tag));
         Quaternionf loadedWorldOrient = ArPanelAnchorCodec.readQuaternionTag(tag, ArPanelAnchorCodec.TAG_WORLD_ORIENT);
         if (loadedWorldOrient != null) {
             setServerWorldOrient(loadedWorldOrient);

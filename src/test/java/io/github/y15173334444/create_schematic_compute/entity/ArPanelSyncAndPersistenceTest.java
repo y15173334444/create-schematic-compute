@@ -7,6 +7,7 @@ import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.L
 import io.github.y15173334444.create_schematic_compute.compat.ArPanelSableMath.WorldPose;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelPoseSyncPacket;
 import io.netty.buffer.Unpooled;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import org.joml.Quaternionf;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,39 @@ import static org.junit.jupiter.api.Assertions.*;
  * drag prediction, and batch-2 world-panel smoothstep).
  */
 class ArPanelSyncAndPersistenceTest {
+
+    @Test
+    void unboundPanelNeedsOneHundredConsecutiveTicksOfConfirmedAbsence() {
+        var panel = new ArPanelEntity.GraphBinding();
+        var other = new ArPanelEntity.GraphBinding();
+        for (int i = 1; i < 100; i++) {
+            assertFalse(panel.shouldDiscard(true));
+            assertFalse(other.shouldDiscard(true));
+        }
+        assertFalse(panel.shouldDiscard(false), "a recovery or chunk unload resets the timer");
+        assertTrue(other.shouldDiscard(true), "each panel has its own grace period");
+        for (int i = 0; i < 500; i++) assertFalse(panel.shouldDiscard(false));
+        for (int i = 1; i < 100; i++) assertFalse(panel.shouldDiscard(true));
+        assertTrue(panel.shouldDiscard(true));
+    }
+
+    @Test
+    void missingOrMalformedBindingDoesNotAliasARealGraphAtTheOrigin() {
+        var tag = new CompoundTag();
+        var unbound = ArPanelEntity.GraphBinding.readPosition(tag);
+        assertNotEquals(BlockPos.ZERO, unbound);
+        assertEquals(unbound, BlockPos.of(unbound.asLong()), "the marker must survive entity sync");
+        tag.putString("GraphPos", "invalid");
+        assertEquals(unbound, ArPanelEntity.GraphBinding.readPosition(tag));
+        tag.putIntArray("GraphPos", new int[]{1, 2});
+        assertEquals(unbound, ArPanelEntity.GraphBinding.readPosition(tag));
+        tag.putIntArray("GraphPos", new int[]{0, 4096, 0});
+        assertEquals(unbound, ArPanelEntity.GraphBinding.readPosition(tag), "wire encoding would wrap to zero");
+        tag.putIntArray("GraphPos", new int[]{0, 0, 0});
+        assertEquals(BlockPos.ZERO, ArPanelEntity.GraphBinding.readPosition(tag));
+        tag.putIntArray("GraphPos", new int[]{-20_480_000, 73, 45});
+        assertEquals(new BlockPos(-20_480_000, 73, 45), ArPanelEntity.GraphBinding.readPosition(tag));
+    }
 
     @Test
     void poseSyncPacketCodecRoundTripsAllFieldsIncludingRoll() {
