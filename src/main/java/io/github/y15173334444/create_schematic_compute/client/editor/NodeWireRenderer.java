@@ -3,7 +3,6 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
-import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderType;
@@ -93,17 +92,7 @@ final class NodeWireRenderer {
         // definition-synced value). The hovered target no longer participates — the
         // "colour by the pin underneath" hint was a stopgap from the audio-wire launch and
         // was removed as ruled.
-        PinType source = fn.outputType(wireFromPin);
-        if (fn.type == NodeType.BUS_IN || fn.type == NodeType.PRIVATE_IN) {
-            PinType synced = fn.type == NodeType.BUS_IN
-                ? (fn.signalBands != null && wireFromPin < fn.signalBands.size()
-                    ? io.github.y15173334444.create_schematic_compute.network.SignalBus
-                        .bandType(fn.signalName, fn.signalBands.get(wireFromPin))
-                    : PinType.FLOAT)
-                : io.github.y15173334444.create_schematic_compute.network.SignalBus
-                    .privateType(fn.signalName);
-            source = PinType.effective(source, synced);
-        }
+        PinType source = NodeRenderer.displayedOutputType(graph, fn, wireFromPin);
         batch.begin(g);
         bezier(batch, zoom, x1, y1, x2, y2, source == PinType.AUDIO ? NodeRenderer.CWA()
             : source == PinType.VEC3 ? NodeRenderer.CV() : NodeRenderer.CWD());

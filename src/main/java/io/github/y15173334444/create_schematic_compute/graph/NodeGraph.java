@@ -18,6 +18,24 @@ import java.util.Set;
 
 /** 完整的节点图：节点 + 连接。 / The complete node graph: nodes + connections. */
 public class NodeGraph {
+    private final boolean isolatedPreview;
+
+    /** 普通图的编辑操作使用共享频道端口。 / A regular graph edits through the shared channel port. */
+    public NodeGraph() { this(false); }
+
+    private NodeGraph(boolean isolatedPreview) { this.isolatedPreview = isolatedPreview; }
+
+    /**
+     * 创建临时示例图。接线和拆线只在同图内同步频道声明，隔离标志不写入存档。
+     * Create a temporary diagram. Wiring changes mirror declarations only within this graph.
+     * The isolation flag is never serialized.
+     * @return 独立的空图 / a new empty, isolated graph
+     */
+    public static NodeGraph isolatedPreview() { return new NodeGraph(true); }
+
+    /** @return 编辑与渲染是否只使用本图的频道声明 / whether editing and rendering use only this graph's channel declarations */
+    public boolean isIsolatedPreview() { return isolatedPreview; }
+
     public final List<GraphNode> nodes = new ArrayList<>();
     // 连线表收成私有可变表 + 公开只读活视图（治本批拆分项 2）：结构增删只走变更口
     // （addConnection* / removeConnectionsIf / adoptConnection / 类内装载拷贝），域外
@@ -193,11 +211,14 @@ public class NodeGraph {
      *  {@code SignalBus.PORT} at mod construction (the same "graph stays decoupled, the
      *  root wires it" discipline as {@code SchematicCompute}); headless tests may leave it
      *  unwired or inject a stub. */
-    private static SignalBusPort signalBus;
+    private static SignalBusPort sharedSignalBus;
 
     /** 接线频道定义读口（null = 拆线复位）。 / Wire the channel-definition read face
      *  (null = unwire and reset). */
-    public static void setSignalBus(SignalBusPort port) { signalBus = port; }
+    public static void setSignalBus(SignalBusPort port) { sharedSignalBus = port; }
+
+    // 示例图跳过跨图读写，普通图仍跟随宿主接线。 / Previews skip cross-graph I/O. Regular graphs follow the host binding.
+    private SignalBusPort channelPort() { return isolatedPreview ? null : sharedSignalBus; }
 
     public boolean addConnection(int fromId, int fromPin, int toId, int toPin) {
         if (inputCache.containsKey(key(toId, toPin))) return false;
@@ -311,6 +332,7 @@ public class NodeGraph {
     private void publishChannelDefinition(GraphNode pub) {
         if (pub == null || pub.busConflict || pub.signalName == null || pub.signalName.isEmpty()
             || pub.bandTypes == null) return;
+        SignalBusPort signalBus = channelPort();
         if (signalBus != null) {
             if (pub.type == NodeType.PRIVATE_OUT) {
                 PinType t = pub.bandType(0);
@@ -388,6 +410,7 @@ public class NodeGraph {
             : (fromNode.signalBands != null && fromPin < fromNode.signalBands.size()
                 ? fromNode.signalBands.get(fromPin) : null);
         // ① 频道定义（徽标同源）/ the channel definition (the badge's source)
+        SignalBusPort signalBus = channelPort();
         PinType t = signalBus == null ? null
             : (fromNode.type == NodeType.PRIVATE_IN
                 ? signalBus.privateType(fromNode.signalName)
@@ -985,7 +1008,7 @@ public class NodeGraph {
     /** 深拷贝整个图，分配新 ID。递归复制封装节点内的子图。
      *  Deep-copy this entire graph with new IDs. Recursively copies sub-graphs inside encapsulation nodes. */
     public NodeGraph copy() {
-        NodeGraph g = new NodeGraph();
+        NodeGraph g = new NodeGraph(isolatedPreview);
         java.util.Map<Integer, Integer> idMap = new java.util.HashMap<>();
         for (GraphNode n : nodes) {
             GraphNode dup = n.shallowCopyWithNewId(g.nextNodeId++);

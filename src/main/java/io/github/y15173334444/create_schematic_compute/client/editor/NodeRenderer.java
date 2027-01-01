@@ -8,6 +8,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.SpatialIndex;
+import io.github.y15173334444.create_schematic_compute.network.SignalBus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 
@@ -217,6 +218,19 @@ public class NodeRenderer {
 
     static boolean drawsOutputPins(GraphNode node) {
         return node.type != NodeType.SPEED_CTRL && node.type != NodeType.DEBUG_PROBE;
+    }
+
+    /** 节点、编辑区与拖线共用输出类型。示例图只显示自身声明，同名真实频道不参与。
+     *  Nodes, panels and wire drags share the output type. Isolated previews never consult
+     *  live channels, even when their names match. */
+    static PinType displayedOutputType(NodeGraph graph, GraphNode node, int pin) {
+        PinType local = node.outputType(pin);
+        if (graph != null && graph.isIsolatedPreview()) return local;
+        if (node.type == NodeType.PRIVATE_IN)
+            return PinType.effective(local, SignalBus.privateType(node.signalName));
+        if (node.type == NodeType.BUS_IN && pin >= 0 && pin < node.bandCount())
+            return PinType.effective(local, SignalBus.bandType(node.signalName, node.signalBands.get(pin)));
+        return local;
     }
 
     static String nodeTitle(GraphNode node) {
@@ -842,13 +856,6 @@ public class NodeRenderer {
         pinPose.translate(sx,sy,0);
         pinPose.scale(zoom,zoom,1);
         int funcInputs = n.functionalInputs();
-        // 频段节点（BUS/PRIVATE）引脚按**声明类型**着色——发布侧（BUS_OUT/PRIVATE_OUT）在
-        // 下方输入循环直读声明，读取侧（BUS_IN/PRIVATE_IN）在输出循环按定义同步值合并。
-        // Band (BUS/PRIVATE) pins tint by their **declared type** — publishers
-        // (BUS_OUT/PRIVATE_OUT) read the declaration in the input loop below, readers
-        // (BUS_IN/PRIVATE_IN) merge the definition-synced value in the output loop.
-        boolean bandIn = n.type == NodeType.BUS_OUT || n.type == NodeType.PRIVATE_OUT;
-        boolean bandOut = n.type == NodeType.BUS_IN || n.type == NodeType.PRIVATE_IN;
         for(int i=0; i<funcInputs; i++) {
             int py = pinRowY(i);
             int r = PR;
@@ -890,23 +897,7 @@ public class NodeRenderer {
         for(int i=0; i<n.outputs() && drawsOutputPins(n); i++) {
             int py = pinRowY(funcInputs + i);
             int r = PR;
-            // 读取侧频段引脚（BUS_IN/PRIVATE_IN）= 声明类型（定义同步来的跟频道/频段走，
-            // 优先 AUDIO > VEC3 > 本地声明）。发布侧（BUS_OUT/PRIVATE_OUT）在输入循环
-            // 按声明类型判定。/ Read-side band pins (BUS_IN/PRIVATE_IN) follow the declared
-            // type (the definition-synced value rides the channel/band; AUDIO > VEC3 >
-            // local declaration). Publishers judge by declaration in the input loop.
-            PinType outType = n.outputType(i);
-            if (bandOut) {
-                PinType synced = (n.type == NodeType.BUS_IN && n.signalBands != null
-                        && i < n.signalBands.size())
-                    ? io.github.y15173334444.create_schematic_compute.network.SignalBus
-                        .bandType(n.signalName, n.signalBands.get(i))
-                    : (n.type == NodeType.PRIVATE_IN
-                        ? io.github.y15173334444.create_schematic_compute.network.SignalBus
-                            .privateType(n.signalName)
-                        : PinType.FLOAT);
-                outType = PinType.effective(outType, synced);
-            }
+            PinType outType = displayedOutputType(graph, n, i);
             g.fill(nodeW - r - PIN_BORDER, py - r - PIN_BORDER, nodeW + r + PIN_BORDER, py + r + PIN_BORDER,
                 outType == PinType.AUDIO ? CAPB() : outType == PinType.VEC3 ? CVPB()
                     : outType == PinType.EMPTY ? CPEB() : CPOB());

@@ -193,12 +193,8 @@ public class EditPanel {
             // preview (PinType.effective) — ternary (gold=float / teal=audio / magenta=vector),
             // no longer an audio-only binary. The publish side (BUS_OUT) has no synced value,
             // so the effective type is the local declaration.
-            PinType local = isBusIn ? node.outputType(pinIdx) : node.inputType(pinIdx);
-            PinType synced = null;
-            if (isBusIn && node.signalBands != null && pinIdx < node.signalBands.size())
-                synced = io.github.y15173334444.create_schematic_compute.network.SignalBus
-                    .bandType(node.signalName, node.signalBands.get(pinIdx));
-            PinType pinT = PinType.effective(local, synced);
+            PinType pinT = isBusIn ? NodeRenderer.displayedOutputType(st.graph, node, pinIdx)
+                : node.inputType(pinIdx);
             g.fill(pinX - pinR - 1, pinY - pinR - 1, pinX + pinR + 1, pinY + pinR + 1,
                 pinT == PinType.AUDIO ? NodeRenderer.CAPB()
                     : pinT == PinType.VEC3 ? NodeRenderer.CVPB()
@@ -445,26 +441,11 @@ public class EditPanel {
             }
             row++;
         }
-        // PRIVATE_* 类型芯片（单引脚，float→audio→vec3 循环）：显示值 = **生效类型**
-        // （频道声明 ∨ 本端声明，与引脚着色/引脚文本同源 PinType.effective）。点击改的是
-        // **本端**声明（SET_PIN_TYPE：类型段换段、对端不匹配的剪除）——属性跟频道走：
-        // 频道已声明 AUDIO/VEC3 时芯片随频道显示，点击仍只改本端声明。PRIVATE_OUT 的
-        // 本端声明**就是**频道声明类型（发布方定义，经 setPrivateType 随版本戳同步订阅方）。
-        // PRIVATE_* type chip (single pin, float→audio→vec3 cycle): the displayed value is
-        // the **effective type** (channel declaration ∨ local declaration — one source with
-        // the pin tint/text, PinType.effective). Clicking edits the **local** declaration
-        // (SET_PIN_TYPE: type-segment rebind, mismatched peers pruned) — the property rides
-        // the channel: once the channel declares AUDIO/VEC3 the chip follows it even while
-        // the click only moves the local declaration. On PRIVATE_OUT the local declaration
-        // **is** the channel's declared type (the publisher's definition, synced to
-        // subscribers via setPrivateType).
+        // 私有频道的只读类型片与引脚文字和颜色一致。
+        // The read-only private channel chip follows the pin label and tint.
         if (node.type == NodeType.PRIVATE_IN || node.type == NodeType.PRIVATE_OUT) {
-            PinType local = node.bandType(0);
             PinType pt = node.type == NodeType.PRIVATE_IN
-                ? PinType.effective(local,
-                    io.github.y15173334444.create_schematic_compute.network.SignalBus
-                        .privateType(node.signalName))
-                : local;
+                ? NodeRenderer.displayedOutputType(st.graph, node, 0) : node.bandType(0);
             int chipW = 30, chipH = 12;
             String tlabel = I18n.get("gui.create_schematic_compute.edit.channel_type") + ":";
             g.drawString(Minecraft.getInstance().font, tlabel, px + 4, EditAreaGeometry.rowY(py, row) + 1, NodeRenderer.CMN(), false);
