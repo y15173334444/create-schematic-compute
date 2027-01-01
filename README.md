@@ -20,9 +20,11 @@
 
 ---
 
+<a id="table-of-contents"></a>
 ## Table of Contents / 目录
 
 - [Overview / 简介](#overview--简介)
+- [Repository Index / 主仓与附属索引](#repository-index)
 - [Blocks / 方块](#blocks--方块)
 - [Multiplayer Collaboration / 多人协作](#multiplayer-collaboration--多人协作v124)
 - [Formula Script Node / 公式脚本节点](#formula-script-node--公式脚本节点)
@@ -47,6 +49,17 @@
 **🇬🇧** Create: Schematic Compute is a **Create mod addon** that introduces **12 programmable blocks + 1 portable terminal** with a **visual node-based programming system**. Instead of writing complex redstone circuits, simply drag and connect nodes to build logic — just like Unreal Engine Blueprints or Blender Geometry Nodes. Each computer runs at **20Hz (every game tick)** for real-time control. **All 12 blocks support real-time multiplayer collaborative editing** with live cursor tracking and node lock protection. The **FORMULA script editor** features syntax highlighting (9 token colours), intelligent autocomplete (functions, variables, `@output`), real-time validation with error badges, and named constants `(PI)`/`(E)`.
 
 **🇨🇳** **机械动力：蓝图计算机** 是一个机械动力附属模组，添加了**十二种可编程方块和一个便携终端**，采用**可视化节点图编程系统**。无需搭建复杂红石电路，只需拖拽连接节点即可构建逻辑——就像虚幻引擎的蓝图系统或 Blender 的几何节点一样直观。每台设备拥有独立的节点图，以 **20Hz（每游戏刻）** 的频率运行，适合实时控制应用。**全部 12 种方块支持多人实时协作编辑**，带实时光标追踪和节点锁定保护。**FORMULA 公式脚本编辑器** 支持语法高亮（9 种词法颜色）、智能自动补全（函数、变量、`@output`）、实时校验与错误徽章、以及命名常量 `(PI)`/`(E)`。
+
+---
+
+<a id="repository-index"></a>
+## 🗂️ Repository Index / 主仓与附属索引
+
+| 仓库 / Repository | 定位 / Role | 内容 / Features |
+| --- | --- | --- |
+| [create-schematic-compute](https://github.com/y15173334444/create-schematic-compute) | 主仓 / Core | 蓝图计算机、节点图编辑器与附属开发 API / Programmable computers, node graph editor and public addon API |
+| [csc-aviation](https://github.com/y15173334444/csc-aviation)（航空） | **主力附属 / Flagship addon** | 周期变距旋翼、共轴反桨核心与物理轴承 / Cyclic-pitch rotors, coaxial hubs and physics bearings |
+| [csc-electric-push](https://github.com/y15173334444/csc-electric-push)（电推） | **实战示例 / Practical example** | 用「推进比例」节点和「最大推力」滑块控制 Sable 推进器 / Control a Sable thruster with the Push Ratio node and the Max thrust slider |
 
 **🇨🇳** 打开创造物品栏的「机械动力：蓝图计算机」页，兼容附属的物品会列在各自的横幅下。悬停可播放横幅动画。开发者可查阅[分区 API](docs/code-architecture.md#creative-tab-sections)。
 
@@ -808,6 +821,7 @@ Yes — Private Signal I/O (named channels) or BUS_IN/BUS_OUT (banded). / 可以
 ## 🌐 Links / 链接
 
 - **GitHub**: [github.com/y15173334444/create-schematic-compute](https://github.com/y15173334444/create-schematic-compute)
+- [Repository Index / 主仓与附属索引](#repository-index)
 - **Modrinth**: [modrinth.com/mod/create-schematic-compute](https://modrinth.com/mod/create-schematic-compute)
 - **Code / 项目代码** · [MIT](LICENSE) © 2026 StarryNight_Luo
 - **StarryNight / 洛星遥** · [All Rights Reserved (ARR) / 保留所有权利](assets-src/starry_night/LICENSE)<br>

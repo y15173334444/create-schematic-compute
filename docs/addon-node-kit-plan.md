@@ -342,6 +342,8 @@ public final class CustomNodePainters {
 
 ## 6. 实施波次 / Waves
 
+> 下表保留最初的实施计划。波 2 的 `signal` 节点属于当时的示例工程。当前附属及接入示例见[主仓与附属索引](../README.md#repository-index)。
+
 | 波 | 内容 | 触及面 | 交付判据 |
 |---|---|---|---|
 | 0 | 本稿定稿 + 决策拍板 | `docs/` | 拍板记录回写本文件 |
@@ -449,7 +451,9 @@ public final class CustomNodePainters {
 - `docs/known-open-issues.md`：观测面板/性能面相关条目（画笔耗时桶沿既有观测设施）。
 - `docs/adr/0008-client-consumes-eval-snapshot-only.md`：客户端读值唯一入口。
 - `docs/file-topology-split-review-2026-10-11.md`：NodeCharts/EditPanel 切口（本稿的接线位置）。
-- 附属仓 README：`csc-example-addon`（示例/路线）、`csc-electric-push`（真实接入参照）。
+- [主仓与附属索引](../README.md#repository-index)
+  - 主力附属 [csc-aviation](https://github.com/y15173334444/csc-aviation) 提供「周期变距」和「物理轴承」的节点教程。
+  - 实战示例 [csc-electric-push](https://github.com/y15173334444/csc-electric-push) 展示如何接入「推进比例」节点和「最大推力」设置页。
 
 ---
 
