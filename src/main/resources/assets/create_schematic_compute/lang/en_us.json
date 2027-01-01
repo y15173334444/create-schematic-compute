@@ -277,6 +277,8 @@
   "gui.create_schematic_compute.ar_panel.sharing": "Someone is watching. They can see what you type.",
   "gui.create_schematic_compute.ar_panel.busy": "%s is using this panel. You can still watch.",
   "gui.create_schematic_compute.ar_panel.grab": "Left-click to pick up the AR panel",
+  "gui.create_schematic_compute.ar_panel.dismiss": "Dismiss",
+  "gui.create_schematic_compute.ar_panel.dismiss_hint": "Dismiss for everyone · The device and graph stay intact",
   "gui.create_schematic_compute.ar_panel.placing": "%s blocks   Left-click to place · Esc to cancel",
   "gui.create_schematic_compute.ar_panel.blocked": "Blocked at %s blocks   Left-click to place · Esc to cancel",
   "gui.create_schematic_compute.ar_panel.controls": "Wheel to move · Shift for fine steps · Right-drag to rotate · Right-click to reset",

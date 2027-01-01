@@ -115,6 +115,49 @@ class ArPanelOverlayRegressionTest {
     }
 
     @Test
+    void dismissLabelAndHoverFillStayInsideTheOperatorsHitAreaOnARolledPanel() {
+        var basis = ArPanelBasis.fromQuaternion(new Quaternionf().rotateXYZ(.3f, -.6f, .9f));
+        var capture = new CapturingVertexConsumer();
+        float[] header = ArPanelViewMath.headerRect(1, .6f);
+        float edge = ArPanelViewMath.dismissLeft(1);
+        var centers = new ArrayList<Vector3f>();
+        var font = new Font(id -> null, false) {
+            @Override public int width(FormattedCharSequence text) { return 80; }
+            @Override public int drawInBatch(FormattedCharSequence text, float x, float y, int color,
+                    boolean shadow, Matrix4f pose, MultiBufferSource buffer, DisplayMode mode, int bg, int light) {
+                assertEquals(DisplayMode.NORMAL, mode);
+                assertEquals(LightTexture.FULL_BRIGHT, light);
+                assertTrue(pose.transformPosition(new Vector3f(x, y, 0)).dot(basis.right()) > edge);
+                assertTrue(pose.transformPosition(new Vector3f(x + width(text), y, 0)).dot(basis.right()) < header[2]);
+                centers.add(pose.transformPosition(new Vector3f(x + width(text) / 2f, y + lineHeight / 2f, 0)));
+                return 0;
+            }
+        };
+        ArPanelRenderer.drawHeader(font, null, capture, new Matrix4f(), basis, 1, .6f, false, false);
+        assertEquals(4, capture.vertices.size());
+        assertTrue(centers.isEmpty(), "spectators see a plain header");
+        assertEquals(header[2], capture.vertices.get(1).position.dot(basis.right()), 1e-5f);
+        int[] normal = null;
+        for (boolean hovered : new boolean[]{false, true}) {
+            capture.vertices.clear();
+            centers.clear();
+            ArPanelRenderer.drawHeader(font, null, capture, new Matrix4f(), basis, 1, .6f, true, hovered);
+            assertEquals(8, capture.vertices.size());
+            assertEquals(edge, capture.vertices.get(1).position.dot(basis.right()), 1e-5f);
+            var button = capture.vertices.get(4);
+            assertEquals(edge, button.position.dot(basis.right()), 1e-5f);
+            assertEquals(header[2], capture.vertices.get(5).position.dot(basis.right()), 1e-5f);
+            if (hovered) assertFalse(java.util.Arrays.equals(normal, button.color));
+            else normal = button.color;
+            assertEquals(1, centers.size());
+            var center = centers.getFirst();
+            assertEquals((edge + header[2]) / 2, center.dot(basis.right()), 1e-5f);
+            assertEquals((header[1] + header[3]) / 2, center.dot(basis.up()), 1e-5f);
+            assertTrue(center.dot(basis.normal()) > button.position.dot(basis.normal()));
+        }
+    }
+
+    @Test
     void wrappedNoticeStaysCenteredAndUprightOnARolledPanel() {
         var basis = ArPanelBasis.fromQuaternion(new Quaternionf().rotateXYZ(.3f, -.6f, .9f));
         var capture = new CapturingVertexConsumer();

@@ -130,6 +130,11 @@ public final class ArPanelViewMath {
             halfH + BORDER + HEADER_HEIGHT};
     }
 
+    /** 头栏右端「收回」的左边界，绘制和点选共用。 / Shared left edge of the header's Dismiss button. */
+    public static float dismissLeft(float halfW) {
+        return halfW + BORDER - 0.38f;
+    }
+
     /** 面板局部坐标是否落在内容 quad 内 / whether a panel-local point lies on the content quad. */
     public static boolean onContent(float lx, float ly, float halfW, float halfH) {
         return Math.abs(lx) <= halfW && Math.abs(ly) <= halfH;

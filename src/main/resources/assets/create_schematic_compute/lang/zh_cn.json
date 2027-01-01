@@ -275,6 +275,8 @@
   "gui.create_schematic_compute.ar_panel.sharing": "有人正在观看，也能看到你在面板中输入的内容",
   "gui.create_schematic_compute.ar_panel.busy": "%s 正在操作这块面板，你可以旁观",
   "gui.create_schematic_compute.ar_panel.grab": "左键抓起 AR 面板",
+  "gui.create_schematic_compute.ar_panel.dismiss": "收回",
+  "gui.create_schematic_compute.ar_panel.dismiss_hint": "为所有人收回这块面板，保留设备和节点图",
   "gui.create_schematic_compute.ar_panel.placing": "距离 %s 格   左键放下 · Esc 取消",
   "gui.create_schematic_compute.ar_panel.blocked": "落点受阻，保留上个位置（%s 格）   左键放下 · Esc 取消",
   "gui.create_schematic_compute.ar_panel.controls": "滚轮调距 · Shift 微调 · 拖动右键旋转 · 单击右键回正",

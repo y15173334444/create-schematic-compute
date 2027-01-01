@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexSorting;
+import io.github.y15173334444.create_schematic_compute.client.ArGraphScreen;
 import io.github.y15173334444.create_schematic_compute.client.ArPanelStreams;
 import io.github.y15173334444.create_schematic_compute.entity.ArPanelEntity;
 import net.minecraft.client.Minecraft;
@@ -13,6 +14,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -110,16 +112,15 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
                 for (int i = 0; i < 4; i++) {
                     emitThickLine(border, m, o[i], o[(i + 1) % 4], basis.normal(), BORDER);
                 }
-                // 头栏带：含边框的单一矩形（ArPanelViewMath.headerRect），与命中判定同源
-                // Header band: the one border-inclusive rectangle (ArPanelViewMath.headerRect),
-                // the same source as the hit test.
-                float[] hdr = ArPanelViewMath.headerRect(hw, hh);
-                emitFlatQuad(border, m, ArPanelBasis.rectCorners(basis, hdr[0], hdr[1], hdr[2], hdr[3]),
-                    HR, HG, HB, 0.92f);
+                // 只有本机正在操作的面板显示收回按钮。 / Only show Dismiss on the local operator's panel.
+                var editor = mc.screen instanceof ArGraphScreen screen && screen.targets(p) ? screen : null;
+                drawHeader(mc.font, buffer, border, m, basis, hw, hh,
+                    editor != null && editor.showsDismissButton(), editor != null && editor.hoveringDismiss());
                 // 消息随面板绘制，空屏也能显示，既不占内容槽也不写进缓存纹理。
                 // Draw on the panel itself, including blank panels, without using or changing a content texture.
                 var notice = ArPanelStreams.notice(p);
-                if (notice != null) drawNotice(mc.font, buffer, border, m, basis, hw, hh, notice);
+                if (notice != null) drawNotice(mc.font, buffer, buffer.getBuffer(MonitorRenderTypes.SCREEN_PIXEL),
+                    m, basis, hw, hh, notice);
             }
             buffer.endBatch();
         } finally {
@@ -127,6 +128,29 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
             RenderSystem.applyModelViewMatrix();
             RenderSystem.setProjectionMatrix(prevProj, prevSort);
         }
+    }
+
+    private static final Component DISMISS = Component.translatable("gui.create_schematic_compute.ar_panel.dismiss");
+
+    static void drawHeader(Font font, MultiBufferSource buffer, VertexConsumer border, Matrix4f origin,
+                           ArPanelBasis.Basis basis, float hw, float hh, boolean showDismiss, boolean hovered) {
+        float[] hdr = ArPanelViewMath.headerRect(hw, hh);
+        float split = showDismiss ? ArPanelViewMath.dismissLeft(hw) : hdr[2];
+        emitFlatQuad(border, origin, ArPanelBasis.rectCorners(basis, hdr[0], hdr[1], split, hdr[3]),
+            HR, HG, HB, 0.92f);
+        if (!showDismiss) return;
+
+        // 按钮和抓取区相邻不叠画。文字按实际译文宽度缩放，沿面板法线稍微抬起。
+        // Adjacent button and grip quads share an edge. Fit the localized label and lift it off the surface.
+        var pose = new Matrix4f(origin).rotateTowards(basis.normal(), basis.up());
+        fillRect(border, pose, split, hdr[1], hdr[2], hdr[3], hovered ? 0xFF087973 : 0xFF18465C);
+        var label = DISMISS.getVisualOrderText();
+        int width = font.width(label);
+        float scale = Math.min((hdr[2] - split) * .8f / Math.max(1, width),
+            ArPanelViewMath.HEADER_HEIGHT * .65f / font.lineHeight);
+        pose.translate((split + hdr[2]) * .5f, (hdr[1] + hdr[3]) * .5f, .001f).scale(scale, -scale, -scale);
+        font.drawInBatch(label, -width * .5f, -font.lineHeight * .5f, 0xFFFFFFFF,
+            false, pose, buffer, Font.DisplayMode.NORMAL, 0, LightTexture.FULL_BRIGHT);
     }
 
     // 局部 x 向右，字形 y 向下。留出工具栏空间，在超宽窗口中按可用高度缩放。
@@ -149,10 +173,10 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
         int height = lines.size() * (font.lineHeight + 1) + 8;
         Matrix4f pose = noticePose(origin, basis, hw, hh, height);
         int bg = (int) (alpha * 0.93f) << 24 | 0x102131;
-        noticeRect(border, pose, -half, 1, half, height - 1, bg);
-        noticeRect(border, pose, 1 - half, 0, half - 1, 1, bg);
-        noticeRect(border, pose, 1 - half, height - 1, half - 1, height, bg);
-        noticeRect(border, pose, -half, 2, 2 - half, height - 2, alpha << 24 | 0x65E4D2);
+        fillRect(border, pose, -half, 1, half, height - 1, bg);
+        fillRect(border, pose, 1 - half, 0, half - 1, 1, bg);
+        fillRect(border, pose, 1 - half, height - 1, half - 1, height, bg);
+        fillRect(border, pose, -half, 2, 2 - half, height - 2, alpha << 24 | 0x65E4D2);
 
         // 与面板使用相同的世界深度测试。轻抬字形以避免和底色争深度。
         // Keep world depth testing and lift glyphs just above the backing to avoid z-fighting.
@@ -165,8 +189,8 @@ public class ArPanelRenderer extends EntityRenderer<ArPanelEntity> {
         }
     }
 
-    private static void noticeRect(VertexConsumer buffer, Matrix4f pose, float left, float top,
-                                   float right, float bottom, int color) {
+    private static void fillRect(VertexConsumer buffer, Matrix4f pose, float left, float top,
+                                 float right, float bottom, int color) {
         buffer.addVertex(pose, left, top, 0).setColor(color);
         buffer.addVertex(pose, right, top, 0).setColor(color);
         buffer.addVertex(pose, right, bottom, 0).setColor(color);

@@ -20,26 +20,44 @@ import java.util.function.DoublePredicate;
  * Point picking shared by opening, editing and grabbing. Subtract in world doubles before
  * switching to local floats to preserve sub-block precision far from the origin.
  */
-record ArPanelHit(Ray ray, float distance, boolean onHeader, double cx, double cy) {
-    boolean onContent() { return !onHeader; }
+record ArPanelHit(Ray ray, float distance, Area area, double cx, double cy) {
+    enum Area { CONTENT, GRAB, DISMISS }
+
+    boolean onContent() { return area == Area.CONTENT; }
+    boolean onHeader() { return !onContent(); }
+
+    private static float @Nullable [] localHit(Ray ray, Vec3 center, ArPanelBasis.Basis basis) {
+        var origin = ray.origin().subtract(center);
+        var local = new Vector3f((float) origin.x, (float) origin.y, (float) origin.z);
+        return ArPanelBasis.rayPlaneLocal(local, ray.direction(), basis);
+    }
+
+    /** 前方面板连同不可点的边框也能遮住按钮。 / A nearer panel's noninteractive border also blocks the button. */
+    boolean coveredBy(Vec3 center, ArPanelBasis.Basis basis, float hw, float hh) {
+        var hit = localHit(ray, center, basis);
+        if (hit == null || !(hit[2] < distance)) return false;
+        float border = 2 * ArPanelViewMath.BORDER;
+        return ArPanelViewMath.onContent(hit[0], hit[1], hw + border, hh + border)
+            || ArPanelViewMath.onHeader(hit[0], hit[1], hw, hh);
+    }
 
     static @Nullable ArPanelHit intersect(Ray ray, Vec3 center, ArPanelBasis.Basis basis,
                                          float hw, float hh, double width, double height,
                                          DoublePredicate visibleAt) {
-        var origin = ray.origin().subtract(center);
-        var local = new Vector3f((float) origin.x, (float) origin.y, (float) origin.z);
-        var hit = ArPanelBasis.rayPlaneLocal(local, ray.direction(), basis);
+        var hit = localHit(ray, center, basis);
         if (hit == null || !Float.isFinite(hit[2])) return null;
         boolean content = ArPanelViewMath.onContent(hit[0], hit[1], hw, hh);
         if (!content && !ArPanelViewMath.onHeader(hit[0], hit[1], hw, hh)) return null;
         // 先剔除平面外的点，再对有限的眼到命中点线段检测遮挡。
         // Reject points outside the two rectangles before casting a bounded visibility ray.
         if (!visibleAt.test(hit[2])) return null;
-        if (!content) return new ArPanelHit(ray, hit[2], true,
-            ArPanelViewMath.OFF_PANEL, ArPanelViewMath.OFF_PANEL);
+        if (!content) {
+            var area = hit[0] >= ArPanelViewMath.dismissLeft(hw) ? Area.DISMISS : Area.GRAB;
+            return new ArPanelHit(ray, hit[2], area, ArPanelViewMath.OFF_PANEL, ArPanelViewMath.OFF_PANEL);
+        }
         var uv = ArPanelViewMath.uvFromLocal(hit[0], hit[1], hw, hh);
         var canvas = ArPanelViewMath.canvasFromUv(uv[0], uv[1], width, height);
-        return new ArPanelHit(ray, hit[2], false, canvas[0], canvas[1]);
+        return new ArPanelHit(ray, hit[2], Area.CONTENT, canvas[0], canvas[1]);
     }
 
     static Vec3 point(Ray ray, double distance) {

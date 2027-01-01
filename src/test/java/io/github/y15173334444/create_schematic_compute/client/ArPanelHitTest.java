@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute.client;
 
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelBasis;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame.Ray;
+import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelViewMath;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3d;
@@ -42,6 +43,39 @@ class ArPanelHitTest {
         assertNotNull(grab);
         assertTrue(grab.onHeader());
         assertFalse(grab.onContent());
+    }
+
+    @Test
+    void rightEndOfHeaderHasItsOwnTarget() {
+        // 同一条射线在窄面板上命中收回，在较宽面板上仍应抓起。
+        // The same ray hits Dismiss on a narrow panel but grabs a wider one.
+        var ray = toward(.9f, .68f);
+        var button = ArPanelHit.intersect(ray, CENTER, BASIS, 1f, .6f, 500, 300, t -> true);
+        var grip = ArPanelHit.intersect(ray, CENTER, BASIS, 1.5f, .6f, 500, 300, t -> true);
+        assertTrue(button.onHeader() && grip.onHeader());
+        assertEquals(ArPanelHit.Area.DISMISS, button.area());
+        assertEquals(ArPanelHit.Area.GRAB, grip.area());
+        float edge = ArPanelViewMath.dismissLeft(1f);
+        assertEquals(ArPanelHit.Area.GRAB, behindHalfWall(edge - .001f, .68f).area());
+        assertEquals(ArPanelHit.Area.DISMISS, behindHalfWall(edge + .001f, .68f).area());
+        assertTrue(behindHalfWall(.9f, .59f).onContent());
+        assertNull(behindHalfWall(.9f, .61f), "border gap");
+        assertNull(ArPanelHit.intersect(ray, CENTER, BASIS, 1f, .6f, 500, 300, t -> false), "occluded");
+
+        var rolled = ArPanelBasis.fromQuaternion(new Quaternionf().rotateZ((float) Math.PI / 2));
+        var rotated = ArPanelHit.intersect(toward(-.68f, .9f), CENTER, rolled, 1f, .6f, 500, 300, t -> true);
+        assertEquals(ArPanelHit.Area.DISMISS, rotated.area());
+    }
+
+    @Test
+    void aCloserPanelCanCoverDismissWithItsCanvasBorderOrHeader() {
+        var button = behindHalfWall(.9f, .68f);
+        var front = EYE.add(0, 0, -1.5);
+        assertTrue(button.coveredBy(front, BASIS, 1, .6f));
+        assertTrue(button.coveredBy(front.add(0, -.27, 0), BASIS, 1, .6f));
+        assertTrue(button.coveredBy(front.add(0, -.34, 0), BASIS, 1, .6f));
+        assertFalse(button.coveredBy(front.add(2, 0, 0), BASIS, 1, .6f));
+        assertFalse(button.coveredBy(CENTER.add(0, 0, -.2), BASIS, 1, .6f));
     }
 
     @Test

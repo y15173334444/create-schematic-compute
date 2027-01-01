@@ -299,22 +299,30 @@ public final class ArPanelSessions {
     }
 
     static void leave(ServerPlayer sp, ArPanelLeavePacket pkt) {
-        leave(sp, pkt, pkt.refresh());
+        leave(sp, pkt, true);
     }
 
-    /** 被限流的退会仍释放本人本次开屏，禁止借此请求快照。
-     * Rate-limited leaves still release the exact opening but cannot request a snapshot. */
+    /** 被限流的退会仍释放本人本次开屏，禁止请求快照或收回面板。
+     * Rate-limited leaves release the exact opening without a snapshot or dismissal. */
     static void rejectLeave(ServerPlayer sp, ArPanelLeavePacket pkt) {
         leave(sp, pkt, false);
     }
 
-    private static void leave(ServerPlayer sp, ArPanelLeavePacket pkt, boolean refresh) {
+    private static void leave(ServerPlayer sp, ArPanelLeavePacket pkt, boolean allowed) {
         var current = OPEN.get(sp.getUUID());
         var graph = GlobalPos.of(sp.serverLevel().dimension(), pkt.pos());
         if (current == null || !current.binding.matchesOpening(
             graph, pkt.panelId(), pkt.panelUuid(), pkt.sessionId())) return;
+        // 退会会撤权，先复核本次操作并锁定具体实体。同图其他面板不受影响。
+        // Validate and resolve the exact panel before closing revokes the operator's grant.
+        var panel = allowed && pkt.dismiss() && valid(sp, current)
+            ? trackedPanel(sp, current.binding) : null;
+        boolean refresh = allowed && pkt.refresh();
         close(sp.server, sp.getUUID(), current, false);
+        // 同图其他面板或本地设备可能仍共用此图，必要时先纠正副本再停止追踪。
+        // Other panels or the local device may share this graph. Correct it before untracking.
         if (refresh) restoreView(sp, current.binding);
+        if (panel != null) panel.discard();
     }
 
     private static @Nullable Opening deviceOpening(ServerPlayer sp, ArPanelDevicePacket pkt) {

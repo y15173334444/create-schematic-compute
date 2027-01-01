@@ -125,6 +125,48 @@ class ArPanelSessionsTest {
     }
 
     @Test
+    void leaveKeepsTheLegacyRefreshByteAndRequiresAnExplicitDismissal() {
+        var join = new ArPanelJoinPacket(POS, 7, PANEL, 52);
+        var buf = Unpooled.buffer();
+        try {
+            for (int flags = 0; flags <= 3; flags++) {
+                boolean refresh = (flags & 1) != 0;
+                boolean dismiss = (flags & 2) != 0;
+                var leave = new ArPanelLeavePacket(POS, 7, PANEL, 52, refresh, dismiss);
+                if (!dismiss) assertEquals(leave, new ArPanelLeavePacket(POS, 7, PANEL, 52, refresh));
+                ArPanelLeavePacket.CODEC.encode(buf.clear(), leave);
+                assertEquals(join, ArPanelJoinPacket.CODEC.decode(buf));
+                assertEquals(flags, buf.readUnsignedByte());
+                assertFalse(buf.isReadable());
+
+                ArPanelJoinPacket.CODEC.encode(buf.clear(), join);
+                if (dismiss) buf.writeByte(flags);
+                else buf.writeBoolean(refresh);
+                assertEquals(leave, ArPanelLeavePacket.CODEC.decode(buf));
+                assertFalse(buf.isReadable());
+            }
+        } finally {
+            buf.release();
+        }
+    }
+
+    @Test
+    void unknownLeaveFlagsOnlyReleaseTheOpening() {
+        var join = new ArPanelJoinPacket(POS, 7, PANEL, 52);
+        var plainLeave = new ArPanelLeavePacket(POS, 7, PANEL, 52, false, false);
+        var buf = Unpooled.buffer();
+        try {
+            for (int flags = 4; flags <= 255; flags++) {
+                ArPanelJoinPacket.CODEC.encode(buf.clear(), join);
+                buf.writeByte(flags);
+                assertEquals(plainLeave, ArPanelLeavePacket.CODEC.decode(buf), "flags " + flags);
+            }
+        } finally {
+            buf.release();
+        }
+    }
+
+    @Test
     void exactPanelAllowsCrossingTheHostBoundaryButKeepsEyeAndStepLimits() {
         assertTrue(MoveRules.withinPlayerReach(160, 64, 0, 160, 80, 0));
         assertFalse(MoveRules.withinPlayerReach(160, 64, 0, 160, 80.001, 0));
@@ -248,7 +290,43 @@ class ArPanelSessionsTest {
         String refusedLeave = src.substring(src.indexOf("static void rejectLeave("), src.indexOf("Opening deviceOpening("));
         assertTrue(refusedLeave.contains("leave(sp, pkt, false)"));
         assertTrue(refusedLeave.contains("current.binding.matchesOpening("));
+        assertTrue(refusedLeave.contains("boolean refresh = allowed && pkt.refresh()"));
         assertTrue(refusedLeave.contains("if (refresh) restoreView("));
+    }
+
+    @Test
+    void onlyTheHeaderButtonRequestsDismissalThroughNormalClose() throws IOException {
+        String screen = source("client/ArGraphScreen").replaceAll("\\s+", " ");
+        String press = screen.substring(screen.indexOf("boolean handleMouseClicked("),
+            screen.indexOf("boolean handleMouseReleased("));
+        int guard = press.indexOf("if (btn != 0 || !canvasButtons.isEmpty()) return false;");
+        int button = press.indexOf("if (isDismiss(hit.area()))");
+        int request = press.indexOf("dismissOnClose = true;");
+        assertTrue(guard >= 0 && button > guard && request > button && press.indexOf("onClose();") > request);
+        assertEquals(screen.indexOf("dismissOnClose = true;"), screen.lastIndexOf("dismissOnClose = true;"));
+        assertFalse(press.contains("sendToServer("), "queued edits must finish before the leave packet");
+        assertTrue(screen.contains("new ArPanelLeavePacket(blockPos, panelId, panelUuid, sessionId, refresh, dismissOnClose && target != null)"));
+        assertTrue(screen.contains("if (!waitingToClose()) dismissOnClose = false;"), "timeout restores ordinary Esc");
+        String removed = screen.substring(screen.indexOf("void removed()"), screen.indexOf("void paintEditorToSurface("));
+        int cancel = removed.indexOf("dismissOnClose = false;");
+        assertTrue(cancel >= 0 && removed.indexOf("leaveSession();") > cancel);
+    }
+
+    @Test
+    void dismissalResolvesOnlyTheCurrentOperatorsLivePanelBeforeReleasingTheOpening() throws IOException {
+        String src = source("network/ArPanelSessions");
+        String leave = src.substring(src.indexOf("static void leave("), src.indexOf("Opening deviceOpening("))
+            .replaceAll("\\s+", " ").replace("( ", "(");
+        assertTrue(leave.contains("leave(sp, pkt, true)"));
+        int owner = leave.indexOf("OPEN.get(sp.getUUID())");
+        int match = leave.indexOf("!current.binding.matchesOpening(graph, pkt.panelId(), pkt.panelUuid(), pkt.sessionId())) return;");
+        int check = leave.indexOf("allowed && pkt.dismiss() && valid(sp, current)");
+        int target = leave.indexOf("? trackedPanel(sp, current.binding) : null");
+        int close = leave.indexOf("close(sp.server, sp.getUUID(), current, false)");
+        int refresh = leave.indexOf("if (refresh) restoreView(sp, current.binding)");
+        int discard = leave.indexOf("if (panel != null) panel.discard()");
+        assertTrue(owner >= 0 && match > owner && check > match && target > check);
+        assertTrue(close > target && refresh > close && discard > refresh);
     }
 
     @Test

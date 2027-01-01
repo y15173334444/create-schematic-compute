@@ -61,9 +61,10 @@ import java.util.UUID;
  * graph survives host chunk untracking and exposes the standard editor op, receipt and
  * allowance interfaces. Hold Alt and drag to turn the camera.</p>
  *
- * <p>左键点头栏抓起整块面板，再点左键放下。抓取时准星控制位置，右键调整朝向，滚轮调节距离。
+ * <p>点头栏右端的「收回」移除面板，点其余区域抓起，再点左键放下。抓取时准星控制位置，右键调整朝向，滚轮调节距离。
  * 面板内的编辑手势和 Alt 转视角仅在自由光标模式下生效。</p>
- * <p>Click the header to carry the panel at the crosshair and click again to place it.
+ * <p>Click Dismiss at the right of the header to remove the panel. Click elsewhere on the
+ * header to carry the panel at the crosshair and click again to place it.
  * Right-drag to orient and scroll to change depth. Editing and Alt look-around are
  * available only while the cursor is free.</p>
  */
@@ -82,6 +83,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     private @Nullable Screen mediaEditor;
     private @Nullable GraphNode mediaNode;
     private boolean refresh;
+    private boolean dismissOnClose;
     private long requestedAt;
     static final long JOIN_TIMEOUT_MS = 10_000;
     private static final long REFRESH_INTERVAL_MS = 2_000;
@@ -102,7 +104,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     private final ArPanelCarry carry = new ArPanelCarry();
     private final ArPanelCursor cursor = new ArPanelCursor();
     private boolean validPlacement;
-    private boolean onHeader;
+    private @Nullable ArPanelHit.Area headerHover;
     /** 最近一次投影到内容画布的坐标：拖动增量 = 相邻投影差。
      *  The latest projection onto the content canvas: a drag delta = consecutive projected positions. */
     private double lastCanvasX, lastCanvasY;
@@ -239,6 +241,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     void requestRefresh() { refresh = true; }
 
     void unavailable() {
+        dismissOnClose = false;
         var mc = Minecraft.getInstance();
         if (mc.player != null) mc.player.displayClientMessage(
             Component.translatable("gui." + SchematicCompute.MOD_ID + ".ar_panel.unavailable"), true);
@@ -249,11 +252,14 @@ public class ArGraphScreen extends AbstractGraphScreen {
         if (sessionId == 0) return;
         var mc = Minecraft.getInstance();
         if (mc.getConnection() != null && mc.level == panelWorld) {
-            publishCamera(panel(), true);
-            PacketDistributor.sendToServer(new ArPanelLeavePacket(blockPos, panelId, panelUuid, sessionId, refresh));
+            var target = panel();
+            publishCamera(target, true);
+            PacketDistributor.sendToServer(new ArPanelLeavePacket(blockPos, panelId, panelUuid, sessionId,
+                refresh, dismissOnClose && target != null));
         }
         sessionId = 0;
         refresh = false;
+        dismissOnClose = false;
         view = null;
     }
 
@@ -430,6 +436,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
     public void added() {
         cameraRestored = false;
         canvasButtons.clear();
+        headerHover = null;
         hasLastCanvas = false;
         looking = false;
         clearHover();
@@ -457,6 +464,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
         // Complete a requested close before a refresh can replace the session receiving the replies.
         if (waitingToClose()) {
             super.tick();
+            // 超时会恢复输入，之后单按 Esc 不应收回。 / A timeout restores input. A later Esc must only exit.
+            if (!waitingToClose()) dismissOnClose = false;
             return;
         }
         restoreCamera(panel);
@@ -499,6 +508,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
      *  drag and unregister the painter all the same. */
     @Override
     public void removed() {
+        // 外部换屏不能完成尚在等待回执的收回请求。 / External screen changes cancel a pending dismissal.
+        dismissOnClose = false;
         // 外部换屏也要在保存面板视角和离开会话前恢复用户图与相机。
         // External screen changes must also restore the graph and camera before saving the view and leaving.
         cancelPerfTestIfRunning();
@@ -540,7 +551,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         var hit = isPerfTestRunning() || looking || panelDrag.active() ? null : panelHit(
             mc.mouseHandler.xpos() * ArPanelContentSurface.layoutW() / Math.max(1, window.getScreenWidth()),
             mc.mouseHandler.ypos() * ArPanelContentSurface.layoutH() / Math.max(1, window.getScreenHeight()));
-        onHeader = hit != null && hit.onHeader() && canvasButtons.isEmpty();
+        headerHover = hit != null && hit.onHeader() && canvasButtons.isEmpty() ? hit.area() : null;
         if (hit == null || !hit.onContent()) clearHover();
         else {
             hoverX = hit.cx();
@@ -634,12 +645,29 @@ public class ArGraphScreen extends AbstractGraphScreen {
             }
             return handled;
         }
-        // 左键点头栏抓起面板。 / Click the header to start carrying the panel.
-        if (btn == 0 && hit.onHeader() && canvasButtons.isEmpty()) {
+        if (btn != 0 || !canvasButtons.isEmpty()) return false;
+        if (isDismiss(hit.area())) {
+            // 先按普通关屏流程提交输入和布局，等未发出的编辑落定后再随退会请求收回。
+            // Use normal close to commit fields and layout. Request dismissal only after queued edits settle.
+            dismissOnClose = true;
+            onClose();
+        } else {
             beginPanelDrag();
-            return true;
         }
-        return false;
+        return true;
+    }
+
+    /** 媒体子屏有独立保存流程，返回图编辑器后才能收回。
+     *  Media editors save on their own close. Dismiss becomes available back in the graph editor. */
+    public boolean showsDismissButton() {
+        return readyForEditing() && mediaEditor == null && !panelDrag.active()
+            && !isPerfTestRunning() && !waitingToClose();
+    }
+
+    public boolean hoveringDismiss() { return isDismiss(headerHover); }
+
+    private boolean isDismiss(@Nullable ArPanelHit.Area area) {
+        return area == ArPanelHit.Area.DISMISS && showsDismissButton();
     }
 
     @Override
@@ -783,7 +811,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         if (p == null || ray == null || !minecraft.isWindowActive()) return;
         if (!panelDrag.begin(vector(ray.origin()), ray.direction(), vector(displayCenter(p)),
                 p.arDisplayOrientation(), System.currentTimeMillis())) return;
-        onHeader = false;
+        headerHover = null;
         clearHover();
         // 抓取保存正常模式，放下和取消时才能照常把鼠标移回中心。
         // Carry must save normal mode so dropping and cancelling can still recenter the mouse.
@@ -802,10 +830,11 @@ public class ArGraphScreen extends AbstractGraphScreen {
     }
 
     void drawPlacement(GuiGraphics g) {
-        if (!readyForEditing()) return;
+        if (!readyForEditing() || waitingToClose()) return;
         if (panelDrag.active()) ArPanelCarry.draw(g, minecraft, panelDrag, validPlacement);
-        else if (onHeader) g.drawCenteredString(minecraft.font, Component.translatable(
-            "gui." + SchematicCompute.MOD_ID + ".ar_panel.grab"), g.guiWidth() / 2, 9, 0xFFB9FFF4);
+        else if (headerHover != null) g.drawCenteredString(minecraft.font, Component.translatable(
+            "gui." + SchematicCompute.MOD_ID + (hoveringDismiss() ? ".ar_panel.dismiss_hint" : ".ar_panel.grab")),
+            g.guiWidth() / 2, 9, 0xFFB9FFF4);
     }
 
     // 与渲染共用本帧的反投影。玩家走动、乘船时，即使不动鼠标也要更新位置。
@@ -872,7 +901,17 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     private @Nullable ArPanelHit panelHit(double mx, double my) {
         var p = panel();
-        return p == null ? null : panelHit(minecraft, p, ArPanelFrame.pointer(mx, my));
+        if (p == null) return null;
+        var hit = panelHit(minecraft, p, ArPanelFrame.pointer(mx, my));
+        // 方块射线不含前方的其他面板，不能隔着它们误收回后面的面板。
+        // Block clipping misses other panels. Never dismiss through a panel in front.
+        if (hit != null && isDismiss(hit.area())) {
+            float hw = ArPanelEntity.PANEL_WIDTH / 2f, hh = hw * ArPanelContentSurface.aspect();
+            for (var other : ArPanelFrame.panels()) {
+                if (other != p && hit.coveredBy(displayCenter(other), other.arDisplayBasis(), hw, hh)) return null;
+            }
+        }
+        return hit;
     }
 
     /** 普通右键和开屏光标均只命中本帧绘制的面板，包含 Sable 结构的滚转。
