@@ -165,7 +165,7 @@ final class GraphRemoteApplier {
             if (n != null) n.expanded = true;
             // UI 半边（展开集合 + 编辑状态）只作用于当前正在编辑的同一作用域。
             // UI half (expanded set + edit states) only for the scope currently on screen.
-            if (sameScope && n != null && !ed.expandedNodeIds.contains(n.id)) {
+            if (sameScope && n != null && !n.isPlaceholder() && !ed.expandedNodeIds.contains(n.id)) {
                 ed.expandedNodeIds.add(n.id);
                 ed.nodeEditStatesById.put(n.id, NodeEditStateFactory.create(ed, n));
             }

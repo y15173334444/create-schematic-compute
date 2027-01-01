@@ -220,6 +220,7 @@ public class NodeRenderer {
     }
 
     static String nodeTitle(GraphNode node) {
+        if (node.isPlaceholder()) return I18n.get("gui.create_schematic_compute.missing_node", node.placeholderTypeId());
         if (node.type == NodeType.CUSTOM) {
             var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(node.customId);
             if (spec != null) return CustomNodeText.title(spec);
@@ -494,6 +495,10 @@ public class NodeRenderer {
         return type.paramNames.length > 0 || EXPAND_INDICATOR_TYPES.contains(type);
     }
 
+    static boolean hasExpandIndicator(GraphNode node) {
+        return !node.isPlaceholder() && hasExpandIndicator(node.type);
+    }
+
     /** PERF-1 文字 LOD 判定（纯逻辑面，headless 锚测）：zoom 达阈值或该节点展开编辑中
      *  才画「次要文字」（引脚标签 / encap 摘要）——阈值下 9px 标签渲染过小不可读，
      *  跳过即省逐 pin 的 I18n 查表与 {@code font.width} 测量。标题 / 警告 / 锁名 /
@@ -686,7 +691,12 @@ public class NodeRenderer {
         g.fill(0, 0, nodeW, localH, CN());
         // C=1: 节点头部（内缩 2 局部像素 = 边框总厚）
         g.fill(FRAME_INSET, FRAME_INSET, nodeW - FRAME_INSET, HH, CH());
-        drawStr(g, nodeTitle(n), TITLE_X, TITLE_Y, CNT());
+        if (n.isPlaceholder()) {
+            String title = EditorSettingsChrome.fit(Minecraft.getInstance().font, nodeTitle(n), nodeW - 2 * TITLE_X);
+            drawStr(g, title, TITLE_X, TITLE_Y, ERR());
+        } else {
+            drawStr(g, nodeTitle(n), TITLE_X, TITLE_Y, CNT());
+        }
         // 刀5:FORMULA spread 进度条(无数值,只有进度)/ knife 5: spread progress bar (no value shown)
         if (n.type == NodeType.FORMULA && evalSnapshot != null) {
             float prog = evalSnapshot.getFormulaSpread(n.id);
@@ -730,7 +740,7 @@ public class NodeRenderer {
             drawStr(g, "§c⚠", nodeW - 30, 4, ERR());
         }
         // C=2: 展开指示器
-        if (hasExpandIndicator(n.type)) {
+        if (hasExpandIndicator(n)) {
             drawStr(g, editing ? (n.type == NodeType.ENCAPSULATION ? "§b▶▶" : "§6▼") : (n.type == NodeType.ENCAPSULATION ? "§b▶" : "§7▶"), nodeW - 18, 4, CT);
         }
         // C=2: 封装节点体部摘要（detailText 门控：MessageFormat.format 每帧分配，低缩放不可读）
@@ -799,7 +809,7 @@ public class NodeRenderer {
         }
         // C=3.7: 自定义节点体部带（公开 API 自绘缝，见 docs/addon-node-kit-plan.md §3）
         // C=3.7: custom-node body band (the public-API drawing seam, plan §3)
-        if (n.type == NodeType.CUSTOM) {
+        if (n.type == NodeType.CUSTOM && !n.isPlaceholder()) {
             paintCustomBand(g, n, graph, nodeW, sx, sy, zoom, detailText);
         }
         // C=4: 边框（pose 局部 1px：外框 + 内暗线）——屏幕宽度 = zoom 像素，与编辑区分割线

@@ -1648,7 +1648,7 @@ final class GraphSidebar {
     private void renderNewGraphView(GuiGraphics g, int mx, int my) {
         var mc = Minecraft.getInstance();
         int[] p = panelRect();
-        String[] lines = I18n.get("gui.create_schematic_compute.files_new_graph_confirm").split("\n");
+        String[] lines = ed.files.newGraphWarning();
         int y = FILES_Y0 + 4;
         for (String line : lines) {
             g.drawString(mc.font, line, p[0] + 8, y, EditorTheme.get().textMuted(), false);
@@ -1749,7 +1749,7 @@ final class GraphSidebar {
             }
             case NEW_GRAPH -> {
                 int[] p2 = panelRect();
-                String[] lines = I18n.get("gui.create_schematic_compute.files_new_graph_confirm").split("\n");
+                String[] lines = ed.files.newGraphWarning();
                 int half = (PANEL_W - 16 - 4) / 2;
                 int by = FILES_Y0 + 4 + lines.length * 14 + 8;
                 if (mx >= p2[0] + 8 && mx <= p2[0] + 8 + half && my >= by && my <= by + FILES_ROW_H) {
