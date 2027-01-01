@@ -13,9 +13,9 @@ public final class CustomNodeTutorials {
     private CustomNodeTutorials() {}
 
     /**
-     * 为自己的一个自定义节点注册一课。有练习时，演示结束的完整接线必须有
+     * 为自己的一个自定义节点注册一课。有接线练习时，演示结束的完整接线必须有
      * {@link NodeTutorial.Feedback#CORRECT} 反馈。失败不会占用注册位置。
-     * <p>Register one tutorial for your custom node. With practice enabled the demonstrated
+     * <p>Register one tutorial for your custom node. With wiring practice enabled the demonstrated
      * wiring must be a CORRECT scene. Failed validation leaves the slot available.</p>
      * @param owner 传给 {@code CustomNodes.register} 的同一实例 / the same instance supplied to common registration
      * @param tutorial 教程脚本 / lesson script

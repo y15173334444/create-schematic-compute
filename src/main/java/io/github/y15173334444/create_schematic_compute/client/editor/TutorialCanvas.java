@@ -35,6 +35,8 @@ final class TutorialCanvas {
     private final NodeGraph graph = new NodeGraph();
     private final GraphNode subject;
     private final NodeRenderer renderer;
+    private final TutorialPanelView panel;
+    private boolean inPanel;
     private Map<Integer, GraphEditor.EditState> panels;
     private final float halfW, halfH;
     private int left, top, width, height;
@@ -44,6 +46,8 @@ final class TutorialCanvas {
 
     TutorialCanvas(Screen screen, NodeTutorial course) {
         renderer = new NodeRenderer(this::screenX, this::screenY, screen);
+        panel = course.panel() == null ? null : new TutorialPanelView(screen, course);
+        inPanel = panel != null;
         var nodes = new HashMap<String, GraphNode>();
         var columns = new TreeMap<Integer, List<GraphNode>>();
         for (var spec : course.nodes()) {
@@ -91,6 +95,11 @@ final class TutorialCanvas {
     // 只把变化的接线映射到示例图。重播和进入练习时同样由课程决定接线。
     // Mirror only changed connections. The lesson also owns the wiring on replay and practice reset.
     NodeGraph preview(TutorialLesson lesson) {
+        if (lesson.showingPanel()) return panel.sync(lesson);
+        if (inPanel) {
+            panel.cancel();
+            inPanel = false;
+        }
         var next = lesson.connections();
         if (mirrored.equals(next)) return graph;
         mirrored.forEach((to, from) -> {
@@ -106,6 +115,7 @@ final class TutorialCanvas {
     }
 
     void layout(int x, int y, int width, int height) {
+        if (inPanel) panel.layout(new TutorialUi.Box(x, y, width, height));
         left = x;
         top = y;
         if (this.width == width && this.height == height) return;
@@ -139,12 +149,14 @@ final class TutorialCanvas {
 
     void scroll(double x, double y, double delta) {
         if (delta == 0 || !Double.isFinite(delta)) return;
-        zoomAt(x, y, ScreenTransform.zoomStep(zoom, delta));
+        if (inPanel) panel.zoom(x, y, delta, false);
+        else zoomAt(x, y, ScreenTransform.zoomStep(zoom, delta));
     }
 
     void pinch(double scale, double x, double y) {
         if (scale <= 0 || !Double.isFinite(scale)) return;
-        zoomAt(x, y, ScreenTransform.pinchStep(zoom, scale));
+        if (inPanel) panel.zoom(x, y, scale, true);
+        else zoomAt(x, y, ScreenTransform.pinchStep(zoom, scale));
     }
 
     private void zoomAt(double x, double y, float next) {
@@ -203,6 +215,11 @@ final class TutorialCanvas {
 
     boolean click(double x, double y, int button, TutorialLesson lesson) {
         if (!contains(x, y)) return false;
+        if (lesson.showingPanel()) {
+            panel.sync(lesson);
+            panel.click(x, y, button, lesson);
+            return true;
+        }
         if (dragging() || panButton >= 0) return true;
         if (button == 0 && lesson.phase() == Phase.PRACTICE) {
             pending = portAt(x, y, false);
@@ -219,6 +236,10 @@ final class TutorialCanvas {
     }
 
     void drag(double x, double y, int button, double dx, double dy) {
+        if (inPanel) {
+            panel.drag(x, y, button, dx, dy);
+            return;
+        }
         if (button != panButton) return;
         camX += (float) dx / zoom;
         camY += (float) dy / zoom;
@@ -226,6 +247,10 @@ final class TutorialCanvas {
     }
 
     void release(double x, double y, int button, TutorialLesson lesson) {
+        if (lesson.showingPanel()) {
+            panel.release(x, y, button, lesson);
+            return;
+        }
         if (button == panButton) panButton = -1;
         if (button != 0 || !dragging()) return;
         Port source = pending;
@@ -245,9 +270,10 @@ final class TutorialCanvas {
         }
     }
 
-    boolean dragging() { return pending != null; }
+    boolean dragging() { return inPanel ? panel.dragging() : pending != null; }
 
     void cancelDrag() {
+        if (inPanel) panel.cancel();
         pending = null;
         panButton = -1;
     }
@@ -303,6 +329,7 @@ final class TutorialCanvas {
     }
 
     Pt attention(TutorialLesson lesson, int mx, int my, boolean responding) {
+        if (lesson.showingPanel()) return panel.attention();
         if (dragging()) return dragTip(contains(mx, my) ? portAt(mx, my, true) : null, mx, my);
         Wire demo = lesson.demoWire();
         if (demo != null) return demoTip(demo, demoT(lesson));
@@ -324,6 +351,10 @@ final class TutorialCanvas {
         try {
             // 与待机演示共用编辑器的完整绘制流程。只读字段需要客户端字体，仅首次绘制时创建。
             // Use the idle demo's native editor passes. Preview fields need the client font, so build them on first draw.
+            if (lesson.showingPanel()) {
+                panel.render(g, lesson, mx, my);
+                return;
+            }
             preview(lesson);
             if (panels == null) {
                 panels = new HashMap<>();

@@ -90,8 +90,11 @@ final class TutorialOverlay {
         g.fill(0, 0, width, height, opaque(t.windowBg()));
         canvas.render(g, font, lesson, mx, my);
         g.fill(0, 0, left, layout.canvas().y(), opaque(t.panelHeader()));
-        boolean practice = lesson.phase() == PRACTICE || lesson.phase() == PASSED;
-        String top = text(practice ? "exercise" : "example");
+        String top = text(switch (lesson.phase()) {
+            case PANEL_START, PANEL_PRACTICE, PANEL_PASSED -> "panel.practice";
+            case PRACTICE, PASSED -> "exercise";
+            default -> lesson.showingPanel() ? "panel.demo" : "example";
+        });
         g.drawString(font, top, 7, 7, t.textBright(), false);
         String note = text("temporary");
         g.drawString(font, note, left - font.width(note) - 7, 7, t.textMuted(), false);
@@ -125,7 +128,7 @@ final class TutorialOverlay {
             lesson.fitNarration(dialogue.durationMs());
             // 台词可能早于演示结束，落线前继续看着线头讲解。
             // The line can finish before the demo. Stay with the wire until it lands.
-            boolean finished = dialogue.finished() && lesson.phase() != DEMO;
+            boolean finished = dialogue.finished() && !lesson.demonstrating();
             portrait.tick(lesson.motion(), lesson.cue(), finished, canvas.dragging(), delta);
             portrait.follow(canvas, lesson, layout.canvas(), mx, my, delta);
         }
@@ -152,13 +155,16 @@ final class TutorialOverlay {
             return;
         }
         String primary = switch (lesson.phase()) {
-            case DEMO -> "skip_demo";
+            case PANEL_DEMO, DEMO -> "skip_demo";
+            case PANEL_START, PANEL_PRACTICE -> "panel.skip";
             case RESULT -> !dialogue.revealed() ? "reveal" : lesson.atEnd() ? "finish" : "next";
-            case INVITE -> "try";
+            case PANEL_INVITE, INVITE -> "try";
             case PASSED -> "finish";
             case PRACTICE -> null;
             default -> dialogue.revealed() ? "next" : "reveal";
         };
+        if (lesson.phase() == PANEL_OPEN || lesson.phase() == PANEL_INVITE)
+            layout.first().button(g, font, text("panel.wiring"), mx, my, false);
         if (lesson.canReplay()) layout.first().button(g, font, text("again"), mx, my, false);
         if (lesson.phase() == INVITE) layout.first().button(g, font, text("finish"), mx, my, false);
         if (primary != null) layout.last().button(g, font, text(primary), mx, my, true);
@@ -170,9 +176,15 @@ final class TutorialOverlay {
         var t = EditorTheme.get();
         Box box = layout.caption();
         String fullGoal = I18n.get(lesson.captionKey());
+        if (lesson.phase() == PANEL_DEMO || lesson.phase() == PANEL_PRACTICE) {
+            var panel = lesson.course().panel();
+            int count = lesson.phase() == PANEL_DEMO ? panel.demo().size() : panel.goals().size();
+            fullGoal = (lesson.panelStep() + 1) + "/" + count + "  " + fullGoal;
+        }
         String goal = fit(font, fullGoal, box.w());
         String hint = "";
-        if (lesson.phase() == INTRO || lesson.phase() == PREDICT) hint = text("observe");
+        if (lesson.phase() == INTRO || lesson.phase() == PREDICT || lesson.phase() == PANEL_OPEN)
+            hint = text("observe");
         if (lesson.phase() == PRACTICE) {
             var binding = EditorKeys.sequence(EditorKeys.Action.DELETE_WIRE);
             if (!binding.isEmpty()) hint = text("remove", EditorKeys.seqText(binding,
@@ -321,11 +333,13 @@ final class TutorialOverlay {
             if (layout.speech().has(x, y)) advance();
             else if (layout.first().has(x, y)) {
                 if (lesson.phase() == INVITE) return true;
-                lesson.replay();
+                if (lesson.phase() == PANEL_OPEN || lesson.phase() == PANEL_INVITE) lesson.skipPanel();
+                else lesson.replay();
             } else if (lesson.phase() != PRACTICE && layout.last().has(x, y)) {
                 switch (lesson.phase()) {
-                    case DEMO -> lesson.skipDemo();
-                    case INVITE -> lesson.practice();
+                    case PANEL_DEMO, DEMO -> lesson.skipDemo();
+                    case PANEL_INVITE, INVITE -> lesson.practice();
+                    case PANEL_START, PANEL_PRACTICE -> lesson.skipPanel();
                     case RESULT -> {
                         if (lesson.atEnd() && dialogue.revealed()) return true;
                         advance();

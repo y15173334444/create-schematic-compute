@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.CustomWidget;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
 import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
@@ -54,6 +55,8 @@ final class TutorialGraphs {
             var node = add(graph, spec);
             if (node.type == NodeType.CUSTOM && !spec.typeId().startsWith(namespace))
                 throw new IllegalArgumentException("Foreign tutorial node " + spec.typeId());
+            if (course.panel() != null && spec.key().equals(course.target()))
+                validatePanel(course.panel(), node);
             // 只认当前 schema 的精确 ID，排除常量只读参数及旧存档的宽松引脚匹配。
             // Accept only canonical body pin IDs, excluding read-only parameters and save migration aliases.
             for (int i = 0; i < node.functionalInputs(); i++) inputs.add(new Port(spec.key(), node.inputPinId(i)));
@@ -82,6 +85,58 @@ final class TutorialGraphs {
         }
         if (course.practice() != null && !solved)
             throw new IllegalArgumentException("Practice needs a CORRECT scene for the demonstrated wiring");
+    }
+
+    // 面板先于接线课，使用主讲节点的默认值。播放与校验共用同一份控件表和量化规则。
+    // The panel precedes wiring and uses the target's defaults. Share controls and snapping with playback.
+    private static void validatePanel(Panel panel, GraphNode node) {
+        if (node.type != NodeType.CUSTOM)
+            throw new IllegalArgumentException("A tutorial panel requires a custom target");
+        var controls = new TutorialPanelControls(node);
+        for (var step : panel.demo()) {
+            if (!canSet(controls, node, step.key(), step.value(), null))
+                throw new IllegalArgumentException("Invalid tutorial adjustment " + step);
+        }
+        for (var goal : panel.goals()) {
+            if (!canSet(controls, node, goal.key(), goal.value(), goal))
+                throw new IllegalArgumentException("Unreachable tutorial goal " + goal);
+        }
+    }
+
+    // 容差只能弥补量化误差，不能扩大范围或引入不存在的开关和循环档位。
+    // Tolerance can cover quantization, never extend a range or invent toggle or cycler states.
+    private static boolean canSet(TutorialPanelControls controls, GraphNode node, String key, float value, Goal goal) {
+        var control = controls.control(key);
+        if (control == null) return false;
+        var pad = control.pad();
+        var widget = control.widget();
+        if (pad == null && widget == null) return value == 0 || value == 1;
+        if (widget != null && widget.kind() == CustomWidget.Kind.CYCLER)
+            return value >= 0 && value < widget.states() && value == Math.rint(value);
+        if (widget != null && widget.kind() == CustomWidget.Kind.STEPPER) {
+            // 步进从参数默认值起算，步长可以为负。 / Steppers start at the default and allow negative steps.
+            double start = node.params[control.slot()];
+            float nearest = (float) (start + Math.rint((value - start) / widget.step()) * widget.step());
+            return goal == null ? Math.abs(nearest - value) <= 1e-6f : goal.accepts(nearest);
+        }
+
+        boolean vertical = pad != null && key.equals(pad.yParamKey());
+        float min = pad == null ? widget.min() : vertical ? pad.minY() : pad.minX();
+        float max = pad == null ? widget.max() : vertical ? pad.maxY() : pad.maxX();
+        if (value < min || value > max) return false;
+        if (goal == null) return Math.abs(controls.snap(key, value) - value) <= 1e-6f;
+
+        // 练习还受轨道长度限制。只在注册时逐个检查逻辑像素，复用拖动的取值规则。
+        // Practice is also limited by track length. Check each logical pixel once at registration using drag math.
+        var low = controls.target(key, min);
+        var high = controls.target(key, max);
+        int span = Math.round(vertical ? low.y() - high.y() : high.x() - low.x());
+        for (int pixel = 0; pixel <= span; pixel++) {
+            float actual = pad == null ? EditWidgetGeometry.sliderValueAt(widget, pixel, 0, span)
+                : EditWidgetGeometry.padAxisValue(min, max, pixel, 0, span, vertical);
+            if (goal.accepts(actual)) return true;
+        }
+        return false;
     }
 
     private static void validatePorts(List<Wire> wires, Set<Port> inputs, Set<Port> outputs) {

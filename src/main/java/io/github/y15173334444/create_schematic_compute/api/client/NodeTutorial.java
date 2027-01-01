@@ -4,24 +4,41 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * 客户端节点教程。示例图独立于玩家工程，课程按讲解、逐线演示、结果、可选练习播放。
+ * 客户端节点教程。示例图独立于玩家工程，可在接线讲解与练习前演示面板操作并让玩家练习。
  * 台词和提示使用附属语言文件里的完整翻译键。所有列表都会复制。
- * <p>A client tutorial with an isolated graph. Narration leads to an optional sequence of
- * wire demonstrations, a result and optional practice. Supply full translation keys in the
- * addon's language files. All lists are copied.</p>
+ * <p>A client tutorial with an isolated graph. An optional panel demonstration and practice
+ * precede the wiring lesson. Supply full translation keys in the addon's
+ * language files. All lists are copied.</p>
  *
  * @param target 示例图中主讲节点的局部键 / local key of the node being taught
  * @param nodes 示例节点，按列排列 / nodes of the example, arranged in columns
- * @param initial 开始、重播和练习时已有的连线 / wiring at start, replay and practice reset
+ * @param initial 接线演示和接线练习的初始连线 / initial wires for wiring demonstrations and practice
  * @param intro 至少一句讲解，每句由玩家推进 / one or more player-advanced lines
- * @param demo 自动逐条接入的线，纯讲解时留空 / wires to connect in order, empty for narration only
+ * @param demo 自动逐条接入的线，无接线演示时留空 / wires to connect in order, empty to omit wiring
  * @param result 讲解或演示后的总结 / summary after narration or demonstration
- * @param practice 练习邀请和任务，纯观看时传 null / invitation and task, null to omit practice
+ * @param practice 接线练习邀请和任务，无接线练习时传 null / invitation and task, null to omit wiring practice
  * @param scenes 按完整接线匹配的读数和反馈 / scripted readouts and feedback for exact wiring states
+ * @param panel 主讲节点的手调面板课程，无面板时传 null / manual controls on the target, null to omit the panel
  * @see CustomNodeTutorials#register
  */
 public record NodeTutorial(String target, List<Node> nodes, List<Wire> initial, List<Line> intro,
-                           List<Demo> demo, Line result, Practice practice, List<Scene> scenes) {
+                           List<Demo> demo, Line result, Practice practice, List<Scene> scenes, Panel panel) {
+    /**
+     * 保留原有的无面板课程构造方式。 / Preserve the original constructor for courses without a panel.
+     * @param target 主讲节点键 / target key
+     * @param nodes 示例节点 / example nodes
+     * @param initial 初始连线 / initial wires
+     * @param intro 开场讲解 / introduction
+     * @param demo 接线演示 / wiring demonstration
+     * @param result 演示总结 / summary
+     * @param practice 可选接线练习 / optional wiring practice
+     * @param scenes 接线场景 / wiring scenes
+     */
+    public NodeTutorial(String target, List<Node> nodes, List<Wire> initial, List<Line> intro,
+                        List<Demo> demo, Line result, Practice practice, List<Scene> scenes) {
+        this(target, nodes, initial, intro, demo, result, practice, scenes, null);
+    }
+
     /** 复制脚本，避免调用方在播放期间修改。 / Snapshot the script before playback. */
     public NodeTutorial {
         requireKey(target);
@@ -154,6 +171,79 @@ public record NodeTutorial(String target, List<Node> nodes, List<Wire> initial, 
         }
     }
 
+    /**
+     * 面板演示和练习均从无接线的默认参数开始。每步操作主讲节点的一个参数，可重复操作同一键。
+     * The panel demo and practice each start unwired with default values. Each step addresses
+     * one target parameter. Later steps may address the same key again.
+     * @param open 打开面板时的讲解 / introduction when the panel opens
+     * @param demo 至少一步演示，按顺序执行 / one or more adjustments in order
+     * @param result 演示总结 / demonstration summary
+     * @param invite 练习邀请，无目标时传 null / practice invitation, null when there are no goals
+     * @param goals 按顺序完成的目标，纯演示时留空 / ordered goals, empty for a demonstration only
+     * @param success 全部完成时的反馈，无目标时传 null / completion feedback, null when there are no goals
+     */
+    public record Panel(Line open, List<Adjustment> demo, Line result, Line invite, List<Goal> goals, Line success) {
+        /** 固定步骤并检查练习提示。 / Snapshot the steps and check the practice prompts. */
+        public Panel {
+            Objects.requireNonNull(open, "open");
+            demo = List.copyOf(demo);
+            Objects.requireNonNull(result, "result");
+            goals = List.copyOf(goals);
+            if (demo.isEmpty()) throw new IllegalArgumentException("A tutorial panel needs a demonstration");
+            if (goals.isEmpty() != (invite == null) || goals.isEmpty() != (success == null))
+                throw new IllegalArgumentException("Panel invitation and success are required exactly when goals exist");
+        }
+    }
+
+    /**
+     * 演示一次开关、滑块、循环按钮、步进按钮或二维面板单轴的操作。演示值须符合控件范围和步长。
+     * Demonstrate a toggle, slider, cycler, stepper or one axis of a two-dimensional pad.
+     * The value must respect the control's range and step.
+     * @param key 主讲节点的参数键 / parameter key on the target
+     * @param value 控件目标值，开关为 0 或 1，循环按钮从 0 编号 / control value, 0 or 1 for toggles, zero-based for cyclers
+     * @param line 演示台词与提示 / narration and caption
+     */
+    public record Adjustment(String key, float value, Line line) {
+        /** 检查参数和讲解。 / Check the parameter and narration. */
+        public Adjustment {
+            requireValue(key, value);
+            Objects.requireNonNull(line, "line");
+        }
+    }
+
+    /**
+     * 一步手调目标，参数键和值的含义同 {@link Adjustment}。滑块或二维面板可能只有部分刻度能被
+     * 鼠标选中，容差内至少要有一个可选值。开关和循环按钮的目标必须是合法档位。
+     * One manual adjustment goal using the same keys and values as {@link Adjustment}.
+     * Sliders and pads may skip ticks between pixels. At least one selectable value must lie
+     * within tolerance. Toggles and cyclers always require a valid state as the target.
+     * @param key 主讲节点的参数键 / parameter key on the target
+     * @param value 目标值 / desired value
+     * @param tolerance 允许的最大绝对误差，可覆盖控件量化误差 / maximum absolute error, allowing for quantization
+     * @param task 任务对白与提示 / task dialogue and caption
+     * @param retry 重试台词译键 / retry dialogue translation key
+     */
+    public record Goal(String key, float value, float tolerance, Line task, String retry) {
+        /** 检查参数、容差和提示。 / Check the parameter, tolerance and prompts. */
+        public Goal {
+            requireValue(key, value);
+            if (!Float.isFinite(tolerance) || tolerance < 0)
+                throw new IllegalArgumentException("Invalid tutorial tolerance for " + key);
+            Objects.requireNonNull(task, "task");
+            requireKey(retry);
+        }
+
+        /**
+         * 注册校验和练习判定共用的比较，额外允许百万分之一的浮点误差。
+         * Registration and practice both allow an extra 0.000001 for floating-point error.
+         * @param actual 控件实际值 / actual control value
+         * @return 值有限且在容差内 / whether the value is finite and within tolerance
+         */
+        public boolean accepts(float actual) {
+            return Float.isFinite(actual) && Math.abs(actual - value) <= tolerance + 1e-6f;
+        }
+    }
+
     /** 练习动作和判定。 / Practice reactions and outcomes. */
     public enum Feedback {
         /** 提示，继续练习。 / Hint, continue. */
@@ -196,6 +286,11 @@ public record NodeTutorial(String target, List<Node> nodes, List<Wire> initial, 
         public Scene(List<Wire> wires, String readout, Feedback feedback, String dialogue) {
             this(wires, readout, feedback, dialogue, "");
         }
+    }
+
+    private static void requireValue(String key, float value) {
+        requireKey(key);
+        if (!Float.isFinite(value)) throw new IllegalArgumentException("Invalid tutorial value for " + key);
     }
 
     private static void requireKey(String key) {

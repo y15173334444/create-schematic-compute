@@ -15,7 +15,10 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Tuto
 /** 一次播放只维护示例接线与对白，绝不访问玩家工程或调用节点行为。
  *  A playback owns its wiring and dialogue. It never touches the player's graph or runs node behavior. */
 final class TutorialLesson {
-    enum Phase { INTRO, PREDICT, DEMO, RESULT, INVITE, PRACTICE, PASSED }
+    enum Phase {
+        PANEL_OPEN, PANEL_DEMO, PANEL_RESULT, PANEL_INVITE, PANEL_START, PANEL_PRACTICE, PANEL_PASSED,
+        INTRO, PREDICT, DEMO, RESULT, INVITE, PRACTICE, PASSED
+    }
     static final long DEMO_MS = 2400;
 
     private final NodeTutorial course;
@@ -36,6 +39,11 @@ final class TutorialLesson {
         example.addAll(course.initial());
         for (var demo : course.demo()) example.add(demo.wire());
         for (Scene item : course.scenes()) scenes.put(TutorialGraphs.wiring(item.wires()), item);
+        if (course.panel() == null) startGraph();
+        else show(Phase.PANEL_OPEN, course.panel().open(), EXPLAIN);
+    }
+
+    private void startGraph() {
         resetGraph();
         show(Phase.INTRO, course.intro().getFirst(), EXPLAIN);
     }
@@ -51,10 +59,18 @@ final class TutorialLesson {
     TutorialMotion motion() { return motion; }
     int cue() { return cue; }
     double demoProgress() { return (double) demoMs / durationMs; }
-    void fitNarration(long speechMs) {
-        if (phase == Phase.DEMO) durationMs = Math.max(DEMO_MS, speechMs + 120);
+    boolean showingPanel() {
+        return switch (phase) {
+            case PANEL_OPEN, PANEL_DEMO, PANEL_RESULT, PANEL_INVITE, PANEL_START, PANEL_PRACTICE, PANEL_PASSED -> true;
+            default -> false;
+        };
     }
-    boolean canReplay() { return phase == Phase.RESULT && !course.demo().isEmpty(); }
+    int panelStep() { return step; }
+    boolean demonstrating() { return phase == Phase.DEMO || phase == Phase.PANEL_DEMO; }
+    void fitNarration(long speechMs) {
+        if (demonstrating()) durationMs = Math.max(DEMO_MS, speechMs + 120);
+    }
+    boolean canReplay() { return phase == Phase.PANEL_RESULT || phase == Phase.RESULT && !course.demo().isEmpty(); }
     boolean atEnd() { return phase == Phase.RESULT && course.practice() == null; }
     Wire demoWire() { return phase == Phase.DEMO ? course.demo().get(step).wire() : null; }
 
@@ -97,6 +113,12 @@ final class TutorialLesson {
 
     void advance() {
         switch (phase) {
+            case PANEL_OPEN -> startPanelDemo();
+            case PANEL_RESULT -> {
+                if (course.panel().goals().isEmpty()) startGraph();
+                else show(Phase.PANEL_INVITE, course.panel().invite(), LISTEN);
+            }
+            case PANEL_PASSED -> startGraph();
             case INTRO, PREDICT -> {
                 if (++narration < course.intro().size())
                     show(Phase.PREDICT, course.intro().get(narration), EXPLAIN);
@@ -110,17 +132,63 @@ final class TutorialLesson {
         }
     }
 
+    // 编辑区演示和接线各有自己的图，只有对白、动作和播放时钟贯穿两段。
+    // The two diagrams share dialogue, motion and a clock, never node state or connections.
+    private void startPanelDemo() {
+        step = 0;
+        panelAdjustment();
+    }
+
+    private void panelAdjustment() {
+        demoMs = 0;
+        durationMs = DEMO_MS;
+        show(Phase.PANEL_DEMO, course.panel().demo().get(step).line(), EXPLAIN);
+    }
+
+    private void finishPanelDemo() {
+        step = course.panel().demo().size();
+        demoMs = durationMs;
+        show(Phase.PANEL_RESULT, course.panel().result(), EXPLAIN);
+    }
+
+    void skipPanel() {
+        if (showingPanel()) startGraph();
+    }
+
+    void expandPanel() {
+        if (phase == Phase.PANEL_OPEN) startPanelDemo();
+        else if (phase == Phase.PANEL_START)
+            show(Phase.PANEL_PRACTICE, course.panel().goals().getFirst().task(), LISTEN);
+    }
+
+    // 松手时才判定。拖过目标刻度不算完成，允许作者按滑轨精度设置容差。
+    // Check on release, not while crossing a target. Each goal can allow for track precision.
+    void checkPanel(float value) {
+        if (phase != Phase.PANEL_PRACTICE) return;
+        var goals = course.panel().goals();
+        Goal goal = goals.get(step);
+        if (!goal.accepts(value)) {
+            speak(phase, goal.retry(), RETRY);
+        } else if (++step < goals.size()) {
+            show(phase, goals.get(step).task(), CORRECT);
+        } else {
+            show(Phase.PANEL_PASSED, course.panel().success(), CORRECT);
+        }
+    }
+
     private void startDemo() {
         resetGraph();
         show(Phase.DEMO, course.demo().getFirst().line(), EXPLAIN);
     }
 
     void tick(long deltaMs) {
-        if (phase != Phase.DEMO || deltaMs <= 0) return;
+        if (!demonstrating() || deltaMs <= 0) return;
         while (deltaMs >= durationMs - demoMs) {
             deltaMs -= durationMs - demoMs;
-            landWire();
-            if (phase != Phase.DEMO) return;
+            if (phase == Phase.DEMO) landWire();
+            else if (++step < course.panel().demo().size()) panelAdjustment();
+            else finishPanelDemo();
+            if (!demonstrating()) return;
         }
         demoMs += deltaMs;
     }
@@ -140,6 +208,10 @@ final class TutorialLesson {
     }
 
     void skipDemo() {
+        if (phase == Phase.PANEL_DEMO) {
+            finishPanelDemo();
+            return;
+        }
         if (phase != Phase.DEMO) return;
         // 跳到结果时只补线，不把尚未显示的对白写入记录。
         // Fill the remaining wires without logging lines the player never saw.
@@ -151,10 +223,17 @@ final class TutorialLesson {
     }
 
     void replay() {
-        if (canReplay()) startDemo();
+        if (phase == Phase.PANEL_RESULT) startPanelDemo();
+        else if (canReplay()) startDemo();
     }
 
     void practice() {
+        if (phase == Phase.PANEL_INVITE) {
+            step = 0;
+            show(Phase.PANEL_START, new Line(TutorialUi.PREFIX + "panel.expand",
+                TutorialUi.PREFIX + "panel.expand.caption"), LISTEN);
+            return;
+        }
         if (phase != Phase.INVITE) return;
         resetGraph();
         show(Phase.PRACTICE, course.practice().task(), LISTEN);
