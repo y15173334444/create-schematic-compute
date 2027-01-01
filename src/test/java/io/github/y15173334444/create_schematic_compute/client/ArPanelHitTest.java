@@ -3,11 +3,14 @@ package io.github.y15173334444.create_schematic_compute.client;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelBasis;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame.Ray;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelViewMath;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -19,6 +22,54 @@ class ArPanelHitTest {
 
     private static Ray toward(float x, float y) {
         return new Ray(EYE, new Vector3f(x, y, -3).normalize());
+    }
+
+    // 原版实体盒从实体位置向上延伸，画面以该位置为中心，且可独立旋转。
+    // The vanilla box extends upward from the entity position. The screen rotates around that position.
+    private record Panel(Vec3 center, ArPanelBasis.Basis basis) {
+        AABB box() {
+            return new AABB(center.add(-1, 0, -1), center.add(1, 1.2, 1));
+        }
+
+        ArPanelHit hit() {
+            return ArPanelHit.intersect(toward(0, 0), center, basis, 1, .6f, 500, 300, t -> true);
+        }
+    }
+
+    @Test
+    void nearbyOrRearBoxesCannotStealTheFrontScreensClick() {
+        var rear = new Panel(EYE.add(0, -.3, .45), BASIS);
+        var low = new Panel(EYE.add(0, -1, -1.4), BASIS);
+        var target = new Panel(EYE.add(0, -.1, -2.5), BASIS);
+        assertTrue(rear.box().contains(EYE));
+        assertTrue(low.box().clip(EYE, CENTER).isPresent());
+        assertNull(ArPanelHit.nearest(List.of(rear, low), Panel::hit));
+        assertSame(target, ArPanelHit.nearest(List.of(rear, low, target), Panel::hit).panel());
+    }
+
+    @Test
+    void tiltedScreensArePickedBySurfaceDistanceInEitherOrder() {
+        var tilted = new Panel(EYE.add(.6, -.2, -2.1),
+            ArPanelBasis.fromQuaternion(new Quaternionf().rotateY(-.8f)));
+        var target = new Panel(EYE.add(0, -.1, -2.5), BASIS);
+        assertTrue(tilted.box().clip(EYE, CENTER).orElseThrow().distanceTo(EYE)
+            < target.box().clip(EYE, CENTER).orElseThrow().distanceTo(EYE));
+        assertTrue(tilted.hit().distance() > target.hit().distance());
+        for (var order : List.of(List.of(tilted, target), List.of(target, tilted))) {
+            var picked = ArPanelHit.nearest(order, Panel::hit);
+            assertSame(target, picked.panel());
+            assertEquals(2.5, picked.distance(), 1e-6);
+        }
+    }
+
+    @Test
+    void aNearerHeaderWinsAndEqualHitsKeepFrameOrder() {
+        var canvas = new Panel(CENTER, BASIS);
+        var header = new Panel(EYE.add(0, -.68, -2), BASIS);
+        var other = new Panel(EYE.add(0, 0, -2), BASIS);
+        assertTrue(header.hit().onHeader());
+        assertSame(header, ArPanelHit.nearest(List.of(canvas, header, other), Panel::hit).panel());
+        assertSame(other, ArPanelHit.nearest(List.of(other, header, canvas), Panel::hit).panel());
     }
 
     private static ArPanelHit behindHalfWall(float x, float y) {

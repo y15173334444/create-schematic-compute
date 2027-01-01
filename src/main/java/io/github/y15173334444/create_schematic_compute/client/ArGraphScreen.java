@@ -955,8 +955,10 @@ public class ArGraphScreen extends AbstractGraphScreen {
 
     private @Nullable ArPanelHit panelHit(double mx, double my) {
         var p = panel();
-        if (p == null) return null;
-        var hit = panelHit(minecraft, p, ArPanelFrame.pointer(mx, my));
+        if (p == null || !ArPanelFrame.visible(p)) return null;
+        var ray = ArPanelFrame.pointer(mx, my);
+        if (ray == null) return null;
+        var hit = hitVisiblePanel(minecraft, p, ray);
         // 方块射线不含前方的其他面板，不能隔着它们误收回后面的面板。
         // Block clipping misses other panels. Never dismiss through a panel in front.
         if (hit != null && isDismiss(hit.area())) {
@@ -968,10 +970,9 @@ public class ArGraphScreen extends AbstractGraphScreen {
         return hit;
     }
 
-    /** 普通右键和开屏光标均只命中本帧绘制的面板，包含 Sable 结构的滚转。
-     *  Both right-click and screen picking use this frame's drawn panels, including Sable roll. */
-    static @Nullable ArPanelHit panelHit(Minecraft mc, ArPanelEntity p, @Nullable Ray ray) {
-        if (ray == null || !ArPanelFrame.visible(p)) return null;
+    /** 调用方已从本帧入镜面板中选出候选，按绘制位姿求交，包含 Sable 结构的滚转。
+     *  Callers supply a visible panel from this frame. Use its drawn pose, including Sable roll. */
+    static @Nullable ArPanelHit hitVisiblePanel(Minecraft mc, ArPanelEntity p, Ray ray) {
         float hw = ArPanelEntity.PANEL_WIDTH / 2f;
         return ArPanelHit.intersect(ray, displayCenter(p), p.arDisplayBasis(), hw,
             hw * ArPanelContentSurface.aspect(), ArPanelContentSurface.viewW(), ArPanelContentSurface.viewH(),

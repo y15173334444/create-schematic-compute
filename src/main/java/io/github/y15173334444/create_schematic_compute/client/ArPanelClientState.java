@@ -201,37 +201,38 @@ public final class ArPanelClientState {
             var state = mc.level.getBlockState(block.getBlockPos());
             if (!state.is(Tags.Blocks.GLASS_BLOCKS) && !state.is(Tags.Blocks.GLASS_PANES)) return;
         }
-        var ray = ArGraphScreen.crosshair();
-        if (ray == null) return;
-        ArPanelEntity target = null;
-        double nearest = Double.POSITIVE_INFINITY;
-        for (var panel : ArPanelFrame.panels()) {
-            if (panel.level() != mc.level || !player.canInteractWithEntity(panel, 0)
-                    || !mc.level.getWorldBorder().isWithinBounds(panel.blockPosition())) continue;
-            var hit = ArGraphScreen.panelHit(mc, panel, ray);
-            if (hit != null && hit.distance() < nearest) {
-                nearest = hit.distance();
-                target = panel;
-            }
-        }
-        if (target == null) return;
-        // 玻璃后、面板前仍可能有可交互实体。 / Another entity may stand between the glass and the panel.
-        var end = ArPanelHit.point(ray, nearest);
-        if (ProjectileUtil.getEntityHitResult(player, ray.origin(), end, new AABB(ray.origin(), end).inflate(1),
-                e -> !(e instanceof ArPanelEntity) && !e.isSpectator() && e.isPickable(), nearest * nearest) != null)
-            return;
-        openPickedPanel(mc, target);
+        if (!tryOpenAtCrosshair(mc)) return;
         event.setCanceled(true);
         event.setSwingHand(false);
     }
 
-    /** 原版实体盒可能伸到墙前。重查真实交点，不能用包围盒前缘充当面板。
-     *  The entity box may protrude through a wall. Re-test the actual drawn surface. */
-    static void interact(ArPanelEntity panel) {
+    /** 身后面板的实体盒也可能包含眼位。原版命中只触发拾取，实际目标由准星决定。
+     *  Even a rear panel's box can contain the eye. A vanilla hit only triggers a fresh surface pick. */
+    static void interact(ArPanelEntity boxHit) {
         var mc = Minecraft.getInstance();
-        if (mc.player == null || panel.level() != mc.level || !mc.player.canInteractWithEntity(panel, 0)
-                || ArGraphScreen.panelHit(mc, panel, ArGraphScreen.crosshair()) == null) return;
-        openPickedPanel(mc, panel);
+        if (boxHit.level() == mc.level) tryOpenAtCrosshair(mc);
+    }
+
+    private static boolean tryOpenAtCrosshair(Minecraft mc) {
+        var player = mc.player;
+        if (player == null || mc.level == null || mc.screen != null) return false;
+        var ray = ArGraphScreen.crosshair();
+        if (ray == null) return false;
+        var pick = ArPanelHit.nearest(ArPanelFrame.panels(), panel -> {
+            if (panel.level() != mc.level || !panel.isAlive() || !player.canInteractWithEntity(panel, 0)
+                    || !mc.level.getWorldBorder().isWithinBounds(panel.blockPosition())) return null;
+            return ArGraphScreen.hitVisiblePanel(mc, panel, ray);
+        });
+        if (pick == null) return false;
+        // 其他面板已按画面求交。只让更近的非面板实体挡住右键。
+        // Panel surfaces have already competed for the click. Only nearer non-panel entities can block it.
+        double distance = pick.distance();
+        var end = ArPanelHit.point(ray, distance);
+        if (ProjectileUtil.getEntityHitResult(player, ray.origin(), end, new AABB(ray.origin(), end).inflate(1),
+                e -> !(e instanceof ArPanelEntity) && !e.isSpectator() && e.isPickable(), distance * distance) != null)
+            return false;
+        openPickedPanel(mc, pick.panel());
+        return true;
     }
 
     /** 右键可以命中没有本地 BE 的设备。已加载且没有任何图来源才提示未绑定。

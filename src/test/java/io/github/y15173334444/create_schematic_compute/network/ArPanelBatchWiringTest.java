@@ -93,6 +93,21 @@ class ArPanelBatchWiringTest {
     }
 
     @Test
+    void directAndSupplementalClicksUseTheSameSurfacePicker() throws IOException {
+        String state = read("client/ArPanelClientState.java");
+        String clicks = state.substring(state.indexOf("public static void onUseItem("),
+            state.indexOf("private static void openPickedPanel("));
+        assertEquals(2, count(clicks, "tryOpenAtCrosshair(mc)"),
+            "both a vanilla entity hit and a glass/miss click must re-pick the drawn screens");
+        assertEquals(1, count(clicks, "openPickedPanel(mc,"),
+            "the entity whose box caught the click must never bypass the shared picker");
+        assertTrue(clicks.contains("ArPanelHit.nearest(ArPanelFrame.panels(),"),
+            "include every visible screen, even without a content texture");
+        assertTrue(clicks.contains("!(e instanceof ArPanelEntity)"),
+            "other panels' boxes must not occlude the selected screen");
+    }
+
+    @Test
     void rightClicksKeepSpectatingUntilTheRequestedGraphIsInstalled() throws IOException {
         String state = read("client/ArPanelClientState.java");
         String click = state.substring(state.indexOf("private static void openPickedPanel("),
@@ -298,8 +313,6 @@ class ArPanelBatchWiringTest {
         // The 20 Hz tick is a fallback. Normal sampling sees the cursor and camera of the rendered frame.
         assertTrue(setup.indexOf("ArPanelStreams.afterRender(mc);") > quads, "publish after the HUD panel pass");
         assertTrue(renderer.contains("emitFlatQuad(border, m, c,"), "blank screens keep their background");
-        assertTrue(read("client/ArPanelClientState.java").contains("for (var panel : ArPanelFrame.panels())"),
-            "all visible screens remain eligible for picking");
         int pose = setup.indexOf("p.arAdvanceSmoothing(partialTick);");
         int camera = setup.indexOf("ArPanelFrame.capture(mc, event, tracked);");
         assertTrue(pose > 0 && camera > pose && surfaces > camera,

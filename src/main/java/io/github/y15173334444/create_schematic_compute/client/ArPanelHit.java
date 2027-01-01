@@ -14,6 +14,7 @@ import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 import java.util.function.DoublePredicate;
+import java.util.function.Function;
 
 /**
  * 右键、画布和头栏共用的逐点命中。世界坐标先减再转 float，保留远处的亚方块精度。
@@ -25,6 +26,20 @@ record ArPanelHit(Ray ray, float distance, Area area, double cx, double cy) {
 
     boolean onContent() { return area == Area.CONTENT; }
     boolean onHeader() { return !onContent(); }
+
+    record Pick<T>(T panel, float distance) {}
+
+    /** 斜板的中心、实体盒与画面交点可能前后颠倒。交点等距时保留本帧顺序。
+     *  A tilted screen can reverse the order of centres, boxes and surface hits. Keep frame order on ties. */
+    static <T> @Nullable Pick<T> nearest(Iterable<T> panels, Function<T, @Nullable ArPanelHit> hitTest) {
+        Pick<T> best = null;
+        for (T panel : panels) {
+            var hit = hitTest.apply(panel);
+            if (hit != null && (best == null || hit.distance() < best.distance()))
+                best = new Pick<>(panel, hit.distance());
+        }
+        return best;
+    }
 
     private static float @Nullable [] localHit(Ray ray, Vec3 center, ArPanelBasis.Basis basis) {
         var origin = ray.origin().subtract(center);
