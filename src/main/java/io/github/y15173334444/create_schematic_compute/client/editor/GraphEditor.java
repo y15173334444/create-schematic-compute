@@ -1142,7 +1142,8 @@ public class GraphEditor {
     }
 
     void showActionBarError(String key) {
-        var p = Minecraft.getInstance().player;
+        var mc = Minecraft.getInstance();
+        var p = mc == null ? null : mc.player;
         if (p != null) p.displayClientMessage(net.minecraft.network.chat.Component.literal(
             "§c⚠ " + net.minecraft.client.resources.language.I18n.get(key)), true);
     }
@@ -2885,6 +2886,7 @@ public class GraphEditor {
 
     /** 子类可重写定义哪些节点左键打开编辑面板 (Override to define which nodes open edit panel on left-click) */
     protected boolean shouldOpenPanel(GraphNode node) {
+        if (node.isPlaceholder()) return false;
         return node.type.paramNames.length > 0 || node.type == NodeType.REDSTONE_IN
             || node.type == NodeType.REDSTONE_OUT || node.type == NodeType.PRIVATE_IN
             || node.type == NodeType.PRIVATE_OUT || node.type == NodeType.BUS_IN || node.type == NodeType.BUS_OUT || node.type == NodeType.PID_POWER
@@ -3079,28 +3081,33 @@ public class GraphEditor {
             // this retires both the "chip-cycle first, then wire" step and the silent
             // refusal on type mismatch); (3) land the wire. The op sequence is
             // REMOVE_CONN → SET_PIN_TYPE → ADD_CONN, converging when applied in order.
-            editArea.replaceOccupiedBandTarget(wireFromNode, wireFromPin, bestNodeId, bestPin);
-            editArea.maybeAutoDeclareBandType(wireFromNode, wireFromPin, bestNodeId, bestPin);
-            graph.addConnection(wireFromNode,wireFromPin,bestNodeId,bestPin);
+            // 失效线由图在接入成功时替换。不要提前剪线或改频道声明。
+            // The graph replaces inactive wires only on success. Never cut or redeclare them up front.
+            boolean replacesInactive = graph.hasInactiveInput(bestNodeId, bestPin);
+            if (replacesInactive && graph.wouldCreateCycle(wireFromNode, bestNodeId)) {
+                draggingWire = false;
+                return;
+            }
+            if (!replacesInactive) {
+                editArea.replaceOccupiedBandTarget(wireFromNode, wireFromPin, bestNodeId, bestPin);
+                editArea.maybeAutoDeclareBandType(wireFromNode, wireFromPin, bestNodeId, bestPin);
+            }
+            if (!graph.addConnection(wireFromNode, wireFromPin, bestNodeId, bestPin)) {
+                draggingWire = false;
+                return;
+            }
             // 记下创建时的稳定 pinId，撤销删除/重做接回时按 pinId 解析。
             // Capture the stable pinIds at creation so undo/redo rewire by pinId.
             var fromN = graph.findNode(wireFromNode);
             var toN = graph.findNode(bestNodeId);
             String fPid = fromN != null ? fromN.outputPinId(wireFromPin) : null;
             String tPid = toN != null ? toN.inputPinId(bestPin) : null;
-            // 本地即时建立（与上方 BUS_OUT 目标段同款乐观模式）：op 广播跳过发起者，
-            // 只发 op 不本地加的话，本地图要等重开编辑区拉权威图才有这条连线——引脚
-            // 变色/连线渲染全部延迟到重开。服务端权威回流经 onRemoteOp 的占用判定幂等跳过。
-            // Build locally right away (same optimistic pattern as the BUS_OUT target
-            // branch above): the op broadcast skips the originator, so send-only left the
-            // local graph without the wire until the editor re-pulled the authoritative
-            // graph. The authoritative echo idempotently no-ops via occupancy checks.
-            graph.addConnection(wireFromNode, wireFromPin, bestNodeId, bestPin);
             var connOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addConn(
                 host.getBlockPos(), ownerNodeId(), wireFromNode, wireFromPin, bestNodeId, bestPin,
                 fPid, tPid, host.getPlayerUUID());
             sendOp(connOp);
-            recordOp(connOp, 0, 0, 0, null);
+            if (replacesInactive) history.recordPlaceholderChange(connOp);
+            else recordOp(connOp, 0, 0, 0, null);
             // 参数引脚连线后刷新编辑区（隐藏对应输入框） (Refresh edit area after param pin connection, hiding the corresponding input box)
             var targetNode = graph.findNode(bestNodeId);
             if (targetNode != null && bestPin >= targetNode.type.inputs) {

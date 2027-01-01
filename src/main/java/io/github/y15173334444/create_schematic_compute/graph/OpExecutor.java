@@ -141,6 +141,19 @@ public final class OpExecutor {
         return apply(graph, op, false);
     }
 
+    /** 只有两端都能提供引脚时才允许新接线。删线仍可用存档中的 pinId。
+     *  New wires require available endpoints. Removal still accepts saved pinIds. */
+    public static boolean canConnectNodes(NodeGraph graph, int fromId, int toId) {
+        return canConnect(graph.findNode(fromId)) && canConnect(graph.findNode(toId));
+    }
+
+    private static boolean canConnect(GraphNode node) {
+        // 普查允许恢复无数据的自定义空壳。旧整数路径也不能给它新增连线。
+        // The census may restore an empty custom shell. Block the legacy index path there too.
+        return node != null && !node.isPlaceholder()
+            && (node.type != NodeType.CUSTOM || CustomNodeRegistry.isRegistered(node.customId));
+    }
+
     /**
      * @param animateMoves 仅客户端使用：较大的 MOVE_NODE 偏移会启动渲染循环插值
      *                     而非直接跳变。服务端必须传 {@code false} ——
@@ -219,6 +232,7 @@ public final class OpExecutor {
             }
 
             case ADD_CONN -> {
+                if (!canConnectNodes(graph, op.fromId(), op.toId())) yield null;
                 // pinId 编码存在（哪怕只有一端）→ 整条走 pinId 路径：缺的一端从当前节点补全，
                 // 补不齐或解析不到/输入脚已占用则静默跳过（不整数回落，避免引脚漂移接错脚）。
                 // 无 pinId 编码 → 整数引脚旧路径（同样有占用检查）。
@@ -901,6 +915,32 @@ public final class OpExecutor {
         return false;
     }
 
+    /** 撤销可整棵恢复封装。建点前只读类型，禁止把客户端提供的占位记录混入子图。
+     *  Undo can restore an entire encapsulation. Inspect types before creation to reject
+     *  client-supplied placeholder data anywhere in the subtree. */
+    static boolean snapshotTypesAvailable(String snapshot) {
+        if (snapshot == null || !snapshot.startsWith("{")) return true;
+        if (snapshotNbtDepthExceeds(snapshot, MAX_SNAPSHOT_DEPTH)) return false;
+        try {
+            var tag = net.minecraft.nbt.TagParser.parseTag(snapshot);
+            return nestedTypesAvailable(tag.getCompound("subGraph"));
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+            return false;
+        }
+    }
+
+    private static boolean nestedTypesAvailable(net.minecraft.nbt.CompoundTag graph) {
+        var nodes = graph.getList("nodes", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        for (int i = 0; i < nodes.size(); i++) {
+            var node = nodes.getCompound(i);
+            var type = NodeType.BY_ID.get(node.getString("type"));
+            if (type == null || (type == NodeType.CUSTOM
+                    && !CustomNodeRegistry.isRegistered(node.getString("cid")))) return false;
+            if (node.contains("subGraph") && !nestedTypesAvailable(node.getCompound("subGraph"))) return false;
+        }
+        return true;
+    }
+
     /** 文本写入与拒绝回执按同一份 schema 定位控件。目标或 TEXT 序位无效时返回 null。
      *  Writes and rejection receipts resolve controls against the same schema.
      *  Returns null for an invalid target or TEXT slot. */
@@ -917,6 +957,9 @@ public final class OpExecutor {
      * and the kind matches, otherwise -1 (callers refuse). An unresolved schema = -1.
      */
     private static int customParamSlot(GraphNode n, int paramIndex, CustomNodeType.CustomParam.ParamKind kind) {
+        // 同一会话重新注册后，仍需重载图才允许编辑已保存的控件。
+        // Even after re-registration the graph must reload before saved controls become editable.
+        if (n.isPlaceholder()) return -1;
         var spec = CustomNodeRegistry.get(n.customId);
         if (spec == null || paramIndex < 0 || paramIndex >= spec.params().size()) return -1;
         var p = spec.params().get(paramIndex);

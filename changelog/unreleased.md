@@ -10,6 +10,11 @@
 > batches follow the three review documents; the plan and deferral rationale live in
 > `docs/1.3.0-debt-cleanup-plan.md`.
 
+### 缺失节点与连线恢复 / Missing nodes and wire recovery
+
+- 暂时卸载附属或遇到未知节点类型时，图会保留原始节点数据和连线。占位节点停止运行，虚线不传递信号。恢复兼容的节点定义并重载后，保留的连线重新生效。 / Graphs retain node data and wires when an addon is absent or a node type is unknown. Placeholders do not run, and dashed wires carry no signal. Reloading with compatible node definitions restores the remaining wires.
+- 可以剪断虚线，或将其他输出接到原来的可用输入。删除占位节点、剪断或替换虚线的操作无法撤销。 / You can cut a dashed wire or connect another output to its available input. Deleting a placeholder, cutting a dashed wire or replacing it cannot be undone.
+
 ### 创造物品栏分区 / Creative tab sections
 
 - 附属可通过 `CreativeTabSections.register` 将自己的物品和悬停动画横幅加入蓝图计算机页。物品仍可在全局搜索中找到，空分区自动隐藏。 / Addons can register items and a hover-animated banner on the CSC tab. Items remain searchable and empty sections are hidden.

@@ -1,5 +1,9 @@
 {
   "gui.create_schematic_compute.custom.wire_priority": "A wire overrides the manual value until disconnected.",
+  "gui.create_schematic_compute.missing_node": "Missing node · %s",
+  "gui.create_schematic_compute.missing_node.hint": "This node is unavailable. Dashed wires carry no signal. Deleting a missing node or cutting or replacing a dashed wire cannot be undone.",
+  "gui.create_schematic_compute.missing_node.undo": "This change involved a missing node or an inactive wire and cannot be undone.",
+  "gui.create_schematic_compute.missing_node.copy": "Cannot duplicate a selection containing missing nodes.",
   "gui.create_schematic_compute.tutorial.name": "StarryNight",
   "gui.create_schematic_compute.tutorial.hint": "Hover over a supported node and hold W to learn with StarryNight",
   "gui.create_schematic_compute.tutorial.hold": "Hold W for tutorial",
@@ -852,6 +856,8 @@
   "gui.create_schematic_compute.files_new_graph_confirm": "Clear every node and wire of the current graph?\n(one undo restores the batch)",
   "gui.create_schematic_compute.files_new_graph_confirm_btn": "Confirm wipe",
   "gui.create_schematic_compute.files_new_graph_done": "New graph created (one undo restores it)",
+  "gui.create_schematic_compute.files_new_graph_confirm_missing": "Clear all nodes and wires?\nMissing nodes prevent undo.",
+  "gui.create_schematic_compute.files_new_graph_done_missing": "New graph created (cannot undo)",
   "gui.create_schematic_compute.files_export": "Export Graph",
   "gui.create_schematic_compute.files_exported": "Exported to graphs/%s",
   "gui.create_schematic_compute.files_export_failed": "Export failed: invalid file name",

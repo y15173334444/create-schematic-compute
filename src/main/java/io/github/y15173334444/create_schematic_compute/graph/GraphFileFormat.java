@@ -158,9 +158,15 @@ public final class GraphFileFormat {
             frag.adoptNode(n);
             frag.nextNodeId = Math.max(frag.nextNodeId, n.id + 1);
         }
-        for (NodeConnection c : source.connections) {
+        for (NodeConnection c : source.storedConnections()) {
             if (!nodeIds.contains(c.fromId) || !nodeIds.contains(c.toId)) continue;
             if (frag.findNode(c.fromId) == null || frag.findNode(c.toId) == null) continue; // 调试节点剪除后的悬空线 / dangling after debug pruning
+            // 失效线保留两端原始身份。导出的副本独立于当前图，不能用缓存索引重接。
+            // Copy inactive wires with the saved identities intact, independent of the live graph.
+            if (source.isInactiveConnection(c)) {
+                frag.adoptConnection(c.withEndpointIds(c.fromId, c.toId));
+                continue;
+            }
             boolean added = (c.fromPinId != null && c.toPinId != null)
                 && frag.addConnectionWithPinIds(c.fromId, c.fromPinId, c.toId, c.toPinId);
             if (!added) frag.addConnection(c.fromId, c.fromPin, c.toId, c.toPin); // pinId 解析失败回落索引（导出不丢线） / fall back to indices so exports never drop wires
@@ -236,13 +242,15 @@ public final class GraphFileFormat {
      * 片段准入预检（客户端 UX 快速反馈与服务端权威验证共用判据）。返回 null = 通过，
      * 否则拒绝原因。判据与 {@link NodeAdmission#violation} 同法：
      * <ul>
+     *   <li>逐层检查子图，拒绝当前无法校验的占位数据。</li>
      *   <li>逐节点类型面（{@code typeAdmission} 谓词 = 名单 ∪ 装载普查，调用方拼装）；</li>
      *   <li>{@code ENCAP_INPUT}/{@code ENCAP_OUTPUT} 仅按子图作用域判定，独立于主图名单和装载普查。</li>
      *   <li>customNodeId 卫生（仅 CUSTOM 哨兵可携带、CUSTOM 必须携带）+ D5 名单
      *       （注册 ∧ 名单 ∪ 装载普查；{@code rosterHostKey} 缺席按空名单 fail-closed）。</li>
      * </ul>
      * <p>Fragment admission pre-check (one criterion shared by the client's UX fast-path
-     * and the server's authoritative gate). Returns null on pass, else the refusal reason.
+     * and the server's authoritative gate). Rejects opaque placeholders at any depth.
+     * Returns null on pass, else the refusal reason.
      * Same shape as {@link NodeAdmission#violation}: per-node type plane (the
      * {@code typeAdmission} predicate = allowlist ∪ load census, assembled by the caller);
      * {@code ENCAP_INPUT}/{@code ENCAP_OUTPUT} only in subgraph scope, independently of
@@ -256,6 +264,9 @@ public final class GraphFileFormat {
                                                    boolean inSubGraph,
                                                    Set<String> loadTimeCustomIds) {
         for (GraphNode n : fragment.nodes) {
+            // 客户端的原始占位数据无法按当前节点定义校验，等提供方恢复后再导入。
+            // Opaque client data cannot be validated until the node definition is available.
+            if (n.isPlaceholder() || n.unknownTypeFallback) return "unavailable node type at " + n.id;
             boolean hasCid = n.customId != null && !n.customId.isEmpty();
             if (n.type == NodeType.CUSTOM) {
                 if (!hasCid) return "customNodeId absent on CUSTOM " + n.id;
@@ -272,6 +283,11 @@ public final class GraphFileFormat {
             String violation = NodeAdmission.typeViolation(n.type, inSubGraph,
                 typeAdmission != null && typeAdmission.test(n.type));
             if (violation != null) return violation;
+            if (n.subGraph != null) {
+                String nested = validateFragmentAdmission(n.subGraph, typeAdmission,
+                    rosterHostKey, true, loadTimeCustomIds);
+                if (nested != null) return nested;
+            }
         }
         return null;
     }

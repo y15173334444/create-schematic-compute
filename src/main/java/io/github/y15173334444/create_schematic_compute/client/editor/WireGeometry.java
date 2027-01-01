@@ -1,7 +1,14 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.NodeConnection;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * 连线曲线几何的单一真相源：两端引脚锚点（图空间）+ 三次贝塞尔取点。
@@ -22,6 +29,60 @@ final class WireGeometry {
 
     /** 图空间锚点。 / An anchor in graph space. */
     record Pt(float x, float y) {}
+
+    private record Ends(Pt from, Pt to) {}
+
+    // 仅把两端都重合的虚线按稳定引脚名分组排开。中点错开 16 屏幕像素，端点不动。
+    // Group coincident dashed wires once, then order by stable IDs. Separate midpoints by
+    // 16 screen pixels while keeping both anchors fixed.
+    static Map<NodeConnection, Pt> fanOffsets(NodeGraph graph, float zoom) {
+        if (graph.storedConnections().size() - graph.connections.size() < 2) return Map.of();
+        var groups = new HashMap<Ends, ArrayList<NodeConnection>>();
+        for (var c : graph.storedConnections()) {
+            if (!graph.isInactiveConnection(c)) continue;
+            var fn = graph.findNode(c.fromId);
+            var tn = graph.findNode(c.toId);
+            if (fn == null || tn == null) continue;
+            var key = new Ends(fromAnchor(fn, c, true, zoom), toAnchor(tn, c, true, zoom));
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(c);
+        }
+        var offsets = new HashMap<NodeConnection, Pt>();
+        groups.forEach((ends, group) -> {
+            if (group.size() < 2) return;
+            group.sort(Comparator.comparing((NodeConnection c) -> String.valueOf(c.fromPinId))
+                .thenComparing(c -> String.valueOf(c.toPinId)));
+            boolean vertical = Math.abs(ends.to.y - ends.from.y) > Math.abs(ends.to.x - ends.from.x);
+            for (int i = 0; i < group.size(); i++) {
+                float offset = (i - (group.size() - 1) / 2f) * 16f;
+                if (offset != 0) offsets.put(group.get(i), vertical ? new Pt(offset, 0) : new Pt(0, offset));
+            }
+        });
+        return offsets;
+    }
+
+    // 两个控制点同时偏移，t=0.5 时达到给定的中点偏移量。
+    // Shift both control points so the requested midpoint offset peaks at t=0.5.
+    static float fan(float offset, float t) {
+        return offset * 4 * t * (1 - t);
+    }
+
+    // 失效线只跟随仍可见的引脚。缺脚端和收起的编辑区贴标题边缘，旧索引不参与定位。
+    // Follow visible pins by ID. Dock missing or collapsed ends on the header, ignoring stale indices.
+    static Pt fromAnchor(GraphNode node, NodeConnection wire, boolean inactive, float zoom) {
+        if (!inactive) return fromAnchor(node, wire.fromPin, zoom);
+        int pin = node.isPlaceholder() ? -1 : node.outputPinIndex(wire.fromPinId);
+        if (pin < 0 || (!node.expanded && node.type == NodeType.BUS_IN))
+            return new Pt(node.x + NodeRenderer.nw(node), node.y + NodeRenderer.HH / 2f);
+        return fromAnchor(node, pin, zoom);
+    }
+
+    static Pt toAnchor(GraphNode node, NodeConnection wire, boolean inactive, float zoom) {
+        if (!inactive) return toAnchor(node, wire.toPin, zoom);
+        int pin = node.isPlaceholder() ? -1 : node.inputPinIndex(wire.toPinId);
+        if (pin < 0 || (!node.expanded && pin >= node.functionalInputs()))
+            return new Pt(node.x, node.y + NodeRenderer.HH / 2f);
+        return toAnchor(node, pin, zoom);
+    }
 
     /** 输出侧锚点（图空间）：X 在节点右缘（动态宽度 nw），Y 按引脚类型（BUS_IN 频段脚
      *  在编辑区动态行，其余在引脚行中心）。

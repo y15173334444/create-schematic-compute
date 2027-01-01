@@ -1,5 +1,9 @@
 {
   "gui.create_schematic_compute.custom.wire_priority": "接线优先，断开后恢复手动值。",
+  "gui.create_schematic_compute.missing_node": "缺失节点 · %s",
+  "gui.create_schematic_compute.missing_node.hint": "此节点暂时无法运行。虚线不传递信号，可剪断或改接。删除缺失节点、剪断或替换虚线后无法撤销。",
+  "gui.create_schematic_compute.missing_node.undo": "这一步涉及缺失节点或失效连线，无法撤销。",
+  "gui.create_schematic_compute.missing_node.copy": "选区含缺失节点，暂时无法复制。",
   "gui.create_schematic_compute.tutorial.name": "洛星遥",
   "gui.create_schematic_compute.tutorial.hint": "悬停有教程的节点，长按 W 跟洛星遥学习",
   "gui.create_schematic_compute.tutorial.hold": "长按 W 查看教程",
@@ -852,6 +856,8 @@
   "gui.create_schematic_compute.files_new_graph_confirm": "清空当前图的全部节点与连线？\n（撤销可整批恢复）",
   "gui.create_schematic_compute.files_new_graph_confirm_btn": "确认清空",
   "gui.create_schematic_compute.files_new_graph_done": "已新建图（撤销可整批恢复）",
+  "gui.create_schematic_compute.files_new_graph_confirm_missing": "清空当前图的全部节点与连线？\n图中含缺失节点，清空后无法撤销。",
+  "gui.create_schematic_compute.files_new_graph_done_missing": "已新建图（本次清空无法撤销）",
   "gui.create_schematic_compute.files_export": "导出图",
   "gui.create_schematic_compute.files_exported": "已导出到 graphs/%s",
   "gui.create_schematic_compute.files_export_failed": "导出失败：文件名非法",

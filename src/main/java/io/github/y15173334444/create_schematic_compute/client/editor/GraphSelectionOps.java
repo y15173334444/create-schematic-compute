@@ -3,6 +3,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.NodeConnection;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import java.util.List;
 
@@ -213,25 +214,35 @@ final class GraphSelectionOps {
         // concatenation — pinIds may contain arbitrary chars (e.g. '>') and would collide.
         var seen = new java.util.HashSet<java.util.List<Object>>();
         var doomed = new java.util.ArrayList<io.github.y15173334444.create_schematic_compute.graph.NodeConnection>();
-        for (var c : List.copyOf(graph.connections)) {
+        for (var c : graph.storedConnections()) {
             if (!doomedIds.contains(c.fromId) && !doomedIds.contains(c.toId)) continue;
             java.util.List<Object> key = java.util.Arrays.asList(c.fromId, c.fromPinId, c.fromPin, c.toId, c.toPinId, c.toPin);
             if (!seen.add(key)) continue;
             doomed.add(c);
         }
-        for (var c : doomed) {
-            if (c.fromPinId != null && c.toPinId != null) {
-                graph.removeConnectionByPinIds(c.fromId, c.fromPinId, c.toId, c.toPinId);
-            } else {
-                graph.removeConnection(c.fromId, c.fromPin, c.toId, c.toPin);
-            }
-            var rcOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.removeConn(
-                ed.host.getBlockPos(), ed.ownerNodeId(),
-                c.fromId, c.fromPin, c.toId, c.toPin,
-                c.fromPinId, c.toPinId, ed.host.getPlayerUUID());
-            ed.sendOp(rcOp);
-            ed.recordOp(rcOp, c.fromId, c.fromPin, c.toId, null);
+        for (var c : doomed) removeAndRecordWire(c);
+    }
+
+    // 本地删除与远端操作使用同一对原始 pinId，缺失端不能从缓存序号反推。
+    // Use the same original IDs locally and on the wire. Missing pins cannot be reconstructed from indices.
+    private void removeAndRecordWire(NodeConnection c) {
+        var graph = ed.getGraph();
+        boolean inactive = graph.isInactiveConnection(c);
+        if (c.fromPinId != null && c.toPinId != null) {
+            if (!graph.removeConnectionByPinIds(c.fromId, c.fromPinId, c.toId, c.toPinId)) return;
+        } else {
+            graph.removeConnection(c.fromId, c.fromPin, c.toId, c.toPin);
         }
+        var op = GraphOp.removeConn(ed.host.getBlockPos(), ed.ownerNodeId(),
+            c.fromId, c.fromPin, c.toId, c.toPin, c.fromPinId, c.toPinId, ed.host.getPlayerUUID());
+        ed.sendOp(op);
+        if (inactive) ed.history.recordPlaceholderChange(op);
+        else ed.recordOp(op, c.fromId, c.fromPin, c.toId, null);
+    }
+
+    static boolean containsPlaceholder(GraphNode node) {
+        return node.isPlaceholder() || (node.subGraph != null
+            && node.subGraph.nodes.stream().anyMatch(GraphSelectionOps::containsPlaceholder));
     }
 
     /** 删除悬停节点——「删除节点」键（默认 X）触发。
@@ -252,14 +263,16 @@ final class GraphSelectionOps {
         // Record wires before the node: undo's reverse order restores the node first, then rewires by pinId.
         removeAndRecordDoomedConnections(java.util.Set.of(hit.id));
         var savedX = hit.x; var savedY = hit.y; var savedType = hit.type.ordinal();
-        var savedNbt = saveNodeNbt(hit); // 撤销恢复用快照 / snapshot for undo restore
+        boolean missing = containsPlaceholder(hit);
+        var savedNbt = missing ? null : saveNodeNbt(hit);
         g2.removeNode(hit.id);
         ed.rebuildParentCacheIfInSubGraph(); // rebuild parent ENCAP pin mapping
         var removeOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
             io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE,
             ed.host.getBlockPos(), ed.ownerNodeId(), hit.id, ed.host.getPlayerUUID());
         ed.sendOp(removeOp);
-        ed.recordOp(removeOp, savedX, savedY, savedType, savedNbt);
+        if (missing) ed.history.recordPlaceholderChange(removeOp);
+        else ed.recordOp(removeOp, savedX, savedY, savedType, savedNbt);
         ed.endUndoBatch();
         ed.expandedNodeIds.remove(hit.id);
         ed.nodeEditStatesById.remove(hit.id);
@@ -309,13 +322,15 @@ final class GraphSelectionOps {
                         ed.host.getBlockPos(), ed.ownerNodeId(), n.id));
             }
             var savedX = n.x; var savedY = n.y; var savedType = n.type.ordinal();
-            var savedNbt = saveNodeNbt(n); // 撤销恢复用快照 / snapshot for undo restore
+            boolean missing = containsPlaceholder(n);
+            var savedNbt = missing ? null : saveNodeNbt(n);
             graph.removeNode(n.id);
             var removeOp = new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
                 io.github.y15173334444.create_schematic_compute.graph.OpType.REMOVE_NODE,
                 ed.host.getBlockPos(), ed.ownerNodeId(), n.id, ed.host.getPlayerUUID());
             ed.sendOp(removeOp);
-            ed.recordOp(removeOp, savedX, savedY, savedType, savedNbt);
+            if (missing) ed.history.recordPlaceholderChange(removeOp);
+            else ed.recordOp(removeOp, savedX, savedY, savedType, savedNbt);
         }
         ed.endUndoBatch();
         if (skippedOccupiedEncap) ed.hintEncapOccupied();
@@ -355,6 +370,10 @@ final class GraphSelectionOps {
      *  selection = false; the caller falls back to normal clicks). */
     boolean duplicateSelection() {
         if (ed.selectedNodes.isEmpty()) return false;
+        if (ed.selectedNodes.stream().anyMatch(GraphSelectionOps::containsPlaceholder)) {
+            ed.showActionBarError("gui.create_schematic_compute.missing_node.copy");
+            return true;
+        }
         if (!ed.selectedNodes.stream().allMatch(GraphSelectionOps::fitsCopyPacket)) {
             if (ed.host.asScreen() != null) ed.showActionBarError("gui.create_schematic_compute.copy_channel_too_large");
             return true;
@@ -450,13 +469,7 @@ final class GraphSelectionOps {
         var graph = ed.getGraph();
         var hc = ed.hits.hitConn(mx, my);
         if (hc == null) return false;
-        graph.removeConnection(hc.fromId, hc.fromPin, hc.toId, hc.toPin);
-        // 带上稳定 pinId：撤销接回时按 pinId 解析，占用/失效静默跳过（OpExecutor.ADD_CONN）。
-        // Carry stable pinIds: undo rewires by pinId and skips occupied/unresolvable pins.
-        var rcOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.removeConn(
-            ed.host.getBlockPos(), ed.ownerNodeId(), hc.fromId, hc.fromPin, hc.toId, hc.toPin,
-            hc.fromPinId, hc.toPinId, ed.host.getPlayerUUID());
-        ed.sendOp(rcOp); ed.recordOp(rcOp, hc.fromId, hc.fromPin, hc.toId, null);
+        removeAndRecordWire(hc);
         var tn = graph.findNode(hc.toId);
         // 上游断开回灰的同步编排（+ 按钮同口径）：BUS_OUT 频段脚被摘线后槽位已随
         // removeConnection 回空；同频道对齐 + 定义上传让订阅侧经收敛剪下游线。

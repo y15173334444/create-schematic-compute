@@ -10,14 +10,14 @@ import java.nio.file.Path;
  * 新建图 / 导入 / 导出 / 撤销 / 重做五按钮的真正行为都住这里。撤销/重做与
  * {@link GraphActionExecutor} 的 UNDO/REDO case 同口径（先提交焦点 EditBox 草稿）；
  * 新建图 = 确认弹窗 → 当前作用域全选 → 既有删除管线（逐 REMOVE_NODE op + 批量撤销组，
- * Ctrl+Z 可整批恢复，占用封装/软锁守卫照常生效）。
+ * 不含占位时 Ctrl+Z 可整批恢复，占用封装/软锁守卫照常生效）。
  *
  * <p>The "Files" panel's action face (feature-face split landing rule: GraphEditor grows no
  * new feature faces — new actions live in satellites) — the real behavior of the five
  * buttons (new graph / import / export / undo / redo). Undo/redo mirror the
  * {@link GraphActionExecutor} UNDO/REDO cases (commit the focused EditBox draft first);
  * new-graph = confirm popup → select all in the current scope → the existing delete
- * pipeline (per-node REMOVE_NODE ops inside one undo batch, so Ctrl+Z restores the batch;
+ * pipeline (per-node REMOVE_NODE ops inside one undo batch, restorable without placeholders;
  * occupied-encapsulation / soft-lock guards apply as usual).
  *
  * <p>plan：docs/sidebar-file-system-plan.md（§5 导入、§6 面板五按钮）。
@@ -43,16 +43,30 @@ final class GraphFileActions {
         ed.history.opRedo();
     }
 
-    /** 新建图确认：当前作用域全选 → 既有删除管线。撤销栈记一个批量组，整批可恢复。
-     *  New-graph confirm: select all in the current scope → the existing delete pipeline.
-     *  The undo stack records one batch — the whole wipe is restorable. */
+    // 内嵌封装中的占位也会使整批清空不可撤销。
+    // A placeholder inside a nested graph also prevents undoing the wipe.
+    boolean clearsMissingNodes() {
+        return ed.getGraph().nodes.stream().anyMatch(GraphSelectionOps::containsPlaceholder);
+    }
+
+    String[] newGraphWarning() {
+        return net.minecraft.client.resources.language.I18n.get(clearsMissingNodes()
+            ? "gui.create_schematic_compute.files_new_graph_confirm_missing"
+            : "gui.create_schematic_compute.files_new_graph_confirm").split("\n");
+    }
+
+    /** 新建图确认：当前作用域全选 → 既有删除管线。
+     *  New-graph confirm: select all in the current scope → the existing delete pipeline. */
     void confirmNewGraph() {
         var g = ed.getGraph();
+        boolean missing = clearsMissingNodes();
         ed.selectedNodes.clear();
         ed.selectedNodes.addAll(g.nodes);
         ed.selectedNode = ed.selectedNodes.isEmpty() ? null : ed.selectedNodes.iterator().next();
-        ed.sel.deleteSelectedNodes();        ed.saveFeedbackText = net.minecraft.client.resources.language.I18n
-            .get("gui.create_schematic_compute.files_new_graph_done");
+        ed.sel.deleteSelectedNodes();
+        ed.saveFeedbackText = net.minecraft.client.resources.language.I18n.get(missing
+            ? "gui.create_schematic_compute.files_new_graph_done_missing"
+            : "gui.create_schematic_compute.files_new_graph_done");
         ed.popups.importFeedbackUntil = System.currentTimeMillis() + 3000;
     }
 

@@ -50,6 +50,7 @@ final class GraphOpHistory {
         final float oldX, oldY, oldVal;
         final String oldStr;
         boolean copiedChild;
+        boolean placeholderChange;
         final java.util.List<UndoEntry> batch; // null = single op; non-null = batch marker
         UndoEntry(io.github.y15173334444.create_schematic_compute.graph.GraphOp op,
                   float oldX, float oldY, float oldVal, String oldStr) {
@@ -112,7 +113,18 @@ final class GraphOpHistory {
                 0, op.nodeType(), op.x(), op.y(), 0, 0, 0, 0, 0, 0f,
                 op.stringValue(), 0, 0, 0, 0, null, 0, 0, 0, null, 0L, op.actor(), 0, null, op.customNodeId());
         }
-        var entry = new UndoEntry(op, oldX, oldY, oldVal, oldStr);
+        push(new UndoEntry(op, oldX, oldY, oldVal, oldStr));
+    }
+
+    // 普通 ADD_NODE/ADD_CONN 无法恢复占位数据。保留这一步，避免 Ctrl+Z 误撤上一个操作。
+    // Normal add ops cannot restore missing data. Keep a step so Ctrl+Z never undoes an unrelated edit.
+    void recordPlaceholderChange(GraphOp op) {
+        var entry = new UndoEntry(op, 0, 0, 0, null);
+        entry.placeholderChange = true;
+        push(entry);
+    }
+
+    private void push(UndoEntry entry) {
         if (batchDepth > 0) {
             currentBatch.add(entry);
         } else {
@@ -278,6 +290,10 @@ final class GraphOpHistory {
     void opUndo() {
         var entry = undoStack2.pollLast();
         if (entry == null) return;
+        if (entry.placeholderChange || (entry.isBatch() && entry.batch.stream().anyMatch(child -> child.placeholderChange))) {
+            ed.showActionBarError("gui.create_schematic_compute.missing_node.undo");
+            return;
+        }
         if (entry.isBatch()) {
             // Undo batch in reverse order (newest op first so positions cascade correctly)
             // 逆序撤销批量组中的 op（最新 op 先撤销，使位置级联正确）

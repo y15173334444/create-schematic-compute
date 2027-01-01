@@ -367,6 +367,9 @@ public class GraphEvaluator implements EvaluatorObservationView {
                          Map<Integer, java.util.ArrayDeque<Float>> delayQueues,
                          Map<Integer, Boolean> flipflopStates,
                          Map<Integer, Integer> pulseTimers) {
+        // 主图与封装共用入口，缺席节点不进分派、计时或状态更新。
+        // Shared by root and nested graphs. Skip dispatch, timing and state updates for placeholders.
+        if (node.isPlaceholder()) return;
         // 通用参数引脚：连线值临时覆盖 node.params（时序节点同享；此前只应用于 eval()，
         // 导致 DELAY/PULSE_EXTEND/LOOP/FUSE 等时序节点的参数引脚连线无效）
         // Generic parameter pins: wired values temporarily override node.params (shared with
@@ -522,6 +525,7 @@ public class GraphEvaluator implements EvaluatorObservationView {
     public String nodeLabel(int nodeId) {
         GraphNode node = ctx.graph.findNode(nodeId);
         if (node == null) return "?";
+        if (node.isPlaceholder()) return node.placeholderTypeId();
         return node.type == NodeType.CUSTOM ? node.customId : node.type.id;
     }
 

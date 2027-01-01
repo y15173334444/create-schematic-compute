@@ -652,6 +652,10 @@ public final class GraphMigration {
                 c.contains("fPinId") ? c.getString("fPinId") : null, c.getInt("fPin"));
             String t = retagPinId(toNode, false,
                 c.contains("tPinId") ? c.getString("tPinId") : null, c.getInt("tPin"));
+            // v8 的裸参段已是稳定身份。缺失一端时，沿用对端可证明的载荷类型。
+            // A v8 bare name is already stable. With one missing end, use the known peer's domain.
+            if (fromNode.isPlaceholder()) f = legacyPlaceholderPin(c.getString("fPinId"), t);
+            if (toNode.isPlaceholder()) t = legacyPlaceholderPin(c.getString("tPinId"), f);
             if (f == null || t == null) continue;
             // ②' 端点声明类型严格相等校验（回填+带段化后）。回填按「任一 AUDIO 对端→整段
             //    AUDIO」取或，混接旧档的同一频段会同时喂 AUDIO 与 FLOAT 消费端：段声明为
@@ -680,6 +684,13 @@ public final class GraphMigration {
         }
         out.putInt(NbtVersions.VERSION_KEY, 9);
         return out;
+    }
+
+    // 未知端没有名字，或两端都缺失时，不按缓存序号猜测。
+    // Without a name or a known peer, never guess from a cached index.
+    private static String legacyPlaceholderPin(String name, String peerPinId) {
+        PinType domain = PinId.typeOf(peerPinId);
+        return name.isEmpty() || domain == null || domain == PinType.EMPTY ? null : PinId.format(domain, name);
     }
 
     /** 把节点的声明载荷类型表重置为全 FLOAT（拓扑回填的起点）：BUS_IN/OUT 逐频段、
