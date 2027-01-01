@@ -541,3 +541,24 @@ CustomNodes.registerLegacyParameters("planes:control", "x", "y", "target", "yaw"
 每个旧版本的参数数量必须在 1 至 32 之间。同一节点每个长度只能登记一次，且不能与当前长度相同。
 更新时避免复用已登记的旧长度，否则启动时会拒绝登记。未匹配到任何旧声明时按原下标读取。
 重新保存时使用当前参数顺序，文件格式保持不变。
+
+## 14. 附属节点教程
+
+> ✅ 客户端 Java API 支持[节点教程](node-tutorial-design.md)。[平均值示例](../examples/node-tutorial/README.md)随测试编译，可用 `./gradlew tutorialExampleJar` 单独打包。主模组只内置「加法」一课。
+
+在公共侧调用 `CustomNodes.register` 后，保存传入的 `CustomNodeType` 实例。在仅客户端加载的
+`FMLClientSetupEvent` 中调用 `api.client.CustomNodeTutorials.register(owner, tutorial)`。
+`owner` 必须是原实例，当前事件所属模组的 ID 也必须与节点命名空间一致。每个自有节点限一课，重复注册会抛出异常。注册课程不改变宿主准入名单。
+
+编写 `NodeTutorial` 时，可以对照[示例源码](../examples/node-tutorial/src/main/java/example/tutorial/client/AverageTutorial.java)。
+
+1. **摆放示例图。** `target` 填主讲节点在本图的局部键，如 `mean`。对应 `Node.typeId` 填注册 ID，如
+   `csc_tutorial_example:average`。可搭配已注册的同命名空间自定义节点和 `const/add/sub/mul/div`。
+   同列按声明顺序从上到下排列。连线端点使用局部键与稳定引脚 ID，如 `float:0`。
+2. **安排对白和演示。** `intro` 至少一句，`Line` 填对白和画布提示的完整翻译键。`initial` 给出初始连线，
+   每个 `Demo` 追加一根线，最后显示 `result`。给无输入节点写纯讲解时，`demo` 留空列表，`practice` 传 `null`。
+3. **声明练习目标。** 有练习时，从初始接线开始。每个 `Scene` 列出当前全部连线，顺序不限。
+   演示终点须对应 `CORRECT`，其他有效解用 `ALTERNATE`，初始接线必须尚未通过。
+   `HINT` 给出下一步提示，`RETRY` 引导纠错。读数由作者预写，未匹配场景时隐藏。
+   教程不会调用服务端求值行为，修改节点算法后请一并复核读数和对白。
+   自定义画笔没有服务端快照。`Scene.readout` 显示在节点下方，不会回填画笔的引脚值。

@@ -15,9 +15,10 @@
 - 附属可通过 `CreativeTabSections.register` 将自己的物品和悬停动画横幅加入蓝图计算机页。物品仍可在全局搜索中找到，空分区自动隐藏。 / Addons can register items and a hover-animated banner on the CSC tab. Items remain searchable and empty sections are hidden.
 - 修正原版创造栏的可见范围为 9 列 × 5 行。滚动、刷新和切页时，横幅随所属分区移动，在可见范围外停止播放。 / Corrected the viewport to nine columns and five rows. Banners track their sections and pause when hidden.
 
-### 洛星遥的加法教程 / StarryNight’s Add tutorial
+### 洛星遥的节点教程 / StarryNight’s node tutorials
 
-- 悬停画布或节点库中的加法节点，长按 `W` 观看接线演示。可在临时图上练习多种接法，按 Esc 返回原图。 / Hover over Add on the canvas or in the node library and hold `W` for a wiring demo. Practice alternative solutions on a temporary graph and press Esc to return.
+- 悬停画布或常驻节点库中的加法节点，长按 `W` 观看接线演示。可在临时图上练习多种接法，按 Esc 返回原图。 / Hover over Add on the canvas or in the pinned node library and hold `W` for a wiring demo. Practice alternative solutions on a temporary graph and press Esc to return.
+- 附属可用 [`CustomNodeTutorials.register`](../docs/addon-node-kit-plan.md#14-附属节点教程) 为自有节点接入相同的长按入口，编写纯讲解、多步接线演示和支持多种解法的练习。[平均值示例](../examples/node-tutorial/README.md)可单独打包。 / Addons can register lessons for their own nodes with the same hold-`W` shortcut. Lessons support narration, multi-step wiring demos and optional exercises with alternative solutions. The Average example builds as a separate addon.
 - [洛星遥的 3D 模型及动画](../docs/node-tutorial-progress.md)支持首次登场和节点指南重播。模组 JAR 包含渲染所需的资源和[单独的 ARR 声明](../assets-src/starry_night/LICENSE)。 / [StarryNight’s 3D model and animations](../docs/node-tutorial-progress.md) appear on the first visit. Replay the entrance from the Node Guide. The mod JAR includes the runtime assets and their [separate ARR notice](../assets-src/starry_night/LICENSE).
 - 洛星遥说完会停一拍倾听，久候时自然待机。新操作随时打断转场，从当前姿势平滑接续。回看记录时动作暂停。 / StarryNight pauses to listen after speaking and settles into idle when you wait. New actions interrupt transitions smoothly. Reviewing dialogue pauses the animation.
 - 拖线时洛星遥会看着线头。接对时她轻轻点头，接错时看向相关引脚，连续重试时减少重复动作。发现另一种有效接法时，她会偏头、舒展冠羽。 / StarryNight follows the wire tip, nods for a correct answer and looks at the affected pin on a mistake. Quick retries keep her response subtle. An alternative solution earns a head tilt and a crest lift.
