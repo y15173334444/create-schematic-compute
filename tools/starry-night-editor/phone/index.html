@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101a2b">
+  <title>洛星遥 · USB 面捕</title>
+  <style>
+    * { box-sizing: border-box }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100svh;
+      padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+               max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+      display: grid;
+      place-items: center;
+      color-scheme: dark;
+      color: #eaf1fb;
+      background: radial-gradient(ellipse at 50% 18%, #1b3651, transparent 64%), #101a2b;
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+    main { width: min(100%, 352px); display: grid; gap: clamp(16px, 4vh, 36px) }
+    h1, h2, p { margin: 0 }
+    h1, button, h2 { display: flex; align-items: center; justify-content: center; gap: 10px }
+    h1 { font-size: 19px; letter-spacing: .04em }
+    h1 span { padding-left: 12px; border-left: 1px solid #48607c; color: #afdcf6; font: 500 15px/1.2 system-ui }
+    .preview {
+      position: relative;
+      overflow: hidden;
+      justify-self: center;
+      width: min(100%, 27vh, 216px);
+      aspect-ratio: 3 / 4;
+      border-radius: 24px;
+      border: 1px solid #435d7b;
+      box-shadow: 0 12px 30px #040d203d;
+      background: radial-gradient(circle, #224663, #111d31);
+    }
+    .preview > * { position: absolute; width: 100%; height: 100% }
+    video { object-fit: contain; transform: scaleX(-1); background: #091322 }
+    .controls { text-align: center }
+    h2 { font-size: 23px; line-height: 1.45 }
+    h2::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #91a3b9 }
+    h2[data-tone="active"]::before { background: #84d7ff; box-shadow: 0 0 12px #84d7ff }
+    h2[data-tone="warning"]::before { background: #ffac9c }
+    #hint { margin-top: 6px; color: #bfd0e5; font-size: 15px; min-height: 3em }
+    button {
+      width: 100%;
+      min-height: 56px;
+      margin-top: 18px;
+      border: 0;
+      border-radius: 16px;
+      color: #102536;
+      background: linear-gradient(110deg, #a6efff, #84c8ff);
+      font: 650 18px system-ui;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    button:focus-visible { outline: solid 3px white; outline-offset: 4px }
+    button:active { filter: brightness(.85) }
+    button.running { color: #ffbcae; background: #392934; border: 1px solid #a76e70 }
+    button.running .start, button:not(.running) .stop { display: none }
+    [hidden] { display: none !important }
+    .actions, .step { display: flex; gap: 10px; justify-content: space-between }
+    #test { background: #84d7ff; color: #102536 }
+    #test:disabled { opacity: .55 }
+    .step { color: #b1cce6; font-size: 14px; font-variant-numeric: tabular-nums }
+    #guide p { color: #b1cce6; font-size: 13px; margin-bottom: 8px }
+    #phase { color: #9feaff }
+    #phase.lost { color: #ffac9c }
+    progress { display: block; width: 100%; height: 6px; margin: 8px 0 12px; accent-color: #84d7ff }
+    .testing h2 { color: #c2f3ff; font-weight: 800; font-size: clamp(24px, 7vw, 30px) }
+    .testing h2::before { display: none }
+    .testing main { gap: 12px }
+    .testing .preview { width: min(21vh, 180px) }
+    .testing button { margin-top: 8px }
+    #upcoming { display: none; font-size: 14px; color: #b1cce6; font-variant-numeric: tabular-nums }
+    .testing #upcoming:not(:empty) { display: block }
+    #hint { white-space: pre-line }
+    footer {
+      display: flex;
+      gap: 10px;
+      border-top: 1px solid #31445d;
+      padding-top: 16px;
+      color: #afc2d8;
+      font-size: 13px;
+      line-height: 1.7;
+      text-wrap: balance;
+    }
+    footer svg { flex: none; margin-top: 2px; color: #84d7ff }
+    @media (max-height: 580px) {
+      main { gap: 12px }
+      .preview { width: 24vh }
+      button { margin-top: 10px }
+      footer { padding-top: 10px }
+    }
+    @media (orientation: landscape) and (min-width: 540px) and (max-height: 580px) {
+      main { width: min(100%, 670px); grid-template-columns: 40% 1fr; align-items: center; gap: 14px 24px }
+      .preview, .testing .preview { grid-area: 1 / 1 / 4 / 2; width: 100%; aspect-ratio: 4 / 3 }
+      .testing footer { display: none }
+    }
+    @media (max-height: 540px) { .testing footer { display: none } }
+    @media (max-height: 470px) and (orientation: portrait), (max-height: 320px) {
+      .testing h1 { display: none }
+      .testing main { gap: 8px }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>
+      <svg width="36" height="36" viewBox="0 0 100 100" aria-hidden="true">
+        <rect width="100" height="100" rx="32" fill="#295c9b"/>
+        <path fill="#bbf5ff" d="M82 15Q39 27 36 48L46 41Q29 54 29 68Q60 44 82 15"/>
+        <path fill="#66d6ff" d="M82 15Q83 48 55 55L71 53Q52 71 33 71Q65 42 82 15"/>
+        <path fill="white" d="M16 83Q45 47 82 15Q47 52 20 86ZM25 16Q25 27 36 27Q25 27 25 38Q25 27 14 27Q25 27 25 16M75 65Q75 74 84 74Q75 74 75 83Q75 74 66 74Q75 74 75 65"/>
+      </svg>
+      洛星遥 <span>USB 面捕</span>
+    </h1>
+    <div class="preview">
+      <svg viewBox="0 0 200 260" aria-hidden="true">
+        <g stroke="#6094b6" stroke-width="2" fill="none" stroke-linecap="round">
+          <path d="M25 56V40Q25 28 37 28H53 M147 28H163Q175 28 175 40V56
+                   M25 204V220Q25 232 37 232H53 M147 232H163Q175 232 175 220V204"/>
+          <ellipse cx="100" cy="130" rx="55" ry="72" stroke-dasharray="2 6"/>
+          <path d="M79 114V124 M121 114V124 M84 151Q100 168 116 151" stroke="#a4e6ff" stroke-width="5"/>
+        </g>
+        <path fill="#defaff" d="M147 59Q147 75 163 75Q147 75 147 91Q147 75 131 75Q147 75 147 59
+                              M49 172Q49 181 58 181Q49 181 49 190Q49 181 40 181Q49 181 49 172"/>
+      </svg>
+      <video id="preview" playsinline muted disablepictureinpicture hidden aria-label="前摄镜像预览"></video>
+    </div>
+    <div class="controls">
+      <div id="guide" hidden>
+        <p>全程保持脸和手机的位置不变</p>
+        <div class="step"><span id="count"></span><strong id="phase"></strong></div>
+        <progress id="progress" aria-label="跟随测试进度" value="0"></progress>
+      </div>
+      <div role="status" aria-atomic="true">
+        <h2 id="state">前摄已关闭</h2>
+        <p id="hint">请将手机放稳，让脸正对前置摄像头。<br>切到后台会自动停止面捕。</p>
+      </div>
+      <p id="upcoming"></p>
+      <div class="actions">
+      <button id="toggle" type="button">
+        <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">
+          <g class="start" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 6H7L9 3H15L17 6H20Q22 6 22 8V18Q22 20 20 20H4Q2 20 2 18V8Q2 6 4 6Z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </g>
+          <rect class="stop" x="4" y="4" width="16" height="16" rx="3" fill="currentColor"/>
+        </svg>
+        <span id="action">开启前摄</span>
+      </button>
+      <button id="test" type="button" hidden>跟随测试</button>
+      </div>
+    </div>
+    <footer>
+      <svg width="18" height="20" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path d="M9 1L17 4V9Q17 15 9 19Q1 15 1 9V4Z M5 9L8 12L13 7"/>
+      </svg>
+      <p>画面仅经 USB 发到 Mac，实时驱动洛星遥。<br>不采集声音，不录制，不上传云端。</p>
+    </footer>
+  </main>
+  <script>
+    'use strict';
+    const video = document.getElementById('preview');
+    const button = document.getElementById('toggle');
+    const action = document.getElementById('action');
+    const state = document.getElementById('state');
+    const hint = document.getElementById('hint');
+    const testButton = document.getElementById('test');
+    const guide = document.getElementById('guide');
+    const count = document.getElementById('count');
+    const phase = document.getElementById('phase');
+    const upcoming = document.getElementById('upcoming');
+    const progress = document.getElementById('progress');
+    const session = '__STARRY_SESSION__';
+    const messages = new Map([
+      ['ready', ['正在识别人脸', '请保持页面在前台，让脸位于预览中央。', 'active']],
+      ['tracking', ['正在跟踪', '跟随测试约 38 秒，全程保持脸和手机的位置不变。测试结束会关闭前摄。', 'active']],
+      ['noface', ['未检测到人脸', '请正对镜头，确保面部光线充足。', 'warning']],
+      ['multiple', ['检测到多人', '请只让一人入镜。', 'warning']]
+    ]);
+    // 顺序与 Mac 的测试统计一致，方向以使用者自身为准。 / Match the Mac's stages, using the user's own left and right.
+    const steps = [
+      ['正视镜头', '放松，睁眼，自然闭嘴。正在自动校准。'],
+      ['向左转头', '向你自己的左侧轻转约 20°，肩膀不动。'],
+      ['向右转头', '向你自己的右侧轻转约 20°，肩膀不动。'],
+      ['低头', '脸朝正前方，下巴向下收。'],
+      ['抬头', '脸朝正前方，轻抬下巴。'],
+      ['头回正，看镜头', '放松眉毛，睁眼、闭嘴。正在再次校准。'],
+      ['只用眼睛向左看', '头回正并保持不动，看屏幕左侧远处。'],
+      ['只用眼睛向右看', '头回正并保持不动，看屏幕右侧远处。'],
+      ['只用眼睛向上看', '头回正并保持不动，看屏幕上方远处。'],
+      ['只用眼睛向下看', '头回正并保持不动，看屏幕下方远处。'],
+      ['第 1 次眨眼', '视线回到镜头，双眼闭合半秒再睁开。'],
+      ['第 2 次眨眼', '再次闭眼半秒，睁开后看镜头。'],
+      ['抬起双眉', '睁眼，眉毛一起向上抬，保持。'],
+      ['张开嘴', '放松眉毛，张嘴并保持。'],
+      ['回到正中', '正视镜头，睁眼、闭嘴，放松。']
+    ];
+    const stepMs = 2500;
+    progress.max = steps.length * stepMs;
+    let current = null;
+    let previousStop = Promise.resolve();
+
+    function show(title, detail, tone = '') {
+      if (state.textContent === title && hint.textContent === detail) return;
+      state.textContent = title;
+      state.dataset.tone = tone;
+      hint.textContent = detail;
+    }
+
+    // 只向本次页面的来源发送，超时覆盖响应正文。 / Keep requests same-origin and time out the entire response.
+    async function post(path, controller, frame, timing) {
+      const headers = { 'X-Starry-Session': session, ...timing };
+      if (frame) headers['Content-Type'] = 'image/jpeg';
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      try {
+        const response = await fetch(path, {
+          method: 'POST', headers, body: frame, signal: controller.signal, keepalive: !frame,
+          cache: 'no-store', credentials: 'omit', mode: 'same-origin', redirect: 'error'
+        });
+        if (!frame && path !== '/finish') {
+          if (response.status !== 204) throw new Error('Disconnected');
+          return;
+        }
+        if (frame && response.status === 409) return null;
+        // 新版状态随响应头一起返回，兼容旧版正文。 / Read the status with the headers, or accept a legacy text reply.
+        const headerOnly = frame && response.status === 204;
+        if (!headerOnly && response.status !== 200) throw new Error('Disconnected');
+        const status = headerOnly ? response.headers.get('X-Starry-Status') : (await response.text()).trim();
+        if (!status || (frame && !messages.has(status))) throw new Error('Unknown status');
+        return status;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    function release(stream) {
+      for (const track of stream.getTracks()) track.stop();
+    }
+
+    function showLive(run) {
+      guide.hidden = true;
+      document.body.classList.remove('testing');
+      testButton.hidden = !run.tracked;
+      if (testButton.textContent !== '跟随测试') testButton.textContent = '跟随测试';
+      testButton.disabled = !!run.cancelling || run.status !== 'tracking';
+      show(...messages.get(run.status));
+    }
+
+    function showStep(run, elapsed) {
+      const index = run.test.stage;
+      const lost = run.status !== 'tracking';
+      const label = lost ? messages.get(run.status)[0] :
+        index === 10 || index === 11 ? '这一步只眨一次' : elapsed < 1000 ? '切换动作' : '保持动作';
+      phase.classList.toggle('lost', lost);
+      if (phase.textContent !== label) phase.textContent = label;
+      progress.value = index * stepMs + elapsed;
+      const number = '第 ' + (index + 1) + ' / ' + steps.length + ' 步';
+      if (count.textContent !== number) count.textContent = number;
+      // 每半秒更新预告，避免倒计时反复打断当前提示。 / Update the preview twice a second outside the live announcement.
+      const left = Math.ceil((stepMs - elapsed) / 500) / 2;
+      const next = steps[index + 1];
+      const preview = next ? '下一步 · ' + next[0] + '（' + left + ' 秒后）' : left + ' 秒后结束测试';
+      if (upcoming.textContent !== preview) upcoming.textContent = preview;
+      show(...steps[index], 'active');
+    }
+
+    async function toggleTest() {
+      const run = current;
+      if (!run || testButton.disabled) return;
+      if (!run.test) {
+        if (run.status !== 'tracking') return;
+        run.test = { stage: 0, since: null };
+        guide.hidden = false;
+        document.body.classList.add('testing');
+        testButton.textContent = '取消测试';
+        showStep(run, 0);
+        return;
+      }
+      // 让最后一帧先完成，取消生效前不再开始新一轮。 / Drain the old frame before resetting the test on the Mac.
+      run.test = null;
+      run.cancelling = true;
+      showLive(run);
+      await run.inflight;
+      if (current !== run) return;
+      try {
+        await post('/cancel', run.controller);
+        if (current !== run) return;
+        run.cancelling = false;
+        showLive(run);
+        captureLatest(run);
+      } catch {
+        disconnected(run);
+      }
+    }
+
+    function disconnected(run) {
+      stop(run, '设备已断开', '请检查 USB 连接，在 Mac 上重新连接手机后刷新此页。', 'warning');
+    }
+
+    function stop(run, title = '前摄已关闭', detail = '如需继续，请重新开启前摄。', tone = '') {
+      if (!run || current !== run) return;
+      current = null;
+      clearTimeout(run.timer);
+      clearTimeout(run.stalled);
+      clearTimeout(run.busyTimer);
+      if (run.callback != null) {
+        if (video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(run.callback);
+        else cancelAnimationFrame(run.callback);
+      }
+      run.controller.abort();
+      if (run.stream) release(run.stream);
+      video.hidden = true;
+      video.pause();
+      video.srcObject = null;
+      if (run.context) run.context.canvas.width = run.context.canvas.height = 0;
+      button.classList.remove('running');
+      document.body.classList.remove('testing');
+      guide.hidden = testButton.hidden = true;
+      action.textContent = '开启前摄';
+      show(title, detail, tone);
+      if (run.sent) previousStop = post('/stop', new AbortController()).catch(() => {});
+    }
+
+    // 优先用离屏画布编码，旧浏览器或缺少 2D 支持时回退。 / Prefer offscreen encoding with a regular canvas fallback.
+    function frameContext(offscreen) {
+      if (offscreen && typeof OffscreenCanvas !== 'undefined' && OffscreenCanvas.prototype.convertToBlob) {
+        try {
+          const context = new OffscreenCanvas(1, 1).getContext('2d', { alpha: false });
+          if (context) return context;
+        } catch { /* 继续使用普通画布。 / Fall through to the regular canvas. */ }
+      }
+      return document.createElement('canvas').getContext('2d', { alpha: false });
+    }
+
+    // 仅预览用 CSS 镜像，发送完整正向画面。 / Mirror only the preview, preserving the native frame.
+    async function encode(run) {
+      const context = run.context;
+      const canvas = context.canvas;
+      const width = video.videoWidth;
+      const height = video.videoHeight;
+      if (!width || !height) throw new Error('Camera unavailable');
+      const scale = Math.min(1, 720 / Math.max(width, height));
+      const w = Math.round(width * scale);
+      const h = Math.round(height * scale);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      run.drawAt = performance.now();
+      context.drawImage(video, 0, 0, w, h);
+      if (canvas.convertToBlob) {
+        try {
+          const frame = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.75 });
+          if (frame.type === 'image/jpeg') return frame;
+        } catch { /* 本次采集改用普通画布。 / Switch encoders for the rest of this session. */ }
+        if (run !== current) return;
+        run.context = frameContext(false);
+        return encode(run);
+      }
+      return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.75));
+    }
+
+    // 只记最新帧的时间戳；编码和请求在途时不排队。 / Keep just the newest frame timestamp while a request is in flight.
+    function watchVideo(run) {
+      const nativeFrames = typeof video.requestVideoFrameCallback === 'function';
+      const next = (now, meta) => {
+        if (current !== run) return;
+        run.callback = nativeFrames ? video.requestVideoFrameCallback(next) : requestAnimationFrame(next);
+        const frame = nativeFrames ? meta.mediaTime :
+          video.getVideoPlaybackQuality?.().totalVideoFrames || video.webkitDecodedFrameCount || video.currentTime;
+        if (frame === run.latest) return;
+        run.latest = frame;
+        clearTimeout(run.stalled);
+        run.stalled = setTimeout(() => disconnected(run), 3500);
+        captureLatest(run);
+      };
+      run.stalled = setTimeout(() => disconnected(run), 3500);
+      run.callback = nativeFrames ? video.requestVideoFrameCallback(next) : requestAnimationFrame(next);
+    }
+
+    function captureLatest(run) {
+      if (run !== current || run.inflight || run.cancelling || run.timer || run.latest === run.sampled) return;
+      const delay = run.nextCapture - performance.now();
+      if (delay > 0) {
+        run.timer = setTimeout(() => {
+          run.timer = null;
+          captureLatest(run);
+        }, Math.ceil(delay));
+        return;
+      }
+      run.sampled = run.latest;
+      run.inflight = sendFrame(run).finally(() => {
+        run.inflight = null;
+        captureLatest(run);
+      });
+    }
+
+    // 在绘制前锁定提示和计时，24 fps 的间隔包含编码。 / Timestamp the prompt before drawing, counting encoding toward the 24 fps budget.
+    async function sendFrame(run) {
+      const start = performance.now();
+      run.nextCapture = start + 1000 / 24;
+      const timing = {};
+      if (run.ms != null) {
+        timing['X-Phone-Ms'] = String(run.ms);
+        timing['X-Encode-Ms'] = String(run.encodeMs);
+      }
+      const test = run.test;
+      if (test) {
+        test.since ??= start;
+        timing['X-Test-Stage'] = String(test.stage);
+        timing['X-Test-Ms'] = String(Math.min(stepMs - 1, Math.floor(start - test.since)));
+      }
+      try {
+        const frame = await encode(run);
+        const encoded = performance.now();
+        if (current !== run || test !== run.test) return;
+        if (!frame || frame.type !== 'image/jpeg' || frame.size < 1 || frame.size > 524288) {
+          throw new Error('Invalid frame');
+        }
+        run.sent = true;
+        const status = await post('/frame', run.controller, frame, timing);
+        if (current !== run) return;
+        const received = performance.now();
+        run.ms = Math.round(received - run.drawAt);
+        run.encodeMs = Math.round(encoded - run.drawAt);
+        // 快速重启时 Mac 可能还在处理旧帧。只在一秒内改送新帧。 / A quick restart may find the Mac busy. Drop and retry fresh frames for at most one second.
+        if (status === null) {
+          run.busyTimer ??= setTimeout(() => disconnected(run), Math.max(0, 1000 - run.ms));
+          return;
+        }
+        clearTimeout(run.busyTimer);
+        run.busyTimer = null;
+        if (test !== run.test) return;
+        const changed = run.status !== status;
+        run.status = status;
+        if (status === 'tracking') run.tracked = true;
+        if (!test) {
+          if (changed) showLive(run);
+          return;
+        }
+
+        // 即使短时失跟，也按已收到的帧推进，每次最多前进一步。 / Advance on replies, even through brief tracking loss.
+        const elapsed = received - test.since;
+        if (elapsed < stepMs) return showStep(run, elapsed);
+        if (test.stage + 1 < steps.length) {
+          test.stage++;
+          test.since = received;
+          return showStep(run, 0);
+        }
+        testButton.disabled = true;
+        progress.value = progress.max;
+        upcoming.textContent = '';
+        show('测试完成', '正在读取 Mac 的结果…', 'active');
+        const result = await post('/finish', run.controller);
+        if (current === run && run.test === test) stop(run, '测试完成 · 前摄已关闭', result, 'active');
+      } catch {
+        disconnected(run);
+      }
+    }
+
+    async function start() {
+      if (current || document.hidden) return;
+      const run = { controller: new AbortController(), nextCapture: 0, test: null };
+      current = run;
+      button.classList.add('running');
+      action.textContent = '停止面捕';
+      show('正在开启前摄', '如有提示，请允许浏览器使用摄像头。', 'active');
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { exact: 'user' }, width: { ideal: 720 }, frameRate: { ideal: 24 } },
+          audio: false
+        });
+        // 授权可能晚于停止或下一次开启。 / A permission prompt can outlive this attempt.
+        if (run !== current) return release(stream);
+        run.stream = stream;
+        const track = stream.getVideoTracks()[0];
+        const lost = () => stop(run, '前摄已断开', '请检查摄像头是否被占用，然后重试。', 'warning');
+        if (!track || track.readyState === 'ended') return lost();
+        track.addEventListener('ended', lost, { signal: run.controller.signal });
+        video.addEventListener('error', lost, { signal: run.controller.signal });
+        video.srcObject = stream;
+        video.hidden = false;
+        // 防止上次停止通知晚于新一轮采集。 / Let the last stop settle before sending new frames.
+        await Promise.all([video.play(), previousStop]);
+        if (run === current) {
+          show('正在连接 Mac', '请保持页面在前台。', 'active');
+          run.context = frameContext(true);
+          watchVideo(run);
+        }
+      } catch (error) {
+        const blocked = error.name === 'NotAllowedError';
+        stop(run, blocked ? '未获得摄像头权限' : '无法开启前摄',
+          blocked ? '请在浏览器网站设置中允许使用摄像头，再点「开启前摄」。'
+                  : '请用安卓 Edge 或 Chrome 打开，并确认前摄可用。', 'warning');
+      }
+    }
+
+    button.addEventListener('click', () => current ? stop(current) : start());
+    testButton.addEventListener('click', toggleTest);
+    // 先确认这次 USB 连接有效。只有点击按钮才能申请相机权限。
+    // A handshake checks this session before activation. Only a tap requests camera access.
+    button.disabled = true;
+    post('/ready', new AbortController()).then(() => {
+      button.disabled = false;
+    }).catch(() => show('USB 连接已失效', '请在 Mac 上重新连接手机，再刷新本页。', 'warning'));
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stop(current); });
+    window.addEventListener('pagehide', () => stop(current));
+  </script>
+</body>
+</html>

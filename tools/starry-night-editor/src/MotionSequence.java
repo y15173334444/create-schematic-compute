@@ -25,21 +25,36 @@ record MotionSequence(List<Key> keys, boolean loop) {
         }
     }
 
-    record Key(int at, String name, Frame frame, Ease ease) {
+    record Key(int at, String name, Frame frame, Ease ease, PartTiming timing) {
+        Key(int at, String name, Frame frame, Ease ease) {
+            this(at,name,frame,ease,PartTiming.NONE);
+        }
+
         Key {
             if (at < 0 || at > MAX_FRAME || name.isBlank()) throw new IllegalArgumentException("无效的姿势关键帧");
             Objects.requireNonNull(frame);
             Objects.requireNonNull(ease);
+            Objects.requireNonNull(timing);
         }
 
-        Key move(int time) { return new Key(time,name,frame,ease); }
+        Key move(int time) { return new Key(time,name,frame,ease,timing); }
+        Key timed(PartTiming value) { return new Key(at,name,frame,ease,value); }
 
         boolean same(Key other) {
-            return this == other || at == other.at && name.equals(other.name) && ease == other.ease && frame.same(other.frame);
+            return this == other || at == other.at && name.equals(other.name) && ease == other.ease
+                    && timing.equals(other.timing) && frame.same(other.frame);
         }
     }
 
-    record Sample(Frame left, Frame right, float weight) {}
+    record Sample(Frame left, Frame right, float progress, Ease ease, PartTiming timing) {
+        float weight() { return ease.weight(progress); }
+
+        float weight(PartTiming.Part part) {
+            return ease == Ease.HOLD ? weight() : ease.weight(timing.span(part).progress(progress));
+        }
+
+        Sample original() { return new Sample(left,right,progress,ease,PartTiming.NONE); }
+    }
 
     MotionSequence {
         keys = List.copyOf(keys);
@@ -50,6 +65,8 @@ record MotionSequence(List<Key> keys, boolean loop) {
             if (key.at <= previous) throw new IllegalArgumentException("关键帧时间必须严格递增");
             previous = key.at;
         }
+        if (!keys.isEmpty() && !keys.getLast().timing.isDefault())
+            throw new IllegalArgumentException("末键没有下一段，无法设置分部位时序");
     }
 
     boolean same(MotionSequence other) {
@@ -60,6 +77,11 @@ record MotionSequence(List<Key> keys, boolean loop) {
     }
 
     int last() { return keys.isEmpty() ? 0 : keys.getLast().at; }
+
+    boolean hasTiming() {
+        for (var key : keys) if (!key.timing.isDefault()) return true;
+        return false;
+    }
 
     // 播放头可停在末键之后，便于直接在空白区插入。 / Allow the playhead to extend beyond the last key.
     int floor(int time) {
@@ -76,9 +98,9 @@ record MotionSequence(List<Key> keys, boolean loop) {
         if (i < 0) throw new IllegalStateException("没有可预览的关键帧");
         var left = keys.get(i);
         if (time == left.at || i+1 == keys.size() || left.ease == Ease.HOLD)
-            return new Sample(left.frame,left.frame,0);
+            return new Sample(left.frame,left.frame,0,left.ease,PartTiming.NONE);
         var right = keys.get(i+1);
         float t = (time-left.at)/(float)(right.at-left.at);
-        return new Sample(left.frame,right.frame,left.ease.weight(t));
+        return new Sample(left.frame,right.frame,t,left.ease,left.timing);
     }
 }

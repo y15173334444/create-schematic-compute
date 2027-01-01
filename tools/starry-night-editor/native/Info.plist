@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>FaceCapture</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.y15173334444.starrynight.facecapture</string>
+	<key>CFBundleName</key>
+	<string>StarryNight Face Capture</string>
+	<key>NSCameraUsageDescription</key>
+	<string>仅在你开启面捕后，洛星遥编辑器才会用摄像头在本机识别表情。不会录像或上传图像。 StarryNight uses the camera for local facial tracking only when you start it. Images are never recorded or uploaded.</string>
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<true/>
+</dict>
+</plist>

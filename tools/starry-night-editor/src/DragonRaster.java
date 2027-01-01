@@ -33,15 +33,15 @@ final class DragonRaster {
         texture = atlas.getRGB(0, 0, stride, rows, null, 0, stride);
     }
 
-    void render(BufferedImage target, StarryNightSampler sampler, Matrix4f view, float x, float y, float scale) {
+    void render(BufferedImage target, TimedPose pose, Matrix4f view, float x, float y, float scale) {
         width = target.getWidth();
         height = target.getHeight();
         pixels = ((DataBufferInt) target.getRaster().getDataBuffer()).getData();
         if (depth == null || depth.length != pixels.length) depth = new float[pixels.length];
         Arrays.fill(depth, Float.NEGATIVE_INFINITY);
-        for (int i = 0; i < bones.length; i++) sampler.transform(i, bones[i]).mulLocal(view);
+        for (int i = 0; i < bones.length; i++) pose.transform(i, bones[i]).mulLocal(view);
 
-        for (var cube : sampler.cubes()) {
+        for (var cube : pose.cubes()) {
             var bone = bones[cube.bone()];
             for (int i = 0; i < 8; i++) {
                 var p = bone.transformPosition(cube.corners()[i], corners[i]);

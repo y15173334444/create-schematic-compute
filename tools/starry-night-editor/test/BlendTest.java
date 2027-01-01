@@ -1,11 +1,16 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.editor.MotionSequence.Ease;
+import io.github.y15173334444.create_schematic_compute.client.editor.MotionSequence.Sample;
+import io.github.y15173334444.create_schematic_compute.client.editor.PartTiming.Part;
 import io.github.y15173334444.create_schematic_compute.client.editor.PoseSession.Frame;
 import io.github.y15173334444.create_schematic_compute.client.editor.StarryNightControls.Pose;
 import org.joml.Matrix4f;
 
 import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
+import java.awt.image.BufferedImage;
+import java.util.Arrays;
 
 import static io.github.y15173334444.create_schematic_compute.client.editor.StarryNightControls.Channel.*;
 
@@ -54,6 +59,7 @@ public final class BlendTest {
         equal(span, between(split, fold, .25f), 0);
         equal(start, between(a, split, .000001f), .001f);
         equal(single(split), between(a, split, .999999f), .001f);
+        partTiming();
 
         try (var stream = StarryNightEditor.resource("starry_night.png")) {
             var texture = ImageIO.read(stream);
@@ -70,9 +76,95 @@ public final class BlendTest {
                 view.showPose(a.clip(), a.index(), a.pose());
                 view.fit();
                 equal(start, matrices(), 0);
+                splitPreview(view);
             });
         }
         System.out.println("PASS BlendTest " + sampler.boneCount() + " bones");
+    }
+
+    // 九个不同进度。身体与双腿逐位匹配，子部位在父骨空间对照原采样。
+    // Nine different weights. Match the body and legs exactly, then compare children in parent space.
+    private static void partTiming() {
+        var a = new Frame("entrance.full", 0, Pose.builder().head(-12, -18, 0).look(-1, 1).blink(1)
+                .set(JAW_OPEN, 0).set(CREST, 0).set(WEIGHT_SHIFT, -1).tail(-24, -10).build());
+        var b = new Frame("entrance.full", 84, Pose.builder().head(13, 20, 16).look(1, -1).blink(0).brows(1)
+                .set(JAW_OPEN, 1).set(CREST, 1).set(WEIGHT_SHIFT, 1).tail(24, 12).build());
+        var timing = PartTiming.NONE.with(Part.GAZE, 0, 40).with(Part.BLINK, 55, 95)
+                .with(Part.HEAD, 30, 80).with(Part.CREST, 5, 80).with(Part.BODY, 15, 65)
+                .with(Part.WING_LEFT, 40, 80).with(Part.WING_RIGHT, 20, 60).with(Part.TAIL, 45, 95);
+        var pose = new TimedPose(sampler);
+        var split = new Sample(a, b, .5f, Ease.LINEAR, timing);
+        var actual = timed(pose, split);
+        var body = between(a, b, .7f);
+        for (String name : new String[]{"StarryNight", "Thorax", "Pelvis", "Thigh_L", "Shin_L", "Tarsus_L", "Foot_L",
+                "Thigh_R", "Shin_R", "Tarsus_R", "Foot_R"}) {
+            int i = bone(name);
+            assert actual[i].equals(body[i], 0) : name;
+        }
+        locals(actual, between(a, b, 1), "Iris_L", "Iris_R");
+        locals(actual, between(a, b, 0), "Brow_L", "Brow_R", "Lower_lid_L", "Lower_lid_R");
+        locals(actual, between(a, b, .5f), "Mandible");
+        locals(actual, between(a, b, .4f), "Neck_base", "Neck_arch", "Head");
+        locals(actual, between(a, b, .6f), "Crest_C", "Crest_L", "Crest_R");
+        locals(actual, between(a, b, .1f), "Tail_01", "Tail_02", "Tail_03", "Tail_04", "Caudal_blade",
+                "Blade_01", "Blade_02", "Blade_03");
+        wings(actual, 21, 63, true);
+
+        // 保持、端点和未设时序的片段直接复现原矩阵，来回定位不累积误差。
+        // Holds, endpoints and untimed segments reproduce the original matrices. Seeking cannot accumulate error.
+        for (var ease : Ease.values()) {
+            for (float t : new float[]{0, .33f, 1}) {
+                var original = between(a, b, ease.weight(t));
+                equal(original, timed(pose, new Sample(a, b, t, ease, PartTiming.NONE)), 0);
+                if (t == 0 || t == 1 || ease == Ease.HOLD)
+                    equal(original, timed(pose, new Sample(a, b, t, ease, timing)), 0);
+            }
+        }
+        equal(actual, timed(pose, split), 0);
+    }
+
+    private static Matrix4f[] timed(TimedPose pose, Sample sample) {
+        pose.sample(sample);
+        var result = new Matrix4f[sampler.boneCount()];
+        Arrays.setAll(result, i -> pose.transform(i, new Matrix4f()));
+        return result;
+    }
+
+    private static void locals(Matrix4f[] actual, Matrix4f[] expected, String... names) {
+        for (String name : names) {
+            int i = bone(name);
+            assert local(actual, i).equals(local(expected, i), .0003f) : name;
+        }
+    }
+
+    // 只让左翼到位。适配镜头和缩略图前后均应与手摆单翼逐像素一致。
+    // Only the left wing has arrived. Fitting and generating thumbnails must match a manually posed wing.
+    private static void splitPreview(DragonViewport view) {
+        var key = new Frame("dialogue.listen", 24, Pose.EMPTY);
+        var open = new Frame(key.clip(), key.index(), Pose.builder().wings(1).build());
+        var timing = PartTiming.NONE;
+        for (var part : Part.values())
+            timing = part == Part.WING_LEFT ? timing.with(part, 0, 40) : timing.with(part, 60, 100);
+        view.showPose(key.clip(), key.index(), Pose.builder().set(WING_LEFT, 1).build());
+        view.fit();
+        var expected = render(view);
+        var thumbnail = view.thumbnail(open.clip(), open.index(), open.pose(), 80, 60);
+        view.showBlend(new Sample(key, open, .5f, Ease.LINEAR, timing));
+        view.fit();
+        assert Arrays.equals(expected, render(view));
+        var after = view.thumbnail(open.clip(), open.index(), open.pose(), 80, 60);
+        assert Arrays.equals(thumbnail.getRGB(0, 0, 80, 60, null, 0, 80), after.getRGB(0, 0, 80, 60, null, 0, 80));
+        view.fit();
+        assert Arrays.equals(expected, render(view));
+    }
+
+    private static int[] render(DragonViewport view) {
+        int w = view.getWidth(), h = view.getHeight();
+        var image = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        var g = image.createGraphics();
+        view.printAll(g);
+        g.dispose();
+        return image.getRGB(0, 0, w, h, null, 0, w);
     }
 
     // 排除胸部运动，逐骨检查翼腕及每根飞羽。 / Exclude chest motion and check every wrist and feather.

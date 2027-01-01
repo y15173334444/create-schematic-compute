@@ -257,6 +257,14 @@ final class KeyframeTrack extends JComponent {
         boolean active = key.at() <= frame && frame < end;
         p.setColor(active ? SELECT : CARD);
         p.fillRoundRect(a,y-13,b-a,26,8,8);
+        // 上下错开的短线表示这一段有独立的部位时序。
+        // Staggered ticks flag a segment with per-part timing.
+        if (!key.timing().isDefault() && b-a >= 40) {
+            p.setColor(key.ease() == MotionSequence.Ease.HOLD ? MUTED : BLUE);
+            p.fillRoundRect(a+12,y-5,10,3,3,3);
+            p.fillRoundRect(a+16,y+1,10,3,3,3);
+            a += 18;
+        }
         if (b-a < 58) return;
         String text = (end-key.at()) + " 帧";
         p.setFont(font(12,false));
