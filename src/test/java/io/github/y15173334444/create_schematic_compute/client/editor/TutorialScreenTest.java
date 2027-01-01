@@ -105,6 +105,175 @@ class TutorialScreenTest {
     }
 
     @Test
+    void simulatedBindingsAndModeChangesStayInsideTheTutorial() {
+        for (var type : List.of(NodeType.KEYBOARD, NodeType.GAMEPAD_BUTTON, NodeType.MOUSE_JOYSTICK)) {
+            var s = new EditorScreen();
+            var original = s.graph.addNode(type, 20, 40);
+            s.editor.selectedNode = original;
+            var course = TutorialRegistry.builtIn(type);
+            s.tutorial.open(false, course);
+            var lesson = s.tutorial.lesson();
+            lesson.advance();
+            lesson.skipDemo();
+            lesson.advance();
+            lesson.practice();
+            var layout = new TutorialUi.Layout(s.width, s.height);
+            TutorialPanelStage view = type == NodeType.MOUSE_JOYSTICK
+                ? new TutorialPanelView(null, course) : new TutorialBindingPanel(null, course);
+            view.layout(layout.canvas());
+            view.sync(lesson);
+            click(s, view.arrow());
+            assertEquals(PANEL_PRACTICE, lesson.phase());
+            view.sync(lesson);
+            if (view instanceof TutorialBindingPanel binding) {
+                click(s, binding.binding());
+                // 真实键不能填入模拟绑定，回看会取消未完成的选择。
+                // Physical keys cannot commit a simulated binding. History cancels pending choices.
+                assertTrue(s.keyPressed(GLFW_KEY_F, 0, 0));
+                assertTrue(s.charTyped('f', 0));
+                assertTrue(s.keyReleased(GLFW_KEY_F, 0, 0));
+                assertEquals(PANEL_PRACTICE, lesson.phase());
+                click(s, layout.log());
+                click(s, binding.choice(2));
+                click(s, layout.log());
+                click(s, binding.choice(2));
+                assertEquals(PANEL_PRACTICE, lesson.phase());
+                click(s, binding.binding());
+                click(s, binding.choice(2));
+            } else {
+                var button = view.attention();
+                assertTrue(s.mouseClicked(button.x(), button.y(), 0));
+                assertTrue(s.mouseReleased(button.x(), button.y(), 0));
+            }
+            assertEquals(PANEL_PASSED, lesson.phase(), type.id);
+            lesson.advance();
+            assertEquals(INTRO, lesson.phase());
+            assertTrue(s.keyPressed(GLFW_KEY_ESCAPE, 0, 0));
+            assertFalse(s.tutorial.active());
+            assertEquals(0, s.inputs);
+            assertTrue(s.sent.isEmpty());
+            assertEquals(0, s.editor.history.undoDepth());
+            assertFalse(s.editor.hasUnsentEdits());
+            assertEquals(List.of(original), s.graph.nodes);
+            assertEquals(0, original.params[0]);
+            assertSame(original, s.editor.selectedNode);
+        }
+    }
+
+    private static void click(EditorScreen screen, TutorialUi.Box box) {
+        double x = box.x() + box.w() / 2.0, y = box.y() + box.h() / 2.0;
+        assertTrue(screen.mouseClicked(x, y, 0));
+        assertTrue(screen.mouseReleased(x, y, 0));
+    }
+
+    @Test
+    void monitorEditsAndTextKeystrokesStayInTheLesson() throws Exception {
+        EditPanelUploadRoundTripTest.bootstrapHeadlessGui();
+        for (var type : List.of(NodeType.TEXT, NodeType.DATA)) {
+            var s = new EditorScreen();
+            s.width = 320;
+            s.height = 240;
+            var original = s.graph.addNode(type, 11, 22);
+            original.displayText = "Existing";
+            original.textColor = 0xFF003366;
+            s.editor.selectedNode = original;
+            s.tutorial.open(false, TutorialRegistry.builtIn(type));
+            var lesson = s.tutorial.lesson();
+            var layout = new TutorialUi.Layout(s.width, s.height);
+            var area = layout.canvas();
+            var panel = new TutorialDisplayPanel(null, type);
+            panel.layout(new TutorialUi.Box(area.x(), area.y(), area.w(), new TutorialMonitorPreview().layout(area)));
+            panel.sync(lesson);
+            click(s, panel.arrow());
+            assertEquals(PANEL_DEMO, lesson.phase());
+            click(s, layout.last());
+            assertEquals(PANEL_RESULT, lesson.phase());
+            lesson.advance();
+            click(s, layout.last());
+            assertEquals(PANEL_START, lesson.phase());
+            panel.sync(lesson);
+            click(s, panel.arrow());
+            panel.sync(lesson);
+            assertEquals(PANEL_PRACTICE, lesson.phase());
+            if (type == NodeType.TEXT) {
+                // W 和空格是标签正文，回看时不接收输入。
+                // W and Space belong to the label. The transcript blocks further typing.
+                for (int key : List.of(GLFW_KEY_W, GLFW_KEY_SPACE, GLFW_KEY_2)) {
+                    assertTrue(s.keyPressed(key, 0, 0));
+                    assertTrue(s.charTyped((char) key, 0));
+                    assertTrue(s.keyReleased(key, 0, 0));
+                }
+                click(s, layout.log());
+                assertTrue(s.charTyped('X', 0));
+                click(s, layout.log());
+                assertTrue(s.keyPressed(GLFW_KEY_ENTER, 0, 0));
+                assertTrue(s.keyReleased(GLFW_KEY_ENTER, 0, 0));
+                assertEquals("W 2", lesson.label());
+            } else {
+                click(s, panel.control());
+                click(s, panel.choice(1));
+            }
+            assertEquals(PANEL_PASSED, lesson.phase());
+            lesson.advance();
+            assertEquals(INTRO, lesson.phase());
+            assertTrue(s.keyPressed(GLFW_KEY_ESCAPE, 0, 0));
+            assertTrue(s.keyReleased(GLFW_KEY_ESCAPE, 0, 0));
+            assertFalse(s.tutorial.active());
+            assertTrue(s.sent.isEmpty());
+            assertEquals(0, s.inputs);
+            assertEquals(0, s.editor.history.undoDepth());
+            assertFalse(s.editor.hasUnsentEdits());
+            assertEquals(List.of(original), s.graph.nodes);
+            assertSame(original, s.editor.selectedNode);
+            assertEquals("Existing", original.displayText);
+            assertEquals(0xFF003366, original.textColor);
+        }
+    }
+
+    @Test
+    void splitPracticeNeverTouchesTheExistingGeneratorOrProbe() {
+        var s = new EditorScreen();
+        var source = s.graph.addNode(NodeType.DEBUG_SIGNAL_GEN, 15, 40);
+        source.params[3] = 7;
+        var probe = s.graph.addNode(NodeType.DEBUG_PROBE, 250, 40);
+        probe.probeHistory[0] = 42;
+        probe.probeCount = 1;
+        s.editor.selectedNode = probe;
+        var course = TutorialRegistry.builtIn(NodeType.SPLIT);
+        s.tutorial.open(false, course);
+        var lesson = s.tutorial.lesson();
+        for (var line : course.intro()) lesson.advance();
+        lesson.skipDemo();
+        lesson.advance();
+        lesson.practice();
+
+        // 从屏幕入口接入负部。原图的发生器、探针和当前选区保持原样。
+        // Route the negative part through the screen. Keep the live generator, probe and selection intact.
+        var canvas = new TutorialCanvas(s, course);
+        var layout = new TutorialUi.Layout(s.width, s.height);
+        var area = layout.canvas();
+        canvas.layout(area.x(), area.y(), area.w(), area.h());
+        var wire = course.demo().getFirst().wire();
+        var start = canvas.output(wire.from());
+        var end = canvas.input(wire.to());
+        assertTrue(s.mouseClicked(start.x(), start.y(), 0));
+        assertTrue(s.mouseDragged(end.x(), end.y(), 0, end.x() - start.x(), end.y() - start.y()));
+        assertTrue(s.mouseReleased(end.x(), end.y(), 0));
+        assertEquals(PASSED, lesson.phase());
+        click(s, layout.close());
+        assertFalse(s.tutorial.active());
+        assertEquals(0, s.inputs);
+        assertTrue(s.sent.isEmpty());
+        assertEquals(0, s.editor.history.undoDepth());
+        assertFalse(s.editor.hasUnsentEdits());
+        assertEquals(List.of(source, probe), s.graph.nodes);
+        assertEquals(7, source.params[3]);
+        assertEquals(1, probe.probeCount);
+        assertEquals(42, probe.probeHistory[0]);
+        assertSame(probe, s.editor.selectedNode);
+    }
+
+    @Test
     void pinchBeforeFirstFrameMovesOnlyTheTutorialPinTargets() {
         var s = new EditorScreen();
         s.editor.zoom = 0.75f;

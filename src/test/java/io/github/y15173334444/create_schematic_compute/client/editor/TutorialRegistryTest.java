@@ -108,6 +108,36 @@ class TutorialRegistryTest {
     }
 
     @Test
+    void addonsCanUseMathHelpersButCannotReplaceTheirLessons() {
+        var helper = new Node("diff", "interp", 0);
+        var nodes = List.of(helper, TARGET);
+        var wire = new Wire("diff", "float:1", "router", "float:0");
+        reject(narration(List.of(new Node("router", "interp", 0)), List.of()));
+        for (var type : List.of(NodeType.PID, NodeType.PID_POWER, NodeType.CLAMP, NodeType.MAP,
+                NodeType.SPEED_CTRL, NodeType.BOOL, NodeType.GATE, NodeType.OR,
+                NodeType.PRIVATE_IN, NodeType.PRIVATE_OUT, NodeType.BUS_IN, NodeType.BUS_OUT,
+                NodeType.DELAY, NodeType.LATCH, NodeType.T_FLIPFLOP, NodeType.PULSE_EXTEND, NodeType.LOOP, NodeType.FUSE,
+                NodeType.ROUND, NodeType.SIN, NodeType.COS, NodeType.TAN, NodeType.ASIN, NodeType.ACOS, NodeType.ATAN2,
+                NodeType.SINH, NodeType.COSH, NodeType.SQRT, NodeType.LN, NodeType.LOG, NodeType.EXP, NodeType.SEC,
+                NodeType.CSC, NodeType.COT, NodeType.ANGLE_UNWRAP, NodeType.DIRECTION,
+                NodeType.POSITION, NodeType.ACCUMULATOR, NodeType.INTEGRATOR, NodeType.FORMULA, NodeType.POSE_CONVERT,
+                NodeType.KEYBOARD, NodeType.MOUSE_JOYSTICK, NodeType.VIEW_ANGLE, NodeType.MOUSE_BUTTON,
+                NodeType.GAMEPAD_JOYSTICK, NodeType.GAMEPAD_BUTTON, NodeType.GAMEPAD_TRIGGER, NodeType.DEBUG_PROBE,
+                NodeType.WORLD_VIEW, NodeType.ATTITUDE, NodeType.FORWARD, NodeType.ACCELERATION, NodeType.VELOCITY,
+                NodeType.SPLIT, NodeType.DEBUG_SIGNAL_GEN,
+                NodeType.TEXT, NodeType.DATA, NodeType.IMAGE, NodeType.IMAGE_SEQUENCE, NodeType.HUD_PITCH_LADDER,
+                NodeType.VEC3_CONST, NodeType.VEC3_LENGTH, NodeType.MUSIC, NodeType.SPEAKER_PLAY)) {
+            reject(narration(List.of(new Node("op", type.id, 0), TARGET), List.of()));
+        }
+        reject(narration(List.of(InputTutorials.PROBE, TARGET), List.of()));
+        reject(narration(List.of(new Node("op", "unknown", 0), TARGET), List.of()));
+        var valid = narration(nodes, List.of(wire));
+        CustomNodeTutorials.register(ROUTER, valid);
+        assertSame(valid, TutorialRegistry.find(NodeType.CUSTOM, ROUTER.id()));
+        assertEquals("interp", TutorialRegistry.find(NodeType.INTERP, null).target());
+    }
+
+    @Test
     void stableIdsMustMatchDirectionAndTypeAndCannotAddressReadOnlyFields() {
         for (var invalid : List.of(
                 new Wire("level", "vec3:0", "router", "float:0"),
