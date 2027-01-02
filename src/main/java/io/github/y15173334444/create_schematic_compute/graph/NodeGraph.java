@@ -1265,7 +1265,7 @@ public class NodeGraph {
     /** 父图引脚以子节点 id 命名，递归复制时不能重新编号。
      *  Parent pins are named after child ids. Never renumber them during recursive copies. */
     NodeGraph copyPreservingIds() {
-        NodeGraph g = new NodeGraph();
+        NodeGraph g = new NodeGraph(isolatedPreview);
         g.nextNodeId = nextNodeId;
         g.nextLayerIndex = nextLayerIndex;
         g.nextSortB = nextSortB;
