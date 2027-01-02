@@ -614,23 +614,26 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Node / 节点 | Description / 说明 |
 |-------------|-------------------|
 | Comment / 便利贴 | Sticky-note annotation, resizable (80~8000×40~6000), scrollable, 3-color customizable. Drag header to move, parent-move contains nodes. Pure visual — skipped during evaluation. Press **C** with nodes selected to wrap. / 可调大小/滚动/三色自定义。拖拽顶部移动，父级移动携带内部节点。纯视觉辅助。选中节点按 **C** 包裹。 |
-| Signal Generator / 信号发生器 | Test signal source with XY curve preview + Y-axis range label, manual control-point curve or custom f(x) formula, frequency-generate or input-driven output modes, percentile-based robust auto-scale / 测试信号源，XY曲线预览+Y轴范围标注，手动控制点曲线或自定义f(x)公式，频率发生/指定模式输出，百分位数稳健自动缩放 |
-| Signal Probe / 信号探针 | Real-time signal monitor with 100-tick trend chart, percentile-based robust auto-scale (p1-p99), freeze/clear / 实时信号监视，100 tick趋势图，百分位数稳健自动缩放（p1-p99），冻结/清除 |
+| Signal Generator / 信号发生器 | Sends a test signal from a manual curve or a formula. The chart shows the curve before the amplitude multiplier. / 由手动曲线或公式生成测试信号。图表显示乘以幅值之前的曲线。 |
+| Signal Probe / 信号探针 | Shows the latest input and a local history. The editor provides no output pin for wiring. / 显示输入读数和本机采样历史。编辑器不提供可接线的输出引脚。 |
 
-**Signal Generator Modes / 信号发生器模式：**
+**Signal Generator modes / 信号发生器模式**
 
 | Mode / 模式 | Description / 说明 |
 |-------------|-------------------|
-| 🎯 Manual Curve / 手动曲线 | Drag control points on XY chart. Double-click to add, right-click to delete, drag X/Y freely (X clamped between neighbors, server-sorted). Points synced via multiplayer collaboration. / XY图上拖拽控制点。双击添加，右键删除，XY双向自由拖拽（X被相邻点夹持，服务端排序）。多人协作同步。 |
-| 📐 Custom f(x) / 自定义公式 | Enter formula expression using variable `x` (0~1). Supports all math functions (trig in degrees), auto full-width paren conversion. Speed/amplitude disabled — formula controls everything. / 输入公式表达式，变量 `x`（0~1）。支持全部数学函数（三角函数用度），自动全角括号转换。speed/amplitude 禁用。 |
-| 🔄 Frequency Generate / 频率发生 | X auto-advances 0→1 cyclically. Speed control (manual mode only). Current X position shown as sky-blue marker on chart. / X自动0→1循环推进。speed控制速度（仅手动模式）。天蓝色标记线显示当前X位置。 |
-| 🎯 Input-Driven / 指定模式 | X set by dragging sky-blue marker line on chart. No EditBox — pure drag interaction. / 拖拽天蓝色标记线设置X值。无输入框，纯拖拽交互。 |
+| 🎯 Manual / 手动曲线 | Double-click empty chart space to add a point. Drag to move it or right-click to remove it. Keep at least two points. The output is the interpolated value multiplied by Amp. / 双击图表空白处添加控制点，拖动可移动，右键点击可删除。至少保留两点。输出值等于线性插值结果乘以幅值。 |
+| 📐 f(x) / 自定义公式 | Enter a formula in `x` from 0 to 1. Trigonometric functions use degrees. Amplitude is fixed at 1. / 输入关于 `x` 的公式，`x` 在 0 到 1 之间。三角函数用度，幅值固定为 1。 |
+| 🔄 Frequency / 频率发生 | Each tick advances `x` before sampling. At 1 the cycle wraps to 0. Manual mode lets you edit Speed, initially 0.05. Formulas always advance by 0.05. / 每刻先推进 `x` 再采样，达到 1 时回到 0。手动曲线的速度默认 0.05，可调整。公式模式每刻固定推进 0.05。 |
+| 🎯 Input / 指定模式 | Drag the blue marker on the chart to set `x`. / 拖动图上的蓝色标记线指定 `x`。 |
 
-**Signal Probe Features / 信号探针功能：**
-- 100-tick ring buffer trend chart with percentile-based robust auto-scale (p1-p99)
-- Percentile filtering replaces fixed ±5 clipping — correctly displays large-range data (e.g. 0~360)
-- Right-click: Freeze/Unfreeze, Clear History
-- Shows "---" when blueprint not running
+**Signal Probe controls / 信号探针操作**
+
+- The probe stores up to 100 samples locally. Window shows the latest 50 by default and can display 2 to 100. / 本机最多保留 100 个样本。「窗口」默认显示最近 50 个，可调至 2 到 100 个。
+- AutoScale uses the 1st and 99th percentiles of the visible samples. Turn it off for a fixed vertical range of −10 to 10. / 自动缩放参考窗口内样本的第 1 和第 99 百分位数。关闭后纵轴固定为 −10 到 10。
+- Double-click the probe to freeze the local reading and chart. Double-click again to resume sampling. The graph keeps running. / 双击探针冻结本机读数和波形，再次双击恢复采样。图仍照常运行。
+- When the graph stops, the probe retains the last reading or shows “No samples” if none is available. / 图停止时，探针保留上次读数。没有读数时显示「暂无采样」。
+
+[Practice with five samples of a triangle wave](docs/node-tutorial-design.md#信号发生器与信号探针). The lessons let you change the numbers and wire the nodes. Return to the regular editor to edit the curve or freeze the probe. Graph file exports omit debug nodes and their wires at the current level. / [用三角波的五个样本练习](docs/node-tutorial-design.md#信号发生器与信号探针)。课堂里可以改数字、接线。编辑曲线或冻结探针时，请回到普通编辑器。导出图文件时会略去当前层的调试节点及其连线。
 
 </details>
 
@@ -642,7 +645,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
-| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 85 built-in lessons ([Node Guide entries 4–88](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 85 门内置课程（[节点指南第 4–88 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
+| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 87 built-in lessons ([Node Guide entries 4–90](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 87 门内置课程（[节点指南第 4–90 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |
@@ -666,13 +669,12 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | **Control Seat — Dismount / 下马** | `~` |
 | **Control Seat — Switch mode / 切换模式** | `TAB` |
 | **Control Seat — Release mouse / 释放鼠标** | `ESC` |
-| **Signal Gen — Add control point / 添加控制点** | Double-click XY chart / 双击XY图 |
-| **Signal Gen — Delete control point / 删除控制点** | Right-click control point / 右键控制点 |
-| **Signal Gen — Drag control point / 拖拽控制点** | Left-drag (X clamped, Y free) / 左键拖拽 |
+| **Signal Gen — Add control point / 添加控制点** | Double-click empty space on the manual curve chart / 双击手动曲线图的空白处 |
+| **Signal Gen — Delete control point / 删除控制点** | Right-click a point when more than two remain / 多于两个点时，右键点击要删除的点 |
+| **Signal Gen — Drag control point / 拖拽控制点** | Left-drag within the chart and between neighboring points / 在图表内左键拖动，横向受相邻点限制 |
 | **Signal Gen — Drag X marker / 拖拽X标记** | Left-drag sky-blue line (input mode) / 左键拖拽天蓝色线 |
 | **Signal Gen — Switch mode / 切换模式** | Click toggle button (confirm with second click) / 点击切换按钮（二次点击确认） |
 | **Probe — Freeze/Unfreeze / 冻结解冻** | Double-click probe node / 双击探针节点 |
-| **Probe — Clear/Clear History / 清除历史** | Right-click probe node / 右键探针节点 |
 | **Bookmark — Open panel / 打开书签面板** | Click ★ bottom-right / 点击右下角★ |
 | **Bookmark — Add / 添加书签** | `[+]` in panel or `Ctrl+M` / 面板内`[+]`或`Ctrl+M` |
 | **Bookmark — Rename / 重命名** | Click ✎ on bookmark row / 点击书签行✎ |

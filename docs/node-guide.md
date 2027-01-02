@@ -1350,11 +1350,11 @@ CNC Gearbox only. The three outputs give the angle from 0° up to but excluding 
 
 **说明（中文）**
 
-信号发生器（调试）：输出 y = f(x)*amp 的测试波形。setMode 选手动控制点折线或 f(x) 公式（公式内三角按度）；outMode 选频率发生（x 每 tick 自动 0→1 循环）或指定模式（x 手动给定，可画布拖拽）。speed/amplitude 仅手动曲线模式生效。导出封装子图时自动滤除。各图编辑器均可用。
+用手动曲线或公式 f(x) 生成测试信号。手动曲线在相邻控制点之间做线性插值，输出为曲线值乘以幅值。选择「频率发生」时，x 从 0 开始，每刻先加上「速度」设定值，保留小数部分，再读取曲线。速度为 0.25 时，前四次采样的 x 依次为 0.25、0.5、0.75、0。选择「指定模式」时，拖动图上的蓝色标记线设置 x。公式模式的三角函数用度，幅值固定为 1，自动推进时每刻前进 0.05。导出图文件时会略去当前层的调试节点及其连线。
 
 **Description (English)**
 
-Signal generator (debug): emits a test waveform y = f(x)*amp. setMode picks manual control points or an f(x) formula (trig in degrees); outMode picks free-running (x cycles 0→1 each tick) or a manual x you can drag on the canvas. speed/amplitude apply to the manual curve only. Dropped automatically when exporting an encapsulation. Available in every graph editor.
+Generate a test signal from a manual curve or a formula f(x). Manual mode interpolates linearly between control points and multiplies the result by Amp. In Frequency mode, x starts at 0. Each tick adds Speed, wraps x into the interval [0, 1), then samples the curve. At Speed 0.25, the first four samples use x values of 0.25, 0.5, 0.75 and 0. In Input mode, drag the blue marker to set x. Formula mode uses degrees for trigonometry, a fixed amplitude of 1 and a step of 0.05 in Frequency mode. Graph file exports omit debug nodes and their wires at the current level.
 
 ---
 
@@ -1365,11 +1365,11 @@ Signal generator (debug): emits a test waveform y = f(x)*amp. setMode picks manu
 
 **说明（中文）**
 
-信号探针（调试）：把输入值原样透传，同时在节点内画该信号的历史波形（windowSize 默认 50，autoScale 自动缩放）。双击节点可冻结画面。它的输出引脚不渲染、不可连线——只作监视用。导出封装子图时自动滤除。各图编辑器均可用。
+将信号接到「输入」，查看当前值和最近的波形。窗口默认显示 50 个样本，可在 2 到 100 之间调整。自动缩放默认开启，关闭后纵轴固定为 −10 到 10。普通编辑器中，双击探针可冻结本机的读数和波形，再次双击恢复采样。冻结不影响图的运行或其他玩家。求值器把输入原值传给客户端显示，编辑器不提供可接线的输出引脚。导出图文件时会略去当前层的调试节点及其连线。
 
 **Description (English)**
 
-Signal probe (debug): passes the input through unchanged while plotting its history inside the node (windowSize defaults to 50; autoScale on). Double-click the node to freeze the view. Its output pin is neither rendered nor wireable — it is a monitor only. Dropped automatically when exporting an encapsulation. Available in every graph editor.
+Connect a signal to the input to see its current value and recent waveform. The chart shows 50 samples by default. Set Window to display between 2 and 100 samples. AutoScale is on by default. Turning it off fixes the vertical axis at −10 to 10. In the regular editor, double-click the probe to freeze the local reading and waveform. Double-click again to resume sampling. The graph keeps running and other players are unaffected. The evaluator forwards the input value to the display. The editor offers no output pin for wiring. Graph file exports omit debug nodes and their wires at the current level.
 
 ---
 
