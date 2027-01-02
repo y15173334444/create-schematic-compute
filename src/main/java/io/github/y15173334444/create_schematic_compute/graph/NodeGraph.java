@@ -287,7 +287,9 @@ public class NodeGraph {
             && (to.type == NodeType.ENCAP_OUTPUT || to.isChannelNode() || PinId.typeOf(target) == to.inputType(t));
     }
 
-    static boolean touchesEncap(GraphNode from, GraphNode to) {
+    /** 引脚校验和服务端回显覆盖同一批封装内外线。
+     *  Pin validation and ordered server echoes cover the same inner and outer wires. */
+    public static boolean touchesEncap(GraphNode from, GraphNode to) {
         return isEncap(from) || isEncap(to);
     }
 

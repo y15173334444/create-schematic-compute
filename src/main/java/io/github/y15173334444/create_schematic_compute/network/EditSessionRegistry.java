@@ -327,24 +327,24 @@ public final class EditSessionRegistry {
             new GraphEditOpSyncPacket(GraphEditCorrection.reject(graph, refused, actor.getUUID())));
     }
 
-    /** 两个编辑者都能预览换源。让发起者也按服务端顺序看到最终来源和后续拆线。
-     *  Both editors can preview a swap. Echo output edits in server order, including subsequent removals. */
-    static boolean echoOutputWire(NodeGraph target, GraphOp op) {
-        if (op.ownerNodeId() < 0 || (op.type() != OpType.ADD_CONN && op.type() != OpType.REMOVE_CONN)) return false;
-        var port = target.findNode(op.toId());
-        return port != null && port.type == NodeType.ENCAP_OUTPUT;
+    /** 换源回显可能晚于本地撤销，重新裁掉已恢复的外线。内外接线与拆线都按服务端顺序回显。
+     *  A late swap can prune a locally restored wire. Echo both sides of the boundary in server order. */
+    static boolean echoBoundaryWire(NodeGraph target, GraphOp op) {
+        return (op.type() == OpType.ADD_CONN || op.type() == OpType.REMOVE_CONN)
+            && NodeGraph.touchesEncap(target.findNode(op.fromId()), target.findNode(op.toId()));
     }
 
-    /** 异型并发接线时，另一人的定型线可能因本地预览而无法落下。拒绝后只重放该口的现存线。
-     *  A conflicting local preview can block a peer's accepted wire. Replay only that port after rejection. */
+    /** 本地预览可能挡住对端的定型线或目标口的实际来源。被拒后按稳定身份只重放受影响的线。
+     *  A preview can block a peer's type constraint or winning driver. Replay affected wires by stable ID. */
     static void replayPortWires(NodeGraph target, GraphOp op, java.util.function.Consumer<GraphOp> send) {
-        if (op.ownerNodeId() < 0 || op.type() != OpType.ADD_CONN) return;
+        if (op.type() != OpType.ADD_CONN || !echoBoundaryWire(target, op)) return;
         var from = target.findNode(op.fromId());
         boolean input = from != null && from.type == NodeType.ENCAP_INPUT;
-        boolean output = echoOutputWire(target, op);
-        if (!input && !output) return;
+        var to = target.findNode(op.toId());
+        var pins = GraphOp.parseConnPinIds(op.stringValue());
+        int slot = to == null ? -1 : pins != null && pins[1] != null ? to.inputPinIndex(pins[1]) : op.toPin();
         for (var wire : target.connections) {
-            if ((input && wire.fromId == op.fromId()) || (output && wire.toId == op.toId())) {
+            if ((input && wire.fromId == op.fromId()) || (wire.toId == op.toId() && wire.toPin == slot)) {
                 send.accept(GraphOp.addConn(op.graphPos(), op.ownerNodeId(), wire.fromId, wire.fromPin,
                     wire.toId, wire.toPin, wire.fromPinId, wire.toPinId, op.actor()));
             }
@@ -539,7 +539,7 @@ public final class EditSessionRegistry {
         );
         var syncPkt = new GraphEditOpSyncPacket(broadcastOp);
         var editorsOuter = getEditors(level, pos);
-        boolean echoWire = echoOutputWire(targetGraph, op);
+        boolean echoWire = echoBoundaryWire(targetGraph, op);
         for (var editorId : editorsOuter) {
             if (editorId.equals(actor.getUUID()) && !echoWire) continue;
             var editorPlayer = level.getServer().getPlayerList().getPlayer(editorId);
