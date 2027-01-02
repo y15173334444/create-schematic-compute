@@ -333,13 +333,11 @@ public class GraphEvaluator implements EvaluatorObservationView {
     /** 通用参数引脚：连线值临时覆盖 node.params（evalExt 入口统一应用，eval 档随行消费）。
      *  Generic parameter pins: wired values temporarily override node.params
      *  (applied uniformly at the evalExt entry; the eval tier consumes them along).
-     *  <p>参数引脚排在功能引脚之后；FORMULA 的 warm 参数无引脚（编辑区按钮，刀5 决策），
-     *  不参与连线覆盖。注意：覆盖通过替换 node.params 实现，断开连线后原默认值需
-     *  重新编辑才会恢复（与旧 eval() 行为一致）。</p>
-     *  <p>Param pins come after the functional inputs; FORMULA's warm param has no pin
-     *  (edit-panel button, knife-5 decision) and never participates. Note: the override
-     *  replaces node.params, so after un-wiring the original default returns only when
-     *  re-edited — same behavior as the old eval() path.</p>
+     *  <p>参数引脚排在功能引脚之后。FORMULA 的 warm 参数无引脚。连线只覆盖参数副本，
+     *  evalExt 求值后恢复原数组，断线后使用手填值。</p>
+     *  <p>Parameter pins follow the functional inputs. FORMULA's warm setting has no pin.
+     *  Wires override a copy. evalExt restores the original array after evaluation, so removing
+     *  a wire brings back the manually entered value.</p>
      *
      * @param node 目标节点 / the target node
      * @return 是否发生了覆盖 / whether any wired override occurred

@@ -30,11 +30,11 @@
 
 **说明（中文）**
 
-常量源：输出一个可编辑的数值供其他节点读取。展开节点后可直接在编辑框输入值，也可以从上游接线实时改写（接线后编辑框隐藏）；新建默认值为 1。适合做基准/系数，或临时把一段表达式结果改写为常数值。
+常量默认输出 1。展开后在「值」里输入数字，按回车确认。给「值」旁的小方块接线，数字框会隐藏，输出改用线上的数。删线后恢复手填值。例如手填 7.5，接入 12 时输出 12，删线后又输出 7.5。
 
 **Description (English)**
 
-Constant source: outputs an editable number for other nodes to read. Expand the node to type a value, or wire an upstream signal to override it live (the edit box hides once wired); new nodes default to 1. Good for baselines and coefficients, or pinning an expression's output to a fixed value.
+A constant starts at 1. Expand it, type a number in Value and press Enter. Wiring the square beside Value hides the field and overrides the saved number. For example, set Value to 7.5 and wire in 12 to output 12. Remove the wire to get 7.5 back.
 
 ---
 
@@ -45,11 +45,11 @@ Constant source: outputs an editable number for other nodes to read. Expand the 
 
 **说明（中文）**
 
-红石输入：按频率键从 Create 的红石链接网络读取信号强度（0-15）接入图内。编辑区的两个物品槽决定频率键——与配对的 REDSTONE_OUT 用相同的物品组合即可互通。
+红石输入从 Create 的红石链接网络读取同频信号，把 0 到 15 的强度送入图中。展开节点，依次点频率槽和快捷栏物品，选空格可清槽。物品不会消耗。两端的物品和左右顺序都要一致。把「信号」接到探针就能查看强度变化。
 
 **Description (English)**
 
-Redstone input: reads a signal strength (0-15) from Create's redstone-link network into the graph, keyed by frequency. The two item slots in its edit panel define the key — use the same pair of items as the matching REDSTONE_OUT.
+Redstone Input reads signal strength (0 to 15) from Create’s Redstone Link network. Expand the node, click a frequency slot and pick a hotbar item. This copies the item without consuming it. Pick an empty cell to clear the slot. Match both items in the same order at both ends. Connect signal to a probe to see changes over time.
 
 ---
 
@@ -60,11 +60,11 @@ Redstone input: reads a signal strength (0-15) from Create's redstone-link netwo
 
 **说明（中文）**
 
-红石输出：把图内数值写回 Create 的红石链接网络——先四舍五入、再钳到 0-15。两个物品槽决定频率键（与 REDSTONE_IN 配对）。
+红石输出把图中的数发往 Create 的红石链接网络，右侧没有输出引脚。输入先四舍五入，再限制在 0 到 15。接入 7.5 发出 8，接入 −3 和 18 分别发出 0 和 15。展开后点频率槽，从快捷栏选物品，选空格可清槽。两端的物品和左右顺序都要一致。
 
 **Description (English)**
 
-Redstone output: writes a graph value back to Create's redstone-link network, rounded and clamped to 0-15. The two item slots set the frequency key (pair them with a REDSTONE_IN).
+Redstone Output sends a graph value to Create’s Redstone Link network and has no output pin. It rounds the input, then limits the strength to 0 through 15. For example, 7.5 sends 8, −3 sends 0 and 18 sends 15. Expand the node, click a frequency slot and pick a hotbar item or an empty cell to clear it. Match both items in the same order at both ends.
 
 ---
 
