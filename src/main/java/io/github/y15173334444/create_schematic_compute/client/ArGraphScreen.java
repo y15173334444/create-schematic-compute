@@ -573,6 +573,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         finishLayoutEdits();
         finishPanelDrag();
         cursor.release();
+        tutorialFold.reset();   // 撤屏即取消手势：折算残点不得带进下一次开屏 / cancel the gesture: no fold state survives the screen
         ArPanelContentSurface.clearEditorPainter(panelId, editorPainter);
         if (view != null && (view.getPendingLocalOps() > 0 || holdsGraphReference())) {
             refresh = true;
@@ -656,18 +657,37 @@ public class ArGraphScreen extends AbstractGraphScreen {
             : new double[] {ArPanelViewMath.OFF_PANEL, ArPanelViewMath.OFF_PANEL};
     }
 
-    /** 教程拖拽折算：位置与增量都归面板内容画布（增量 = 相邻投影差，面板倾斜/缩放时跟手）；
-     *  出界冻结在最后转发点、重入零增量重锚（不跳变）。转发点同时锁悬停——线头与提示
-     *  跟着画面冻结，逐帧重算不得写哨兵。 / Tutorial drags fold into panel-canvas coordinates
-     *  (deltas are differences of consecutive projections, so a tilted or scaled panel tracks).
-     *  Off-panel freezes at the last forwarded point and re-entry re-anchors with zero delta —
-     *  no jump. The forwarded point also latches hover, freezing the wire tip and hints with
-     *  the frame — the per-frame recompute must never write the sentinel mid-gesture. */
+    /** 教程按下折算：画布内按下以当次投影锚定折算器并更新悬停；屏外按下作废旧锚点，
+     *  上一手势的残点不得泄漏进新手势。 / Tutorial press folding: an on-canvas press anchors
+     *  the fold at its projection and updates hover; an off-canvas press voids the old anchor
+     *  so the previous gesture's stale point can never leak into a new one. */
+    @Override
+    protected double[] tutorialPress(double mx, double my) {
+        ArPanelHit hit = tutorialHit(mx, my);
+        if (hit != null && hit.onContent()) {
+            tutorialFold.anchor(hit.cx(), hit.cy());
+            hoverX = hit.cx();
+            hoverY = hit.cy();
+            return new double[] {hit.cx(), hit.cy()};
+        }
+        tutorialFold.reset();
+        return new double[] {ArPanelViewMath.OFF_PANEL, ArPanelViewMath.OFF_PANEL};
+    }
+
+    /** 教程拖拽折算：位置 = 当次投影（绝对坐标随鼠标重对齐，接线点得到点得到），增量 = 相邻
+     *  投影差（倾斜/缩放跟手）、出界或重入后归零（平移不跳、偏移不积累）。出界冻结在最后有效
+     *  点；转发点同时锁悬停——线头冻结而非消失，逐帧重算不得写哨兵。 / Tutorial drags fold
+     *  into panel-canvas coordinates: the position is the current projection (absolute targets
+     *  re-align to the mouse, so wire drops land on their pins), and deltas are differences of
+     *  consecutive projections — zeroed after an off-panel gap (pans never jump, offsets never
+     *  accumulate). Off-panel freezes at the last valid point; the forwarded point also latches
+     *  hover so the wire tip freezes instead of vanishing — the per-frame recompute must never
+     *  write the sentinel mid-gesture. */
     @Override
     protected double[] tutorialDrag(double mx, double my, double dx, double dy) {
         ArPanelHit hit = tutorialHit(mx, my);
         boolean on = hit != null && hit.onContent();
-        double[] folded = tutorialFold.drag(on, on ? hit.cx() : 0, on ? hit.cy() : 0, dx, dy);
+        double[] folded = tutorialFold.drag(on, on ? hit.cx() : 0, on ? hit.cy() : 0);
         if (folded != null) {
             hoverX = folded[0];
             hoverY = folded[1];
@@ -675,13 +695,16 @@ public class ArGraphScreen extends AbstractGraphScreen {
         return folded;
     }
 
-    /** 松手点 = 折算器的最后转发点（安全松手，绝无哨兵进编辑坐标）；从未上过画布才回哨兵。
-     *  The release lands on the fold's last forwarded point (a safe release — the sentinel is
-     *  never an edit coordinate); the sentinel only covers a pointer that never reached the canvas. */
+    /** 松手 = 当次有效命中；出界松手取最后有效点（安全松手，绝无哨兵进编辑坐标）；从未上过
+     *  画布才回哨兵。折算器随松手复位。 / The release lands on the current valid hit, or the
+     *  last valid point when off panel (a safe release — the sentinel is never an edit
+     *  coordinate); the sentinel only covers a pointer that never reached the canvas. The fold
+     *  resets with the release. */
     @Override
     protected double[] tutorialReleasePoint(double mx, double my) {
-        double[] point = tutorialFold.release();
-        tutorialFold.reset();
+        ArPanelHit hit = tutorialHit(mx, my);
+        boolean on = hit != null && hit.onContent();
+        double[] point = tutorialFold.release(on, on ? hit.cx() : 0, on ? hit.cy() : 0);
         return point != null ? point : new double[] {ArPanelViewMath.OFF_PANEL, ArPanelViewMath.OFF_PANEL};
     }
 

@@ -435,7 +435,10 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
 
     @Override public final boolean mouseClicked(double mx, double my, int btn) {
         interacted = true;
-        double[] pointer = tutorial.active() ? tutorialPointer(mx, my) : new double[] {mx, my};
+        // 按下走 tutorialPress（锚定折算起点），滚轮仍走 tutorialPointer——滚轮不得重新锚定。
+        // Presses go through tutorialPress (which anchors the fold); the wheel keeps
+        // tutorialPointer — scrolling must never re-anchor.
+        double[] pointer = tutorial.active() ? tutorialPress(mx, my) : new double[] {mx, my};
         if (tutorial.click(pointer[0], pointer[1], btn, width, height)) return true;
         // 运镜录制期间**所有点击都吞掉**（含侧栏隐藏后那块区域）：唯一取消入口是 Esc，
         // 避免观众/录制者点窗口聚焦时误触而被提前结束。
@@ -708,6 +711,13 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
      *  window-GUI coords onto the panel content canvas (an OFF_PANEL sentinel off-panel — no
      *  tutorial hit there). */
     protected double[] tutorialPointer(double mx, double my) { return new double[] {mx, my}; }
+
+    /** 教程按下折算 [x, y]：画布内按下在此锚定拖拽折算并更新悬停；屏外按下作废旧锚点（上一手势
+     *  的残点不得泄漏）。滚轮不走此钩子（不得重新锚定）。默认恒等。 / Tutorial press folding
+     *  [x, y]: an on-canvas press anchors the drag fold and updates hover here; an off-canvas
+     *  press voids the old anchor (the previous gesture's stale point must not leak). The wheel
+     *  never comes through here (it must not re-anchor). Identity by default. */
+    protected double[] tutorialPress(double mx, double my) { return new double[] {mx, my}; }
 
     /** 教程拖拽折算 [x, y, dx, dy]：位置与增量都归画布局部坐标（增量 = 相邻投影差）；null =
      *  出界冻结（本次不转发）。普通编辑器恒等——窗口坐标即画布坐标。 / Tutorial drag folding
