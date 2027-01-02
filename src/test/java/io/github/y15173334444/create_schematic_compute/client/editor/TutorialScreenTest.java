@@ -313,6 +313,93 @@ class TutorialScreenTest {
     }
 
     @Test
+    void editingAndResizingThePracticeCommentLeavesBothGraphLevelsIntact() throws Exception {
+        EditPanelUploadRoundTripTest.bootstrapHeadlessGui();
+        for (boolean child : List.of(false, true)) {
+            var s = new EditorScreen();
+            var ed = s.editor;
+            ed.setNodeFilter(BlockNodeAllowances.BLUEPRINT::allows);
+            if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
+            var graph = ed.getGraph();
+            var note = graph.addNode(NodeType.COMMENT, 15, 40);
+            note.displayText = "Existing\nnotes\non\nthe\nlive\ngraph";
+            note.commentWidth = 184;
+            note.commentHeight = 56;
+            note.commentScrollOff = 2;
+            note.commentBgColor = 0xFF132637;
+            note.commentBorderColor = 0xFF6091AB;
+            note.commentTextColor = 0xFFF1EABA;
+            ed.selectedNode = note;
+            ed.selectedNodes.add(note);
+            ed.camX = -47;
+            ed.camY = 32;
+            ed.zoom = 1.25f;
+            var before = s.graph.save(null);
+
+            var target = TutorialController.resolve(false, note.id, note.type, null, ed.nodeFilter);
+            assertNotNull(target);
+            s.tutorial.open(false, target.course());
+            var lesson = s.tutorial.lesson();
+            lesson.advance();
+            lesson.skipDemo();
+            lesson.advance();
+            lesson.practice();
+            assertEquals(PANEL_START, lesson.phase());
+
+            // 辅助面板只提供坐标，所有输入都从实际屏幕进入。
+            // Use a second panel only for geometry. Send every input through the screen.
+            var panel = new TutorialCommentPanel(s);
+            panel.layout(new TutorialUi.Layout(s.width, s.height).canvas());
+            panel.sync(lesson);
+            doubleClick(s, panel.attention());
+            assertEquals(PANEL_PRACTICE, lesson.phase());
+            assertEquals(0, lesson.panelStep());
+            for (int key : List.of(GLFW_KEY_W, GLFW_KEY_SPACE, GLFW_KEY_1, GLFW_KEY_ENTER, GLFW_KEY_2)) {
+                assertTrue(s.keyPressed(key, 0, 0));
+                if (key != GLFW_KEY_ENTER) assertTrue(s.charTyped((char) key, 0));
+                assertTrue(s.keyReleased(key, 0, 0));
+            }
+            assertEquals(0, lesson.panelStep());
+            doubleClick(s, panel.attention());
+            assertEquals(PANEL_PRACTICE, lesson.phase());
+            assertEquals(1, lesson.panelStep());
+            panel.sync(lesson);
+            var handle = panel.attention();
+            var goal = panel.target();
+            int x = goal.right() + 2, y = goal.bottom() + 2;
+            assertTrue(s.mouseClicked(handle.x(), handle.y(), 0));
+            assertTrue(s.mouseDragged(x, y, 0, x - handle.x(), y - handle.y()));
+            assertTrue(s.mouseReleased(x, y, 0));
+            assertEquals(PANEL_PASSED, lesson.phase());
+
+            assertTrue(s.keyPressed(GLFW_KEY_ESCAPE, 0, 0));
+            assertTrue(s.keyReleased(GLFW_KEY_ESCAPE, 0, 0));
+            assertFalse(s.tutorial.active());
+            assertSame(graph, ed.getGraph());
+            assertEquals(child, ed.isInSubGraph());
+            assertSame(note, ed.selectedNode);
+            assertEquals(Set.of(note), ed.selectedNodes);
+            assertEquals(-47, ed.camX);
+            assertEquals(32, ed.camY);
+            assertEquals(1.25f, ed.zoom);
+            assertEquals(before, s.graph.save(null));
+            assertEquals(2, note.commentScrollOff);
+            assertEquals(0, s.inputs);
+            assertEquals(0, s.closes);
+            assertTrue(s.sent.isEmpty());
+            assertEquals(0, ed.history.undoDepth());
+            assertFalse(ed.hasUnsentEdits());
+        }
+    }
+
+    private static void doubleClick(EditorScreen s, WireGeometry.Pt point) {
+        for (int i = 0; i < 2; i++) {
+            assertTrue(s.mouseClicked(point.x(), point.y(), 0));
+            assertTrue(s.mouseReleased(point.x(), point.y(), 0));
+        }
+    }
+
+    @Test
     void splitPracticeNeverTouchesTheExistingGeneratorOrProbe() {
         var s = new EditorScreen();
         var source = s.graph.addNode(NodeType.DEBUG_SIGNAL_GEN, 15, 40);

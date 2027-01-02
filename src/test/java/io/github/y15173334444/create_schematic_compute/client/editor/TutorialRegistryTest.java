@@ -131,6 +131,23 @@ class TutorialRegistryTest {
     }
 
     @Test
+    void commentLessonRespectsTheCanvasAndLibraryFiltersOnAllTwelveHosts() {
+        var type = NodeType.COMMENT;
+        assertSame(CommentTutorial.COURSE, TutorialRegistry.builtIn(type));
+        TutorialGraphs.validate(CommentTutorial.COURSE, type.id);
+        for (boolean library : List.of(false, true)) {
+            int id = library ? 0 : 7;
+            assertNull(TutorialController.resolve(library, id, type, null, null));
+            assertNull(TutorialController.resolve(library, id, type, null, t -> t != type));
+            var expected = new TutorialHold.Target(library, id, CommentTutorial.COURSE);
+            for (var host : List.of(BLUEPRINT, PROGRAM_COMPUTER, CNC_GEARBOX, KINETIC_GAUGE, CONTROL_SEAT,
+                    SENSOR, MONITOR, RADAR, SPEED_PROXY, TRANSMISSION, AMPLIFIER, SPEAKER)) {
+                assertEquals(expected, TutorialController.resolve(library, id, type, null, host::allows), host.hostKey());
+            }
+        }
+    }
+
+    @Test
     void addonsCanUseMathHelpersButCannotReplaceTheirLessons() {
         var helper = new Node("diff", "interp", 0);
         var nodes = List.of(helper, TARGET);
@@ -147,7 +164,7 @@ class TutorialRegistryTest {
                 NodeType.KEYBOARD, NodeType.MOUSE_JOYSTICK, NodeType.VIEW_ANGLE, NodeType.MOUSE_BUTTON,
                 NodeType.GAMEPAD_JOYSTICK, NodeType.GAMEPAD_BUTTON, NodeType.GAMEPAD_TRIGGER, NodeType.DEBUG_PROBE,
                 NodeType.WORLD_VIEW, NodeType.ATTITUDE, NodeType.FORWARD, NodeType.ACCELERATION, NodeType.VELOCITY,
-                NodeType.SPLIT, NodeType.DEBUG_SIGNAL_GEN, NodeType.RELAY_A, NodeType.RELAY_B,
+                NodeType.SPLIT, NodeType.DEBUG_SIGNAL_GEN, NodeType.RELAY_A, NodeType.RELAY_B, NodeType.COMMENT,
                 NodeType.TEXT, NodeType.DATA, NodeType.IMAGE, NodeType.IMAGE_SEQUENCE, NodeType.HUD_PITCH_LADDER,
                 NodeType.ENCAPSULATION, NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT, NodeType.TARGET_OUT, NodeType.TX_OUT,
                 NodeType.MOVE, NodeType.ROTATE, NodeType.WAIT, NodeType.CLUTCH, NodeType.ENCODER,
