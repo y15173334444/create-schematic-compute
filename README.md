@@ -111,7 +111,7 @@
 
 | Feature / 功能 | Description / 说明 |
 |----------------|-------------------|
-| 🎚️ Target RPM / 目标转速 | Scroll-set absolute output RPM; graph TX_OUT node overrides while running / 滚轮设定绝对输出转速，图运行时由 TX_OUT 节点接管 |
+| 🎚️ Target RPM / 目标转速 | A running graph with a Target Speed node takes control, even at zero. Otherwise the scroll wheel sets the target. / 图运行且有目标转速节点时由节点接管，目标为 0 也一样。其余情况使用滚轮设定值。 |
 | 🔀 Face-Relative Direction / 面相对转向 | Output CW/CCW follows the placed face, creative-motor style / 输出逆/顺随放置面（创造马达同款语义） |
 | ↕️ 3-Axis Placement / 三向放置 | Horizontal or vertical in-line placement; wrench on side face rotates the axis / 水平/竖直线上放置，扳手点侧面换轴 |
 | ⚙️ Bearing Visuals / 轴承动画 | Two independent shaft stubs: input follows network, output follows target / 两端独立轴头动画：输入随网络、输出随目标 |
@@ -441,7 +441,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 
 | Node / 节点 | Description / 说明 |
 |-------------|-------------------|
-| Target Speed / 目标转速 | Passthrough desired output RPM; the rev toggle negates it and the host transmission writes the target / 透传期望输出转速，rev 取反，宿主变速器写入目标 |
+| Target Speed / 目标转速 | Reverse negates the input. The output pin keeps the signed decimal RPM. [See how the transmission rounds and limits its target](docs/node-tutorial-design.md#目标转速). / 反转时输入取相反数，右侧引脚保留符号和小数。[在教程中对照变速器取整、限幅后的目标](docs/node-tutorial-design.md#目标转速)。 |
 | Move / 移动 | Command stack: rising edge enqueues "move N meters" (value = param, wire-overridable) / 指令栈：上升沿入队「移动 N 米」（数值=参数，可连线覆盖） |
 | Rotate / 转动 | Command stack: rising edge enqueues "rotate N degrees" / 指令栈：上升沿入队「转动 N 度」 |
 | Wait / 等待 | Command stack: rising edge enqueues "wait N ticks" / 指令栈：上升沿入队「等待 N 刻」 |
@@ -642,7 +642,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
-| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 79 built-in lessons ([Node Guide entries 4–82](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 79 门内置课程（[节点指南第 4–82 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
+| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 80 built-in lessons ([Node Guide entries 4–83](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 80 门内置课程（[节点指南第 4–83 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |

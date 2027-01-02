@@ -214,13 +214,10 @@ public class NodeGraph {
         return nodeMap.get(id);  // O(1) 查找  /  O(1) lookup
     }
 
-    /** 存储序中首个指定类型的节点 id；无则 -1。
-     *  变速器用它挑「谁在驱动目标」（首个 TX_OUT），并让**代理态判定与目标取值同源**
-     *  —— 两条路径各写一遍遍历就会漂移成「盒里写(代理)、实际听滚轮」。
-     *  Id of the first node of the given type in storage order, or -1 when absent. The
-     *  transmission uses it to pick which node drives the target (first TX_OUT) and to keep the
-     *  proxy flag and the target value derived from the SAME decision — two hand-rolled scans
-     *  would drift into "the box says proxied, the wheel still wins". */
+    /** 仅在当前图中按存储顺序查找首个指定类型的节点 ID，无则返回 -1。
+     *  变速器等需要考虑封装子图的宿主使用 {@link ScopedNode#first}。
+     *  Return the first matching node ID in this graph in storage order, or -1 if absent.
+     *  Hosts such as the transmission use {@link ScopedNode#first} to include encapsulated graphs. */
     public int firstNodeIdOfType(NodeType type) {
         for (var n : nodes) {
             if (n.type == type) return n.id;

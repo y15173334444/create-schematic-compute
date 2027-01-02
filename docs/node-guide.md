@@ -1260,11 +1260,11 @@ Radar graphs only. The outputs give world X, Y, Z, target ID and straight-line d
 
 **说明（中文）**
 
-目标转速：可编程变速器（Programmable Transmission）图专用。把输入 rpm 四舍五入并钳到服务器最大转速（默认 +/-256）后写到输出轴；图停止时回落为滚轮设定值。编辑区「正转/反转」按钮在输出上取反。图中存在多张时只取遍历到的第一张生效。仅变速器图。
+仅用于可编程变速器。正转时原样传递输入转速，反转时取相反数。右侧引脚可继续接线，保留带符号的浮点转速。图运行时，变速器按存储顺序选取首个目标转速节点，先查主图，再依次查各封装子图。变速器取最接近该输出的整数（等距时取较大者），再按服务器最大转速限幅。选中的节点即使输入未接线也会接管，目标为 0。接管时滚轮不可调，值盒显示已应用目标的绝对值。图停止或没有目标转速节点时使用滚轮设定值。
 
 **Description (English)**
 
-Target RPM: programmable-transmission graphs only. Rounds the input rpm, clamps it to the server's max rotation speed (default +/-256) and drives the output shaft; when the graph stops it falls back to the wheel setting. The Forward/Reverse button negates the output. If several TX_OUT nodes exist, only the first in traversal order acts. Transmission graphs only.
+Programmable Transmission only. Forward passes RPM through and Reverse negates it. The right pin carries signed floating-point RPM to other nodes. While the graph runs, the transmission selects the first Target Speed node in storage order, searching the main graph first, then the subgraphs. It rounds the selected output to the nearest integer (ties toward positive infinity), then clamps it to the server speed limit. The selected node controls the target even with an unwired input, which gives zero. During graph control, the wheel is disabled and the value box shows the magnitude of the applied target. Stopping the graph or removing all Target Speed nodes restores the wheel setting.
 
 ---
 
