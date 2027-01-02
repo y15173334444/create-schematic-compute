@@ -44,9 +44,10 @@ class IsolatedPreviewGraphTest {
     @Test
     void audioLessonsKeepTheirExampleBandLocalDespiteAConflictingRealBus() {
         NodeGraph.setSignalBus(SignalBus.PORT);
-        SignalBus.setBandTypes("drive", Map.of("sound", PinType.VEC3));
+        var live = Map.of("sound", PinType.VEC3, "left", PinType.FLOAT, "rpm", PinType.AUDIO);
+        SignalBus.setBandTypes("drive", live);
         int stamp = SignalBus.bandTypeStamp("drive");
-        for (var type : new NodeType[]{NodeType.AMP, NodeType.WSHAPE, NodeType.CHANNEL}) {
+        for (var type : new NodeType[]{NodeType.AMP, NodeType.WSHAPE, NodeType.CHANNEL, NodeType.SPEAKER_PLAY}) {
             var lesson = new TutorialLesson(TutorialRegistry.builtIn(type));
             var canvas = new TutorialCanvas(null, lesson.course());
             lesson.skipPanel();
@@ -58,8 +59,14 @@ class IsolatedPreviewGraphTest {
             assertEquals("drive", bus.signalName);
             assertEquals("audio:sound", bus.outputPinId(0));
             assertEquals(PinType.AUDIO, NodeRenderer.displayedOutputType(preview, bus, 0));
+            if (type == NodeType.SPEAKER_PLAY) {
+                assertEquals("audio:left", bus.outputPinId(1));
+                assertEquals("float:rpm", bus.outputPinId(2));
+                assertEquals(PinType.AUDIO, NodeRenderer.displayedOutputType(preview, bus, 1));
+                assertEquals(PinType.FLOAT, NodeRenderer.displayedOutputType(preview, bus, 2));
+            }
             assertEquals(lesson.course().initial().size() + lesson.course().demo().size(), preview.connections.size());
-            assertEquals(PinType.VEC3, SignalBus.bandType("drive", "sound"));
+            assertEquals(live, SignalBus.getBandTypes("drive"));
             assertEquals(stamp, SignalBus.bandTypeStamp("drive"));
         }
     }

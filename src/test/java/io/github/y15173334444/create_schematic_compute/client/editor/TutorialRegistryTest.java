@@ -8,6 +8,7 @@ import io.github.y15173334444.create_schematic_compute.api.client.CustomNodeTuto
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
 import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
+import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -171,49 +172,43 @@ class TutorialRegistryTest {
 
     @Test
     void musicRequiresAnAmplifierEvenForExistingCanvasNodes() {
-        var course = TutorialRegistry.builtIn(NodeType.MUSIC);
-        assertSame(InputTutorials.course(NodeType.MUSIC), course);
-        TutorialGraphs.validate(course, NodeType.MUSIC.id);
-        for (boolean library : List.of(false, true)) {
-            int id = library ? 0 : 7;
-            assertEquals(new TutorialHold.Target(library, id, course),
-                TutorialController.resolve(library, id, NodeType.MUSIC, null, AMPLIFIER::allows));
-            assertNull(TutorialController.resolve(library, id, NodeType.MUSIC, null, null));
-            for (var host : List.of(BLUEPRINT, PROGRAM_COMPUTER, CNC_GEARBOX, KINETIC_GAUGE, CONTROL_SEAT,
-                    SENSOR, MONITOR, RADAR, SPEED_PROXY, TRANSMISSION, SPEAKER))
-                assertNull(TutorialController.resolve(library, id, NodeType.MUSIC, null, host::allows), host.hostKey());
-        }
+        assertAudioHosts(NodeType.MUSIC, InputTutorials.course(NodeType.MUSIC), AMPLIFIER);
     }
 
     @Test
     void amplifierLessonRequiresAnAmplifierComputerOrSpeakerOnBothEntryPaths() {
-        assertAudioHosts(NodeType.AMP, AmplifierTutorial.COURSE);
+        assertAudioHosts(NodeType.AMP, AmplifierTutorial.COURSE, AMPLIFIER, SPEAKER);
     }
 
     @Test
     void waveShaperUsesTheSameHostsWithoutOpeningTheBusToAddons() {
-        assertAudioHosts(NodeType.WSHAPE, WaveShaperTutorial.COURSE);
+        assertAudioHosts(NodeType.WSHAPE, WaveShaperTutorial.COURSE, AMPLIFIER, SPEAKER);
         reject(narration(List.of(TutorialGraphs.AUDIO_BUS, TARGET), List.of()));
     }
 
     @Test
     void channelSplitUsesAudioHostsAndKeepsItsShaperPrivateToTheLesson() {
-        assertAudioHosts(NodeType.CHANNEL, ChannelSplitTutorial.COURSE);
+        assertAudioHosts(NodeType.CHANNEL, ChannelSplitTutorial.COURSE, AMPLIFIER, SPEAKER);
         reject(narration(List.of(ChannelSplitTutorial.SHAPER, TARGET), List.of()));
     }
 
-    private static void assertAudioHosts(NodeType type, NodeTutorial course) {
+    @Test
+    void speakerPlayRequiresASpeakerEvenForExistingCanvasNodes() {
+        assertAudioHosts(NodeType.SPEAKER_PLAY, SpeakerPlayTutorial.COURSE, SPEAKER);
+    }
+
+    private static void assertAudioHosts(NodeType type, NodeTutorial course, NodeAllowance... allowed) {
         assertSame(course, TutorialRegistry.builtIn(type));
         TutorialGraphs.validate(course, type.id);
+        var hosts = List.of(allowed);
         for (boolean library : List.of(false, true)) {
             int id = library ? 0 : 7;
-            for (var host : List.of(AMPLIFIER, SPEAKER))
-                assertEquals(new TutorialHold.Target(library, id, course),
-                    TutorialController.resolve(library, id, type, null, host::allows), host.hostKey());
             assertNull(TutorialController.resolve(library, id, type, null, null));
             for (var host : List.of(BLUEPRINT, PROGRAM_COMPUTER, CNC_GEARBOX, KINETIC_GAUGE, CONTROL_SEAT,
-                    SENSOR, MONITOR, RADAR, SPEED_PROXY, TRANSMISSION))
-                assertNull(TutorialController.resolve(library, id, type, null, host::allows), host.hostKey());
+                    SENSOR, MONITOR, RADAR, SPEED_PROXY, TRANSMISSION, AMPLIFIER, SPEAKER)) {
+                var expected = hosts.contains(host) ? new TutorialHold.Target(library, id, course) : null;
+                assertEquals(expected, TutorialController.resolve(library, id, type, null, host::allows), host.hostKey());
+            }
         }
     }
 

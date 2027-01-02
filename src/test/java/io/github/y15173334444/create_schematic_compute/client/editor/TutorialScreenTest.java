@@ -562,6 +562,11 @@ class TutorialScreenTest {
     }
 
     @Test
+    void speakerPlayPracticePreservesTheLiveAudioWireInMainAndNestedGraphs() {
+        assertWiringIsolated(NodeType.SPEAKER_PLAY, BlockNodeAllowances.SPEAKER);
+    }
+
+    @Test
     void theTutorialCannotCaptureReleaseDuringAnEditorChartDrag() {
         var s = new EditorScreen();
         var chart = s.editor.chart;
@@ -584,7 +589,7 @@ class TutorialScreenTest {
             ed.setNodeFilter(host::allows);
             if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
             var graph = ed.getGraph();
-            boolean audio = type == NodeType.WSHAPE || type == NodeType.CHANNEL;
+            boolean audio = type == NodeType.WSHAPE || type == NodeType.CHANNEL || type == NodeType.SPEAKER_PLAY;
             var source = graph.addNode(audio ? NodeType.AMP : NodeType.CONST, 0, 0);
             source.params[0] = 25;
             var subject = graph.addNode(type, 160, 0);
