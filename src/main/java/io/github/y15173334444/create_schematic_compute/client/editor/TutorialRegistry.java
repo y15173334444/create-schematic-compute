@@ -99,6 +99,8 @@ public final class TutorialRegistry {
             case CLUTCH -> GearboxTutorials.CLUTCH;
             case ENCODER -> GearboxTutorials.ENCODER;
             case DEBUG_SIGNAL_GEN, DEBUG_PROBE -> InputTutorials.course(type);
+            case RELAY_A -> SwitchTutorials.RELAY_A;
+            case RELAY_B -> SwitchTutorials.RELAY_B;
             default -> null;
         };
     }

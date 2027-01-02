@@ -2,14 +2,15 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.Node;
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.Practice;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 
 import java.util.List;
 
 import static io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.Feedback.*;
 
-/** 方向、反相与逻辑门。每种接线都对应一个预设读数。
- *  Direction, inversion and logic gates. Each wiring has a scripted readout. */
+/** 方向、反相、逻辑门与继电器。每种接线都对应一个预设读数。
+ *  Direction, inversion, logic gates and relays. Each wiring has a scripted readout. */
 final class SwitchTutorials {
     private static final Node ONE = Node.constant("one", 0, 1);
 
@@ -18,6 +19,8 @@ final class SwitchTutorials {
     static final NodeTutorial GATE = gate();
     static final NodeTutorial OR = or();
     static final NodeTutorial TX_OUT = targetSpeed();
+    static final NodeTutorial RELAY_A = relay(NodeType.RELAY_A);
+    static final NodeTutorial RELAY_B = relay(NodeType.RELAY_B);
 
     private SwitchTutorials() {}
 
@@ -97,5 +100,27 @@ final class SwitchTutorials {
             s.scene(1, CORRECT, "correct", half, ONE),
             s.scene(1, ALTERNATE, "swapped", ONE, half),
             s.scene(1, ALTERNATE, "both_one", ONE, ONE));
+    }
+
+    // 两课固定同一对信号。触点空接和接 0.5 都选 A，练习仍要接上指定的常量。
+    // Hold both signals fixed. An open contact and 0.5 both select A, but practice requires the specified wire.
+    private static NodeTutorial relay(NodeType type) {
+        var s = new ControlTutorialScript(type);
+        var a = Node.constant("eight", 0, 8);
+        var b = Node.constant("negative", 0, -3);
+        var half = Node.constant("half", 0, 0.5f);
+        boolean dual = type == NodeType.RELAY_A;
+        String selectedA = dual ? "A 8 · B 0" : "8";
+        String selectedB = dual ? "A 0 · B -3" : "-3";
+        String line = TutorialUi.PREFIX + "line.relay.";
+        return new NodeTutorial(type.id, List.of(a, b, half, ONE, new Node(type.id, type.id, 1)),
+            List.of(s.wire(a, 0), s.wire(b, 1)), List.of(s.line("intro"), s.line("predict")),
+            List.of(s.demo(dual ? ONE : half, 2)), s.line("result"),
+            new Practice(s.line("invite"), s.line("task"), line + "fixed", line + "occupied"),
+            List.of(s.scene(selectedA, HINT, "empty", a, b),
+                s.scene(selectedB, RETRY, "eight", a, b, a),
+                s.scene(selectedA, RETRY, "negative", a, b, b),
+                s.scene(selectedA, dual ? RETRY : CORRECT, "half", a, b, half),
+                s.scene(selectedB, dual ? CORRECT : RETRY, "one", a, b, ONE)));
     }
 }

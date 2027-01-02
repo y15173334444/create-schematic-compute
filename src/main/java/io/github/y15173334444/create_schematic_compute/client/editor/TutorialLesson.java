@@ -54,7 +54,8 @@ final class TutorialLesson {
         var part = SignalTutorials.example(course);
         fixedWireHint = part != null ? "line.signal.fixed" : timing != null ? "line.timing.fixed"
             : course == InputTutorials.course(NodeType.SPLIT) ? "line.split.fixed"
-            : course == SpatialTutorials.POSE_CONVERT ? "line.pose_convert.fixed" : null;
+            : course == SpatialTutorials.POSE_CONVERT ? "line.pose_convert.fixed"
+            : course == SwitchTutorials.RELAY_A || course == SwitchTutorials.RELAY_B ? "line.relay.fixed" : null;
         scriptedPaths = fixedWireHint != null || course == AngleTutorials.DIRECTION
             || course == SpatialTutorials.POSITION || InputTutorials.contains(course) || DisplayTutorials.contains(course)
             || EncapTutorials.contains(course);
