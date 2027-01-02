@@ -360,13 +360,19 @@ public class ProgrammableTransmissionBlockEntity extends KineticBlockEntity
         if (control != null) {
             float max = AllConfigs.server().kinetics.maxRotationSpeed.get();
             float raw = host.evaluator.getNodeOutput(control.ownerNodeId(), control.node().id, 0);
-            raw = Float.isFinite(raw) ? raw : 0;
-            target = Mth.clamp(Math.round(raw), (int) -max, (int) max);
+            target = graphTargetRpm(raw, max);
             proxyControlled = true;
         } else {
             target = scrollTarget();
             proxyControlled = false;
         }
+    }
+
+    // 仅变速器目标需要取整和限幅。节点右侧引脚继续传递原始浮点转速。
+    // Round and clamp the transmission target only. Downstream nodes still see the raw float.
+    static int graphTargetRpm(float raw, float max) {
+        raw = Float.isFinite(raw) ? raw : 0;
+        return Mth.clamp(Math.round(raw), (int) -max, (int) max);
     }
 
     /** 缝 9（⑭ 前，共用尾段）：目标回填 + 对账 + 差分发包。
