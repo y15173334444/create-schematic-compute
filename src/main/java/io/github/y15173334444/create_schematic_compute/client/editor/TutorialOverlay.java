@@ -431,12 +431,30 @@ final class TutorialOverlay {
         canvas.captureRemote(canvasTag);
         tag.put("canvas", canvasTag);
         tag.putBoolean("history", history);
+        if (history) tag.putInt("historyOffset", historyOffset);
+        // 首次登场只传相对时钟（seek 语义）；旁观端绝不落本人偏好。 / The entrance crosses as a
+        // relative clock only (seek semantics) — the watcher's own preferences are never written.
+        if (entrance != null) tag.putInt("entranceMs", entrance.elapsedMillis());
     }
 
     void applyRemote(net.minecraft.nbt.CompoundTag tag) {
         lesson.applyRemote(tag.getCompound("lesson"));
         canvas.applyRemote(tag.getCompound("canvas"));
         history = tag.getBoolean("history");
+        historyOffset = Math.max(0, tag.getInt("historyOffset"));
+        if (tag.contains("entranceMs")) {
+            if (entrance == null) entrance = new TutorialEntrance();
+            // seek 进 preview：副本钉在操作者的时钟上，动画停在末帧也绝不自动揭幕（不越过操作者）。
+            // seek() switches on preview mode: the replica pins to the operator's clock and, even
+            // holding the last frame, never reveals the lesson on its own (never ahead of the operator).
+            entrance.seek(Math.clamp(tag.getInt("entranceMs"), 0, 6499));
+        } else if (entrance != null) {
+            // 操作者揭幕（跳过或演完）：只换画面。enterLesson 会写登场偏好，副本必须绕开。
+            // The operator revealed the lesson (skipped or finished): switch frames only.
+            // enterLesson writes the intro flag — the replica must bypass it.
+            entrance = null;
+            previous = Long.MIN_VALUE;
+        }
         // 对白行与课堂对齐后打字计时从零走本地语言文本。 / Align the line; typing restarts on the local translation.
         syncLine();
     }

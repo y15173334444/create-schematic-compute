@@ -31,6 +31,8 @@ public final class ArTutorialPresentation {
 
     private TutorialOverlay overlay;
     private String openKey;
+    /** 最近一次套用的快照（对象同源 = 未变化，跳过重放）。 / The last applied snapshot; identity means unchanged, so it is not replayed. */
+    private CompoundTag applied;
 
     // ── 课程键 / course keys ──
     // 内置 = 类型 id（信号链按 #n 顺延）；自定义 = custom:modid:node。按需解析、不缓存，
@@ -115,12 +117,21 @@ public final class ArTutorialPresentation {
                 reset();
                 return false;
             }
-            // 副本永不走首次登场（entrance=null）：登场与首见提示都属于玩家本人。
-            // The replica never replays the first-visit entrance — intro and hints belong to the player.
+            // 副本不在本地造首次登场（entrance=null）：登场本身随快照同步，提示仍属于玩家本人。
+            // The replica never creates a first-visit entrance locally: the entrance itself is
+            // synced through the snapshot, while hints stay the player's own.
             overlay = new TutorialOverlay(screen, false, course);
             openKey = key;
+            applied = null;
         }
-        overlay.applyRemote(tag);
+        // 只在快照变化时套用：逐帧重放会把本地平滑推进（演示时钟、拖线、回看滚动）反复
+        // 覆盖回上一包的值。 / Apply only when the snapshot changes: replaying every frame would
+        // keep overwriting local smoothing (demo clock, wire drags, transcript scroll) with the
+        // previous packet's values.
+        if (tag != applied) {
+            overlay.applyRemote(tag);
+            applied = tag;
+        }
         return true;
     }
 
@@ -128,7 +139,10 @@ public final class ArTutorialPresentation {
     public void reset() {
         overlay = null;
         openKey = null;
+        applied = null;
     }
+
+    TutorialOverlay overlay() { return overlay; }
 
     // ── 草稿节点字段 / draft node fields ──
     // 手调面板的可见值都落在这几个字段上（滑杆/开关写 params，物品槽写 itemParams，
