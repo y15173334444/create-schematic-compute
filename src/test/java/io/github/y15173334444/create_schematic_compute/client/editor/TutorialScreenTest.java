@@ -330,6 +330,49 @@ class TutorialScreenTest {
     }
 
     @Test
+    void debugLessonsKeepTheOriginalCurveAndFrozenProbeInBothGraphs() {
+        for (boolean child : List.of(false, true)) {
+            var s = new EditorScreen();
+            var ed = s.editor;
+            ed.setNodeFilter(BlockNodeAllowances.BLUEPRINT::allows);
+            if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
+            var graph = ed.getGraph();
+            var generator = graph.addNode(NodeType.DEBUG_SIGNAL_GEN, 15, 40);
+            generator.params[2] = .125f;
+            generator.curveY = new float[]{.25f, -.75f};
+            var probe = graph.addNode(NodeType.DEBUG_PROBE, 300, 40);
+            assertTrue(graph.addConnectionWithPinIds(generator.id, "float:0", probe.id, "float:0"));
+            probe.params[0] = 80;
+            probe.probeHistory[0] = 7;
+            probe.probeHead = probe.probeCount = 1;
+            probe.probeFrozen = true;
+            ed.camX = 17;
+            ed.camY = -32;
+            ed.zoom = .75f;
+            var before = s.graph.save(null);
+            for (var subject : List.of(generator, probe)) {
+                ed.selectedNode = subject;
+                var target = TutorialController.resolve(false, subject.id, subject.type, null, ed.nodeFilter);
+                assertNotNull(target);
+                completeWiringPractice(s, target.course());
+                assertSame(graph, ed.getGraph());
+                assertEquals(child, ed.isInSubGraph());
+                assertSame(subject, ed.selectedNode);
+                assertEquals(17, ed.camX);
+                assertEquals(-32, ed.camY);
+                assertEquals(.75f, ed.zoom);
+                assertEquals(before, s.graph.save(null));
+                // 探针历史和冻结状态不写入 NBT，需单独核对。
+                // History and freeze state are transient and need independent checks.
+                assertTrue(probe.probeFrozen);
+                assertEquals(1, probe.probeCount);
+                assertEquals(1, probe.probeHead);
+                assertEquals(7f, probe.probeHistory[0]);
+            }
+        }
+    }
+
+    @Test
     void radarPracticeLeavesTheLiveIdWireProbeAndCameraAlone() {
         for (boolean child : List.of(false, true)) {
             var s = new EditorScreen();
