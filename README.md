@@ -414,8 +414,8 @@ Global named-channel communication across computers. Like publish-subscribe mess
 <a id="node-reference--节点参考"></a>
 ## 🧩 Node Reference / 节点参考
 
-The [node guide](docs/node-guide.md) covers 101 nodes. The [full list of built-in types](docs/code-architecture.md#nodetype-enum) also includes 10 vector nodes.<br>
-[节点指南](docs/node-guide.md)收录 101 项。[内置节点完整列表](docs/code-architecture.md#nodetype-enum)还包括 10 种向量节点。
+The [node guide](docs/node-guide.md) covers [all 111 built-in types](docs/code-architecture.md#nodetype-enum), including the [10 vector nodes](docs/node-guide.md#102-向量常数--vec3-constant).<br>
+[节点指南](docs/node-guide.md)已覆盖[全部 111 种内置节点](docs/code-architecture.md#nodetype-enum)，含[第 102–111 项向量节点](docs/node-guide.md#102-向量常数--vec3-constant)。
 
 <details>
 <summary><b>📦 Values / 数值</b></summary>
@@ -649,6 +649,29 @@ In the regular editor, select nodes and press `C` to draw a comment box around t
 
 </details>
 
+<details>
+<summary><b>📐 Vectors / 向量</b> (Blueprint Computer, Program Computer, CNC Gearbox / 蓝图计算机、编程计算机、数控齿轮箱)</summary>
+
+A single vector wire carries X, Y and Z together. Use [Vec3 Join and Vec3 Split](docs/node-guide.md#103-向量合成--vec3-join) to switch between a vector and three numbers.<br>
+一根向量线同时传递 X、Y、Z。用[向量合成和向量拆分](docs/node-guide.md#103-向量合成--vec3-join)在一个向量和三路数值之间转换。
+
+| Node / 节点 | Description / 说明 |
+|---|---|
+| Vec3 Constant / 向量常数 | Enter three components. A wire overrides only its own field. / 手填三个分量，接线只覆盖对应分量。 |
+| Vec3 Join / 向量合成 | Combine three numbers in X, Y, Z order. / 按 X、Y、Z 顺序合成一个向量。 |
+| Vec3 Split / 向量拆分 | Read X, Y and Z separately. / 分别读取 X、Y、Z。 |
+| Vec3 Add / 向量加 | Add an offset to a position. / 给位置加上位移。 |
+| Vec3 Sub / 向量减 | Subtract B from A to get the displacement from B to A. / 用 A 减 B，求从 B 到 A 的位移。 |
+| Vec3 Scale / 向量缩放 | Multiply each component by k. A negative k reverses direction. / 每个分量都乘以 k，负数使方向反转。 |
+| Vec3 Dot / 点积 | Get one number. Perpendicular vectors give 0. / 输出一个数，垂直的两个向量点积为 0。 |
+| Vec3 Cross / 叉积 | Compute A × B. Swapping the inputs reverses a nonzero result. / 求 A × B，交换两端会让非零结果反向。 |
+| Vec3 Length / 向量长度 | Measure the straight-line distance of a displacement. / 求位移对应的直线距离。 |
+| Vec3 Normalize / 向量归一化 | Keep the direction and set the length to 1. Zero stays zero. / 保持方向，把长度变成 1。零向量仍为零向量。 |
+
+[Practice with all ten nodes](docs/node-tutorial-design.md#向量节点). Try X × Y and Y × X to see how the direction changes. / [练习十种向量节点](docs/node-tutorial-design.md#向量节点)。试试 X × Y 和 Y × X，观察结果的方向变化。
+
+</details>
+
 ---
 
 <a id="controls--操作指南"></a>
@@ -657,7 +680,7 @@ In the regular editor, select nodes and press `C` to draw a comment box around t
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
-| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 101 built-in lessons ([Node Guide entries 1–101](docs/node-guide.md#1-常量--constant)) or lessons supplied by addons. Click the dialogue or press Space to advance. Try overriding a Constant or tuning a Redstone Link with a sample hotbar. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 101 门内置课程（[节点指南第 1–101 项](docs/node-guide.md#1-常量--constant)）和附属提供的课程。点击对白或按空格推进。可以练习接线覆盖常量，或用示例快捷栏给红石输入和输出配频。控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
+| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 111 built-in lessons ([Node Guide entries 1–111](docs/node-guide.md#1-常量--constant)) or lessons supplied by addons. Click the dialogue or press Space to advance. Try overriding a Constant or tuning a Redstone Link with a sample hotbar. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 111 门内置课程（[节点指南第 1–111 项](docs/node-guide.md#1-常量--constant)）和附属提供的课程。点击对白或按空格推进。可以练习接线覆盖常量，或用示例快捷栏给红石输入和输出配频。控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |

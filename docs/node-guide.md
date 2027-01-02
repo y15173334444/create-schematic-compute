@@ -7,6 +7,7 @@
 
 - 求值仅发生在服务端，每个游戏 tick（20 Hz）一次；所有数值为 32 位浮点，未连线输入按 0。 / Evaluation runs only on the server, once per game tick (20 Hz); all values are 32-bit floats and unwired inputs read 0.
 - 布尔真值约定：除 BOOL（阈值 >0）外，一律 `> 0.5` 判高。 / Boolean truth: every node judges high at `> 0.5`, except BOOL which uses `> 0`.
+- 一根向量线传递 X、Y、Z 三个分量。未接线的向量输入按零向量处理。用[向量合成与拆分](#103-向量合成--vec3-join)在向量和三路数值之间转换。 / One vector wire carries X, Y and Z. An unwired vector input reads as the zero vector. Use [Vec3 Join and Split](#103-向量合成--vec3-join) to convert between a vector and three numbers.
 - 展开节点可编辑数值参数。多数数值参数还带有输入引脚，接线时以线上的值为准。 / Expand a node to edit its numeric parameters. Most have an input pin where a wire can override the manual value.
 - 角度单位：全模组统一为「度」。 / Angles: degrees throughout.
 - 引脚的 i18n 标签与节点名分别来自 `pin.*` / `node.*` lang 键；`guide.*` 键只承载本说明。 / Pin labels and node names come from the `pin.*` / `node.*` lang keys; `guide.*` keys carry only this copy.
@@ -1535,5 +1536,155 @@ Speaker Play is available only on a Speaker. It has one audio input and no outpu
 **Description (English)**
 
 AND outputs 1 only when A and B are both greater than 0.5. Otherwise it outputs 0. An unwired input reads 0. Exactly 0.5 and NaN both count as false. With A at 1 and B at 0.5, AND outputs 0 while OR outputs 1. You can feed in the outputs of Bool or comparison nodes. For more conditions, chain AND gates or use Formula. Hold W to practice wiring the same constant 1 to both A and B.
+
+---
+
+## 102. 向量常数 / Vec3 Constant
+
+- **枚举名 / Type**: `VEC3_CONST` · 稳定 id: `vec3_const`
+- **接口 / Interface**: 0 入 in → 1 出 out · 参数 params: `x, y, z`
+
+**说明（中文）**
+
+用一根向量线传递一组坐标。X、Y、Z 默认都是 0。展开节点，填入 X = 3、Y = 4，右侧「向量」输出 (3, 4, 0)。把常量 12 接到 Z 旁的小方块，只覆盖 Z，输出变为 (3, 4, 12)。删线后 Z 恢复手填值 0。蓝图计算机、编程计算机和数控齿轮箱都支持这十种向量节点。
+
+**Description (English)**
+
+Send three coordinates along one vector wire. X, Y and Z all start at 0. Expand the node and enter X = 3 and Y = 4. The Vec pin outputs (3, 4, 0). Wire a Constant set to 12 to the square beside Z. This overrides only Z, giving (3, 4, 12). Remove the wire to restore the manual Z value of 0. All ten vector nodes are available on the Blueprint Computer, Program Computer and CNC Gearbox.
+
+---
+
+## 103. 向量合成 / Vec3 Join
+
+- **枚举名 / Type**: `VEC3_JOIN` · 稳定 id: `vec3_join`
+- **接口 / Interface**: 3 入 in → 1 出 out
+
+**说明（中文）**
+
+把三路独立变化的数值合成一个向量。左侧从上到下是 X、Y、Z，分别接入 3、4、12，右侧就输出 (3, 4, 12)。哪一行留空，那个分量就取 0。例如只接 X 和 Z，可以让位移保持水平。
+
+**Description (English)**
+
+Combine three independent numbers into one vector. The inputs are X, Y and Z from top to bottom. Wire in 3, 4 and 12 respectively to get (3, 4, 12). Each unwired component defaults to 0. For horizontal movement, connect just X and Z.
+
+---
+
+## 104. 向量拆分 / Vec3 Split
+
+- **枚举名 / Type**: `VEC3_SPLIT` · 稳定 id: `vec3_split`
+- **接口 / Interface**: 1 入 in → 3 出 out
+
+**说明（中文）**
+
+把一个向量拆成三路数值。右侧从上到下是 X、Y、Z。练习中已接好 (3, 4, 12)。要查看高度，把中间的 Y 接到「信号探针」，读数为 4。改接 X 会读到 3，改接 Z 会读到 12。向量输入留空时，三路都输出 0。
+
+**Description (English)**
+
+Split a vector into three numbers. The outputs are X, Y and Z from top to bottom. The exercise starts with (3, 4, 12) connected. To check the height, wire the middle output, Y, to Signal Probe. It reads 4. Try X for 3 or Z for 12. With no vector connected, all three outputs read 0.
+
+---
+
+## 105. 向量加 / Vec3 Add
+
+- **枚举名 / Type**: `VEC3_ADD` · 稳定 id: `vec3_add`
+- **接口 / Interface**: 2 入 in → 1 出 out
+
+**说明（中文）**
+
+把位置接到 A，偏移量接到 B，得到移动后的位置。节点把两个向量的对应分量相加。例如 (3, 4, 0) 加 (1, 2, 3) 得到 (4, 6, 3)。交换 A、B，结果不变。只接一路时，输出就是接入的向量。
+
+**Description (English)**
+
+Connect a position to A and an offset to B to get the new position. The node adds matching components of the two vectors. For example, (3, 4, 0) plus (1, 2, 3) gives (4, 6, 3). Swapping A and B gives the same result. With only one input connected, that vector passes through unchanged.
+
+---
+
+## 106. 向量减 / Vec3 Sub
+
+- **枚举名 / Type**: `VEC3_SUB` · 稳定 id: `vec3_sub`
+- **接口 / Interface**: 2 入 in → 1 出 out
+
+**说明（中文）**
+
+求从起点到终点的位移时，把终点接到 A，起点接到 B。节点按分量计算 A − B。A 接 (3, 4, 0)、B 接 (1, 2, 3)，输出 (2, 2, −3)。交换两根线，位移反向，变为 (−2, −2, 3)。两点重合时输出零向量。
+
+**Description (English)**
+
+To find the displacement from a starting point to a destination, connect the destination to A and the start to B. The node computes A − B component by component. With (3, 4, 0) on A and (1, 2, 3) on B, the output is (2, 2, −3). Swapping the wires reverses the displacement to (−2, −2, 3). Identical points give the zero vector.
+
+---
+
+## 107. 向量缩放 / Vec3 Scale
+
+- **枚举名 / Type**: `VEC3_SCALE` · 稳定 id: `vec3_scale`
+- **接口 / Interface**: 2 入 in → 1 出 out
+
+**说明（中文）**
+
+把位移向量接到上方的「向量」，把一个数接到下方的 k。每个分量都乘以 k。输入 (3, 4, 0) 时，k 接 −2 会反向移动两倍距离，输出 (−6, −8, 0)。换成 0.5，沿原方向移动一半距离，输出 (1.5, 2, 0)。k 留空按 0 算，输出零向量。
+
+**Description (English)**
+
+Connect a displacement vector to the upper Vec pin and a number to the lower k pin. Each component is multiplied by k. With (3, 4, 0) and k = −2, the result is (−6, −8, 0), twice as far in the opposite direction. Set k to 0.5 for half the distance in the original direction, (1.5, 2, 0). An unwired k defaults to 0, giving the zero vector.
+
+---
+
+## 108. 点积 / Vec3 Dot
+
+- **枚举名 / Type**: `VEC3_DOT` · 稳定 id: `vec3_dot`
+- **接口 / Interface**: 2 入 in → 1 出 out
+
+**说明（中文）**
+
+要判断目标是否在前方，把朝向向量接到 A，从自身指向目标的位移接到 B。对应分量相乘再求和，得到一个浮点数。正数表示前方，负数表示后方。X 轴单位向量 (1, 0, 0) 与 Y 轴单位向量 (0, 1, 0) 互相垂直，点积为 0。任一路是零向量时也输出 0。
+
+**Description (English)**
+
+To check whether a target is ahead, connect your forward vector to A and the displacement from you to the target to B. The node multiplies matching components and adds the products to give one number. Positive means ahead and negative means behind. The unit X vector (1, 0, 0) and unit Y vector (0, 1, 0) are perpendicular, so their dot product is 0. A zero vector on either input also gives 0.
+
+---
+
+## 109. 叉积 / Vec3 Cross
+
+- **枚举名 / Type**: `VEC3_CROSS` · 稳定 id: `vec3_cross`
+- **接口 / Interface**: 2 入 in → 1 出 out
+
+**说明（中文）**
+
+用两个不平行的方向求垂直于它们所在平面的向量。叉积 A × B 的方向遵循右手定则。A 接 (1, 0, 0)、B 接 (0, 1, 0)，输出 (0, 0, 1)，指向正 Z。交换 A、B，输出 (0, 0, −1)，指向负 Z。两个向量平行、反向或有一个为零时，输出零向量。
+
+**Description (English)**
+
+Use two nonparallel directions to find a vector perpendicular to their plane. The cross product A × B follows the right-hand rule. Connect (1, 0, 0) to A and (0, 1, 0) to B to get (0, 0, 1), pointing along positive Z. Swap A and B to get (0, 0, −1), pointing along negative Z. Parallel or opposite vectors give the zero vector, as does a zero vector on either input.
+
+---
+
+## 110. 向量长度 / Vec3 Length
+
+- **枚举名 / Type**: `VEC3_LENGTH` · 稳定 id: `vec3_length`
+- **接口 / Interface**: 1 入 in → 1 出 out
+
+**说明（中文）**
+
+把「向量减」算出的位移接进来，就能得到两点间的直线距离。节点将 X、Y、Z 的平方相加再开平方，输出一个非负浮点数。例如 (3, 4, 0) 的长度是 5。接入零向量或留空时，长度为 0。
+
+**Description (English)**
+
+Connect the displacement from Vec3 Sub to measure the straight-line distance between two points. The node squares X, Y and Z, adds the squares and takes the square root. The output is one nonnegative number. For example, (3, 4, 0) has length 5. A zero vector or an unwired input gives 0.
+
+---
+
+## 111. 向量归一化 / Vec3 Normalize
+
+- **枚举名 / Type**: `VEC3_NORMALIZE` · 稳定 id: `vec3_normalize`
+- **接口 / Interface**: 1 入 in → 1 出 out
+
+**说明（中文）**
+
+要沿目标方向前进固定距离，先把位移向量归一化，再用「向量缩放」设定距离。归一化把各分量除以向量长度，保留方向，让长度变为 1。例如 (3, 4, 0) 的长度是 5，归一化后得到 (0.6, 0.8, 0)。输入为零向量或留空时，输出仍是零向量。
+
+**Description (English)**
+
+To move a fixed distance toward a target, normalize the displacement and then set the distance with Vec3 Scale. Dividing each component by the vector’s length preserves its direction and gives it length 1. For example, (3, 4, 0) has length 5 and becomes (0.6, 0.8, 0). A zero vector or an unwired input gives the zero vector.
 
 ---

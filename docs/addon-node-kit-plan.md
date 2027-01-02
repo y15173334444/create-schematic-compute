@@ -549,7 +549,7 @@ CustomNodes.registerLegacyParameters("planes:control", "x", "y", "target", "yaw"
 
 ## 14. 附属节点教程
 
-> ✅ CSC 内置 101 课，覆盖[节点指南第 1–101 项](node-guide.md#1-常量--constant)。[航空附属](https://github.com/y15173334444/csc-aviation)的配套源码在
+> ✅ CSC 内置 111 课，覆盖[节点指南第 1–111 项](node-guide.md#1-常量--constant)。[航空附属](https://github.com/y15173334444/csc-aviation)的配套源码在
 > `client/AviationTutorials.java` 注册「周期变距」与「物理轴承」两课。玩家操作见[节点教程](node-tutorial-design.md)。
 
 航空附属编译和运行时都需要带 `api.client.CustomNodeTutorials` 和 `NodeTutorial.Panel` 的新版 CSC。
@@ -640,7 +640,7 @@ final class PitchLesson {
   - 四则与其他运算用 `add`、`sub`、`mul`、`div`、`mod`、`pow`、`root`、`abs`、`ceil`、`floor`。
   - 比较路由用 `interp`，两个 `in` 输入从上到下分别是 `float:0` 和 `float:1`。
   - 比较用 `gt`、`lt`、`eq`、`ge`、`le`。
-- **区分内置课与附属课。** [常量课](node-tutorial-design.md#常量与红石输入输出)只开放主讲节点的「值」参数引脚。附属示例里的常量仍为只读，红石输入和输出也未加入辅助节点名单。[与门课](node-tutorial-design.md#与门)使用两个常量演示接线，`and` 仍不在附属可用的辅助节点名单中。信号课的向量和音频节点、时序课的上游循环、两门坐标课的参数接线、公式课的脚本练习、[键鼠和手柄课](node-tutorial-design.md#键盘按键到手柄扳机)的模拟按键，以及[视角与运动课](node-tutorial-design.md#世界视角到速度)所用的信号探针和五拍对照表均只在对应内置课中使用。[分割和显示器课](node-tutorial-design.md#分割和显示器)中的发生器、像素样例、练习色板和小屏也仅供本体课程使用。
+- **区分内置课与附属课。** [常量课](node-tutorial-design.md#常量与红石输入输出)只开放主讲节点的「值」参数引脚。附属示例里的常量仍为只读，红石输入和输出也未加入辅助节点名单。[向量十课](node-tutorial-design.md#向量节点)使用内置示例向量，附属课程可用的辅助节点范围保持不变。[与门课](node-tutorial-design.md#与门)使用两个常量演示接线，`and` 仍不在附属可用的辅助节点名单中。信号课的向量和音频节点、时序课的上游循环、两门坐标课的参数接线、公式课的脚本练习、[键鼠和手柄课](node-tutorial-design.md#键盘按键到手柄扳机)的模拟按键，以及[视角与运动课](node-tutorial-design.md#世界视角到速度)所用的信号探针和五拍对照表均只在对应内置课中使用。[分割和显示器课](node-tutorial-design.md#分割和显示器)中的发生器、像素样例、练习色板和小屏也仅供本体课程使用。
   [封装课](node-tutorial-design.md#封装与输入输出)的临时子图、动态端口、直接换源和[目标输出课](node-tutorial-design.md#目标输出)的雷达样本均仅供本体演示与练习。附属脚本中每个输入仍只能接一个来源。[目标转速课](node-tutorial-design.md#目标转速)的变速器节点和[数控齿轮箱五课](node-tutorial-design.md#数控齿轮箱)的移动、转动、等待、离合、编码器也不能用作附属课的辅助节点。
   [信号发生器与信号探针](node-tutorial-design.md#信号发生器与信号探针)现可分别作为内置课的主讲节点。附属仍不能把这两个节点加入示例图，也不能通过复用局部键取得内置曲线、探针历史或对照表。
   [继电器 A 与继电器 B](node-tutorial-design.md#继电器-a-与继电器-b)、[注释](node-tutorial-design.md#注释)和[应力状态与转速](node-tutorial-design.md#应力状态与转速)只在内置课中使用。附属示例图不能添加 `relay_a`、`relay_b`、`comment`、`stress` 或 `rpm` 作为辅助节点。
