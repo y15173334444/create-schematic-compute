@@ -186,6 +186,23 @@ class TutorialRegistryTest {
     }
 
     @Test
+    void amplifierLessonRequiresAnAmplifierComputerOrSpeakerOnBothEntryPaths() {
+        var course = TutorialRegistry.builtIn(NodeType.AMP);
+        assertSame(AmplifierTutorial.COURSE, course);
+        TutorialGraphs.validate(course, NodeType.AMP.id);
+        for (boolean library : List.of(false, true)) {
+            int id = library ? 0 : 7;
+            for (var host : List.of(AMPLIFIER, SPEAKER))
+                assertEquals(new TutorialHold.Target(library, id, course),
+                    TutorialController.resolve(library, id, NodeType.AMP, null, host::allows), host.hostKey());
+            assertNull(TutorialController.resolve(library, id, NodeType.AMP, null, null));
+            for (var host : List.of(BLUEPRINT, PROGRAM_COMPUTER, CNC_GEARBOX, KINETIC_GAUGE, CONTROL_SEAT,
+                    SENSOR, MONITOR, RADAR, SPEED_PROXY, TRANSMISSION))
+                assertNull(TutorialController.resolve(library, id, NodeType.AMP, null, host::allows), host.hostKey());
+        }
+    }
+
+    @Test
     void addonsCanUseMathHelpersButCannotReplaceTheirLessons() {
         var helper = new Node("diff", "interp", 0);
         var nodes = List.of(helper, TARGET);
@@ -207,7 +224,7 @@ class TutorialRegistryTest {
                 NodeType.TEXT, NodeType.DATA, NodeType.IMAGE, NodeType.IMAGE_SEQUENCE, NodeType.HUD_PITCH_LADDER,
                 NodeType.ENCAPSULATION, NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT, NodeType.TARGET_OUT, NodeType.TX_OUT,
                 NodeType.MOVE, NodeType.ROTATE, NodeType.WAIT, NodeType.CLUTCH, NodeType.ENCODER,
-                NodeType.VEC3_CONST, NodeType.VEC3_LENGTH, NodeType.MUSIC, NodeType.SPEAKER_PLAY)) {
+                NodeType.VEC3_CONST, NodeType.VEC3_LENGTH, NodeType.MUSIC, NodeType.AMP, NodeType.SPEAKER_PLAY)) {
             reject(narration(List.of(new Node("op", type.id, 0), TARGET), List.of()));
         }
         reject(narration(List.of(InputTutorials.PROBE, TARGET), List.of()));

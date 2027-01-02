@@ -539,6 +539,12 @@ class TutorialScreenTest {
             assertWiringIsolated(type, BlockNodeAllowances.BLUEPRINT);
     }
 
+    @Test
+    void amplifierPracticePreservesLiveGainAndCurveOnBothHostsAndGraphLevels() {
+        for (var host : List.of(BlockNodeAllowances.AMPLIFIER, BlockNodeAllowances.SPEAKER))
+            assertWiringIsolated(NodeType.AMP, host);
+    }
+
     private static void assertWiringIsolated(NodeType type, NodeAllowance host) {
         for (boolean child : List.of(false, true)) {
             var s = new EditorScreen();
@@ -549,8 +555,14 @@ class TutorialScreenTest {
             var source = graph.addNode(NodeType.CONST, 0, 0);
             source.params[0] = 25;
             var subject = graph.addNode(type, 160, 0);
+            if (type == NodeType.AMP) {
+                subject.params[0] = 1.5f;
+                subject.curveX = new float[]{0, .25f, 1};
+                subject.curveY = new float[]{0, .75f, 1};
+            }
             var params = subject.params.clone();
-            assertTrue(graph.addConnectionWithPinIds(source.id, "float:0", subject.id, "float:0"));
+            String livePin = type == NodeType.AMP ? "float:1" : "float:0";
+            assertTrue(graph.addConnectionWithPinIds(source.id, "float:0", subject.id, livePin));
             ed.selectedNode = subject;
             ed.camX = -47;
             ed.camY = 32;
@@ -584,12 +596,14 @@ class TutorialScreenTest {
         var area = layout.canvas();
         canvas.layout(area.x(), area.y(), area.w(), area.h());
         canvas.preview(lesson);
-        var wire = course.demo().getFirst().wire();
-        var start = canvas.output(wire.from());
-        var end = canvas.input(wire.to());
-        assertTrue(s.mouseClicked(start.x(), start.y(), 0));
-        assertTrue(s.mouseDragged(end.x(), end.y(), 0, end.x() - start.x(), end.y() - start.y()));
-        assertTrue(s.mouseReleased(end.x(), end.y(), 0));
+        for (var step : course.demo()) {
+            var wire = step.wire();
+            var start = canvas.pinCenter(wire.from(), false);
+            var end = canvas.pinCenter(wire.to(), true);
+            assertTrue(s.mouseClicked(start.x(), start.y(), 0));
+            assertTrue(s.mouseDragged(end.x(), end.y(), 0, end.x() - start.x(), end.y() - start.y()));
+            assertTrue(s.mouseReleased(end.x(), end.y(), 0));
+        }
         assertEquals(PASSED, lesson.phase());
         click(s, layout.close());
         assertFalse(s.tutorial.active());

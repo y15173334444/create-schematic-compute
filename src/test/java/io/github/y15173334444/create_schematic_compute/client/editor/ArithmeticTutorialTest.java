@@ -202,6 +202,7 @@ class ArithmeticTutorialTest {
         keys.add(TutorialUi.PREFIX + "line.display.single");
         keys.add(TutorialUi.PREFIX + "line.split.fixed");
         keys.add(TutorialUi.PREFIX + "line.music.audio");
+        keys.add(TutorialUi.PREFIX + "line.amp.first");
         for (String key : List.of("tick", "input", "positive", "negative", "x", "y", "z", "id", "distance",
                 "curve", "output", "wave", "constant", "capacity", "ratio", "used", "unused", "left", "rpm",
                 "step", "play", "playing", "head", "seconds", "done"))

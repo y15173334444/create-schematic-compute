@@ -42,6 +42,27 @@ class IsolatedPreviewGraphTest {
     }
 
     @Test
+    void amplifierKeepsItsExampleAudioBandLocalDespiteAConflictingRealBus() {
+        NodeGraph.setSignalBus(SignalBus.PORT);
+        SignalBus.setBandTypes("drive", Map.of("sound", PinType.VEC3));
+        int stamp = SignalBus.bandTypeStamp("drive");
+        var lesson = new TutorialLesson(AmplifierTutorial.COURSE);
+        var canvas = new TutorialCanvas(null, lesson.course());
+        lesson.skipPanel();
+        for (var line : lesson.course().intro()) lesson.advance();
+        lesson.skipDemo();
+        var preview = canvas.preview(lesson);
+        var bus = preview.findNode(preview.firstNodeIdOfType(NodeType.BUS_IN));
+        assertTrue(preview.isIsolatedPreview());
+        assertEquals("drive", bus.signalName);
+        assertEquals("audio:sound", bus.outputPinId(0));
+        assertEquals(PinType.AUDIO, NodeRenderer.displayedOutputType(preview, bus, 0));
+        assertEquals(2, preview.connections.size());
+        assertEquals(PinType.VEC3, SignalBus.bandType("drive", "sound"));
+        assertEquals(stamp, SignalBus.bandTypeStamp("drive"));
+    }
+
+    @Test
     void onlyRegularGraphsUseSharedDeclarationsForDisplayAndWiring() {
         var live = new NodeGraph();
         var preview = NodeGraph.isolatedPreview();
