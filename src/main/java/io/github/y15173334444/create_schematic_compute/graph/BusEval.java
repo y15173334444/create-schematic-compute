@@ -276,8 +276,8 @@ public final class BusEval {
                             }
                         }
                         // 按频段声明类型入载体：AUDIO → AudioBands（单引脚多声道，跨方块，
-                        // 带发布时刻；owner = 宿主坐标+节点 id，R1-2 冲突纪律，与 AUDIO_OUT
-                        // 同款，混载频道任一音频频段冲突即置旗标）；VEC3 → 向量值表；FLOAT →
+                        // 带发布时刻，owner = 宿主坐标+节点 id，
+                        // 混载频道任一音频频段冲突即置旗标）；VEC3 → 向量值表；FLOAT →
                         // internalMap。
                         // Declared-type carriers: AUDIO publishes to AudioBands (single-pin
                         // multi-channel, cross-block, timestamped; owner = host pos + node id,

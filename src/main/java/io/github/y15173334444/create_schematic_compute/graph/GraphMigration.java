@@ -640,6 +640,20 @@ public final class GraphMigration {
             CompoundTag c = conns.getCompound(i);
             GraphNode fromNode = runtimeNodes.get(c.getInt("from"));
             GraphNode toNode = runtimeNodes.get(c.getInt("to"));
+            if (retiredAudioOut(toNode)) {
+                // 占位节点没有运行时引脚。用旧输入的类型给上游读端回填，频段名优先于缓存序号。
+                // Placeholders have no live pins. Recover the reader's type from the old input, preferring the band name.
+                if (fromNode == null || retiredAudioInput(c) == null) continue;
+                int pin = c.getInt("fPin");
+                String name = c.getString("fPinId");
+                if ((fromNode.type == NodeType.BUS_IN || fromNode.type == NodeType.PRIVATE_IN) && !name.isEmpty()) {
+                    pin = fromNode.outputPinIndex(PinId.format(PinType.AUDIO, name));
+                    if (pin < 0 && PinId.typeOf(name) == PinType.AUDIO)
+                        pin = fromNode.outputPinIndex(name);
+                }
+                markBandType(fromNode, pin, true, PinType.AUDIO);
+                continue;
+            }
             markBandType(fromNode, c.getInt("fPin"), true,
                 toNode == null ? null : toNode.type.inputType(c.getInt("tPin")));
             markBandType(toNode, c.getInt("tPin"), false,
@@ -663,15 +677,16 @@ public final class GraphMigration {
             CompoundTag c = conns.getCompound(i);
             GraphNode fromNode = runtimeNodes.get(c.getInt("from"));
             GraphNode toNode = runtimeNodes.get(c.getInt("to"));
-            if (fromNode == null || toNode == null) continue;
+            if (fromNode == null || toNode == null || retiredAudioOut(fromNode)) continue;
             String f = retagPinId(fromNode, true,
                 c.contains("fPinId") ? c.getString("fPinId") : null, c.getInt("fPin"));
-            String t = retagPinId(toNode, false,
+            boolean retired = retiredAudioOut(toNode);
+            String t = retired ? retiredAudioInput(c) : retagPinId(toNode, false,
                 c.contains("tPinId") ? c.getString("tPinId") : null, c.getInt("tPin"));
             // v8 的裸参段已是稳定身份。缺失一端时，沿用对端可证明的载荷类型。
             // A v8 bare name is already stable. With one missing end, use the known peer's domain.
             if (fromNode.isPlaceholder()) f = legacyPlaceholderPin(c.getString("fPinId"), t);
-            if (toNode.isPlaceholder()) t = legacyPlaceholderPin(c.getString("tPinId"), f);
+            if (toNode.isPlaceholder() && !retired) t = legacyPlaceholderPin(c.getString("tPinId"), f);
             if (f == null || t == null) continue;
             // ②' 端点声明类型严格相等校验（回填+带段化后）。回填按「任一 AUDIO 对端→整段
             //    AUDIO」取或，混接旧档的同一频段会同时喂 AUDIO 与 FLOAT 消费端：段声明为
@@ -700,6 +715,22 @@ public final class GraphMigration {
         }
         out.putInt(NbtVersions.VERSION_KEY, 9);
         return out;
+    }
+
+    // 仅迁移时识别已移除的单音频输入。保留原节点标签，装载后仍按占位节点处理。
+    // Recognize the retired single audio input only during migration. Its original tag still loads as a placeholder.
+    private static boolean retiredAudioOut(GraphNode node) {
+        return node != null && node.isPlaceholder() && "audio_out".equals(node.placeholderTypeId());
+    }
+
+    private static String retiredAudioInput(CompoundTag wire) {
+        // 没有来源引脚信息时不能把缺失的整数当作 0 号输出。
+        // A missing source index must not silently become output zero.
+        if (wire.getString("fPinId").isEmpty() && !wire.contains("fPin", Tag.TAG_INT)) return null;
+        String id = wire.getString("tPinId");
+        String input = PinId.format(PinType.AUDIO, "0");
+        if (!id.isEmpty()) return "0".equals(id) || input.equals(id) ? input : null;
+        return wire.contains("tPin", Tag.TAG_INT) && wire.getInt("tPin") == 0 ? input : null;
     }
 
     // 未知端没有名字，或两端都缺失时，不按缓存序号猜测。

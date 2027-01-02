@@ -97,7 +97,7 @@ class PrivateReaderConnectTest {
         var g = new NodeGraph();
         var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
         privIn.signalName = "prc-def-chan";
-        var sink = g.addNode(NodeType.AUDIO_OUT, 200, 0);
+        var sink = g.addNode(NodeType.SPEAKER_PLAY, 200, 0);
         assertEquals(PinType.EMPTY, privIn.bandType(0), "the reader's local slot starts grey");
         assertTrue(g.addConnection(privIn.id, 0, sink.id, 0),
             "a definition-lit reader connects out (the label and the gate share one source)");
@@ -359,7 +359,7 @@ class PrivateReaderConnectTest {
         var g = new NodeGraph();
         var privIn = g.addNode(NodeType.PRIVATE_IN, 0, 0);
         privIn.signalName = "prc-pub-now";
-        var sink1 = g.addNode(NodeType.AUDIO_OUT, 200, 0);
+        var sink1 = g.addNode(NodeType.SPEAKER_PLAY, 200, 0);
         var sink2 = g.addNode(NodeType.VEC3_SPLIT, 200, 100);
 
         assertTrue(io.github.y15173334444.create_schematic_compute.network.SignalBus

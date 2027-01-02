@@ -8,15 +8,15 @@ import java.util.List;
  * <p>A typed audio-source reference carried on audio wires (like UE's audio/vector pin),
  * distinct from a float. Audio pins connect only to audio pins (pin domain).</p>
  * <p>指向一个<b>活音源</b>的本 tick 输出：{@code events} = 传输推进展开得到的音符事件（含声像），
- * {@code gain} = 累计增益链。MUSIC 产出、AMP 改增益、CHANNEL 按声像拆声道、sink（AUDIO_OUT /
- * SPEAKER_PLAY）消费。不可变；{@link #withGain} 返回改增益的副本。</p>
+ * {@code gain} = 累计增益链。MUSIC 产出、AMP 改增益、CHANNEL 按声像拆声道、SPEAKER_PLAY
+ * 交给音响播放。不可变；{@link #withGain} 返回改增益的副本。</p>
  * <p>多声道：{@code events} 携带声像（panning），{@code CHANNEL} 节点据此拆出各声道引用。</p>
  * <p>{@code stopSignal} = 一次性停止标记（MUSIC 停止/跳转沿产生，事件为空）：预播窗口内已下发
- * 未播的音符因传输状态变化而失效，标记沿管线原样穿透（AMP/CHANNEL/AUDIO_OUT/频段表）到
+ * 未播的音符因传输状态变化而失效，标记沿管线原样穿透（AMP/CHANNEL/频段表）到
  * sink，由宿主通知客户端清除该音响排队的未播声部——加宽预播窗口后没有它，停止会有最长
  * 一个窗口的尾巴。/ {@code stopSignal} is a one-shot stop marker (empty events, produced on
  * MUSIC's stop/seek edge): notes already dispatched inside the pre-roll window become stale,
- * and the marker rides the pipeline unchanged (AMP/CHANNEL/AUDIO_OUT/band table) to the sink,
+ * and the marker rides the pipeline unchanged (AMP/CHANNEL/band table) to the sink,
  * whose host tells the client to cancel that speaker's queued unplayed voices — without it a
  * widened pre-roll leaves a tail up to one window long after a stop.</p>
  * <p>{@code waveCurves} = 波形整形曲线链（WSHAPE 节点产生，按应用序追加；恒等曲线旁路不入链）：

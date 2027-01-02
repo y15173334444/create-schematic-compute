@@ -4,28 +4,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 音频域处理器（决策文档 §四）：AUDIO —— MUSIC / AMP / WSHAPE / CHANNEL / AUDIO_OUT /
- * SPEAKER_PLAY（频段读取由 BUS_IN 音频分支承担，不在本处理器）。case 体从
- * {@link GraphEvaluator} 的 eval() switch 逐字搬迁（§三-2）；本类是静态函数包，不建继承
- * 体系（§三-3）。
- * <p>Audio-domain handler (decision doc §四): AUDIO — MUSIC / AMP / WSHAPE / CHANNEL /
- * AUDIO_OUT / SPEAKER_PLAY (band reads ride the BUS_IN audio branch, not this handler).
- * Case bodies are relocated verbatim from {@link GraphEvaluator}'s eval() switch (§三-2);
- * this class is a static function pack, no inheritance hierarchy (§三-3).</p>
+ * 音频节点负责曲目、增益、波形整形、声道拆分与播放。频段收发由 {@link BusEval} 处理。
+ * Audio nodes handle tracks, gain, wave shaping, channel splitting and playback.
+ * {@link BusEval} handles band transport.
  */
 public final class AudioEval {
 
     private AudioEval() {}
 
-    /** 求值音频域节点（case 体逐字搬迁，见类注释）。结尾 {@code ctx.o = o} 回写输出数组。
-     *  Evaluate an audio-domain node (case bodies relocated verbatim, see the class doc).
-     *  Ends with the {@code ctx.o = o} write-back.
-     *
+    /** 求值音频域节点并回写输出数组。 / Evaluate an audio node and write back its outputs.
      * @param ctx 求值上下文（每调用/每节点槽已由调用方填好）/ evaluation context
      */
     static void eval(EvalContext ctx) {
-        // 方法内局部别名（接收者改写）：case 体逐字保留 / local aliases (receiver rewrite):
-        // the case bodies stay verbatim
         GraphNode node = ctx.node;
         float[] o = ctx.o;
         float dt = ctx.dt;
@@ -33,10 +23,7 @@ public final class AudioEval {
         Map<Integer, float[]> outputs = ctx.outputs;
         RuntimeState runtimeState = ctx.runtimeState;
         Map<Long, PinPayload> payloadRefs = ctx.payloadRefs;
-        AudioBandsPort audioBands = ctx.audioBands;
         Map<Long, MusicTransport> audioTransports = ctx.audioTransports;
-        net.minecraft.core.BlockPos audioHostPos = ctx.audioHostPos;
-        long audioTickStamp = ctx.audioTickStamp;
         SpeakerSink speakerSink = ctx.speakerSink;
         switch (node.type) {
             case MUSIC -> {
@@ -180,19 +167,6 @@ public final class AudioEval {
                 for (int ci = 0; ci < chCount; ci++)
                     payloadRefs.put(EvalContext.payloadKey(node.id, ci),
                         ChannelLayout.channelRef(in, node.signalBands.get(ci), hasCenter));
-            }
-            case AUDIO_OUT -> {
-                // 单引脚多声道：audio 入（多声道 AudioRef）→ 发布到音频频段（band=signalName，带发布时刻）。
-                // owner = 宿主坐标+节点 id（R1-2 冲突纪律）：同名双发布方 → 双方旗标、整体静默；
-                // 空名无可发布对象，不算冲突。
-                AudioRef in = graph.getInputAudio(node.id, 0, payloadRefs);
-                if (audioHostPos != null) {
-                    node.audioConflict = !node.signalName.isEmpty()
-                        && !audioBands
-                            .publish(audioBands
-                                    .bandKey(node.signalName, node.signalName),
-                                in != null ? in : AudioRef.EMPTY, audioTickStamp, ctx.consumerKey(node));
-                }
             }
             case SPEAKER_PLAY -> {
                 // 播放 sink：把音源交给宿主音响 BE，在其坐标发声（R1-3/R1-D）。

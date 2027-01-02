@@ -4,15 +4,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/**
- * 音频数据模型测试：载荷类型分类、分类覆盖、AUDIO_OUT 频道 pinId、类型兼容连线、曲目字段。
- * Audio data-model tests: payload-type classification, category coverage, AUDIO_OUT channel
- * pinIds, type-compatible connections, and the song field.
- */
+/** 音频引脚、节点分类、连线与曲目字段。 / Audio pins, categories, connections and track data. */
 class AudioNodeModelTest {
 
     @Test
@@ -26,28 +23,25 @@ class AudioNodeModelTest {
         assertEquals(PinType.AUDIO, NodeType.AMP.inputType(0));
         assertEquals(PinType.FLOAT, NodeType.AMP.inputType(1));
         assertEquals(PinType.AUDIO, NodeType.AMP.outputType(0));
-        // AUDIO_OUT: all channel input pins are AUDIO
-        assertEquals(PinType.AUDIO, NodeType.AUDIO_OUT.inputType(0));
-        assertEquals(PinType.AUDIO, NodeType.AUDIO_OUT.inputType(3));
+        assertEquals(PinType.AUDIO, NodeType.SPEAKER_PLAY.inputType(0));
         // Ordinary node stays float
         assertEquals(PinType.FLOAT, NodeType.CONST.outputType(0));
         assertEquals(PinType.FLOAT, NodeType.ADD.inputType(0));
     }
 
     @Test
-    @DisplayName("分类覆盖：每个 NodeType 恰属一类，AUDIO 归 MUSIC/AMP/AUDIO_OUT / category coverage")
+    @DisplayName("音频分类与全表覆盖 / audio category and total coverage")
     void categoryCoverage() {
-        assertEquals(NodeCategory.AUDIO, NodeCategory.of(NodeType.MUSIC));
-        assertEquals(NodeCategory.AUDIO, NodeCategory.of(NodeType.AMP));
-        assertEquals(NodeCategory.AUDIO, NodeCategory.of(NodeType.AUDIO_OUT));
+        assertEquals(EnumSet.of(NodeType.MUSIC, NodeType.AMP, NodeType.WSHAPE,
+            NodeType.CHANNEL, NodeType.SPEAKER_PLAY), NodeCategory.AUDIO.types);
         // every NodeType is in exactly one category (static init throws otherwise)
         assertEquals(NodeType.values().length, NodeCategory.allTypes().size());
     }
 
     @Test
-    @DisplayName("AUDIO_OUT 单引脚多声道 / AUDIO_OUT is a single multi-channel pin")
-    void audioOutSinglePin() {
-        GraphNode n = new GraphNode(1, NodeType.AUDIO_OUT, 0, 0);
+    @DisplayName("播放节点的单引脚多声道输入 / single multi-channel playback input")
+    void speakerPlaySinglePin() {
+        GraphNode n = new GraphNode(1, NodeType.SPEAKER_PLAY, 0, 0);
         assertEquals(1, n.inputs());
         assertEquals("audio:0", n.inputPinId(0));
         assertEquals(0, n.inputPinIndex("audio:0"));
@@ -60,8 +54,7 @@ class AudioNodeModelTest {
         GraphNode music = g.addNode(NodeType.MUSIC, 0, 0);
         GraphNode amp = g.addNode(NodeType.AMP, 100, 0);
         GraphNode cst = g.addNode(NodeType.CONST, 0, 100);
-        GraphNode out = g.addNode(NodeType.AUDIO_OUT, 200, 0);
-        out.signalBands = new ArrayList<>(List.of("舞池"));
+        GraphNode out = g.addNode(NodeType.SPEAKER_PLAY, 200, 0);
 
         // audio → audio accepted
         assertTrue(g.addConnection(music.id, 0, amp.id, 0), "MUSIC.audio → AMP.audio (AUDIO↔AUDIO)");
@@ -69,8 +62,8 @@ class AudioNodeModelTest {
         assertFalse(g.addConnection(cst.id, 0, amp.id, 0), "CONST → AMP.audio (FLOAT→AUDIO) must be rejected");
         // float → gain accepted
         assertTrue(g.addConnection(cst.id, 0, amp.id, 1), "CONST → AMP.gain (FLOAT↔FLOAT)");
-        // audio → channel accepted
-        assertTrue(g.addConnection(amp.id, 0, out.id, 0), "AMP.audio → AUDIO_OUT.channel (AUDIO↔AUDIO)");
+        // audio → playback accepted
+        assertTrue(g.addConnection(amp.id, 0, out.id, 0), "AMP.audio → SPEAKER_PLAY.audio (AUDIO↔AUDIO)");
     }
 
     @Test

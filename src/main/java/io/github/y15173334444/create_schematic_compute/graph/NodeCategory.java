@@ -56,11 +56,11 @@ public enum NodeCategory {
     KINETIC("category.create_schematic_compute.kinetic", NodeType.STRESS, NodeType.RPM),
     OUTPUT("category.create_schematic_compute.output",
         NodeType.REDSTONE_OUT, NodeType.PRIVATE_OUT, NodeType.BUS_OUT),
-    /** 音频（功放/音响宿主）：曲目/增益/声道拆分/频段发布/播放（频段读取由 BUS_IN 音频分支承担）
-     *  audio (amplifier &amp; speaker hosts): song/gain/channel split/band publish/playback
-     *  (band reads ride the BUS_IN audio branch) */
+    /** 曲目、功放、波形整形、声道拆分与播放。频段收发由总线和私有信号处理。
+     *  Music, amplification, wave shaping, channel splitting and playback.
+     *  Bus and private signal nodes handle band transport. */
     AUDIO("category.create_schematic_compute.audio",
-        NodeType.MUSIC, NodeType.AMP, NodeType.WSHAPE, NodeType.AUDIO_OUT,
+        NodeType.MUSIC, NodeType.AMP, NodeType.WSHAPE,
         NodeType.CHANNEL, NodeType.SPEAKER_PLAY),
     RADAR("category.create_schematic_compute.radar", NodeType.TARGET_OUT),
     DISPLAY("category.create_schematic_compute.display",

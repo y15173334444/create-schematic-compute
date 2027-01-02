@@ -141,7 +141,7 @@ class WireDeleteHitRegressionTest {
     void wideCurveNodeSourceWholeWireHittable() {
         var g = new NodeGraph();
         var src = g.addNode(NodeType.AMP, 0, 0);          // 曲线节点 240 宽 / curve node, 240 wide
-        var dst = g.addNode(NodeType.AUDIO_OUT, 500, 200);
+        var dst = g.addNode(NodeType.SPEAKER_PLAY, 500, 200);
         var c = addWire(g, src.id, 0, dst.id, 0);         // AUDIO 域相配 / AUDIO domain match
         var f = fixture(g, 1f);
         for (double t = 0.15; t <= 0.85; t += 0.1)

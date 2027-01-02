@@ -122,11 +122,8 @@ public enum NodeType {
     RELAY_A("relay_a", "node.create_schematic_compute.relay_a", 3, 2, ""),
     RELAY_B("relay_b", "node.create_schematic_compute.relay_b", 3, 1, ""),
     COMMENT("comment", "node.create_schematic_compute.comment", 0, 0, ""),
-    // ⚠️ 新节点只能追加在枚举末尾（此处之后）：REMOVE_NODE 的撤销记录按序号
-    //    存储节点类型，中途插入会错位历史数据（NBT 用字符串 id 不受影响）。
-    // ⚠️ New node types may ONLY be appended at the end (after this point): REMOVE_NODE
-    //    undo entries store the node type by ordinal — inserting mid-enum corrupts
-    //    history data (NBT uses stable string ids and is unaffected).
+    // 新类型追加在枚举末尾，避免改变旧存档迁移与 AR 指南使用的序号。
+    // Append new types to preserve the numbers used by legacy migration and the AR guide.
 
     // ── 动力网络读数（动力仪表宿主注入）/ Kinetic network readings (kinetic gauge host) ──
     // 应力状态：占比 / 已用 / 未用 / 剩余（0..1 比值与 SU 绝对值各一对）
@@ -156,9 +153,6 @@ public enum NodeType {
     // resampling interpolation); an identity curve is a true bypass (never enters the chain
     // or the wire). Works in amplifier and speaker graphs alike.
     WSHAPE("wshape", "node.create_schematic_compute.wshape", 1, 1, ""),
-    // 频段发布（单引脚多声道）：audio 入（多声道 AudioRef）→ 发布到音频频段（band=signalName）。
-    // Band publish (single-pin multi-channel): audio in (multi-channel AudioRef) → audio band.
-    AUDIO_OUT("audio_out", "node.create_schematic_compute.audio_out", 1, 0, ""),
     // ── R1 多声道 / 音响图 / R1 multi-channel & speaker graph ──
     // 声道拆分（多引脚）：audio 入 → 多个声道出；编辑区选标准布局（聚合/2.0/4.0/5.1/7.1，
     // 见 ChannelLayout——引脚集合由布局表整体决定，不再是「前 N 个」）。
@@ -166,23 +160,19 @@ public enum NodeType {
     // standard layout (mix/2.0/4.0/5.1/7.1, see ChannelLayout — the pin set comes from the
     // layout table as a whole, not "first N").
     CHANNEL("channel", "node.create_schematic_compute.channel", 1, 0, "layout"),
-    // 播放 sink（音响图）：在本坐标播放音源；编辑区选声道（聚合/左/右，单引脚多声道里的选声道）。
-    // Playback sink (speaker graph): plays the source at this block's position; the edit
-    // panel selects the channel (mix/left/right) from the single multi-channel pin.
-    // （频段读取无专属节点：BUS_IN 输出接音频线即走音频分支读 AudioBands，2026-10-03 移除 AUDIO_IN）
-    // (No dedicated band-read node: a BUS_IN output wired to an audio pin reads AudioBands
-    // via the evaluator's audio branch — AUDIO_IN removed 2026-10-03.)
+    // 音响在本坐标播放输入音源。选声道由上游 CHANNEL 处理。
+    // Play the incoming audio at the speaker position. CHANNEL handles upstream channel selection.
     SPEAKER_PLAY("speaker_play", "node.create_schematic_compute.speaker_play", 1, 0, ""),
     // ── 公开 API 波 1：第三方自定义节点哨兵 / public-API wave 1: third-party custom-node sentinel ──
     // 全部自定义节点共用这一个枚举值；实际形状（引脚/参数/标题）由
     // CustomNodeRegistry 里以 "modid:node_id" 字符串 id 注册的 CustomNodeType schema
-    // 决定，GraphNode.customId 携带该 id。枚举追加令不变：既有 ordinal/迁移面零影响。
+    // 决定，GraphNode.customId 携带该 id。
     // 内置分支（inputs/outputs/paramNames 等按 this 的 switch）对 CUSTOM 全走
     // default（0/0/空），真实值由 GraphNode 按 schema 覆写。
     // Every custom node shares this single enum value; the actual shape (pins/params/title)
     // comes from the CustomNodeType schema registered under its "modid:node_id" string id
-    // in CustomNodeRegistry, carried by GraphNode.customId. The append-only rule stands:
-    // existing ordinal/migration faces are untouched. Built-in per-this switches all fall
+    // in CustomNodeRegistry, carried by GraphNode.customId.
+    // Built-in per-this switches all fall
     // to their defaults for CUSTOM (0/0/empty); GraphNode overrides from the schema.
     CUSTOM("custom", "node.create_schematic_compute.custom", 0, 0, ""),
 
@@ -212,9 +202,13 @@ public enum NodeType {
 
     /** 通过稳定字符串 ID 反序列化的查找表。 / Lookup table for deserialising from stable string id. */
     public static final Map<String, NodeType> BY_ID;
+    // 旧音频输出占用的序号永久留空。 / Keep the retired audio publisher's slot vacant.
+    private static final int RETIRED_AUDIO_OUT_ORDINAL = 99;
+    private static final NodeType[] BY_LEGACY_ORDINAL = new NodeType[values().length + 1];
     static {
         var map = new HashMap<String, NodeType>();
         for (NodeType t : values()) {
+            BY_LEGACY_ORDINAL[t.legacyOrdinal()] = t;
             if (map.put(t.id, t) != null) {
                 throw new IllegalStateException("Duplicate NodeType id: " + t.id);
             }
@@ -230,18 +224,21 @@ public enum NodeType {
         paramNames = params.isEmpty() ? new String[0] : params.split(",");
     }
 
-    /**
-     * 安全的序号查找，仅供迁移使用。若序号超出范围（数据损坏）则返回 {@code null}。
-     * Safe ordinal lookup for migration use only.
-     * Returns {@code null} if ordinal is out of range (corrupted data).
-     */
-    public static @Nullable NodeType byOrdinalSafe(int ordinal) {
-        NodeType[] vals = values();
-        return (ordinal >= 0 && ordinal < vals.length) ? vals[ordinal] : null;
+    /** AR 指南沿用旧序号。新存档使用字符串 id。
+     *  The AR guide retains historical ordinals. Current saves use string IDs.
+     *  @return 兼容序号 / legacy ordinal */
+    public int legacyOrdinal() {
+        return ordinal() < RETIRED_AUDIO_OUT_ORDINAL ? ordinal() : ordinal() + 1;
     }
 
-    /** 输入引脚 i 的静态载荷类型（节点固定形状引脚的声明类型）。AMP 的 audio 入、AUDIO_OUT 的
-     *  全部频道入、CHANNEL/SPEAKER_PLAY 的 audio 入为 AUDIO，其余 FLOAT。
+    /** v0 迁移与 AR 指南共用。 / Shared by v0 migration and the AR guide.
+     *  @param ordinal 旧序号 / legacy ordinal
+     *  @return 对应节点类型，已删除或越界时为空 / matching type, or null for a retired or invalid slot */
+    public static @Nullable NodeType byOrdinalSafe(int ordinal) {
+        return ordinal >= 0 && ordinal < BY_LEGACY_ORDINAL.length ? BY_LEGACY_ORDINAL[ordinal] : null;
+    }
+
+    /** 输入引脚 i 的静态载荷类型（节点固定形状引脚的声明类型）。
      *  动态引脚（BUS/PRIVATE 频段、FORMULA、ENCAP、CUSTOM、参数引脚）由
      *  {@link GraphNode#inputType} 按声明表/默认值覆盖。
      *  Static payload type of input pin i (declared type for fixed-shape pins).
@@ -250,7 +247,6 @@ public enum NodeType {
     public PinType inputType(int i) {
         if (this == AMP && i == 0) return PinType.AUDIO;
         if (this == WSHAPE) return PinType.AUDIO;
-        if (this == AUDIO_OUT) return PinType.AUDIO;
         if (this == CHANNEL && i == 0) return PinType.AUDIO;
         if (this == SPEAKER_PLAY && i == 0) return PinType.AUDIO;
         if (this == VEC3_SPLIT || this == VEC3_ADD || this == VEC3_SUB
@@ -260,8 +256,7 @@ public enum NodeType {
         return PinType.FLOAT;
     }
 
-    /** 输出引脚 i 的静态载荷类型。MUSIC 的 audio 出、AMP 的 audio 出、CHANNEL 的全部声道出
-     *  为 AUDIO；VEC3 向量运算集的向量出脚为 VEC3；其余 FLOAT。
+    /** 输出引脚 i 的静态载荷类型。
      *  Static payload type of output pin i. */
     public PinType outputType(int i) {
         if (this == MUSIC && i == 0) return PinType.AUDIO;
@@ -291,9 +286,8 @@ public enum NodeType {
                  ENCAP_INPUT, ENCAP_OUTPUT, IMAGE, IMAGE_SEQUENCE,
                  BUS_IN, BUS_OUT, DEBUG_SIGNAL_GEN, MOUSE_JOYSTICK, HUD_PITCH_LADDER,
                  // loop = 循环开关（编辑区按钮，不走 EditBox）/ loop = toggle button, not an EditBox
-                 // AUDIO_OUT 频道引脚由 signalBands 决定，同 BUS_OUT / channel pins from signalBands, like BUS_OUT
                  // CHANNEL 的「布局」= 编辑区按钮（非引脚）/ layout = edit-panel control, not a pin
-                 MUSIC, AUDIO_OUT, CHANNEL, SPEAKER_PLAY, WSHAPE,
+                 MUSIC, CHANNEL, SPEAKER_PLAY, WSHAPE,
                  // rev = 正/反转开关（编辑区按钮，不走 EditBox / toggle button, not an EditBox）
                  TX_OUT, SPEED_CTRL,
                  // ANGLE_UNWRAP mode = 折返区间两段切换（编辑区按钮，不走 EditBox）

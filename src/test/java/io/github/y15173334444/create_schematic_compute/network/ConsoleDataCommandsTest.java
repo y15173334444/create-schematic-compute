@@ -132,12 +132,20 @@ class ConsoleDataCommandsTest {
         return HostChannelCensus.census(g, dimension);
     }
 
-    /** 通道节点的快捷构造（仅 signalName 参与普查）。 / A channel-node shortcut (only
-     *  signalName participates in the census). */
+    /** 普通通道节点。 / An ordinary channel node. */
     private static void channel(NodeGraph g, NodeType type, String name, String... bands) {
         var n = g.addNode(type, 0, 0);
         n.signalName = name;
         if (bands.length > 0) n.signalBands = new ArrayList<>(List.of(bands));
+    }
+
+    private static void audioBus(NodeGraph g, NodeType type, String name, String... bands) {
+        var n = g.addNode(type, 0, 0);
+        n.signalName = name;
+        for (String band : bands) {
+            n.signalBands.add(band);
+            n.bandTypes.add(PinType.AUDIO);
+        }
     }
 
     private static NodeGraph graph(java.util.function.Consumer<NodeGraph> fn) {
@@ -544,20 +552,27 @@ class ConsoleDataCommandsTest {
     @DisplayName("bus 不显示音频辅助键或非浮点信号的清零占位")
     void busSkipsAudioIdentityKeys() {
         var gA = graph(g -> {
-            channel(g, NodeType.AUDIO_OUT, "music");
+            audioBus(g, NodeType.BUS_OUT, "music", "lead");
             var pv = g.addNode(NodeType.PRIVATE_IN, 0, 0);
             pv.signalName = "sound";
             pv.bandTypes = new ArrayList<>(List.of(PinType.AUDIO));
         });
         TopoStats.hostLoaded(A, () -> censusOf(gA, DIM));
         SignalBus.runInDimension(DIM, () -> {
+            var owner = new ChannelOwner(new BlockPos(1, 2, 3), 1);
+            assertTrue(SignalBus.registerChannel("music", Map.of("lead", 0f), owner));
+            SignalBus.setBandTypes("music", Map.of("lead", PinType.AUDIO));
             SignalBus.setPrivateType("sound", PinType.AUDIO);
             SignalBus.put("sound", 0f);
         });
         var lines = ConsoleProtocol.respond("bus", A);
-        assertEquals(2, lines.size(), lines.toString());
-        assertTrue(lines.get(1).contains("[PRIVATE] sound") && lines.get(1).contains("值: —"));
-        assertFalse(lines.get(1).contains("\u0002"));
+        assertEquals(3, lines.size(), lines.toString());
+        assertTrue(lines.get(1).contains("[BUS] music") && lines.get(1).contains("订阅: 0"));
+        assertTrue(lines.get(2).contains("[PRIVATE] sound") && lines.get(2).contains("订阅: 1"));
+        for (String row : lines.subList(1, 3)) {
+            assertTrue(row.contains("值: —"), row);
+            assertFalse(row.chars().anyMatch(Character::isISOControl), row);
+        }
     }
 
     @Test
@@ -715,29 +730,20 @@ class ConsoleDataCommandsTest {
     @DisplayName("topo/ring 把音频身份键显示为可读形：无控制字符、边保留、不同频段与 PRIVATE 不合并、跨tick 标注跟原键")
     void topoAndRingRenderAudioIdentityKeysReadably() {
         var gA = graph(g -> {
-            channel(g, NodeType.AUDIO_OUT, "music");   // audio\u0002music\0music：独立发布方退化为 名字\0名字
-            var same = g.addNode(NodeType.BUS_IN, 0, 0);   // 同名 AUDIO 频段 → 同键自环
-            same.signalName = "music";
-            same.signalBands = new ArrayList<>(List.of("music"));
-            same.bandTypes = new ArrayList<>(List.of(PinType.AUDIO));
-            var bass = g.addNode(NodeType.BUS_IN, 0, 0);   // 同频道另一频段 → 另一键
-            bass.signalName = "music";
-            bass.signalBands = new ArrayList<>(List.of("bass"));
-            bass.bandTypes = new ArrayList<>(List.of(PinType.AUDIO));
-            var priv = g.addNode(NodeType.PRIVATE_IN, 0, 0);   // 同名 PRIVATE 音频 → 另一键：audio\u0002music
+            audioBus(g, NodeType.BUS_OUT, "music", "music");
+            audioBus(g, NodeType.BUS_IN, "music", "music", "bass");
+            var priv = g.addNode(NodeType.PRIVATE_IN, 0, 0);
             priv.signalName = "music";
             priv.bandTypes = new ArrayList<>(List.of(PinType.AUDIO));
             channel(g, NodeType.BUS_IN, "plain");   // 普通通道原样 / an ordinary channel stays as is
         });
         TopoStats.hostLoaded(A, () -> censusOf(gA, DIM));
         ConsoleQueryCache.reset();
-        // 自环边被切 → 环上该通道带「跨tick」；标注必须落在原键上。/ The self-loop edge is cut →
-        // its on-ring channel carries the cross-tick mark; the mark must ride the raw key.
-        var selfLoop = ConsoleQueryCache.hostGraph().edges().stream()
-            .filter(e -> e.writer().equals(A) && e.reader().equals(A)).findFirst().orElseThrow();
-        io.github.y15173334444.create_schematic_compute.graph.ChannelCuts.beginPass(
-            new io.github.y15173334444.create_schematic_compute.graph.CutEdgePlanner.CutPlan(
-                java.util.Set.of(selfLoop), Map.of()));
+        // 音频键排序在维度键之前，两个自环中只切音频边。
+        // The audio key sorts before the dimension key, so only the audio self-loop is cut.
+        var plan = io.github.y15173334444.create_schematic_compute.graph.CutEdgePlanner
+            .plan(ConsoleQueryCache.hostGraph());
+        io.github.y15173334444.create_schematic_compute.graph.ChannelCuts.beginPass(plan);
 
         List<String> topo = ConsoleProtocol.respond("topo", A);
         List<String> ring = ConsoleProtocol.respond("ring");
@@ -752,21 +758,16 @@ class ConsoleDataCommandsTest {
         assertTrue(topo.stream().anyMatch(l -> l.equals("    [AUDIO] music ← （无写者 / no writer）")), "PRIVATE 分行且无频段段 / PRIVATE is its own band-less row: " + topo);
         assertTrue(topo.stream().anyMatch(l -> l.equals("    plain ← （无写者 / no writer）")), "普通通道原样 / the ordinary channel unchanged: " + topo);
         assertTrue(topo.stream().anyMatch(l -> l.equals("    [AUDIO] music / music → " + A)), "写集可读形 / the write set's readable form: " + topo);
-        // 通道粒度的逻辑键与音频身份键并存、分行（BUS_IN/PRIVATE_IN 两种键都带）：music ×1 + plain
-        // + 音频 ×3 = 读集 5；AUDIO_OUT 只写音频身份键 = 写集 1。
-        // The channel-granularity logical key coexists with the audio-identity keys on separate rows
-        // (BUS_IN/PRIVATE_IN carry both kinds): music ×1 + plain + audio ×3 = 5 reads; AUDIO_OUT
-        // writes only its audio-identity key = 1 write.
-        assertTrue(topo.stream().anyMatch(l -> l.equals("    music ← （无写者 / no writer）")), "逻辑通道行原样 / the logical channel row is unchanged: " + topo);
-        assertTrue(topo.stream().anyMatch(l -> l.contains("读集 (5)")) && topo.stream().anyMatch(l -> l.contains("写集 (1)")), "计数按原键 / counts ride the raw keys: " + topo);
+        // 读集含两个逻辑通道和三个音频键。写集含 BUS 通道和对应频段的音频键。
+        // Reads include two channels and three audio keys. Writes include the BUS channel and its audio key.
+        assertTrue(topo.contains("    music ← " + A), topo.toString());
+        assertTrue(topo.contains("    music → " + A), topo.toString());
+        assertTrue(topo.stream().anyMatch(l -> l.contains("读集 (5)")) && topo.stream().anyMatch(l -> l.contains("写集 (2)")), "计数按原键 / counts ride the raw keys: " + topo);
 
-        // ring：边保留（自环 1 条）、可读通道名、跨tick 标注跟原键、输出全序确定。
-        // ring: the edge survives (one self-loop), the readable channel name, the cross-tick mark
-        // on the raw key, and a deterministic replay.
-        assertTrue(ring.get(0).contains("边 1"), "自环边保留 / the self-loop edge survives: " + ring.get(0));
+        assertTrue(ring.get(0).contains("边 2"), "两个自环均保留 / both self-loops survive: " + ring.get(0));
         String chans = ring.stream().filter(l -> l.contains("环上通道")).findFirst().orElseThrow();
-        assertTrue(chans.contains("环上通道 (1)"), "去重计数按原键 / dedup + count ride the raw key: " + chans);
-        assertTrue(chans.contains("[AUDIO] music / music〔跨tick / cross-tick〕"), "标注落在原键上 / the mark rides the raw key: " + chans);
+        assertTrue(chans.contains("环上通道 (2)"), "去重计数按原键 / dedup + count ride the raw key: " + chans);
+        assertTrue(chans.endsWith("[AUDIO] music / music〔跨tick / cross-tick〕，music"), "标注落在原键上 / the mark rides the raw key: " + chans);
         assertEquals(ring, ConsoleProtocol.respond("ring"));
     }
 

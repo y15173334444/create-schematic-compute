@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.graph;
 
 import io.github.y15173334444.create_schematic_compute.network.AudioBands;
+import io.github.y15173334444.create_schematic_compute.network.SignalBus;
 import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -57,7 +58,7 @@ class EncapSubRuntimePassthroughTest {
         return s;
     }
 
-    @AfterEach void cleanup() { AudioBands.clear(); }
+    @AfterEach void cleanup() { AudioBands.clear(); SignalBus.clear(); }
 
     // ── P1-4：MOVE 边沿记忆 / edge memory ────────────────────────────────
 
@@ -190,7 +191,7 @@ class EncapSubRuntimePassthroughTest {
     // ── P1-5：子求值器 audioTickStamp 每 tick 刷新 / per-tick stamp refresh ──
 
     @Test
-    @DisplayName("封装内 AUDIO_OUT：发布时刻随 tick 刷新，外部消费 2 tick 后不判过期")
+    @DisplayName("封装音频：子求值器逐刻刷新时间戳，主图 BUS_OUT 的音频在停发两刻后过期")
     void publishedStalenessFollowsCurrentTickNotCreationTick() {
         var outer = new NodeGraph();
         var encap = outer.addNode(NodeType.ENCAPSULATION, 0, 0);
@@ -199,39 +200,47 @@ class EncapSubRuntimePassthroughTest {
         play.params[0] = 1f;
         var music = sub.addNode(NodeType.MUSIC, 0, 0);
         music.song = longSong();
-        var aout = sub.addNode(NodeType.AUDIO_OUT, 10, 0);
-        aout.signalName = "B";
-        sub.addConnection(play.id, 0, music.id, 0);
-        sub.addConnection(music.id, 0, aout.id, 0);
+        // 子图只能通过封装引脚向外传递音频，频道由主图发布。
+        // The child exports audio through its port. Only the root graph publishes the channel.
+        var output = sub.addNode(NodeType.ENCAP_OUTPUT, 10, 0);
         encap.subGraph = sub;
+        assertTrue(sub.addConnection(play.id, 0, music.id, 0));
+        assertTrue(sub.addConnection(music.id, 0, output.id, 0));
+        assertEquals(PinType.AUDIO, encap.outputType(0));
+        var bus = outer.addNode(NodeType.BUS_OUT, 20, 0);
+        bus.signalName = "B";
+        outer.reconcileBands(bus, List.of("mix"), List.of(PinType.AUDIO));
+        assertTrue(outer.addConnection(encap.id, 0, bus.id, 0));
 
         var ev = new GraphEvaluator(outer);
+        ev.setSignalBus(SignalBus.PORT);
         ev.setAudioBands(AudioBands.PORT);
         ev.setAudioHostPos(new BlockPos(1, 2, 3));
         ev.setAudioTransports(new HashMap<>());
         ev.restoreSubState(new RuntimeState());
         var seat = new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0);
 
-        // 子求值器在 stamp=100 的 tick 创建；修复前 stamp 冻结在 100，stamp=101 的
-        // 发布也带着 100 → now=102 的消费者按 now-1 门控判过期（封装内→外静音）。
-        // The sub-evaluator is created on the stamp=100 tick; with the bug the stamp froze
-        // at 100, so the tick-101 publish also carried 100 → a now=102 consumer fails the
-        // now-1 gate (encap→out silence).
+        // 主图用自己的时间戳发布。直接检查复用的子求值器，防止子图时间戳冻结在创建时刻。
+        // The root publishes with its own clock. Check the reused child's clock for a frozen creation stamp.
         ev.setAudioTickStamp(100);
         ev.evaluate(List.of(), Map.of(), DT, seat);
+        var child = ev.ctx.subEvaluators.get(encap.id);
+        assertNotNull(child);
+        assertEquals(100L, child.ctx.audioTickStamp);
         ev.setAudioTickStamp(101);
         ev.evaluate(List.of(), Map.of(), DT, seat);
+        assertSame(child, ev.ctx.subEvaluators.get(encap.id));
+        assertEquals(101L, child.ctx.audioTickStamp, "the cached child must receive the current tick");
 
-        String key = AudioBands.bandKey("B", "B");
-        // 发布方消失（不再 evaluate）：now=102（上一刻发布）仍新鲜，now=103 起判陈旧
-        // —— 1–2 tick 陈旧窗口成立，且静音点由**当前**发布时刻决定而非创建时刻。
-        // The publisher disappears (no more evaluate): fresh at now=102 (last tick's
-        // publish), stale from now=103 — the 1–2-tick staleness window holds, and the
-        // silencing point tracks the CURRENT publish time, not the creation time.
+        // 最后发布在 101，102 仍可读，103 起过期。不同读者排除游标去重的影响。
+        // After the last publish at 101, use separate readers to test freshness independently of deduplication.
+        String key = AudioBands.bandKey("B", "mix");
+        assertEquals(PinType.AUDIO, SignalBus.bandType("B", "mix"));
         assertFalse(AudioBands.get("consumer-1", key, 102).events().isEmpty(),
-            "audio published inside an encapsulation must stay fresh one tick after publishing — "
-            + "a stamp frozen at the creation tick silences it immediately");
-        assertTrue(AudioBands.get("consumer-2", key, 104).events().isEmpty(),
-            "after the publisher stops, the band must go stale within the 1–2 tick window");
+            "audio from the child must stay fresh one tick after publishing");
+        assertTrue(AudioBands.get("consumer-2", key, 103).events().isEmpty(),
+            "the band must go stale two ticks after the last publish");
+        assertTrue(AudioBands.get("consumer-3", key, 104).events().isEmpty(),
+            "a later reader must still hear silence");
     }
 }

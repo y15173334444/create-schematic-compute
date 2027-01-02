@@ -128,8 +128,8 @@ public final class EvalContext {
     /** MUSIC 传输状态表（nodeId → 传输），由宿主 BE 注入并经类型段 NBT 持久化。
      *  Per-MUSIC-node transport, injected + persisted by the host BE. */
     public Map<Long, MusicTransport> audioTransports;
-    /** 音频宿主方块坐标（AUDIO_OUT 频道 owner = 坐标 + 节点 id）。
-     *  Host block position for AUDIO_OUT channel ownership. */
+    /** 宿主坐标与节点标识共同区分音频频段的发布者和读取者。
+     *  Host position and node identity distinguish audio band publishers and readers. */
     public BlockPos audioHostPos;
     /** 雷达宿主坐标（TARGET_OUT 查询的坐标空间）。 / radar host position (TARGET_OUT's
      *  coordinate space). */

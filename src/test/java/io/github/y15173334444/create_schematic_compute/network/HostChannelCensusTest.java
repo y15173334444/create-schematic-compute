@@ -4,10 +4,14 @@ import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
+import io.github.y15173334444.create_schematic_compute.graph.TopoStats;
+import io.github.y15173334444.create_schematic_compute.graph.TopoStats.ChannelCarrier;
 import io.github.y15173334444.create_schematic_compute.graph.TopoStats.ChannelCensus;
+import net.minecraft.nbt.Tag;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -28,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.*;
  *       截断，枚举必然终止。</li>
  *   <li>范围边界（诚实记录）：空 {@code signalName} 不入集（P2-5 幽灵口径）；频段值键
  *       （{@code channel\0band}）不以通道身份入集——通道身份 = 频道名；音频面以<b>音频身份键</b>
- *       入集（{@code audio\u0002<表键>}，维度无关——AUDIO_OUT 发布面与 AUDIO 载体引脚），
+ *       入集（{@code audio\u0002<表键>}，维度无关，仅 BUS/PRIVATE 的 AUDIO 载体引脚），
  *       纯浮点载体不出身份；非通道节点（CONST/ADD/ENCAP_INPUT/ENCAP_OUTPUT 等）不入集。</li>
  *   <li>作用域自含与只读性：普查自带 {@code runInDimension}（嵌套安全，外层作用域原样
  *       恢复）；普查不写总线任何表。</li>
@@ -56,8 +60,8 @@ import static org.junit.jupiter.api.Assertions.*;
  *   <li>Scope boundary (honest record): empty {@code signalName} stays out (the P2-5 ghost
  *       rule); band value keys ({@code channel\0band}) stay out as channel identities — the
  *       channel identity is the channel name; the audio plane joins via <b>audio-identity
- *       keys</b> ({@code audio\u0002<table key>}, dimension-agnostic — AUDIO_OUT's publish
- *       face and AUDIO-carrier pins), pure float carriers emit none; non-channel nodes
+ *       keys</b> ({@code audio\u0002<table key>}, dimension-agnostic, BUS/PRIVATE AUDIO
+ *       pins only), pure float carriers emit none; non-channel nodes
  *       (CONST/ADD/ENCAP_INPUT/ENCAP_OUTPUT etc.) stay out.</li>
  *   <li>Scope self-containment and read-only-ness: the census carries its own
  *       {@code runInDimension} (nesting-safe, the outer scope restored verbatim); the census
@@ -219,20 +223,46 @@ class HostChannelCensusTest {
     }
 
     @Test
-    @DisplayName("音频身份键（维度无关）：AUDIO_OUT 发布面入集，字面形态 audio\\u0002<名>\\0<名>；两维度同名同身份")
-    void audioPublishFaceJoinsAsDimensionAgnosticIdentity() {
+    @DisplayName("BUS_OUT 同时登记维度内的 BUS 通道与跨维度的音频辅助键")
+    void busAudioPublicationHasScopedChannelAndGlobalIdentity() {
         var g = new NodeGraph();
-        channelNode(g, NodeType.AUDIO_OUT, "music");
+        var out = channelNode(g, NodeType.BUS_OUT, "music");
+        out.signalBands.add("lead");
+        out.bandTypes.add(PinType.AUDIO);
 
-        String expect = HostChannelCensus.audioCensusKey(AudioBands.bandKey("music", "music"));
+        String audio = HostChannelCensus.audioCensusKey(AudioBands.bandKey("music", "lead"));
+        assertEquals("audio\u0002music\0lead", audio);
+        String channelA = SignalBus.runInDimension(DIM_A, () -> SignalBus.key("music"));
+        String channelB = SignalBus.runInDimension(DIM_B, () -> SignalBus.key("music"));
         var cA = HostChannelCensus.census(g, DIM_A);
         var cB = HostChannelCensus.census(g, DIM_B);
-        assertEquals(Set.of(expect), cA.writes(), "AUDIO_OUT 发布面 = 音频身份写项（AudioEval 的 bandKey(名,名) 同源）");
-        assertTrue(cA.reads().isEmpty(), "AUDIO_OUT 不产生读项");
-        assertEquals(cA.writes(), cB.writes(), "音频身份维度无关——AudioBands 全局表口径，跨维度音频对进同一依赖图");
-        // 结构性不撞：身份键带 audio\u0002 前缀，绝不等于同名的维度前缀通道键
-        String channelKey = SignalBus.runInDimension(DIM_A, () -> SignalBus.key("music"));
-        assertNotEquals(channelKey, expect, "audio\\u0002 前缀使身份键与通道键结构性互斥");
+        assertEquals(Map.of(channelA, ChannelCarrier.BUS, audio, ChannelCarrier.AUXILIARY), cA.writeCarriers());
+        assertEquals(Map.of(channelB, ChannelCarrier.BUS, audio, ChannelCarrier.AUXILIARY), cB.writeCarriers());
+        assertTrue(cA.reads().isEmpty() && cB.reads().isEmpty());
+    }
+
+    @Test
+    @DisplayName("旧图的 audio_out 占位保留原名，同名 BUS_IN 仍是无写者的音频读端")
+    void legacyAudioPlaceholderDoesNotCreateAPublisherOrSelfLoop() {
+        var g = new NodeGraph();
+        var old = channelNode(g, NodeType.BUS_OUT, "music");
+        var in = channelNode(g, NodeType.BUS_IN, "music");
+        in.signalBands.add("music");
+        in.bandTypes.add(PinType.AUDIO);
+        var saved = g.save(null);
+        saved.getList("nodes", Tag.TAG_COMPOUND).getCompound(0).putString("type", "audio_out");
+
+        var restored = NodeGraph.load(saved, null);
+        var placeholder = restored.findNode(old.id);
+        assertTrue(placeholder.isPlaceholder());
+        assertEquals("music", placeholder.save(null).getString("sig"));
+        var census = HostChannelCensus.census(restored, DIM_A);
+        String channel = SignalBus.runInDimension(DIM_A, () -> SignalBus.key("music"));
+        String audio = HostChannelCensus.audioCensusKey(AudioBands.bandKey("music", "music"));
+        assertEquals(Map.of(channel, ChannelCarrier.BUS, audio, ChannelCarrier.AUXILIARY), census.readCarriers());
+        assertTrue(census.writes().isEmpty());
+        var host = new TopoStats.HostId(DIM_A, 0, 64, 0);
+        assertTrue(TopoStats.buildHostGraph(Map.of(host, census)).edges().isEmpty());
     }
 
     @Test
@@ -262,6 +292,10 @@ class HostChannelCensusTest {
                             HostChannelCensus.audioCensusKey(AudioBands.bandKey("ch", "kick")),
                             HostChannelCensus.audioCensusKey("sig2")),
             c.reads(), "BUS_IN 音频频段 + PRIVATE_IN AUDIO 的读侧身份（PRIVATE 表键 = 原样逻辑名）");
+        assertEquals(ChannelCarrier.PRIVATE, c.writeCarriers().get(sig));
+        assertEquals(ChannelCarrier.PRIVATE, c.readCarriers().get(sig2));
+        assertEquals(ChannelCarrier.AUXILIARY, c.writeCarriers().get(HostChannelCensus.audioCensusKey("sig")));
+        assertEquals(ChannelCarrier.AUXILIARY, c.readCarriers().get(HostChannelCensus.audioCensusKey("sig2")));
     }
 
     // ══════════ 4. 作用域自含 + 只读性 ══════════

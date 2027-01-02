@@ -42,7 +42,7 @@ class NodeAllowanceMigrationTest {
             NodeType.MOVE, NodeType.ROTATE, NodeType.WAIT, NodeType.CLUTCH, NodeType.ENCODER,
             NodeType.TX_OUT,
             // 迁移后新增（音频类，功放/音响专属；频段读取由 BUS_IN 音频分支承担，无专属读取节点）
-            NodeType.MUSIC, NodeType.AMP, NodeType.AUDIO_OUT,
+            NodeType.MUSIC, NodeType.AMP,
             NodeType.CHANNEL, NodeType.SPEAKER_PLAY, NodeType.WSHAPE));
         return s;
     }
@@ -153,18 +153,8 @@ class NodeAllowanceMigrationTest {
     void exclusionsAreMinimal() {
         assertEquals(2, BlockNodeAllowances.BLUEPRINT.exclusions().size());
         assertEquals(1, BlockNodeAllowances.CONTROL_SEAT.exclusions().size());
-        assertEquals(2, BlockNodeAllowances.AMPLIFIER.exclusions().size(),
-            "SPEAKER_PLAY (speaker-host playback sink) + AUDIO_OUT (only a speaker truly emits)");
-        // 音响宿主的两项例外此前完全没被钉住：删掉它们测试不会红，玩家即可在音响图里
-        // 放曲目编排 / 发布节点。除计数外钉住具体集合，防止两枚例外被换成别的节点仍通过。
-        // The speaker host's two exclusions were previously unpinned: removing them left the
-        // suite green while players could place MUSIC / AUDIO_OUT on a speaker graph. Pin the
-        // exact set, not just the count, so swapping one exclusion for another also fails.
-        assertEquals(2, BlockNodeAllowances.SPEAKER.exclusions().size(),
-            "MUSIC (orchestrated on the amplifier) + AUDIO_OUT (the speaker emits via SPEAKER_PLAY)");
-        assertEquals(EnumSet.of(NodeType.MUSIC, NodeType.AUDIO_OUT),
-            BlockNodeAllowances.SPEAKER.exclusions(),
-            "speaker exclusions must stay exactly MUSIC + AUDIO_OUT");
+        assertEquals(EnumSet.of(NodeType.SPEAKER_PLAY), BlockNodeAllowances.AMPLIFIER.exclusions());
+        assertEquals(EnumSet.of(NodeType.MUSIC), BlockNodeAllowances.SPEAKER.exclusions());
         for (NodeAllowance a : new NodeAllowance[]{
             BlockNodeAllowances.PROGRAM_COMPUTER, BlockNodeAllowances.CNC_GEARBOX,
             BlockNodeAllowances.KINETIC_GAUGE, BlockNodeAllowances.SENSOR,
@@ -306,8 +296,6 @@ class NodeAllowanceMigrationTest {
             "amplifier allowed set changed");
         assertFalse(BlockNodeAllowances.AMPLIFIER.allows(NodeType.SPEAKER_PLAY),
             "SPEAKER_PLAY is the speaker host's playback sink, never offered on the amplifier");
-        assertFalse(BlockNodeAllowances.AMPLIFIER.allows(NodeType.AUDIO_OUT),
-            "AUDIO_OUT promises sound output - only a speaker emits; external publishing rides the audio-carrying BUS_OUT (v1.2.6.2)");
         // 功能面之外整类不在：数学/三角/脚本/控制
         assertFalse(BlockNodeAllowances.AMPLIFIER.allows(NodeType.ADD));
         assertFalse(BlockNodeAllowances.AMPLIFIER.allows(NodeType.SIN));
@@ -362,7 +350,7 @@ class NodeAllowanceMigrationTest {
             for (NodeType type : host.allowedTypes()) {
                 boolean external = switch (type) {
                     case ENCAPSULATION, REDSTONE_IN, REDSTONE_OUT, BUS_IN, BUS_OUT,
-                         PRIVATE_IN, PRIVATE_OUT, AUDIO_OUT -> true;
+                         PRIVATE_IN, PRIVATE_OUT -> true;
                     default -> false;
                 };
                 assertEquals(!external, NodeAdmission.typeViolation(type, true, true) == null, type.id);

@@ -172,7 +172,7 @@ final class EditorSettingsGuideTab {
         var rows = new ListTag();
         for (var line : page.lines()) {
             var row = new CompoundTag();
-            if (line.item() != null) row.putInt("item", line.item().ordinal());
+            if (line.item() != null) row.putInt("item", line.item().legacyOrdinal());
             else {
                 row.putInt("group", groups.indexOf(line.header()));
                 row.putInt("count", line.count());
@@ -182,7 +182,7 @@ final class EditorSettingsGuideTab {
         }
         state.put("rows", rows);
         if (target != null) {
-            state.putInt("target", target.ordinal());
+            state.putInt("target", target.legacyOrdinal());
             state.putInt("detail", Math.max(0, detailScroll));
             state.putBoolean("sample", sampleEditExpanded);
             state.putBoolean("textOnly", panelTextOnly || undrawable.contains(target));
@@ -198,7 +198,7 @@ final class EditorSettingsGuideTab {
         if (!searchVisible) search.setValue("");
         ArGraphPresentation.reflect(search, field, SEARCH_LENGTH);
         int index = state.contains("target", Tag.TAG_INT) ? state.getInt("target") : -1;
-        target = index >= 0 && index < TYPES.length ? TYPES[index] : null;
+        target = NodeType.byOrdinalSafe(index);
         sampleEditExpanded = target != null && state.getBoolean("sample");
         panelTextOnly = state.getBoolean("textOnly");
         detailScroll = Math.clamp(state.getInt("detail"), 0, 65535);
@@ -211,8 +211,8 @@ final class EditorSettingsGuideTab {
         for (int i = 0; i < rows.size() && i < limit; i++) {
             var row = rows.getCompound(i);
             if (row.contains("item", Tag.TAG_INT)) {
-                int item = row.getInt("item");
-                if (item >= 0 && item < TYPES.length) lines.add(new Line(null, 0, false, TYPES[item]));
+                var item = NodeType.byOrdinalSafe(row.getInt("item"));
+                if (item != null) lines.add(new Line(null, 0, false, item));
             } else if (row.contains("group", Tag.TAG_INT)) {
                 int group = row.getInt("group");
                 if (group < 0 || group >= groups.size()) continue;

@@ -32,14 +32,14 @@ class ChannelLayoutRewireTest {
 
     private static final java.util.UUID UID = UUID.randomUUID();
 
-    /** STEREO 拆分 + l→音频输出 的最小图。 / Minimal graph: STEREO split with l → audio out. */
+    /** STEREO 拆分后将左声道接到播放节点。 / Route the STEREO split’s left channel to SPEAKER_PLAY. */
     private static NodeGraph stereoGraph() {
         var g = new NodeGraph();
         var ch = g.addNode(NodeType.CHANNEL, 0, 0);
-        var sink = g.addNode(NodeType.AUDIO_OUT, 4, 0);
+        var sink = g.addNode(NodeType.SPEAKER_PLAY, 4, 0);
         ch.params[0] = ChannelLayout.STEREO;
         ch.ensureChannelBands();
-        assertTrue(g.addConnection(ch.id, 0, sink.id, 0), "l → audio_out must connect");
+        assertTrue(g.addConnection(ch.id, 0, sink.id, 0), "l → SPEAKER_PLAY must connect");
         assertEquals("audio:l", g.connections.get(0).fromPinId, "the wire binds by channel pinId");
         return g;
     }
@@ -77,11 +77,11 @@ class ChannelLayoutRewireTest {
     void wireDrawnAfterMirrorSurvives() {
         var g = stereoGraph();
         var ch = g.nodes.stream().filter(n -> n.type == NodeType.CHANNEL).findFirst().orElseThrow();
-        var sink = g.nodes.stream().filter(n -> n.type == NodeType.AUDIO_OUT).findFirst().orElseThrow();
+        var sink = g.nodes.stream().filter(n -> n.type == NodeType.SPEAKER_PLAY).findFirst().orElseThrow();
         ch.params[0] = ChannelLayout.MIX;
         ch.ensureChannelBands();
         g.rebuildInputCache();
-        assertTrue(g.addConnection(ch.id, 0, sink.id, 0), "mix → audio_out must connect");
+        assertTrue(g.addConnection(ch.id, 0, sink.id, 0), "mix → SPEAKER_PLAY must connect");
         assertEquals("audio:mix", g.connections.get(0).fromPinId);
 
         // 服务端从零应用同一序列：SET_PARAM（值已同 → 未变守卫跳过，不剪新线）
@@ -89,7 +89,7 @@ class ChannelLayoutRewireTest {
         // unchanged guard skips it, leaving the fresh wire alone)
         var gServer = new NodeGraph();
         var chS = gServer.addNode(NodeType.CHANNEL, 0, 0);
-        var sinkS = gServer.addNode(NodeType.AUDIO_OUT, 4, 0);
+        var sinkS = gServer.addNode(NodeType.SPEAKER_PLAY, 4, 0);
         chS.params[0] = ChannelLayout.MIX;
         chS.ensureChannelBands();
         assertTrue(gServer.addConnection(chS.id, 0, sinkS.id, 0));
@@ -155,7 +155,7 @@ class ChannelLayoutRewireTest {
         var g = new NodeGraph();
         var ch = g.addNode(NodeType.CHANNEL, 0, 0);
         ch.params[0] = ChannelLayout.STEREO;
-        var sink = g.addNode(NodeType.AUDIO_OUT, 4, 0);
+        var sink = g.addNode(NodeType.SPEAKER_PLAY, 4, 0);
         assertTrue(ch.signalBands.isEmpty(),
             "precondition: the bare server node has not derived its band structure yet");
         assertTrue(g.addConnectionWithPinIds(ch.id, PinId.format(PinType.AUDIO, "l"),

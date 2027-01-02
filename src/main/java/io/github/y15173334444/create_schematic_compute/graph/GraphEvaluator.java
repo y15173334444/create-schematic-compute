@@ -93,8 +93,8 @@ public class GraphEvaluator implements EvaluatorObservationView {
     /** MUSIC 传输状态表（nodeId → 传输），由宿主 BE 注入并经类型段 NBT 持久化。
      *  Per-MUSIC-node transport, injected + persisted by the host BE. */
     public void setAudioTransports(java.util.Map<Long, MusicTransport> map) { this.ctx.audioTransports = map; }
-    /** 音频宿主方块坐标（AUDIO_OUT 频道 owner = 坐标 + 节点 id）。
-     *  Host block position for AUDIO_OUT channel ownership. */
+    /** 宿主坐标与节点标识共同区分音频频段的发布者和读取者。
+     *  Host position and node identity distinguish audio band publishers and readers. */
     public void setAudioHostPos(net.minecraft.core.BlockPos pos) { this.ctx.audioHostPos = pos; }
 
     /** 自定义节点宿主注入（公开 API 波 1）：宿主世界与坐标经 api.CustomNodeContext 交付

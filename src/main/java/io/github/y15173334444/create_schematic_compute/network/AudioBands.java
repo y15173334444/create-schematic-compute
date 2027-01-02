@@ -7,13 +7,13 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * <b>音频频段层</b>：音频经「总线/私有频段」路由（R1-2）。<b>单引脚多声道</b>——每个频段承载
- * 一个多声道 {@link AudioRef}（聚合/左/右打在一个引用里），声道选择在下游（如 SPEAKER_PLAY 选声道）。
+ * 一个多声道 {@link AudioRef}。需要单独的声道时在播放前用 CHANNEL 拆分。
  * <p>Audio-band layer: audio routes via bus/private bands. <b>Single-pin multi-channel</b> —
- * each band carries one multi-channel {@link AudioRef} (mix/left/right in one reference);
- * channel selection happens downstream (e.g. {@code SPEAKER_PLAY} picks the channel).</p>
+ * each band carries one multi-channel {@link AudioRef}. Use {@code CHANNEL} to separate
+ * individual channels before playback.</p>
  * <ul>
- *   <li><b>band</b>（频段名）= 路由（如「舞池」）。全局静态与 {@link SignalBus} 同款惯例
- *       （跨维度共享是既有信号设计的性质）；发布即覆盖写。</li>
+ *   <li>音频表跨维度共享，BUS 按频道与频段路由，PRIVATE 按信号名路由。
+ *       The table spans dimensions. BUS routes by channel and band, PRIVATE by signal name.</li>
  *   <li><b>新鲜度门控</b>：每条引用带发布时的 game-time 戳，读取方只接受
  *       {@code 戳 ≥ 当前刻 − 1} 的引用。窗口三职责（2026-11-20/21 口径）：发布方停机/卸载
  *       后陈旧引用自然失效——消费端自愈，不依赖任何人清理（旧「机关枪卡音」根因）；
@@ -26,7 +26,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *       节点旗标由求值器按发布返回值落到 {@code GraphNode.audioConflict}。一方停发越窗即自愈，
  *       原所有者消失越窗后后到者接管（SignalBus recoverConflictedChannels 同款接管语义）。
  *       引用计数注销已被新鲜度门控取代——陈旧自愈，无需清理配合。</li>
- *   <li>发布（AUDIO_OUT）写本 tick 音源；读取（BUS_IN 音频分支）取之；音响经 SPEAKER_PLAY 选声道播放。</li>
+ *   <li>BUS_OUT / PRIVATE_OUT 的音频引脚发布本刻音源，BUS_IN / PRIVATE_IN 读取，SPEAKER_PLAY 交给音响播放。
+ *       BUS_OUT / PRIVATE_OUT audio pins publish this tick's source, BUS_IN / PRIVATE_IN
+ *       read it, and SPEAKER_PLAY hands it to the speaker.</li>
  * </ul>
  */
 public final class AudioBands {
@@ -68,7 +70,13 @@ public final class AudioBands {
 
     private AudioBands() {}
 
-    // ── 发布（AUDIO_OUT / BUS_OUT 音频分支）/ publish ─────────────────────
+    /** BUS 发布和订阅读写同一个频道限定键。PRIVATE 直接使用信号名。
+     *  BUS publishers and subscribers share a channel-scoped key. PRIVATE uses the raw signal name. */
+    public static String bandKey(String channel, String band) {
+        return channel + "\0" + band;
+    }
+
+    // ── 发布 / publish (BUS_OUT, PRIVATE_OUT) ─────────────────────
 
     /** 写某频段的本 tick 音源（无 owner 形态：永远接受、不参与冲突判定——测试/遗留调用用）。 */
     public static void publish(String band, AudioRef ref, long gameTick) {
@@ -92,16 +100,8 @@ public final class AudioBands {
      *
      * @return false 也用于空频段名（无可发布对象）/ false also covers an empty band name
      */
-    /** 频段键：`频道名\0频段名`（BUS 频段按频道限定，默认频段名跨频道不互撞）；
-     *  AUDIO_OUT 等独立发布方退化为 `名字\0名字`（发布与订阅两侧都用本助手构造）。
-     *  Band key: `channel\0band` (bus-scoped, so default band names never collide across
-     *  channels); standalone publishers like AUDIO_OUT degrade to `name\0name` — both sides
-     *  build keys through this helper. */
-    public static String bandKey(String channel, String band) {
-        return channel + "\0" + band;
-    }
-
-    public static boolean publish(String band, AudioRef ref, long gameTick, String owner) {        if (band == null || band.isEmpty()) return false;
+    public static boolean publish(String band, AudioRef ref, long gameTick, String owner) {
+        if (band == null || band.isEmpty()) return false;
         String prevOwner = owner == null ? null : OWNERS.get(band);
         Long prevStamp = prevOwner == null ? null : STAMPS.get(band);
         if (prevOwner != null && !prevOwner.equals(owner)
@@ -131,7 +131,7 @@ public final class AudioBands {
         return c != null && c >= nowTick - FRESH_WINDOW_TICKS;
     }
 
-    // ── 读取（BUS_IN 音频分支等）/ read ────────────────────────────────────
+    // ── 读取 / read (BUS_IN, PRIVATE_IN) ────────────────────────────────────
 
     /**
      * 取某频段音源；仅当发布时刻在本刻或上一刻（{@code nowTick − FRESH_WINDOW_TICKS}）才有效，

@@ -114,6 +114,8 @@ public final class HostGraphAdapter implements GraphBlockEntity, GraphHost.TickH
         }
         Set<NodeType> exclusions = new HashSet<>();
         for (String id : admission.excludedNodeIds()) {
+            // 旧附属仍可能排除已删除的节点。 / Older addons may still exclude the retired node.
+            if ("audio_out".equals(id)) continue;
             NodeType t = NodeType.BY_ID.get(id);
             if (t == null)
                 throw new IllegalArgumentException(

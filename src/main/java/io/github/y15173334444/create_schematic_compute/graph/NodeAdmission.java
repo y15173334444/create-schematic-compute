@@ -49,7 +49,7 @@ public final class NodeAdmission {
     public static boolean allowedInSubGraph(NodeType t) {
         return switch (t) {
             case ENCAPSULATION, REDSTONE_IN, REDSTONE_OUT, BUS_IN, BUS_OUT,
-                 PRIVATE_IN, PRIVATE_OUT, AUDIO_OUT -> false;
+                 PRIVATE_IN, PRIVATE_OUT -> false;
             default -> true;
         };
     }

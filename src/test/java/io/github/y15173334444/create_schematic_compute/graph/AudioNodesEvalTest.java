@@ -8,6 +8,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,20 +16,28 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 音频节点求值测试（R1 单引脚多声道）：MUSIC→AMP→AUDIO_OUT 发到频段、SPEAKER_PLAY 选声道播放。
- * Audio-node evaluation tests (R1 single-pin multi-channel): MUSIC→AMP→AUDIO_OUT publishes
- * to a band; SPEAKER_PLAY selects a channel and hands it to the sink.
+ * 音频节点求值测试：MUSIC→AMP→BUS_OUT 发布音频，CHANNEL 拆分声道，SPEAKER_PLAY 直通播放。
+ * Audio-node evaluation tests. MUSIC→AMP→BUS_OUT publishes audio, CHANNEL splits channels,
+ * and SPEAKER_PLAY forwards the input to the sink.
  */
 class AudioNodesEvalTest {
 
     private static final float DT = 0.1f; // tempo 1000 (10 t/s) ⇒ delta 1.0 NBS tick
+    private static final String MIX_KEY = AudioBands.bandKey("B", "mix");
 
     @AfterEach void cleanup() { AudioBands.clear(); SignalBus.clear(); }
 
     private record Fixture(NodeGraph graph, GraphEvaluator ev, GraphNode music, GraphNode amp,
-                           GraphNode audioOut, Map<Long, MusicTransport> transports) {}
+                           GraphNode busOut, Map<Long, MusicTransport> transports) {}
 
-    /** CONST(1)→MUSIC.play，MUSIC.audio→AMP.audio→AUDIO_OUT(band B)。 */
+    private static GraphNode audioBus(NodeGraph g, int x, String channel, String... bands) {
+        GraphNode out = g.addNode(NodeType.BUS_OUT, x, 0);
+        out.signalName = channel;
+        g.reconcileBands(out, List.of(bands), Collections.nCopies(bands.length, PinType.AUDIO));
+        return out;
+    }
+
+    /** 发布到频道 B 的 mix 频段。 / Publish to the mix band of channel B. */
     private Fixture build(NbsSong song, float gain) {
         NodeGraph g = new NodeGraph();
         GraphNode constPlay = g.addNode(NodeType.CONST, 0, 0);
@@ -37,12 +46,11 @@ class AudioNodesEvalTest {
         music.song = song;
         GraphNode amp = g.addNode(NodeType.AMP, 200, 0);
         amp.params[0] = gain;
-        GraphNode audioOut = g.addNode(NodeType.AUDIO_OUT, 300, 0);
-        audioOut.signalName = "B";
+        GraphNode busOut = audioBus(g, 300, "B", "mix");
 
         assertTrue(g.addConnection(constPlay.id, 0, music.id, 0));
         assertTrue(g.addConnection(music.id, 0, amp.id, 0));
-        assertTrue(g.addConnection(amp.id, 0, audioOut.id, 0));
+        assertTrue(g.addConnection(amp.id, 0, busOut.id, 0));
 
         Map<Long, MusicTransport> transports = new HashMap<>();
         GraphEvaluator ev = new GraphEvaluator(g);
@@ -51,7 +59,7 @@ class AudioNodesEvalTest {
         ev.restoreSubState(new RuntimeState());
         ev.setAudioTransports(transports);
         ev.setAudioHostPos(new BlockPos(0, 0, 0));
-        return new Fixture(g, ev, music, amp, audioOut, transports);
+        return new Fixture(g, ev, music, amp, busOut, transports);
     }
 
     private static NbsSong song(int... keys) {
@@ -67,10 +75,13 @@ class AudioNodesEvalTest {
     void chainPublishes() {
         Fixture f = build(song(45), 2f);
         f.ev().evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
-        var events = AudioBands.get(AudioBands.bandKey("B", "B"), 0L).events();
+        assertEquals(PinType.AUDIO, SignalBus.bandType("B", "mix"));
+        assertSame(AudioRef.EMPTY, AudioBands.get(AudioBands.bandKey("B", "B"), 0L),
+            "only the configured mix band should receive the audio");
+        var events = AudioBands.get(MIX_KEY, 0L).events();
         assertEquals(1, events.size());
         assertEquals(45, events.get(0).key());
-        assertEquals(2f, AudioBands.get(AudioBands.bandKey("B", "B"), 0L).gain(), 1e-6, "AMP gain applied to the source chain");
+        assertEquals(2f, AudioBands.get(MIX_KEY, 0L).gain(), 1e-6, "AMP gain applied to the source chain");
     }
 
     @Test
@@ -79,12 +90,12 @@ class AudioNodesEvalTest {
         Fixture f = build(song(40, 50), 1f);
         var seat = new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0);
         f.ev().evaluate(List.of(), Map.of(), DT, seat);
-        var evs = AudioBands.get(AudioBands.bandKey("B", "B"), 0L).events();
+        var evs = AudioBands.get(MIX_KEY, 0L).events();
         assertEquals(2, evs.size(), "ticks 0-1 both fire within the pre-roll window");
         assertEquals(40, evs.get(0).key(), "tick 0 first");
         assertEquals(50, evs.get(1).key(), "tick 1 pre-rolled with its target time");
         f.ev().evaluate(List.of(), Map.of(), DT, seat);
-        assertTrue(AudioBands.get(AudioBands.bandKey("B", "B"), 0L).events().isEmpty(),
+        assertTrue(AudioBands.get(MIX_KEY, 0L).events().isEmpty(),
             "held-high play neither restarts nor re-fires pre-rolled ticks");
     }
 
@@ -102,12 +113,12 @@ class AudioNodesEvalTest {
 
         var seat = new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0);
         f.ev().evaluate(List.of(), Map.of(), DT, seat);
-        var events = AudioBands.get(AudioBands.bandKey("B", "B"), 0L).events();
+        var events = AudioBands.get(MIX_KEY, 0L).events();
         assertEquals(1, events.size(), "only the tick-5 note fires (tick 0 skipped by the seek)");
         assertEquals(50, events.get(0).key());
         // seek 值保持不变 → 不再跳转，正常前进到 tick 6（无音符 → 空事件）
         f.ev().evaluate(List.of(), Map.of(), DT, seat);
-        assertTrue(AudioBands.get(AudioBands.bandKey("B", "B"), 0L).events().isEmpty(), "held seek value must not re-jump");
+        assertTrue(AudioBands.get(MIX_KEY, 0L).events().isEmpty(), "held seek value must not re-jump");
     }
 
     @Test
@@ -145,7 +156,7 @@ class AudioNodesEvalTest {
     void gainClamped() {
         Fixture f = build(song(45), 10f);
         f.ev().evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
-        assertEquals(4f, AudioBands.get(AudioBands.bandKey("B", "B"), 0L).gain(), 1e-6);
+        assertEquals(4f, AudioBands.get(MIX_KEY, 0L).gain(), 1e-6);
     }
 
     @Test
@@ -195,7 +206,7 @@ class AudioNodesEvalTest {
         f.amp().curveY = new float[]{0f, 0.2f, 0.9f}; // 非比例曲线：0.5→0.2、1.0→0.9
         f.ev().evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
 
-        var ref = AudioBands.get(AudioBands.bandKey("B", "B"), 0L);
+        var ref = AudioBands.get(MIX_KEY, 0L);
         assertEquals(2, ref.events().size());
         assertEquals(0.9f, ref.events().get(0).instanceVolume(), 1e-6, "curve(1.0) = 0.9");
         assertEquals(0.2f, ref.events().get(1).instanceVolume(), 1e-6,
@@ -210,12 +221,12 @@ class AudioNodesEvalTest {
         GraphNode ws = f.graph().addNode(NodeType.WSHAPE, 350, 0);
         ws.curveX = new float[]{0f, 1f};
         ws.curveY = new float[]{0f, 2f};   // y=2x：客户端逐样本应用，服务端事件不动
-        f.graph().removeConnectionsIf(c -> c.toId == f.audioOut().id);
+        f.graph().removeConnectionsIf(c -> c.toId == f.busOut().id);
         assertTrue(f.graph().addConnection(f.amp().id, 0, ws.id, 0));
-        assertTrue(f.graph().addConnection(ws.id, 0, f.audioOut().id, 0));
+        assertTrue(f.graph().addConnection(ws.id, 0, f.busOut().id, 0));
         f.ev().evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
 
-        var ref = AudioBands.get(AudioBands.bandKey("B", "B"), 0L);
+        var ref = AudioBands.get(MIX_KEY, 0L);
         assertEquals(1, ref.events().size());
         assertEquals(1f, ref.events().get(0).gain(), 1e-6,
             "shaping is client-side; events pass through untouched");
@@ -233,12 +244,12 @@ class AudioNodesEvalTest {
         GraphNode ws = f.graph().addNode(NodeType.WSHAPE, 350, 0);
         ws.curveX = new float[]{0f, 1f};
         ws.curveY = new float[]{0f, 1f};   // 恒等（新建默认即此）：不入链、不进包
-        f.graph().removeConnectionsIf(c -> c.toId == f.audioOut().id);
+        f.graph().removeConnectionsIf(c -> c.toId == f.busOut().id);
         assertTrue(f.graph().addConnection(f.amp().id, 0, ws.id, 0));
-        assertTrue(f.graph().addConnection(ws.id, 0, f.audioOut().id, 0));
+        assertTrue(f.graph().addConnection(ws.id, 0, f.busOut().id, 0));
         f.ev().evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
 
-        var ref = AudioBands.get(AudioBands.bandKey("B", "B"), 0L);
+        var ref = AudioBands.get(MIX_KEY, 0L);
         assertEquals(1, ref.events().size());
         assertTrue(ref.waveCurves().isEmpty(),
             "identity = bypass: nothing rides the ref, identical to not having the node");
@@ -256,15 +267,15 @@ class AudioNodesEvalTest {
         ws.curveY = new float[]{0f, 2f};
         GraphNode ch = f.graph().addNode(NodeType.CHANNEL, 400, 0); // 默认 STEREO → l/r
         ch.ensureChannelBands();             // 派生布局引脚表 / derive the layout pin table
-        // 断开 amp→audioOut，改走 amp→WSHAPE→CHANNEL(l)→audioOut
-        f.graph().removeConnectionsIf(c -> c.toId == f.audioOut().id);
+        // 增益后加入整形和左声道拆分。 / Insert WSHAPE and the left CHANNEL output after AMP.
+        f.graph().removeConnectionsIf(c -> c.toId == f.busOut().id);
         assertTrue(f.graph().addConnection(f.amp().id, 0, ws.id, 0));
         assertTrue(f.graph().addConnection(ws.id, 0, ch.id, 0));
-        assertTrue(f.graph().addConnection(ch.id, 0, f.audioOut().id, 0));
+        assertTrue(f.graph().addConnection(ch.id, 0, f.busOut().id, 0));
         f.ev().evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
 
-        var ref = AudioBands.get(AudioBands.bandKey("B", "B"), 0L);
-        assertEquals(1, ref.events().size(), "only the l-channel notes reach band B");
+        var ref = AudioBands.get(MIX_KEY, 0L);
+        assertEquals(1, ref.events().size(), "only the l-channel notes reach the mix band");
         assertEquals(1, ref.waveCurves().size(), "the chain survives CHANNEL's per-channel re-wrap");
         assertEquals(2f, ref.waveCurves().get(0).ys()[1], 1e-6);
     }
@@ -295,13 +306,13 @@ class AudioNodesEvalTest {
         ev1.setAudioHostPos(new BlockPos(0, 0, 0));
         ev1.evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
 
-        // 图 2：PRIVATE_IN("px")→AUDIO_OUT("rx")——私有读取走 exactly-once 游标，再发布到 rx
+        // 图 2 通过私有频道游标读取 px，再发到 rx 的 monitor 频段。
+        // Graph 2 reads px via the private consumer cursor and republishes on rx's monitor band.
         NodeGraph g2 = new NodeGraph();
         GraphNode pin = g2.addNode(NodeType.PRIVATE_IN, 0, 0);
         pin.signalName = "px";
         pin.bandTypes = new ArrayList<>(List.of(PinType.AUDIO));
-        GraphNode out = g2.addNode(NodeType.AUDIO_OUT, 100, 0);
-        out.signalName = "rx";
+        GraphNode out = audioBus(g2, 100, "rx", "monitor");
         assertTrue(g2.addConnection(pin.id, 0, out.id, 0), "AUDIO-declared PRIVATE_IN wire into an audio pin");
 
         GraphEvaluator ev2 = new GraphEvaluator(g2);
@@ -312,7 +323,7 @@ class AudioNodesEvalTest {
         ev2.setAudioHostPos(new BlockPos(0, 0, 0));
         ev2.evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
 
-        var events = AudioBands.get(AudioBands.bandKey("rx", "rx"), 0L).events();
+        var events = AudioBands.get(AudioBands.bandKey("rx", "monitor"), 0L).events();
         assertEquals(1, events.size(), "the note crosses the private band end to end");
         assertEquals(45, events.get(0).key());
     }
@@ -377,14 +388,13 @@ class AudioNodesEvalTest {
         ev1.setAudioHostPos(new BlockPos(0, 0, 0));
         ev1.evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
 
-        // 订阅方：BUS_IN("fb") 的 ba（声明音频）→ AUDIO_OUT；bb 不接
+        // 订阅方只转发 ba 的音频，bb 不接。 / Forward only ba's audio and leave bb unwired.
         NodeGraph g2 = new NodeGraph();
         GraphNode busIn = g2.addNode(NodeType.BUS_IN, 0, 0);
         busIn.signalName = "fb";
         busIn.signalBands = new ArrayList<>(List.of("ba", "bb"));
         busIn.bandTypes = new ArrayList<>(List.of(PinType.AUDIO, PinType.FLOAT));
-        GraphNode rx = g2.addNode(NodeType.AUDIO_OUT, 100, 0);
-        rx.signalName = "rx";
+        GraphNode rx = audioBus(g2, 100, "rx", "monitor");
         assertTrue(g2.addConnection(busIn.id, 0, rx.id, 0), "band ba wired to an audio consumer");
 
         GraphEvaluator ev2 = new GraphEvaluator(g2);
@@ -395,7 +405,7 @@ class AudioNodesEvalTest {
         ev2.setAudioHostPos(new BlockPos(0, 0, 0));
         ev2.evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
 
-        var events = AudioBands.get(AudioBands.bandKey("rx", "rx"), 0L).events();
+        var events = AudioBands.get(AudioBands.bandKey("rx", "monitor"), 0L).events();
         assertEquals(1, events.size(), "band ba's note arrives through the subscriber");
         assertEquals(45, events.get(0).key());
     }
@@ -422,13 +432,12 @@ class AudioNodesEvalTest {
         String[] pinNames = ch.signalBands.toArray(new String[0]);
         assertArrayEquals(new String[]{"l", "r", "c", "sub", "ls", "rs"}, pinNames);
 
-        GraphNode[] outs = new GraphNode[pinNames.length];
+        GraphNode out = audioBus(g, 300, "surround", pinNames);
         assertTrue(g.addConnection(constPlay.id, 0, music.id, 0));
         assertTrue(g.addConnection(music.id, 0, ch.id, 0));
         for (int i = 0; i < pinNames.length; i++) {
-            outs[i] = g.addNode(NodeType.AUDIO_OUT, 300 + i * 100, 0);
-            outs[i].signalName = "ch_" + pinNames[i];
-            assertTrue(g.addConnection(ch.id, i, outs[i].id, 0));
+            assertTrue(g.addConnection(ch.id, i, out.id, i));
+            assertEquals(PinId.format(PinType.AUDIO, pinNames[i]), out.inputPinId(i));
         }
 
         GraphEvaluator ev = new GraphEvaluator(g);
@@ -440,20 +449,24 @@ class AudioNodesEvalTest {
         ev.evaluate(List.of(), Map.of(), DT, new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
 
         // l：极左全增益；中心/右侧在 LCR 下权重 0 不进
-        var l = AudioBands.get(AudioBands.bandKey("ch_l", "ch_l"), 0L).events();
+        var l = AudioBands.get(AudioBands.bandKey("surround", "l"), 0L).events();
         assertEquals(1, l.size()); assertEquals(45, l.get(0).key()); assertEquals(1f, l.get(0).gain(), 1e-6);
         // r：极右全增益
-        var r = AudioBands.get(AudioBands.bandKey("ch_r", "ch_r"), 0L).events();
+        var r = AudioBands.get(AudioBands.bandKey("surround", "r"), 0L).events();
         assertEquals(1, r.size()); assertEquals(47, r.get(0).key()); assertEquals(1f, r.get(0).gain(), 1e-6);
-        // c：中心 pan 的三个非低音音符（中心 harp、bass、低键）
-        var c = AudioBands.get(AudioBands.bandKey("ch_c", "ch_c"), 0L).events();
+        // 中置接收三个声像居中的音符，含低音。 / The center band includes all three centered notes, including bass.
+        var c = AudioBands.get(AudioBands.bandKey("surround", "c"), 0L).events();
         assertEquals(3, c.size());
         // sub：bass 乐器 + 低键，与 pan 无关
-        var sub = AudioBands.get(AudioBands.bandKey("ch_sub", "ch_sub"), 0L).events();
+        var sub = AudioBands.get(AudioBands.bandKey("surround", "sub"), 0L).events();
         assertEquals(2, sub.size());
-        // ls/rs：极左/极右溢出带各收一枚
-        assertEquals(1, AudioBands.get(AudioBands.bandKey("ch_ls", "ch_ls"), 0L).events().size());
-        assertEquals(1, AudioBands.get(AudioBands.bandKey("ch_rs", "ch_rs"), 0L).events().size());
+        // 左右环绕各只收到对应一侧的音符。 / Each surround band receives only its own side's note.
+        var ls = AudioBands.get(AudioBands.bandKey("surround", "ls"), 0L).events();
+        var rs = AudioBands.get(AudioBands.bandKey("surround", "rs"), 0L).events();
+        assertEquals(1, ls.size());
+        assertEquals(45, ls.get(0).key());
+        assertEquals(1, rs.size());
+        assertEquals(47, rs.get(0).key());
     }
 
     @Test
@@ -524,20 +537,19 @@ class AudioNodesEvalTest {
     @Test
     @DisplayName("停止沿：一次性停止标记随音频引用到达 sink / a stop edge ships a one-shot stop marker to the sink")
     void stopEdgeShipsOneShotMarker() {
-        // 自建图：CONST.play / CONST.stop → MUSIC → AMP → AUDIO_OUT(B) + SPEAKER_PLAY → sink
+        // 功放同时接总线和播放节点。 / AMP feeds both BUS_OUT and SPEAKER_PLAY.
         NodeGraph g = new NodeGraph();
         GraphNode constPlay = g.addNode(NodeType.CONST, 0, 0);
         GraphNode constStop = g.addNode(NodeType.CONST, 30, 0);
         GraphNode music = g.addNode(NodeType.MUSIC, 100, 0);
         music.song = song(45);
         GraphNode amp = g.addNode(NodeType.AMP, 200, 0);
-        GraphNode audioOut = g.addNode(NodeType.AUDIO_OUT, 300, 0);
-        audioOut.signalName = "B";
+        GraphNode busOut = audioBus(g, 300, "B", "mix");
         GraphNode play = g.addNode(NodeType.SPEAKER_PLAY, 400, 0);
         assertTrue(g.addConnection(constPlay.id, 0, music.id, 0));
         assertTrue(g.addConnection(constStop.id, 0, music.id, 1));
         assertTrue(g.addConnection(music.id, 0, amp.id, 0));
-        assertTrue(g.addConnection(amp.id, 0, audioOut.id, 0));
+        assertTrue(g.addConnection(amp.id, 0, busOut.id, 0));
         assertTrue(g.addConnection(amp.id, 0, play.id, 0));
 
         Map<Long, MusicTransport> transports = new HashMap<>();
@@ -564,11 +576,13 @@ class AudioNodesEvalTest {
         constPlay.params[0] = 0f; constStop.params[0] = 1f;
         ev.evaluate(List.of(), Map.of(), DT, seat);
         assertEquals(1, stops.size(), "the stop edge ships exactly one stop marker");
+        assertTrue(AudioBands.get(MIX_KEY, 0L).stopSignal(), "the same marker reaches the bus band");
 
         // 标记一次性：电平保持/撤除都不再发
         constStop.params[0] = 0f;
         ev.evaluate(List.of(), Map.of(), DT, seat);
         assertEquals(1, stops.size(), "the marker is one-shot, not level-held");
+        assertFalse(AudioBands.get(MIX_KEY, 0L).stopSignal(), "the bus marker also clears");
 
         // 同 tick play+stop 双沿：既有代码序 = play 先、stop 后 → stop 赢，标记照发
         //（传输保持停止、无新音符）。吞标记的活路径是 seek/stop 后未续播。
@@ -597,12 +611,11 @@ class AudioNodesEvalTest {
         music.params[2] = 1f;   // fromHead=1：每次激活回曲首
         GraphNode amp = g.addNode(NodeType.AMP, 200, 0);
         amp.params[0] = 1f;
-        GraphNode audioOut = g.addNode(NodeType.AUDIO_OUT, 300, 0);
-        audioOut.signalName = "B";
+        GraphNode busOut = audioBus(g, 300, "B", "mix");
         GraphNode play = g.addNode(NodeType.SPEAKER_PLAY, 400, 0);
         assertTrue(g.addConnection(constPlay.id, 0, music.id, 0));
         assertTrue(g.addConnection(music.id, 0, amp.id, 0));
-        assertTrue(g.addConnection(amp.id, 0, audioOut.id, 0));
+        assertTrue(g.addConnection(amp.id, 0, busOut.id, 0));
         assertTrue(g.addConnection(amp.id, 0, play.id, 0));
 
         Map<Long, MusicTransport> transports = new HashMap<>();
@@ -637,6 +650,9 @@ class AudioNodesEvalTest {
 
         long cancels = journal.stream().filter("stop"::equals).count();
         assertEquals(1, cancels, "exactly one cancel on the mid-song re-activation");
+        var restarted = AudioBands.get(MIX_KEY, 0L);
+        assertTrue(restarted.stopSignal(), "the bus carries the cancel alongside the fresh notes");
+        assertFalse(restarted.events().isEmpty(), "the restarted batch reaches the same band");
         assertEquals("stop", journal.get(journal.size() - 2), "the cancel precedes the fresh dispatch");
         assertTrue(journal.get(journal.size() - 1).startsWith("play:"),
             "the restarted batch dispatches after the cancel");

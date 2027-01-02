@@ -17,8 +17,8 @@ import java.util.TreeMap;
  *
  * <p>把一张宿主图（主图 + ENCAP 封装子图<b>递归</b>）枚举成 {@link TopoStats.ChannelCensus}：
  * 读集 = BUS_IN / PRIVATE_IN 的 {@code signalName} 通道 + 各 AUDIO 载体引脚的音频身份键，
- * 写集 = BUS_OUT / PRIVATE_OUT 的 {@code signalName} 通道 + 各 AUDIO 载体引脚的音频身份键
- * + AUDIO_OUT 的专属发布面。这是「结构核心（{@code graph/TopoStats}，纯 JDK）」与「MC 世界」
+ * 写集 = BUS_OUT / PRIVATE_OUT 的 {@code signalName} 通道 + 各 AUDIO 载体引脚的音频身份键。
+ * 这是「结构核心（{@code graph/TopoStats}，纯 JDK）」与「MC 世界」
  * 之间唯一的枚举胶水——判定与执行分离（{@code C2SPacketRateGuard} 先例）：本类只做枚举，
  * 图构建 / SCC / 注册表全在结构核心里 headless 直测。</p>
  *
@@ -39,10 +39,9 @@ import java.util.TreeMap;
  * <li>空 {@code signalName} 不入集（P2-5 幽灵频道口径：空名不写不读）。</li>
  * <li>结构性普查、不看瞬时旗标：冲突 BUS_OUT（{@code busConflict}）仍算写者——占用冲突
  * 会自愈翻转，结构边按「通道名可能的依赖」保留，观测侧由步骤 4 的 epoch 记录区分实际来源。</li>
- * <li>音频面随声明载体入集（2026-11-20 扩面，§9.1-5 收口）：AUDIO_OUT 专属发布面与
- * BUS/PRIVATE 的 AUDIO 载体引脚各加一条<b>音频身份键</b>（{@link #audioCensusKey}，维度
- * 无关、表键形状与求值器逐位同源）——音频平面的求值序由全局拓扑接管，AUDIO_OUT→BUS_IN
- * 音频对由此同刻收敛、含音频边的环进切边规划、跨维度对同样有序。通道粒度读/写项原样
+ * <li>BUS/PRIVATE 的每个 AUDIO 载体引脚加一条<b>音频身份键</b>（{@link #audioCensusKey}，
+ * 维度无关、表键形状与求值器逐位同源）。全局拓扑据此安排音频发布先于读取，
+ * 含音频边的环进切边规划、跨维度对同样有序。通道粒度读/写项原样
  * 保留（音频身份边是精化，不是替代——BUS 频段名单漂移由通道边兜底）。epoch 记账
  * （§3.1）仍不纳音频平面：音频走 AudioBands 表自己的发布时刻戳，不占浮点 epoch。</li>
  * <li>频段值键（{@code channel\0band}）不入集：通道身份 = 频道名（{@code signalName}），
@@ -57,7 +56,7 @@ import java.util.TreeMap;
  * into a {@link TopoStats.ChannelCensus}: the read set = the {@code signalName} channels of
  * BUS_IN / PRIVATE_IN plus one audio-identity key per AUDIO-carrier pin; the write set = the
  * {@code signalName} channels of BUS_OUT / PRIVATE_OUT plus one audio-identity key per
- * AUDIO-carrier pin plus AUDIO_OUT's dedicated publish face. This is the single enumeration
+ * AUDIO-carrier pin. This is the single enumeration
  * glue between the structural core
  * ({@code graph/TopoStats}, pure JDK) and the MC world — decision/execution split (the
  * {@code C2SPacketRateGuard} precedent): this class only enumerates; graph building, SCC and
@@ -88,11 +87,9 @@ import java.util.TreeMap;
  * ({@code busConflict}) still counts as a writer — the occupancy conflict self-heals and
  * flips; the structural edge keeps "possible dependency on the channel name", and step 4's
  * epoch records tell the actual source apart.</li>
- * <li>The audio plane joins per declared carrier (the 2026-11-20 widening, §9.1-5 closure):
- * AUDIO_OUT's dedicated publish face and the BUS/PRIVATE AUDIO-carrier pins each add one
+ * <li>Each BUS/PRIVATE pin declared as AUDIO adds one
  * <b>audio-identity key</b> ({@link #audioCensusKey}, dimension-agnostic, table-key shapes
- * bit-identical to the evaluator's) — the audio plane's evaluation order is owned by the
- * global topology from here on: AUDIO_OUT→BUS_IN audio pairs converge same-tick, cycles
+ * bit-identical to the evaluator's). Global topology orders publishers before readers, cycles
  * involving audio edges enter the cut planning, and cross-dimension pairs are ordered too.
  * The channel-granularity read/write items stay verbatim (the audio-identity edges refine,
  * never replace — a BUS band-list drift is covered by the channel edge). The epoch
@@ -165,14 +162,6 @@ public final class HostChannelCensus {
                         n.type == NodeType.BUS_OUT ? ChannelCarrier.BUS : ChannelCarrier.PRIVATE, ChannelCarrier::merge);
                     collectAudioFaces(n, writes, true);
                 }
-                // AUDIO_OUT 专属发布面：表键 = bandKey(名, 名)（AudioEval AUDIO_OUT 同款）。
-                // 不加通道粒度写项——它不写浮点载体，通道粒度写会给同频道浮点读者造伪依赖。
-                // AUDIO_OUT's dedicated publish face: table key = bandKey(name, name) (the
-                // AudioEval AUDIO_OUT shape). No channel-granularity write item — it writes no
-                // float carrier, and one would forge a phantom dependency onto float readers
-                // of the same channel.
-                case AUDIO_OUT ->
-                    writes.put(audioCensusKey(AudioBands.bandKey(n.signalName, n.signalName)), ChannelCarrier.AUXILIARY);
                 default -> { }
             }
         }
@@ -206,8 +195,8 @@ public final class HostChannelCensus {
 
     /** 音频身份键（维度无关）：{@code audio\u0002<频段表键>}。AudioBands 是全局共享表
      *  （跨维度共享是其声明的设计性质），其依赖边因此不落维度前缀——发布/读取两侧经本
-     *  单一入口构造，配对即真实表依赖；跨维度音频对由此同样进拓扑序。表键经
-     *  {@link AudioBands#bandKey} 单一源产出（生产形态；端口的无接线桩键形仅测试用）。
+     *  单一入口构造，配对即真实表依赖；跨维度音频对由此同样进拓扑序。BUS 表键由
+     *  {@link AudioBands#bandKey} 构造，PRIVATE 表键直接用逻辑名。
      *  {@code \u0002} 分隔不出现在任何维度 id（资源位置）或编辑器可输入的频道名里，身份键
      *  与 {@code SignalBus.key} 的通道键结构性不撞。
      *  The audio identity key (dimension-agnostic): {@code audio\u0002<band table key>}.
@@ -215,8 +204,8 @@ public final class HostChannelCensus {
      *  design nature), so its dependency edges carry no dimension prefix — publisher and
      *  reader construct through this single entry, a pairing IS the real table dependency,
      *  and cross-dimension audio pairs join the topological order by the same door. The
-     *  table key rides the single {@link AudioBands#bandKey} source (the production shape;
-     *  the unwired port stub's key shape is test-only). The {@code \u0002} separator appears
+     *  BUS table key comes from {@link AudioBands#bandKey}, while PRIVATE uses the raw
+     *  logical name. The {@code \u0002} separator appears
      *  in no dimension id (resource locations) and no editor-typed channel name, so identity
      *  keys structurally never collide with {@code SignalBus.key} channel keys. */
     public static String audioCensusKey(String bandTableKey) { return "audio\u0002" + bandTableKey; }

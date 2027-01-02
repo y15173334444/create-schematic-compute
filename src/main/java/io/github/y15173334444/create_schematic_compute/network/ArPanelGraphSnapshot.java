@@ -95,7 +95,12 @@ public record ArPanelGraphSnapshot(NodeGraph graph, boolean running, String bloc
 
     private static <T extends Enum<T>> EnumSet<T> readNames(CompoundTag root, String key, Class<T> type) {
         var out = EnumSet.noneOf(type);
-        for (var v : root.getList(key, Tag.TAG_STRING)) out.add(Enum.valueOf(type, v.getAsString()));
+        for (var v : root.getList(key, Tag.TAG_STRING)) {
+            // 旧版功放与音响都排除了该节点。 / Older amplifier and speaker snapshots excluded it.
+            String name = v.getAsString();
+            if (NodeType.class.equals(type) && "AUDIO_OUT".equals(name)) continue;
+            out.add(Enum.valueOf(type, name));
+        }
         return out;
     }
 
