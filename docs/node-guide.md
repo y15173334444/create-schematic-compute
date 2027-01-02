@@ -1245,11 +1245,11 @@ The output follows one internal source. Drag another wire onto it to replace the
 
 **说明（中文）**
 
-目标输出：雷达（Radar）图专用。雷达每 tick 先分配目标再广播：x/y/z 为世界坐标、entity_id 为目标网络 ID（Sable 结构用按坐标派生的负 ID）、distance 为与扫描中心的直线距离（米 = 格）。多目标模式按节点 ID 轮流分配第 i 近目标；单目标模式所有节点都指向同一个最近目标；手动锁定只输出被锁实体。未分配到目标时输出 0。仅雷达编辑器的图内可用。
+仅用于雷达图。五路输出依次为世界坐标 X、Y、Z，目标 ID 和到扫描中心的直线距离（格）。实体使用网络 ID，Sable 结构使用由结构身份生成的负 ID，移动时不变。雷达会跳过距离小于最小锁定距离的目标。其余目标在自动模式下都可分配，手动模式下只分配已锁定的目标。单目标模式下，所有目标输出节点共享最近的合格目标。多目标模式按距离从近到远逐个分配，先主图，再按封装存储顺序遍历子图，每张图内按节点 ID 升序分配。未分到目标时五路全为 0。目标在扫描中心时距离也为 0，可查看 ID 区分。
 
 **Description (English)**
 
-Target output: radar graphs only. Each tick the radar assigns targets, then broadcasts world x/y/z, entity_id (Sable structures use a coordinate-derived negative id) and the straight-line distance to the scan centre (metres = blocks). Multi-target mode hands the i-th nearest target to nodes by id order; single-target mode feeds every node the same nearest target; manual lock outputs only the locked entity. Unassigned → 0. Radar graphs only.
+Radar graphs only. The outputs give world X, Y, Z, target ID and straight-line distance from the scan center in blocks. Entities use network IDs. Each Sable structure keeps its identity-based negative ID as it moves. The radar skips targets closer than the minimum lock distance. Auto mode considers all remaining targets, manual mode only those you locked. In single-target mode, all Target Output nodes share the nearest eligible target. Multi-target mode assigns targets nearest first, starting with the main graph and then visiting subgraphs in encapsulation storage order. Each graph uses ascending local node IDs. An unassigned node outputs five zeros. A target at the scan center also has zero distance, so check its ID.
 
 ---
 

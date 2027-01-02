@@ -5,8 +5,8 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 
 /**
- * 雷达扫描目标数据记录。
- * entityId=-1 表示 Sable 物理结构。
+ * 雷达扫描目标。Sable 结构的负 ID 由稳定的结构身份生成，移动时保持不变。
+ * Radar scan target. Sable structures retain a negative ID derived from their identity as they move.
  */
 public record TargetRecord(double x, double y, double z, int entityId, float distance,
                            String entityType, String name) {
