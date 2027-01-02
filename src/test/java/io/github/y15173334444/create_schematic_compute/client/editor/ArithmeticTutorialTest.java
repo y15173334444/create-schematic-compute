@@ -204,6 +204,8 @@ class ArithmeticTutorialTest {
         keys.add(TutorialUi.PREFIX + "binding.choose");
         keys.add(TutorialUi.PREFIX + "formula.check");
         keys.add(TutorialUi.PREFIX + "formula.shortcut");
+        for (String hint : List.of("output", "input", "break", "continue"))
+            keys.add("gui.create_schematic_compute.formula.suggest." + hint);
         keys.add(TutorialUi.PREFIX + "signal.next");
         keys.add(TutorialUi.PREFIX + "line.signal.fixed");
         for (String key : List.of("tick", "constant", "input", "clear", "output", "previous", "play", "pause", "next", "replay", "waiting"))

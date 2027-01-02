@@ -24,13 +24,13 @@ class FormulaTutorialTest {
     private final TutorialFormulaPanel panel = new TutorialFormulaPanel(null);
 
     @Test
-    void replayRebuildsTheScriptFromTheCurrentStep() {
+    void replayRebuildsTheScriptFromTheCurrentStep() throws Exception {
         panel.layout(SMALL.canvas());
         assertEquals(PANEL_OPEN, lesson.phase());
         var node = panel.sync(lesson).nodes.getFirst();
         assertEquals("A+B", node.formula);
         lesson.expandPanel();
-        assertEquals(3, lesson.panelSteps());
+        assertEquals(4, lesson.panelSteps());
         panel.sync(lesson);
         assertEquals("float:A", node.inputPinId(0));
         assertEquals("float:B", node.inputPinId(1));
@@ -42,6 +42,31 @@ class FormulaTutorialTest {
         assertEquals("float:out0", node.outputPinId(0));
         lesson.tick(TutorialLesson.DEMO_MS);
         panel.sync(lesson);
+        var field = (MultiLineEditBox) panel.editState().fields.getFirst();
+        var popup = field.getSuggestPopup();
+        assertEquals("gap = goal - now\n@", field.getValue());
+        assertEquals("@output ", popup.getSelected().insertText());
+        var graphics = ArSettingsGraphics.create();
+        panel.highlight(graphics);
+        assertTrue(graphics.labels.contains("@output"));
+        assertFalse(panel.key(GLFW_KEY_TAB, 0, lesson));
+        assertTrue(popup.isVisible());
+        lesson.tick(TutorialLesson.DEMO_MS / 4);
+        panel.sync(lesson);
+        assertEquals("gap = goal - now\n@output ", field.getValue());
+        assertFalse(popup.isVisible());
+        lesson.tick(TutorialLesson.DEMO_MS / 2);
+        panel.sync(lesson);
+        assertEquals("gap = goal - now\n@output ga", field.getValue());
+        assertEquals("gap", popup.getSelected().name());
+        panel.highlight(graphics);
+        assertTrue(graphics.labels.contains("gap"));
+        assertTrue(node.formulaIssues.isEmpty());
+        assertEquals("float:out0", node.outputPinId(0));
+        lesson.tick(TutorialLesson.DEMO_MS / 2);
+        panel.sync(lesson);
+        assertFalse(popup.isVisible());
+        assertEquals(FormulaTutorial.SCRIPT, field.getValue());
         assertEquals("float:gap", node.outputPinId(0));
         assertEquals(FormulaTutorial.SCRIPT, node.formula);
         lesson.tick(TutorialLesson.DEMO_MS);
@@ -49,12 +74,73 @@ class FormulaTutorialTest {
         lesson.replay();
         panel.sync(lesson);
         assertEquals("A+B", node.formula);
+        lesson.tick(TutorialLesson.DEMO_MS * 3);
+        panel.sync(lesson);
+        field = (MultiLineEditBox) panel.editState().fields.getFirst();
+        assertEquals("gap", field.getSuggestPopup().getSelected().name());
         lesson.skipDemo();
         panel.sync(lesson);
+        field = (MultiLineEditBox) panel.editState().fields.getFirst();
+        assertFalse(field.getSuggestPopup().isVisible());
         assertEquals(FormulaTutorial.SCRIPT, node.formula);
         assertTrue(node.formulaIssues.isEmpty());
         assertEquals(2, node.inputs());
         assertEquals(1, node.outputs());
+    }
+
+    @Test
+    void popupFollowsWrappedCaretAndAcceptsTheClickedRowAtDifferentZooms() throws Exception {
+        startWriting();
+        var field = (MultiLineEditBox) panel.editState().fields.getFirst();
+        var popup = field.getSuggestPopup();
+        String prefix = "1 + ".repeat(12);
+        for (var size : List.of(SMALL, new TutorialUi.Layout(854, 480), new TutorialUi.Layout(1280, 720))) {
+            var view = size.canvas();
+            panel.layout(view);
+            panel.key(GLFW_KEY_A, GLFW_MOD_CONTROL, lesson);
+            type(prefix + "si");
+            var graphics = ArSettingsGraphics.create();
+            panel.highlight(graphics);
+            assertTrue(graphics.labels.contains("sinh"));
+            assertTrue(view.has(popup.renderedX, popup.renderedY));
+            assertTrue(view.has(popup.renderedX + popup.renderedW - 1, popup.renderedY + popup.renderedH - 1));
+            int[] caret = field.getCaretLocalXY();
+            int top = EditAreaGeometry.rowY(panel.editTop(), 1 + panel.node.type.editableParamCount());
+            int bottom = ScreenTransform.px(panel.y) + ScreenTransform.px((top + caret[1]) * panel.zoom);
+            assertTrue(popup.renderedY == bottom || popup.renderedY + popup.renderedH < bottom);
+            int mx = popup.renderedX + 5, my = popup.renderedY + 2 + 14 + 7;
+            panel.click(mx, my, 0, lesson);
+            panel.release(mx, my, 0, lesson);
+            assertFalse(panel.dragging());
+            assertTrue(field.isFocused());
+            assertFalse(popup.isVisible());
+            assertEquals(prefix + "sinh(", panel.node.formula);
+            assertEquals(panel.node.formula, panel.node.cachedScript.sourceFormula);
+        }
+    }
+
+    @Test
+    void wheelScrollsLongSuggestionsAndClickUsesTheVisibleOffset() throws Exception {
+        startWriting();
+        panel.layout(new TutorialUi.Box(0, 0, 160, 88));
+        type("s");
+        var field = (MultiLineEditBox) panel.editState().fields.getFirst();
+        var popup = field.getSuggestPopup();
+        var graphics = ArSettingsGraphics.create();
+        panel.highlight(graphics);
+        int count = popup.getCandidates().size();
+        assertTrue(count > (popup.renderedH - 4) / 14);
+        float zoom = panel.zoom;
+        for (int i = 1; i < count; i++) {
+            panel.zoom(popup.renderedX + 3, popup.renderedY + 4, -1, false);
+            panel.highlight(graphics);
+        }
+        assertEquals(zoom, panel.zoom);
+        assertEquals(count - 1, popup.getSelectedIndex());
+        String last = popup.getSelected().insertText();
+        panel.click(popup.renderedX + 5, popup.renderedY + popup.renderedH - 6, 0, lesson);
+        assertEquals(last, field.getValue());
+        assertFalse(popup.isVisible());
     }
 
     private void startWriting() {
@@ -219,6 +305,100 @@ class FormulaTutorialTest {
         assertEquals(PANEL_PASSED, current.phase());
         assertTrue(controller.key(GLFW_KEY_ESCAPE, 0));
         assertFalse(controller.active());
+    }
+
+    @Test
+    void tabCompletesTheOutputDirectiveAndTheAssignedName() {
+        startWriting();
+        var field = (MultiLineEditBox) panel.editState().fields.getFirst();
+        var popup = field.getSuggestPopup();
+        type("gap = goal - now\n@");
+        assertTrue(popup.isVisible());
+        assertEquals("@output", popup.getSelected().name());
+        assertTrue(panel.key(GLFW_KEY_TAB, 0, lesson));
+        assertFalse(popup.isVisible());
+        assertEquals("gap = goal - now\n@output ", field.getValue());
+
+        type("ga");
+        assertTrue(popup.isVisible());
+        assertEquals("gap", popup.getSelected().name());
+        assertTrue(panel.key(GLFW_KEY_TAB, 0, lesson));
+        assertFalse(popup.isVisible());
+        assertEquals(FormulaTutorial.SCRIPT, field.getValue());
+        assertEquals(FormulaTutorial.SCRIPT, panel.node.cachedScript.sourceFormula);
+        assertEquals("float:gap", panel.node.outputPinId(0));
+        assertTrue(panel.key(GLFW_KEY_ENTER, GLFW_MOD_CONTROL, lesson));
+        assertEquals(PANEL_PASSED, lesson.phase());
+    }
+
+    @Test
+    void arrowsSelectFunctionsWithoutMovingTheCaret() {
+        startWriting();
+        type("si");
+        var field = (MultiLineEditBox) panel.editState().fields.getFirst();
+        var popup = field.getSuggestPopup();
+        assertTrue(popup.isVisible());
+        assertEquals("sin", popup.getSelected().name());
+        assertTrue(panel.key(GLFW_KEY_DOWN, 0, lesson));
+        assertEquals("sinh", popup.getSelected().name());
+        assertTrue(panel.key(GLFW_KEY_UP, 0, lesson));
+        assertEquals("sin", popup.getSelected().name());
+        assertTrue(panel.key(GLFW_KEY_DOWN, 0, lesson));
+        assertEquals(2, field.getCursorPosition());
+        assertEquals("si", field.getValue());
+        assertTrue(panel.key(GLFW_KEY_TAB, 0, lesson));
+        assertEquals("sinh(", panel.node.formula);
+        assertFalse(popup.isVisible());
+    }
+
+    @Test
+    void checkShortcutsValidateTheDraftWithoutAcceptingTheHighlightedName() {
+        startWriting();
+        var field = (MultiLineEditBox) panel.editState().fields.getFirst();
+        var popup = field.getSuggestPopup();
+        String draft = "gap = goal - now\n@output ga";
+        for (int modifier : List.of(GLFW_MOD_CONTROL, GLFW_MOD_SUPER)) {
+            assertTrue(panel.key(GLFW_KEY_A, GLFW_MOD_CONTROL, lesson));
+            type(draft);
+            assertTrue(popup.isVisible());
+            assertEquals("gap", popup.getSelected().name());
+            int cue = lesson.cue();
+            assertTrue(panel.key(GLFW_KEY_ENTER, modifier, lesson));
+            assertTrue(lesson.cue() > cue);
+            assertEquals(TutorialMotion.RETRY, lesson.motion());
+            assertTrue(lesson.writingFormula());
+            assertFalse(popup.isVisible());
+            assertEquals(draft, field.getValue());
+            assertEquals(draft, panel.node.formula);
+        }
+    }
+
+    @Test
+    void escapeDismissesSuggestionsBeforeLeavingAndCapturesRepeatsUntilRelease() {
+        var controller = new TutorialController(null);
+        controller.open(false, TutorialRegistry.builtIn(NodeType.FORMULA));
+        var current = controller.lesson();
+        current.advance();
+        current.skipDemo();
+        current.advance();
+        current.practice();
+        panel.layout(SMALL.canvas());
+        panel.sync(current);
+        click(controller, panel.arrow());
+        assertTrue(current.writingFormula());
+        assertTrue(controller.typed('@'));
+
+        assertTrue(controller.key(GLFW_KEY_ESCAPE, 0));
+        assertTrue(controller.active());
+        assertTrue(controller.key(GLFW_KEY_ESCAPE, 0));
+        assertTrue(controller.active());
+        assertTrue(controller.keyUp(GLFW_KEY_ESCAPE));
+
+        assertTrue(controller.key(GLFW_KEY_ESCAPE, 0));
+        assertFalse(controller.active());
+        assertTrue(controller.key(GLFW_KEY_ESCAPE, 0));
+        assertTrue(controller.keyUp(GLFW_KEY_ESCAPE));
+        assertFalse(controller.key(GLFW_KEY_ESCAPE, 0));
     }
 
     private static void click(TutorialController controller, TutorialUi.Box b) {
