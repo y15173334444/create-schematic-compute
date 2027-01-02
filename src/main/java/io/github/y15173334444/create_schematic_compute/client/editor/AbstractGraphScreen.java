@@ -448,8 +448,15 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         return idle.mousePressed(btn, System.nanoTime(), toggle) || handleMouseClicked(mx, my, btn);
     }
     @Override public final boolean mouseReleased(double mx, double my, int btn) {
-        double[] pointer = tutorial.active() ? tutorialPointer(mx, my) : new double[] {mx, my};
-        if (tutorial.release(pointer[0], pointer[1], btn)) return true;
+        if (tutorial.active()) {
+            // 松手点走折算（出界 = 最后转发点，安全松手）；哨兵只留给「从未上过画布」。
+            // The release folds too (off-canvas = the last forwarded point — a safe release);
+            // the sentinel only covers the established "never pressed on canvas" case.
+            double[] point = tutorialReleasePoint(mx, my);
+            tutorial.release(point[0], point[1], btn);
+            return true;
+        }
+        if (tutorial.release(mx, my, btn)) return true;
         // 启动测试的按键已被待机时钟记为按下。即使编辑器锁定也要清除这条记录。
         // The idle clock saw the click that started the run. Clear its hold even while input is locked.
         boolean consumed = idle.mouseReleased(btn, System.nanoTime());
@@ -461,8 +468,19 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         if (!idle.mouseMoved(System.nanoTime())) handleMouseMoved(mx, my);
     }
     @Override public final boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
-        double[] pointer = tutorial.active() ? tutorialPointer(mx, my) : new double[] {mx, my};
-        if (tutorial.drag(pointer[0], pointer[1], btn, dx, dy)) return true;
+        if (tutorial.active()) {
+            // 教程拖拽折算成画布局部坐标（位置 + 增量，见 tutorialDrag）：出界冻结不转发，
+            // 重入零增量重锚（不跳变），哨兵绝不进编辑坐标。
+            // Tutorial drags fold into canvas-local coordinates (position and delta, see
+            // tutorialDrag): off-canvas freezes without forwarding, re-entry re-anchors with
+            // zero delta (no jump), and the sentinel never becomes an edit coordinate.
+            double[] folded = tutorialDrag(mx, my, dx, dy);
+            if (folded != null) tutorial.drag(folded[0], folded[1], btn, folded[2], folded[3]);
+            return true;
+        }
+        // 教程已关但按钮还登记在册：迟到的拖动继续被吞，不还给编辑器。
+        // The tutorial closed mid-gesture: a late drag stays consumed and never reaches the editor.
+        if (tutorial.drag(mx, my, btn, dx, dy)) return true;
         if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         return idle.mouseDragged(btn, System.nanoTime()) || handleMouseDragged(mx, my, btn, dx, dy);
     }
@@ -691,6 +709,26 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
      *  tutorial hit there). */
     protected double[] tutorialPointer(double mx, double my) { return new double[] {mx, my}; }
 
+    /** 教程拖拽折算 [x, y, dx, dy]：位置与增量都归画布局部坐标（增量 = 相邻投影差）；null =
+     *  出界冻结（本次不转发）。普通编辑器恒等——窗口坐标即画布坐标。 / Tutorial drag folding
+     *  [x, y, dx, dy] in canvas-local coordinates (delta = difference of consecutive
+     *  projections); null = frozen off-canvas (nothing forwarded). Identity for the normal
+     *  editor, whose window coordinates already are canvas coordinates. */
+    protected double[] tutorialDrag(double mx, double my, double dx, double dy) {
+        return new double[] {mx, my, dx, dy};
+    }
+
+    /** 教程松手点折算 [x, y]：出界用最后转发点（安全松手），哨兵只留给从未上过画布。
+     *  Tutorial release folding [x, y]: off-canvas finishes at the last forwarded point (a safe
+     *  release); the sentinel only covers a pointer that never reached the canvas. */
+    protected double[] tutorialReleasePoint(double mx, double my) {
+        return new double[] {mx, my};
+    }
+
     /** 旁观快照里的教程详情；未开教程时 null。 / Tutorial details for the spectator snapshot; null when idle. */
     protected final CompoundTag captureTutorialState() { return ArTutorialPresentation.capture(tutorial); }
+
+    /** 教程手势进行中（有按下的按钮被捕获）：AR 折算层用它锁住悬停。 / Whether a tutorial gesture
+     *  holds a captured button — the AR folding layer latches hover while true. */
+    protected final boolean tutorialPressing() { return tutorial.pressing(); }
 }

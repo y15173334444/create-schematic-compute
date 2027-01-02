@@ -34,6 +34,11 @@ final class TutorialController {
     TutorialLesson lesson() { return overlay.lesson; }
     TutorialOverlay overlay() { return overlay; }
 
+    /** 教程手势进行中（有按下的按钮被教程捕获）：AR 折算层用它锁住悬停，出界不写哨兵。
+     *  A tutorial gesture has a captured button down: the AR folding layer latches hover for
+     *  its duration so the sentinel never lands mid-drag. */
+    boolean pressing() { return active() && !buttons.isEmpty(); }
+
     /** 旁观快照的教程详情；未开教程时 null。 / Tutorial details for the spectator snapshot; null when idle. */
     net.minecraft.nbt.CompoundTag captureRemote() {
         if (overlay == null) return null;

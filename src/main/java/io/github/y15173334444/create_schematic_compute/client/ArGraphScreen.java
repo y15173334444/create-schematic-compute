@@ -11,6 +11,7 @@ import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor
 import io.github.y15173334444.create_schematic_compute.client.editor.HostGraphView;
 import io.github.y15173334444.create_schematic_compute.client.editor.MonitorDisplayEditor;
 import io.github.y15173334444.create_schematic_compute.client.editor.RadarSettingsSource;
+import io.github.y15173334444.create_schematic_compute.client.editor.TutorialDragFold;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelContentSurface;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame.Ray;
 import io.github.y15173334444.create_schematic_compute.client.renderer.ArPanelFrame;
@@ -107,6 +108,8 @@ public class ArGraphScreen extends AbstractGraphScreen {
     private final ArPanelDrag panelDrag = new ArPanelDrag();
     private final ArPanelCarry carry = new ArPanelCarry();
     private final ArPanelCursor cursor = new ArPanelCursor();
+    /** 教程拖拽折算器（出界冻结 / 重入不跳 / 松手安全点）。 / The tutorial drag fold (freeze, no-jump re-entry, safe release). */
+    private final TutorialDragFold tutorialFold = new TutorialDragFold();
     private boolean validPlacement;
     private @Nullable ArPanelHit.Area headerHover;
     /** 最近一次投影到内容画布的坐标：拖动增量 = 相邻投影差。
@@ -492,6 +495,7 @@ public class ArGraphScreen extends AbstractGraphScreen {
         headerHover = null;
         hasLastCanvas = false;
         looking = false;
+        tutorialFold.reset();
         clearHover();
         super.added(); // JOIN 协作会话 / join the collab session
     }
@@ -604,7 +608,13 @@ public class ArGraphScreen extends AbstractGraphScreen {
             mc.mouseHandler.xpos() * ArPanelContentSurface.layoutW() / Math.max(1, window.getScreenWidth()),
             mc.mouseHandler.ypos() * ArPanelContentSurface.layoutH() / Math.max(1, window.getScreenHeight()));
         headerHover = hit != null && hit.onHeader() && canvasButtons.isEmpty() ? hit.area() : null;
-        if (hit == null || !hit.onContent()) clearHover();
+        if (tutorialPressing()) {
+            // 教程手势期间悬停由折算层维护（tutorialDrag 转发点）：逐帧重算不得覆盖，
+            // 出界才不会把哨兵写进画面（线头/提示冻结而非消失）。
+            // During a tutorial gesture the fold owns hover (the forwarded point in
+            // tutorialDrag): the per-frame recompute must not clobber it, so an off-panel
+            // pointer never writes the sentinel (the wire tip freezes instead of vanishing).
+        } else if (hit == null || !hit.onContent()) clearHover();
         else {
             hoverX = hit.cx();
             hoverY = hit.cy();
@@ -640,10 +650,43 @@ public class ArGraphScreen extends AbstractGraphScreen {
      *  gets the sentinel so nothing in the tutorial can be hit. */
     @Override
     protected double[] tutorialPointer(double mx, double my) {
-        ArPanelHit hit = isPerfTestRunning() || looking || panelDrag.active() ? null : panelHit(mx, my);
+        ArPanelHit hit = tutorialHit(mx, my);
         return hit != null && hit.onContent()
             ? new double[] {hit.cx(), hit.cy()}
             : new double[] {ArPanelViewMath.OFF_PANEL, ArPanelViewMath.OFF_PANEL};
+    }
+
+    /** 教程拖拽折算：位置与增量都归面板内容画布（增量 = 相邻投影差，面板倾斜/缩放时跟手）；
+     *  出界冻结在最后转发点、重入零增量重锚（不跳变）。转发点同时锁悬停——线头与提示
+     *  跟着画面冻结，逐帧重算不得写哨兵。 / Tutorial drags fold into panel-canvas coordinates
+     *  (deltas are differences of consecutive projections, so a tilted or scaled panel tracks).
+     *  Off-panel freezes at the last forwarded point and re-entry re-anchors with zero delta —
+     *  no jump. The forwarded point also latches hover, freezing the wire tip and hints with
+     *  the frame — the per-frame recompute must never write the sentinel mid-gesture. */
+    @Override
+    protected double[] tutorialDrag(double mx, double my, double dx, double dy) {
+        ArPanelHit hit = tutorialHit(mx, my);
+        boolean on = hit != null && hit.onContent();
+        double[] folded = tutorialFold.drag(on, on ? hit.cx() : 0, on ? hit.cy() : 0, dx, dy);
+        if (folded != null) {
+            hoverX = folded[0];
+            hoverY = folded[1];
+        }
+        return folded;
+    }
+
+    /** 松手点 = 折算器的最后转发点（安全松手，绝无哨兵进编辑坐标）；从未上过画布才回哨兵。
+     *  The release lands on the fold's last forwarded point (a safe release — the sentinel is
+     *  never an edit coordinate); the sentinel only covers a pointer that never reached the canvas. */
+    @Override
+    protected double[] tutorialReleasePoint(double mx, double my) {
+        double[] point = tutorialFold.release();
+        tutorialFold.reset();
+        return point != null ? point : new double[] {ArPanelViewMath.OFF_PANEL, ArPanelViewMath.OFF_PANEL};
+    }
+
+    private @Nullable ArPanelHit tutorialHit(double mx, double my) {
+        return isPerfTestRunning() || looking || panelDrag.active() ? null : panelHit(mx, my);
     }
 
     /** 搬动面板 / Alt 转视角 / 子界面 / 未就绪 / 等待关闭 / 画布按住未松：全部挂起长按 W。
