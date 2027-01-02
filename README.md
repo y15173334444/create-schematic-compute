@@ -617,9 +617,13 @@ You can use either relay in the Blueprint Computer, Program Computer, CNC Gearbo
 
 | Node / 节点 | Description / 说明 |
 |-------------|-------------------|
-| Comment / 便利贴 | Sticky-note annotation, resizable (80~8000×40~6000), scrollable, 3-color customizable. Drag header to move, parent-move contains nodes. Pure visual — skipped during evaluation. Press **C** with nodes selected to wrap. / 可调大小/滚动/三色自定义。拖拽顶部移动，父级移动携带内部节点。纯视觉辅助。选中节点按 **C** 包裹。 |
+| Comment / 注释 | A multiline note with no pins. It leaves graph results unchanged. Resize it from 80 to 8,000 wide and 40 to 6,000 high. / 多行注释框，没有引脚，不影响求值。宽度可调至 80–8,000，高度可调至 40–6,000。 |
 | Signal Generator / 信号发生器 | Sends a test signal from a manual curve or a formula. The chart shows the curve before the amplitude multiplier. / 由手动曲线或公式生成测试信号。图表显示乘以幅值之前的曲线。 |
 | Signal Probe / 信号探针 | Shows the latest input and a local history. The editor provides no output pin for wiring. / 显示输入读数和本机采样历史。编辑器不提供可接线的输出引脚。 |
+
+[Practice editing a comment](docs/node-tutorial-design.md#注释). Double-click the body and write at least two lines of your own, pressing Enter between them. Double-click again, then drag the bottom-right corner to cover the dashed outline. / [练习编辑注释](docs/node-tutorial-design.md#注释)。双击正文，按回车换行，写至少两行自己的说明。再次双击收起编辑框，再拖动右下角盖住虚线框。
+
+In the regular editor, select nodes and press `C` to draw a comment box around them. Drag the header to move the box and its contents together. Click the top-left corner to change the background, border and text colors. / 在普通编辑器里，选中节点后按 `C` 加上注释框。拖动顶栏可带着框内节点一起移动。点击左上角可调整背景、边框和文字颜色。
 
 **Signal Generator modes / 信号发生器模式**
 
@@ -637,7 +641,7 @@ You can use either relay in the Blueprint Computer, Program Computer, CNC Gearbo
 - Double-click the probe to freeze the local reading and chart. Double-click again to resume sampling. The graph keeps running. / 双击探针冻结本机读数和波形，再次双击恢复采样。图仍照常运行。
 - When the graph stops, the probe retains the last reading or shows “No samples” if none is available. / 图停止时，探针保留上次读数。没有读数时显示「暂无采样」。
 
-[Practice with five samples of a triangle wave](docs/node-tutorial-design.md#信号发生器与信号探针). The lessons let you change the numbers and wire the nodes. Return to the regular editor to edit the curve or freeze the probe. Graph file exports omit debug nodes and their wires at the current level. / [用三角波的五个样本练习](docs/node-tutorial-design.md#信号发生器与信号探针)。课堂里可以改数字、接线。编辑曲线或冻结探针时，请回到普通编辑器。导出图文件时会略去当前层的调试节点及其连线。
+[Practice with five samples of a triangle wave](docs/node-tutorial-design.md#信号发生器与信号探针). The lessons let you change the numbers and wire the nodes. Return to the regular editor to edit the curve or freeze the probe. Graph file exports keep selected comments but omit generators, probes and their wires at the current level. / [用三角波的五个样本练习](docs/node-tutorial-design.md#信号发生器与信号探针)。课堂里可以改数字、接线。编辑曲线或冻结探针时，请回到普通编辑器。导出图文件时会保留选中的注释，略去当前层的信号发生器、信号探针及其连线。
 
 </details>
 
@@ -649,7 +653,7 @@ You can use either relay in the Blueprint Computer, Program Computer, CNC Gearbo
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
-| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 89 built-in lessons ([Node Guide entries 4–92](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 89 门内置课程（[节点指南第 4–92 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
+| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 90 built-in lessons ([Node Guide entries 4–93](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 90 门内置课程（[节点指南第 4–93 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |
@@ -661,7 +665,7 @@ You can use either relay in the Blueprint Computer, Program Computer, CNC Gearbo
 | Undo / 撤回 | `Ctrl + Z` |
 | Redo / 重做 | `Ctrl + Y` |
 | Wrap in Comment / 注释包裹 | Select nodes + `C` / 选中节点+`C` |
-| Edit Comment text / 编辑注释文本 | Double-click comment body / 双击注释节点 |
+| Edit Comment text / 编辑注释文本 | Double-click the body to start or finish editing. Press Enter for a new line. / 双击正文开始或结束编辑，按回车换行。 |
 | Resize Comment / 调整注释大小 | Drag bottom-right corner / 拖动右下角 |
 | Scroll Comment / 滚动注释 | `Ctrl` + Scroll / `Ctrl`+滚轮 |
 | Zoom / 缩放 | Scroll wheel / 滚轮 |

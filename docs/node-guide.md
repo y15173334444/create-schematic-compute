@@ -1410,11 +1410,11 @@ Relay B selects B when Contact is above 0.5 and A otherwise. Its single output c
 
 **说明（中文）**
 
-注释：画布上的一块多行文本框——可拖动、缩放，背景/边框/文字颜色均可调。零求值零引脚，也不出现在显示器实体上。几乎所有编辑器（包括封装子图）都放行它。
+双击注释正文开始编辑，按回车换行，再次双击正文收起编辑框。拖动右下角调整大小，拖动顶栏可带着框内的节点一起移动。点击左上角可调整背景、边框和文字颜色。选中节点后按 C，可在它们周围加上注释框。注释没有引脚，不参与求值，也不会显示在显示器方块上。全部 12 种内置设备的节点图和封装子图都支持注释。
 
 **Description (English)**
 
-Comment: a multi-line text box on the canvas — draggable and resizable, with editable background, border and text colours. No pins and no evaluation; it never renders on the Monitor. Allowed in virtually every editor, including sub-graphs.
+Double-click the body of a comment to edit it. Press Enter for a new line and double-click again to finish editing. Drag the bottom-right corner to resize the box or the header to move it along with the nodes inside. Click the top-left corner to change the background, border and text colors. Select nodes and press C to draw a comment box around them. Comments have no pins, do not affect evaluation and never appear on the Monitor block. All 12 built-in devices support comments in their graphs, as do encapsulation subgraphs.
 
 ---
 
