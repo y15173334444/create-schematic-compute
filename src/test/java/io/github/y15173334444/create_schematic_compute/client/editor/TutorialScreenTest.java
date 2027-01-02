@@ -461,15 +461,28 @@ class TutorialScreenTest {
 
     @Test
     void radarPracticeLeavesTheLiveIdWireProbeAndCameraAlone() {
+        assertProbeIsolated(BlockNodeAllowances.RADAR, NodeType.TARGET_OUT, "float:3");
+    }
+
+    @Test
+    void kineticPracticeLeavesTheLiveProbeAndBothGraphLevelsAlone() {
+        for (var host : List.of(BlockNodeAllowances.KINETIC_GAUGE, BlockNodeAllowances.TRANSMISSION)) {
+            assertProbeIsolated(host, NodeType.STRESS, "float:1");
+            assertProbeIsolated(host, NodeType.RPM, "float:0");
+        }
+    }
+
+    private static void assertProbeIsolated(NodeAllowance host, NodeType type, String livePin) {
         for (boolean child : List.of(false, true)) {
             var s = new EditorScreen();
             var ed = s.editor;
-            ed.setNodeFilter(BlockNodeAllowances.RADAR::allows);
+            ed.setNodeFilter(host::allows);
             if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
             var graph = ed.getGraph();
-            var source = graph.addNode(NodeType.TARGET_OUT, 15, 40);
+            var source = graph.addNode(type, 15, 40);
             var probe = graph.addNode(NodeType.DEBUG_PROBE, 250, 40);
-            assertTrue(graph.addConnectionWithPinIds(source.id, "float:3", probe.id, "float:0"));
+            assertTrue(graph.addConnectionWithPinIds(source.id, livePin, probe.id, "float:0"));
+            probe.probeFrozen = true;
             probe.probeHistory[0] = 91;
             probe.probeCount = probe.probeHead = 1;
             ed.selectedNode = source;
@@ -478,8 +491,8 @@ class TutorialScreenTest {
             ed.zoom = 1.25f;
             var before = s.graph.save(null);
 
-            // 原图接的是实体 ID。屏幕上的距离练习不能覆盖这条线或其采样。
-            // The live probe reads Entity ID. Practicing Distance must leave its wire and samples intact.
+            // 原图可接同一引脚，也可接不同引脚。练习不能覆盖原图的线或采样。
+            // Whether the pin matches the exercise or not, keep the original wire and samples intact.
             var target = TutorialController.resolve(false, source.id, source.type, null, ed.nodeFilter);
             assertNotNull(target);
             completeWiringPractice(s, target.course());
@@ -493,6 +506,7 @@ class TutorialScreenTest {
             assertEquals(1, probe.probeCount);
             assertEquals(1, probe.probeHead);
             assertEquals(91, probe.probeHistory[0]);
+            assertTrue(probe.probeFrozen);
         }
     }
 

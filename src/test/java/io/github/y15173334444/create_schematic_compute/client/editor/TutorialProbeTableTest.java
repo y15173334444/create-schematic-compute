@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 五拍对照表与临时图的布局和手势边界。 / Layout and gesture boundaries for the five-tick comparison. */
 class TutorialProbeTableTest {
     private static final List<NodeType> LESSONS = List.of(WORLD_VIEW, ATTITUDE, FORWARD, ACCELERATION, VELOCITY, SPLIT,
-        TARGET_OUT, DEBUG_SIGNAL_GEN, DEBUG_PROBE);
+        TARGET_OUT, DEBUG_SIGNAL_GEN, DEBUG_PROBE, STRESS, RPM);
 
     @Test
     void headerAndFiveColumnsFitWithoutMovingPinsWhenResultsAppear() {

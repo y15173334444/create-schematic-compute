@@ -148,6 +148,28 @@ class TutorialRegistryTest {
     }
 
     @Test
+    void networkReadingsAreAvailableOnlyOnTheGaugeAndTransmission() {
+        for (var type : List.of(NodeType.STRESS, NodeType.RPM)) {
+            var course = TutorialRegistry.builtIn(type);
+            assertNotNull(course);
+            assertSame(InputTutorials.course(type), course);
+            TutorialGraphs.validate(course, type.id);
+            for (boolean library : List.of(false, true)) {
+                int id = library ? 0 : 7;
+                assertNull(TutorialController.resolve(library, id, type, null, null));
+                var expected = new TutorialHold.Target(library, id, course);
+                for (var host : List.of(KINETIC_GAUGE, TRANSMISSION))
+                    assertEquals(expected, TutorialController.resolve(library, id, type, null, host::allows), host.hostKey());
+                // 旧齿轮箱能给已有节点提供读数，新建菜单和课程仍遵守当前名单。
+                // Legacy gearboxes can supply readings. New nodes and lessons follow the current filter.
+                for (var host : List.of(BLUEPRINT, PROGRAM_COMPUTER, CNC_GEARBOX, CONTROL_SEAT, SENSOR, MONITOR,
+                        RADAR, SPEED_PROXY, AMPLIFIER, SPEAKER))
+                    assertNull(TutorialController.resolve(library, id, type, null, host::allows), host.hostKey());
+            }
+        }
+    }
+
+    @Test
     void addonsCanUseMathHelpersButCannotReplaceTheirLessons() {
         var helper = new Node("diff", "interp", 0);
         var nodes = List.of(helper, TARGET);
@@ -165,6 +187,7 @@ class TutorialRegistryTest {
                 NodeType.GAMEPAD_JOYSTICK, NodeType.GAMEPAD_BUTTON, NodeType.GAMEPAD_TRIGGER, NodeType.DEBUG_PROBE,
                 NodeType.WORLD_VIEW, NodeType.ATTITUDE, NodeType.FORWARD, NodeType.ACCELERATION, NodeType.VELOCITY,
                 NodeType.SPLIT, NodeType.DEBUG_SIGNAL_GEN, NodeType.RELAY_A, NodeType.RELAY_B, NodeType.COMMENT,
+                NodeType.STRESS, NodeType.RPM,
                 NodeType.TEXT, NodeType.DATA, NodeType.IMAGE, NodeType.IMAGE_SEQUENCE, NodeType.HUD_PITCH_LADDER,
                 NodeType.ENCAPSULATION, NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT, NodeType.TARGET_OUT, NodeType.TX_OUT,
                 NodeType.MOVE, NodeType.ROTATE, NodeType.WAIT, NodeType.CLUTCH, NodeType.ENCODER,
