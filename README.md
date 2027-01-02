@@ -124,10 +124,10 @@
 
 | Feature / 功能 | Description / 说明 |
 |----------------|-------------------|
-| 🔌 Clutch / 离合器 | Output face carries a shaft only while engaged; idle auto-disengages / 仅接合时输出面对外传轴，空闲自动分离 |
-| 📜 Command Stack / 指令栈 | FIFO motion commands: rotate (degrees) / move (meters) / wait / FIFO 运动指令：旋转（度）/ 直线（米）/ 等待 |
-| 🎯 Motion Quota / 运动配额 | Open-loop travel booking, fires a completion pulse at zero / 开环行程记账，配额归零自动打完成脉冲 |
-| 🔄 Encoder / 编码器 | Rotary (degrees) + linear (meters) accumulation for graph readback / 旋转（度）+ 直线（米）累计供图读取 |
+| 🔌 Clutch / 离合器 | Stays engaged during commands. A Clutch node can keep it engaged while idle. / 执行指令时保持接合。空闲时可由离合节点维持接合。 |
+| 📜 Command Queue / 指令队列 | Runs Move, Rotate and Wait in arrival order. / 按入队顺序逐条执行移动、转动和等待。 |
+| 🎯 Motion Quota / 运动配额 | Tracks travel from shaft speed. The done pin pulses on the tick after completion. / 按轴速累计行程，完成后的下一刻输出单拍脉冲。 |
+| 🔄 Encoder / 编码器 | Reports angle, distance and signed output RPM. Reset clears both positions. / 读取角度、线性位置和输出轴的带符号转速。复位清零两种位置。 |
 | ↕️ 3-Axis + Wrench / 三向 + 扳手 | Wrench on end face flips the input, side face rotates the axis / 扳手点端面翻转输入端、点侧面换轴 |
 
 ---
@@ -442,11 +442,11 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Node / 节点 | Description / 说明 |
 |-------------|-------------------|
 | Target Speed / 目标转速 | Reverse negates the input. The output pin keeps the signed decimal RPM. [See how the transmission rounds and limits its target](docs/node-tutorial-design.md#目标转速). / 反转时输入取相反数，右侧引脚保留符号和小数。[在教程中对照变速器取整、限幅后的目标](docs/node-tutorial-design.md#目标转速)。 |
-| Move / 移动 | Command stack: rising edge enqueues "move N meters" (value = param, wire-overridable) / 指令栈：上升沿入队「移动 N 米」（数值=参数，可连线覆盖） |
-| Rotate / 转动 | Command stack: rising edge enqueues "rotate N degrees" / 指令栈：上升沿入队「转动 N 度」 |
-| Wait / 等待 | Command stack: rising edge enqueues "wait N ticks" / 指令栈：上升沿入队「等待 N 刻」 |
-| Clutch / 离合 | Standing clutch intent / 常接合意图 |
-| Encoder / 编码器 | Motion feedback: angle (deg) · linear position (m) · actual speed (RPM); reset is body input pin 0 (level-triggered) / 运动反馈：角度（度）·线性位置（米）·实际转速（RPM）；清零为节点体 0 号输入引脚（电平触发） |
+| Move / 移动 | A rising edge records the distance in meters. [Compare two pulses with a steady input](docs/node-tutorial-design.md#数控齿轮箱). / 上升沿记录米数。[在数控齿轮箱课对照两次脉冲和持续高电平](docs/node-tutorial-design.md#数控齿轮箱)。 |
+| Rotate / 转动 | A rising edge records the angle in degrees. Reverse negates the recorded value. / 上升沿记录角度，选择反转会对记录值取相反数。 |
+| Wait / 等待 | A rising edge queues a timed wait. The clutch stays engaged and the timer advances even at 0 RPM. / 上升沿将等待指令入队。等待期间保持接合，转速为 0 也照常计时。 |
+| Clutch / 离合 | An Engaged value above 0.5 requests engagement even when idle. / 「接合」大于 0.5 时，空闲也保持接合。 |
+| Encoder / 编码器 | Reads angle, linear position and signed output RPM. Holding reset above 0.5 clears both positions every tick and leaves speed unchanged. / 读取角度、线性位置和输出轴带符号转速。「复位」持续大于 0.5 时每刻清零两种位置，转速不变。 |
 
 </details>
 
@@ -642,7 +642,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
-| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 80 built-in lessons ([Node Guide entries 4–83](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 80 门内置课程（[节点指南第 4–83 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
+| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 85 built-in lessons ([Node Guide entries 4–88](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 85 门内置课程（[节点指南第 4–88 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |

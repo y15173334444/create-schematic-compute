@@ -1275,11 +1275,11 @@ Programmable Transmission only. Forward passes RPM through and Reverse negates i
 
 **说明（中文）**
 
-移动：数控齿轮箱指令节点——触点上升沿把「移动 X 米」压入指令栈，由齿轮箱逐条执行，完成那一帧 done 输出 1。数值（米）默认 0，可编辑或连线覆盖；「正转/反转」是独立开关（不改数值），反转时输出轴相对输入反转、行程按绝对值记账。速度跟随输入轴，无动力时配额不消耗（指令冻结），恢复动力后续跑。仅数控齿轮箱图。
+仅用于数控齿轮箱。「触发」从 0.5 或更低升到超过 0.5 时，齿轮箱记下当时的米数，按入队顺序逐条执行。持续高电平只触发一次。米数默认 0，接线后以线上的值为准。「反转」在入队时对该值取相反数，保留数字框原值。负值让输出轴相对输入轴反转。行程取绝对值，每刻扣减的米数为转速绝对值除以 512。失去动力时暂停，恢复后继续。移动结束后的下一刻，「完成」输出 1，持续一刻。
 
 **Description (English)**
 
-Move: CNC gearbox command node — a rising edge on the trigger enqueues "move X metres" onto the command stack; the gearbox runs commands one by one and done pulses 1 for the frame each finishes. The distance (metres) is editable or wire-overridable (default 0). Forward/Reverse is an independent toggle (it does not edit the value) — reverse runs the output shaft opposite the input and books |value| of travel. Speed follows the input shaft: without power the quota stops consuming (commands freeze) and resumes when power returns. Gearbox graphs only.
+CNC Gearbox only. When Trig rises from 0.5 or below to above 0.5, the gearbox records the distance in metres and queues the command. Commands run in arrival order. Holding Trig high queues just one move. Distance defaults to 0 and a wire overrides the field. Reverse negates the recorded value without changing the field. A negative value reverses the output relative to the input shaft. The gearbox counts down from the absolute distance. Metres travelled per tick equal the absolute RPM divided by 512. Travel pauses without power and resumes when power returns. The done pin outputs 1 for a single tick on the next graph evaluation after completion.
 
 ---
 
@@ -1290,11 +1290,11 @@ Move: CNC gearbox command node — a rising edge on the trigger enqueues "move X
 
 **说明（中文）**
 
-转动：数控齿轮箱指令节点——触点上升沿把「转 X 度」压入指令栈，执行期间离合保持接合，完成那一帧 done 输出 1。角度（度）默认 0，可编辑或连线覆盖；「正转/反转」是独立开关（不改数值），反转时输出轴相对输入反转、行程按绝对值记账。实际消耗按 |转速|*0.3/每 tick 折算。仅数控齿轮箱图。
+仅用于数控齿轮箱。「触发」从 0.5 或更低升到超过 0.5 时，齿轮箱记下当时的角度，按入队顺序逐条执行。持续高电平只触发一次。角度默认 0°，接线后以线上的值为准。「反转」在入队时对该值取相反数，保留数字框原值。负值让输出轴相对输入轴反转。执行时离合保持接合，行程取角度的绝对值，每刻扣减的度数为转速绝对值乘以 0.3。转动结束后的下一刻，「完成」输出 1，持续一刻。
 
 **Description (English)**
 
-Rotate: CNC gearbox command node — a rising edge on the trigger enqueues "turn X degrees". The clutch stays engaged while running and done pulses 1 for the frame it completes. The angle (degrees) is editable or wire-overridable (default 0). Forward/Reverse is an independent toggle (it does not edit the value) — reverse runs the output shaft opposite the input and books |value| of travel. Travel consumes |speed|*0.3 per tick. Gearbox graphs only.
+CNC Gearbox only. When Trig rises from 0.5 or below to above 0.5, the gearbox records the angle and queues the command. Commands run in arrival order. Holding Trig high queues just one turn. The angle defaults to 0° and a wire overrides the field. Reverse negates the recorded value without changing the field. A negative value reverses the output relative to the input shaft. The clutch stays engaged during the turn. The gearbox counts down from the absolute angle. Degrees travelled per tick equal the absolute RPM multiplied by 0.3. The done pin outputs 1 for a single tick on the next graph evaluation after completion.
 
 ---
 
@@ -1305,11 +1305,11 @@ Rotate: CNC gearbox command node — a rising edge on the trigger enqueues "turn
 
 **说明（中文）**
 
-等待：数控齿轮箱指令节点——触点上升沿把「等待 X tick」压入指令栈，纯计时、与转速无关，完成那一帧 done 输出 1。时长默认 0，可编辑或连线覆盖。仅数控齿轮箱图。
+仅用于数控齿轮箱。「触发」从 0.5 或更低升到超过 0.5 时，齿轮箱记下当时的等待刻数，按入队顺序逐条执行。持续高电平只触发一次。刻数默认 0，接线后以线上的值为准。轮到本指令时就计入第一刻，刻数取最近的整数，至少占用一刻。等待期间离合保持接合，即使转速为 0 也照常计时。等待结束后的下一刻，「完成」输出 1，持续一刻。
 
 **Description (English)**
 
-Wait: CNC gearbox command node — a rising edge on the trigger enqueues "wait X ticks". It is a pure timer, independent of shaft speed, and done pulses 1 for the frame it finishes. The duration is editable or wire-overridable (default 0). Gearbox graphs only.
+CNC Gearbox only. When Trig rises from 0.5 or below to above 0.5, the gearbox records the duration and queues the command. Commands run in arrival order. Holding Trig high queues just one wait. The duration defaults to 0 ticks and a wire overrides the field. The first tick of execution counts toward the wait. The duration rounds to the nearest integer and takes at least one tick. The clutch stays engaged and the timer advances even at 0 RPM. The done pin outputs 1 for a single tick on the next graph evaluation after completion.
 
 ---
 
@@ -1320,11 +1320,11 @@ Wait: CNC gearbox command node — a rising edge on the trigger enqueues "wait X
 
 **说明（中文）**
 
-离合：数控齿轮箱「常接合意图」节点——输出 >0.5 时令离合保持接合，空闲时允许分离。engaged 默认 0，可编辑或连线覆盖。注意它只表达接合意图、不控制速度：输出转速始终跟随输入网络。仅数控齿轮箱图。
+仅用于数控齿轮箱。编辑区的「接合」默认 0，接线后以线上的值为准。只有大于 0.5 的有限值才使节点输出 1，恰好为 0.5 时输出 0。任一离合节点输出 1 都能让齿轮箱在空闲时保持接合。移动、转动或等待指令执行期间，即使所有离合节点都输出 0，离合也保持接合。节点只请求接合，转速由输入轴决定。
 
 **Description (English)**
 
-Clutch: CNC gearbox standing-engagement intent — an output above 0.5 keeps the clutch engaged and lets it disengage when idle. engaged defaults to 0 and is editable or wire-overridable. It expresses engagement only, never speed — the output shaft speed always follows the input network. Gearbox graphs only.
+CNC Gearbox only. Engaged defaults to 0 and a wire overrides the field. The node outputs 1 for a finite value above 0.5 and 0 otherwise, including at exactly 0.5. A 1 from any Clutch node keeps the gearbox engaged while idle. During Move, Rotate or Wait, the clutch stays engaged even if all Clutch nodes output 0. This node requests engagement. The input shaft sets the speed.
 
 ---
 
@@ -1335,11 +1335,11 @@ Clutch: CNC gearbox standing-engagement intent — an output above 0.5 keeps the
 
 **说明（中文）**
 
-编码器：数控齿轮箱运动反馈节点——报告角度位置（0-360度）、线性位置（米）与实际转速（RPM、带符号，无动力/过载为 0）。两个位置是对转速的开环积分，打滑或外力扳动会漂移。清零是节点体输入引脚（电平触发）：拉高即清零累计，持续拉高会一直保持归零；未接线为 0。仅数控齿轮箱图。
+仅用于数控齿轮箱。三路输出依次为角度（0° 到不足 360°）、线性位置（米）和输出轴的带符号转速（RPM）。接合时根据转速累计位置，打滑或外力转动会造成误差。分离时位置保持，转速读 0。无动力或过载时转速也为 0。节点体上的「复位」未接线时为 0。输入大于 0.5 时，两种位置在读出前同时清零，持续拉高就会每刻清零。复位不改变转速。
 
 **Description (English)**
 
-Encoder: CNC gearbox motion feedback — angle position (0-360 degrees), linear position (metres) and live signed RPM (0 when unpowered or overloaded). The two positions are an open-loop integration of shaft speed, so slip or forced movement drifts them. Reset is a body input pin (level-triggered): high zeroes both instantly and stays zero while held; unwired reads 0. Gearbox graphs only.
+CNC Gearbox only. The three outputs give the angle from 0° up to but excluding 360°, linear position in metres and signed output shaft speed in RPM. While engaged, the gearbox estimates both positions from speed. Slip or external motion can cause drift. Disengaging holds both positions and reads 0 RPM. Speed also reads 0 without power or under overload. The reset pin on the node body defaults to 0. A value above 0.5 clears both positions before the node reads them, every tick while held high. Reset leaves speed unchanged.
 
 ---
 
