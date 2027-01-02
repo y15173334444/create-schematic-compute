@@ -7,8 +7,9 @@
 > ✅ 2026-12-31 [v31 控制骨架](starry-night-control-rig.md)已接入。17 条控制通道复用 v30 美术定稿，支持离线采样和模拟面捕。<br>
 > ✅ 2026-12-31 定稿已更新至 v30。新增跟线、点头和纠错动作，精修倾听与好奇，保留六条对话转场。[实机验收](#练习动作与实机验收)已通过。<br>
 > ✅ [游戏内交互设计](node-tutorial-design.md)已定稿，涵盖首次登场、右侧教程栏、临时示例图和练习反馈。<br>
-> ✅ 开发版本内置 96 课，覆盖[节点指南第 4–99 项](node-guide.md#4-加法--add)，支持[附属为自有节点注册教程](addon-node-kit-plan.md#14-附属节点教程)。在普通节点图编辑器中悬停画布节点或常驻库磁贴，长按 `W` 进入。<br>
-> 🔶 2027-01-02 [声道拆分课](#声道拆分自动化验证)已通过自动化测试，待客户端验收。下一项是[第 100 项「播放」](node-guide.md#100-播放--speaker-play)。<br>
+> ✅ 开发版本内置 97 课，覆盖[节点指南第 4–100 项](node-guide.md#4-加法--add)，支持[附属为自有节点注册教程](addon-node-kit-plan.md#14-附属节点教程)。在普通节点图编辑器中悬停画布节点或常驻库磁贴，长按 `W` 进入。<br>
+> 🔶 2027-01-02 [播放课](#播放自动化验证)已通过自动化测试，待客户端验收。下一项是[第 101 项「与门」](node-guide.md#101-与门--and-gate)。<br>
+> 🔶 2027-01-02 [声道拆分课](#声道拆分自动化验证)已通过自动化测试，待客户端验收。<br>
 > ✅ 2027-01-02 [移除旧「音频输出」](#旧音频输出移除验证)，其后指南条目顺序递补。<br>
 > 🔶 2027-01-02 [波形整形课](#波形整形自动化验证)与普通编辑器音频引脚标签已通过自动化测试，待客户端验收。<br>
 > 🔶 2027-01-02 [功放课](#功放自动化验证)与普通编辑器增益接线修复已通过自动化测试，待客户端验收。<br>
@@ -53,6 +54,16 @@
 
 对话切换时，洛星遥从上一帧实际显示的姿势开始，用 0.25 秒过渡到正在播放的新片段。混合占用片段开头的 6 帧时间，六条转场仍保持原时长。例如在好奇的偏头动作中途切换到讲解时，头颈会从当前角度逐渐转回。打开对话记录会暂停动作，返回后从原进度继续。
 
+### 播放自动化验证
+
+2027-01-02，为[指南第 100 项](node-guide.md#100-播放--speaker-play)加入中英文讲解、静音演示和可选接线练习。[播放课](node-tutorial-design.md#播放)只在音响上开放。中英文指南已同步更正，选声道由上游「声道拆分」负责。音量增益、可听半径和静音由音响控制，课堂不操作真实设置。
+
+- ✅ [接线手势](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/SpeakerPlayTutorialInteractionTest.java)覆盖 320×240 和 854×480 窗口、缩放、重播和跳过演示。数值 `rpm` 无法接入。接 `left` 显示一枚音符，输入被占用时可删线重接。接 `sound` 显示两枚音符并通过。
+- ✅ [音频求值](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/SpeakerPlayTutorialTest.java)在临时图副本和经「封装输入」接收音频的子图中记录音响接口调用。核对上游拆分后的音符、增益和波形曲线。断线和空输入无调用，纯停止只撤销旧队列，同拍收到停止标记与新音符时先停后播。
+- ✅ [课程入口](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialRegistryTest.java)检查 12 种宿主的画布与常驻库。[退出恢复](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialScreenTest.java)核对主图、封装子图的音频线和视角。[频道隔离](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/IsolatedPreviewGraphTest.java)确认同名 `drive` 频道中三个频段的实际类型与版本戳保持不变。
+- ✅ 全量 3,082 项，3,057 项通过，0 项失败，含 648 项通过的教程测试。本机缺少 Cargo，25 项原生公式测试跳过。运行包、源码包与 Javadoc 构建完成。中英文各新增 24 个教程译键，各有 2,508 个。97 课的注册顺序与指南第 4–100 项一致。
+- 🔶 未启动客户端。待实机复核中英文排版、频段拖线和课堂静音效果。记录音响接口调用的测试未覆盖实际发包、红石静音和听感。
+
 ### 声道拆分自动化验证
 
 2027-01-02，为[指南第 99 项](node-guide.md#99-声道拆分--channel-split)加入中英文讲解、静音演示与两段可选练习。[声道拆分课](node-tutorial-design.md#声道拆分)使用声像居中、键位 45 的竖琴音符。立体声下左右权重各约 0.707。换成 5.1 后，中置权重为 1，其余五路为 0。
@@ -70,7 +81,8 @@
 - ✅ [旧图回归](../src/test/java/io/github/y15173334444/create_schematic_compute/graph/RetiredAudioOutTest.java)覆盖 V6–V10，检查主图与封装内的占位节点、原始数据、停用连线和保存重载。数据不会转为总线输出，也不参与求值和发布。删除占位节点或剪断、替换其虚线无法撤销。
 - ✅ [音频求值](../src/test/java/io/github/y15173334444/create_schematic_compute/graph/AudioNodesEvalTest.java)与[拓扑顺序](../src/test/java/io/github/y15173334444/create_schematic_compute/network/AudioCensusOrderTest.java)改用总线和私有信号验证发布、接收及音响播放。[AR 指南](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/ArSettingsGuideKeysTest.java)跳过已删除的旧序号，不改变后续节点的身份。
 - ✅ 全量 3,062 项，3,037 项通过，0 项失败，含 628 项教程测试。本机缺少 Cargo，25 项原生公式测试跳过。运行包、源码包和 Javadoc 构建完成。中英文各移除旧节点名与指南说明两个译键，原有 2,447 个教程译键保持不变。95 课的注册顺序与指南第 4–98 项一致。
-- 🔶 后续校对「播放」的说明。选声道由上游「声道拆分」负责，「播放」将输入直接交给音响。「与门」已有指南文档，游戏内中英文仍缺 `gui.create_schematic_compute.guide.AND` 说明。
+- ✅ [播放课](#播放自动化验证)已校对中英文指南。
+- 🔶 「与门」已有指南文档，游戏内中英文仍缺 `gui.create_schematic_compute.guide.AND` 说明。
 
 ### 波形整形自动化验证
 

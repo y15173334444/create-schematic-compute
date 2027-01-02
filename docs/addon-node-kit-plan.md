@@ -549,7 +549,7 @@ CustomNodes.registerLegacyParameters("planes:control", "x", "y", "target", "yaw"
 
 ## 14. 附属节点教程
 
-> ✅ CSC 内置 96 课，覆盖[节点指南第 4–99 项](node-guide.md#4-加法--add)。[航空附属](https://github.com/y15173334444/csc-aviation)的配套源码在
+> ✅ CSC 内置 97 课，覆盖[节点指南第 4–100 项](node-guide.md#4-加法--add)。[航空附属](https://github.com/y15173334444/csc-aviation)的配套源码在
 > `client/AviationTutorials.java` 注册「周期变距」与「物理轴承」两课。玩家操作见[节点教程](node-tutorial-design.md)。
 
 航空附属编译和运行时都需要带 `api.client.CustomNodeTutorials` 和 `NodeTutorial.Panel` 的新版 CSC。
@@ -640,11 +640,11 @@ final class PitchLesson {
   - 四则与其他运算用 `add`、`sub`、`mul`、`div`、`mod`、`pow`、`root`、`abs`、`ceil`、`floor`。
   - 比较路由用 `interp`，两个 `in` 输入从上到下分别是 `float:0` 和 `float:1`。
   - 比较用 `gt`、`lt`、`eq`、`ge`、`le`。
-- **区分内置课与附属课。** 第 20–98 项的内置课程未扩大辅助节点范围。信号课的向量和音频节点、时序课的上游循环、两门坐标课的参数接线、公式课的脚本练习、[键鼠和手柄课](node-tutorial-design.md#键盘按键到手柄扳机)的模拟按键，以及[视角与运动课](node-tutorial-design.md#世界视角到速度)所用的信号探针和五拍对照表均只在对应内置课中使用。[分割和显示器课](node-tutorial-design.md#分割和显示器)中的发生器、像素样例、练习色板和小屏也仅供本体课程使用。
+- **区分内置课与附属课。** 第 20–100 项的内置课程未扩大辅助节点范围。信号课的向量和音频节点、时序课的上游循环、两门坐标课的参数接线、公式课的脚本练习、[键鼠和手柄课](node-tutorial-design.md#键盘按键到手柄扳机)的模拟按键，以及[视角与运动课](node-tutorial-design.md#世界视角到速度)所用的信号探针和五拍对照表均只在对应内置课中使用。[分割和显示器课](node-tutorial-design.md#分割和显示器)中的发生器、像素样例、练习色板和小屏也仅供本体课程使用。
   [封装课](node-tutorial-design.md#封装与输入输出)的临时子图、动态端口、直接换源和[目标输出课](node-tutorial-design.md#目标输出)的雷达样本均仅供本体演示与练习。附属脚本中每个输入仍只能接一个来源。[目标转速课](node-tutorial-design.md#目标转速)的变速器节点和[数控齿轮箱五课](node-tutorial-design.md#数控齿轮箱)的移动、转动、等待、离合、编码器也不能用作附属课的辅助节点。
   [信号发生器与信号探针](node-tutorial-design.md#信号发生器与信号探针)现可分别作为内置课的主讲节点。附属仍不能把这两个节点加入示例图，也不能通过复用局部键取得内置曲线、探针历史或对照表。
   [继电器 A 与继电器 B](node-tutorial-design.md#继电器-a-与继电器-b)、[注释](node-tutorial-design.md#注释)和[应力状态与转速](node-tutorial-design.md#应力状态与转速)只在内置课中使用。附属示例图不能添加 `relay_a`、`relay_b`、`comment`、`stress` 或 `rpm` 作为辅助节点。
-  [曲目课](node-tutorial-design.md#曲目)的播放模式按钮、五拍样本和音频误接提示仅供本体使用。[功放课](node-tutorial-design.md#功放)的示例频道和预设力度曲线同样仅供本体使用。[波形整形课](node-tutorial-design.md#波形整形)的曲线练习和目标吸附也只在本课生效。[声道拆分课](node-tutorial-design.md#声道拆分)的五档布局和六路接线使用本体专用的静音示例。附属示例图不能添加 `music`、`amp`、`wshape`、`channel` 或 `bus_in` 作为辅助节点。
+  [曲目课](node-tutorial-design.md#曲目)的播放模式按钮、五拍样本和音频误接提示仅供本体使用。[功放课](node-tutorial-design.md#功放)的示例频道和预设力度曲线同样仅供本体使用。[波形整形课](node-tutorial-design.md#波形整形)的曲线练习和目标吸附也只在本课生效。[声道拆分课](node-tutorial-design.md#声道拆分)的五档布局和六路接线使用本体专用的静音示例。[播放课](node-tutorial-design.md#播放)在临时图里声明的三个示例频段也只供本体使用。附属示例图不能添加 `music`、`amp`、`wshape`、`channel`、`speaker_play` 或 `bus_in` 作为辅助节点。
 - **安排节奏。** `intro` 至少一句，`initial` 是开始、重播和练习时已有的连线。
   每个 `Demo` 追加一根线，最后显示 `result`。纯讲解可将 `demo` 留空，跳过练习则将 `practice` 设为 `null`。
 - **设置反馈。** 每个 `Scene` 列出当前全部连线，顺序不限。有练习时，初始接线必须尚未通过，演示终点须对应

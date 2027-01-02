@@ -1515,11 +1515,11 @@ On an Amplifier Computer or Speaker, Channel Split routes audio by layout and no
 
 **说明（中文）**
 
-播放 sink：在本音响坐标播放所选声道（聚合/左/右）的音源。受音响增益、静音与红石静音约束。
+「播放」只在音响上使用。它有一个音频输入，没有输出口，会把接入的音符交给这只音响。要单独播放某个声道，先在上游用「声道拆分」选出那一路。音响工具栏的「播放设置」可调音量增益、可听半径和静音。红石高电平也会阻止新音符播放，静音开关保持原值。长按 W 进入静音练习，把「总线输入」的 sound 接到「播放」。示例中 sound 带两枚音符，left 只带左声道的一枚，rpm 传的是转速数值。
 
 **Description (English)**
 
-Playback sink: plays the selected channel (mix / left / right) of the incoming source at this speaker's world position. Honors the speaker's gain, mute and redstone-mute.
+Speaker Play is available only on a Speaker. It has one audio input and no outputs. It forwards every incoming note to that speaker. To play just one channel, select it upstream with Channel Split. Open Playback Settings on the speaker toolbar to adjust gain, audible radius and mute. Redstone power also blocks new notes without changing the mute setting. Hold W for a silent exercise. Wire sound from Bus Input to Speaker Play. In this example, sound carries both notes, left carries only the left channel’s note, and rpm carries a speed value.
 
 ---
 
