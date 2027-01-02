@@ -16,8 +16,8 @@ import java.util.StringJoiner;
 
 import static io.github.y15173334444.create_schematic_compute.graph.NodeType.*;
 
-/** 用信号探针观察输入与分割。每路输出各有一段预设波形，接错也能查看。
- *  Probe lessons for inputs and Split. Every output, including distractors, has a scripted trace. */
+/** 用信号探针观察输入、分割和雷达目标。每路输出各有一段预设波形，接错也能查看。
+ *  Probe lessons for inputs, Split and radar targets. Every output, including distractors, has a scripted trace. */
 final class InputTutorials {
     static final Node PROBE = new Node("probe", DEBUG_PROBE.id, 1);
     static final Port IN = new Port(PROBE.key(), "float:0");
@@ -44,6 +44,7 @@ final class InputTutorials {
         registerSensorAngles();
         registerMotion();
         registerSplit();
+        registerTargetOutput();
     }
 
     private static void registerViews(Trace pitchDelta, Trace yawDelta) {
@@ -97,6 +98,19 @@ final class InputTutorials {
         var rows = new Row[]{input.row("input"), positive.row("positive"), negative.row("negative")};
         split.compare(0, "tick", 1, rows);
         split.compare(1, "tick", 2, rows);
+    }
+
+    private static void registerTargetOutput() {
+        // 扫描中心在 (0.5, 64.5, 0.5)。第 3 拍无目标，第 5 拍结构移到中心，两次距离都为 0。
+        // Scan center (0.5, 64.5, 0.5). No assignment on tick 3 and a structure at the center on tick 5 both give zero distance.
+        var x = new Trace("X", 3.5f, 3.5f, 0, .5f, .5f);
+        var y = new Trace("Y", 64.5f, 64.5f, 0, 66.5f, 64.5f);
+        var z = new Trace("Z", 4.5f, .5f, 0, .5f, .5f);
+        var id = new Trace("ID", 27, 27, 0, -8, -8);
+        var distance = new Trace("d", 5, 3, 0, 2, 0);
+        var radar = register(TARGET_OUT, 4, x, y, z, id, distance);
+        var rows = new Row[]{x.row("x"), y.row("y"), z.row("z"), id.row("id"), distance.row("distance")};
+        for (int pin = 0; pin < rows.length; pin++) radar.compare(pin, "tick", pin, rows);
     }
 
     record Row(String name, List<String> cells) {}

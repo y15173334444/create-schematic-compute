@@ -93,6 +93,7 @@ public final class TutorialRegistry {
             case ENCAPSULATION -> EncapTutorials.BOX;
             case ENCAP_INPUT -> EncapTutorials.INPUT;
             case ENCAP_OUTPUT -> EncapTutorials.OUTPUT;
+            case TARGET_OUT -> InputTutorials.course(type);
             default -> null;
         };
     }
