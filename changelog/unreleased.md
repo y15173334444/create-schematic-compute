@@ -92,6 +92,7 @@
 
 ### 频道复制与图控制台 / Channel duplication and graph console
 
+- [总线输出](../docs/node-guide.md#31-总线输出bus_out--bus-output)达到 64 个频段时，加号变灰并显示 `64/64`。减号仍可用，删掉末行后可以再加。编辑器不会再发送超出服务端上限的频段表。 / At 64 bands, [Bus Output](../docs/node-guide.md#31-总线输出bus_out--bus-output) dims the + button and shows `64/64`. Use − to remove the last band and make room for a new one. The editor no longer uploads lists that exceed the server limit.
 - Ctrl+D 复制时，总线输入和私有输入保留频道名，两种输出都清空频道名和旧冲突提示。频段与引脚类型随副本同步，复制封装后撤销再重做也会恢复子图和连线。频道数据超出传输上限时，编辑器会提示并保留原选区。 / Ctrl+D keeps channel names on BUS and PRIVATE inputs and clears names and stale conflict indicators on both outputs. Copies retain band names and pin types. Redo also restores copied subgraphs and wires. If channel data exceeds the transfer limit, the editor warns you and leaves the selection unchanged.
 - `bus` 分行显示同名的 BUS 和 PRIVATE 频道，分别统计订阅设备。停机后仍列出本设备持有的频道，没有值时显示「—」。 / `bus` lists same-name BUS and PRIVATE channels separately with their own subscriber counts. Stopped devices still list channels they own, with a dash when no value is available.
 - 终端首次输入提示和 `help` 跟随玩家的游戏语言，支持简体中文与英文。命令名保持英文。 / The terminal hint and `help` follow each player's language, with Simplified Chinese and English available. Command names stay in English.

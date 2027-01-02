@@ -66,7 +66,9 @@
 - ✅ [闸门测试](../src/test/java/io/github/y15173334444/create_schematic_compute/graph/FlipflopStateSeedTest.java)验证 0.5 算低、首拍高不翻转、开启优先于关闭、关闭优先于切换。被覆盖的上升沿不会延后触发。动力传感器主图保留开关值，但不保留切换引脚的上一拍电平。
 - ✅ [音频求值测试](../src/test/java/io/github/y15173334444/create_schematic_compute/graph/AudioNodesEvalTest.java)验证引脚类型和频段表按维度隔离，音频重名可跨维度冲突。私有音频按频道名匹配，总线音频按频道名和频段名匹配。冲突时其他频段仍可用。同一维度内，后注册的同名总线输出停写，重名的私有音频仍会参与音频冲突判定。
 - ✅ 相关测试 643 项全部通过。全量 3,248 项，3,223 项通过，0 项失败，含 809 项教程测试。本机缺少 Cargo，跳过 25 项原生公式测试。运行包、源码包和 Javadoc 构建完成。
-- 🔶 未启动客户端，待实机检查中英文换行和滚动。另发现[总线新增频段按钮](../src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphEditAreaClicks.java)未拦截第 65 行，[服务端](../src/main/java/io/github/y15173334444/create_schematic_compute/network/BusBandUploadPacket.java)会拒收超过 64 行的频段表。本次按服务端上限说明，未改编辑器。
+- ✅ [总线输出](node-guide.md#31-总线输出bus_out--bus-output)编辑器与[服务端](../src/main/java/io/github/y15173334444/create_schematic_compute/network/BusBandUploadPacket.java)共用 64 行上限。满额时加号变灰，旁边显示 `64/64`，减号仍可用。若已有超限列表，编辑器保留原行，删回上限后恢复频段表同步。
+- ✅ [频段按钮与上传测试](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphBandUploadTest.java)在无窗口环境绘制面板并点击按钮。覆盖第 64 行、连续点击加号、删行后再加、已命名和未命名频道、等待服务端分配节点 ID 时的改名草稿，以及已有超限列表。相关测试 301 项全部通过。修复后全量 3,252 项，3,227 项通过，0 项失败，因缺少 Cargo 跳过 25 项原生公式测试。
+- 🔶 未启动客户端，待实机检查中英文指南换行、滚动和满额按钮的显示。
 
 ### 向量节点自动化验证
 
