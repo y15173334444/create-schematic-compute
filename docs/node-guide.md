@@ -1485,11 +1485,11 @@ On an Amplifier Computer or Speaker, connect audio to the audio input on the nod
 
 **说明（中文）**
 
-波形整形：把节点曲线（控制点对）按应用序追加进音源的整形链，随音频引用、频段表、音符包送达客户端，起音时保号整形固化进采样（先于重采样插值，混音内环零附加成本）；控制点直达客户端，无烘焙量化失真。曲线在节点 XY 图上双击加点，恒可编辑（无需手动模式），y 域固定 0..2（允许过驱）。恒等曲线 = 真旁路：不入链、不进包，与未加整形逐位一致。音符事件与标量原样透传，服务端不做采样级处理。功放图与音响图均可放置。
+在功放电脑或音响中，把音频接到「波形整形」左侧的「音频」口，右侧仍输出音频。横轴是输入采样值的绝对值（0 到 1），纵轴是输出幅度（0 到 2）。默认的恒等曲线直接放行音频。长按 W 可静音练习。双击图表中心 (0.5, 1) 加点，再向上拖一格到 (0.5, 1.5)。整形保留正负号，+0.5 变为 +1.5，−0.5 变为 −1.5。这是单个采样值，不能据此判断最终响度。音符、力度和增益保持不变。控制点坐标以浮点数传输，客户端查表并在相邻表项间做线性插值。
 
 **Description (English)**
 
-Wave shaper: appends this node's curve (control-point pairs) to the audio source's shaping chain in application order; the chain rides the audio reference, band table and note packet to the client, which bakes the sign-preserving shape into the sample at voice start (before resampling interpolation, zero extra cost in the mix inner loop); control points are delivered raw, so there is no bake-quantization distortion. Add points by double-clicking the node's XY chart; the curve is always editable (no manual mode needed) and its y range is fixed at 0..2 (overdrive allowed). An identity curve is a true bypass: it never enters the chain or the wire and is bit-identical to no shaping. Note events and scalars pass untouched; the server does no sample-level processing. Works in amplifier and speaker graphs alike.
+On an Amplifier Computer or Speaker, connect audio to Wave Shaper’s left pin. The right pin outputs audio. The horizontal axis shows the absolute value of each input sample (0 to 1). The vertical axis shows the output magnitude (0 to 2). The default identity curve passes audio through unchanged. Hold W for a silent lesson. Double-click the center of the chart at (0.5, 1) to add a point, then drag it up to the next grid line at (0.5, 1.5). Each sample keeps its sign, so +0.5 becomes +1.5 and −0.5 becomes −1.5. A single sample cannot tell you how loud the result will sound. Notes, note velocities and gain stay the same. The client receives the control point coordinates as floating-point values and interpolates linearly between lookup table entries.
 
 ---
 
