@@ -170,6 +170,22 @@ class TutorialRegistryTest {
     }
 
     @Test
+    void musicRequiresAnAmplifierEvenForExistingCanvasNodes() {
+        var course = TutorialRegistry.builtIn(NodeType.MUSIC);
+        assertSame(InputTutorials.course(NodeType.MUSIC), course);
+        TutorialGraphs.validate(course, NodeType.MUSIC.id);
+        for (boolean library : List.of(false, true)) {
+            int id = library ? 0 : 7;
+            assertEquals(new TutorialHold.Target(library, id, course),
+                TutorialController.resolve(library, id, NodeType.MUSIC, null, AMPLIFIER::allows));
+            assertNull(TutorialController.resolve(library, id, NodeType.MUSIC, null, null));
+            for (var host : List.of(BLUEPRINT, PROGRAM_COMPUTER, CNC_GEARBOX, KINETIC_GAUGE, CONTROL_SEAT,
+                    SENSOR, MONITOR, RADAR, SPEED_PROXY, TRANSMISSION, SPEAKER))
+                assertNull(TutorialController.resolve(library, id, NodeType.MUSIC, null, host::allows), host.hostKey());
+        }
+    }
+
+    @Test
     void addonsCanUseMathHelpersButCannotReplaceTheirLessons() {
         var helper = new Node("diff", "interp", 0);
         var nodes = List.of(helper, TARGET);

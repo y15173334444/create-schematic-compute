@@ -201,8 +201,10 @@ class ArithmeticTutorialTest {
         keys.add(TutorialUi.PREFIX + "panel.preview");
         keys.add(TutorialUi.PREFIX + "line.display.single");
         keys.add(TutorialUi.PREFIX + "line.split.fixed");
+        keys.add(TutorialUi.PREFIX + "line.music.audio");
         for (String key : List.of("tick", "input", "positive", "negative", "x", "y", "z", "id", "distance",
-                "curve", "output", "wave", "constant", "capacity", "ratio", "used", "unused", "left", "rpm"))
+                "curve", "output", "wave", "constant", "capacity", "ratio", "used", "unused", "left", "rpm",
+                "step", "play", "playing", "head", "seconds", "done"))
             keys.add(TutorialUi.PREFIX + "compare." + key);
         for (String locale : List.of("zh_cn", "en_us")) {
             String path = "/assets/create_schematic_compute/lang/" + locale + ".json";

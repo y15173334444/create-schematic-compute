@@ -188,9 +188,11 @@ class TutorialScreenTest {
 
     @Test
     void simulatedBindingsAndModeChangesStayInsideTheTutorial() {
-        for (var type : List.of(NodeType.KEYBOARD, NodeType.GAMEPAD_BUTTON, NodeType.MOUSE_JOYSTICK, NodeType.TX_OUT)) {
+        for (var type : List.of(NodeType.KEYBOARD, NodeType.GAMEPAD_BUTTON, NodeType.MOUSE_JOYSTICK,
+                NodeType.TX_OUT, NodeType.MUSIC)) {
             var s = new EditorScreen();
             var original = s.graph.addNode(type, 20, 40);
+            var params = original.params.clone();
             s.editor.selectedNode = original;
             var course = TutorialRegistry.builtIn(type);
             s.tutorial.open(false, course);
@@ -237,7 +239,7 @@ class TutorialScreenTest {
             assertEquals(0, s.editor.history.undoDepth());
             assertFalse(s.editor.hasUnsentEdits());
             assertEquals(List.of(original), s.graph.nodes);
-            assertEquals(0, original.params[0]);
+            assertArrayEquals(params, original.params);
             assertSame(original, s.editor.selectedNode);
         }
     }
@@ -472,6 +474,11 @@ class TutorialScreenTest {
         }
     }
 
+    @Test
+    void musicPracticePreservesTheAmplifierSongAndFrozenProbeInBothGraphs() {
+        assertProbeIsolated(BlockNodeAllowances.AMPLIFIER, NodeType.MUSIC, "float:1");
+    }
+
     private static void assertProbeIsolated(NodeAllowance host, NodeType type, String livePin) {
         for (boolean child : List.of(false, true)) {
             var s = new EditorScreen();
@@ -480,6 +487,11 @@ class TutorialScreenTest {
             if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
             var graph = ed.getGraph();
             var source = graph.addNode(type, 15, 40);
+            if (type == NodeType.MUSIC) {
+                source.song.songName = "Live";
+                source.song.tempo = 875;
+                source.params[2] = 1;
+            }
             var probe = graph.addNode(NodeType.DEBUG_PROBE, 250, 40);
             assertTrue(graph.addConnectionWithPinIds(source.id, livePin, probe.id, "float:0"));
             probe.probeFrozen = true;
