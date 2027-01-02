@@ -53,7 +53,7 @@ final class TutorialBindingPanel extends TutorialPanelStage {
     }
 
     @Override
-    NodeGraph sync(TutorialLesson lesson) {
+    NodeGraph doSync(TutorialLesson lesson) {
         var next = lesson.phase();
         if (next != phase) {
             cancel();

@@ -208,6 +208,15 @@ public class ArGraphScreen extends AbstractGraphScreen {
     // 仅在有观众时构造快照。独立画布不携带背后的侧栏或草稿。
     // Sample only with an audience. Child canvases omit hidden graph drafts.
     ArPanelPresentation capturePresentation(long now) {
+        // 教程接管画面时旁观面就是教程（旧客户端解不出教程标签，自然回退共享实时图）。
+        // While a tutorial owns the frame the watch face IS the tutorial (older clients ignore
+        // the tag and fall back to the shared live graph).
+        var tutorialState = captureTutorialState();
+        if (tutorialState != null) {
+            var state = new CompoundTag();
+            state.put("tutorial", tutorialState);
+            return new ArPanelPresentation(Kind.GRAPH, state);
+        }
         if (childScreen instanceof EditorSettingsScreen settings) {
             // 复用图模式的可选详情，旧客户端仍能解码并回退到只读图。
             // An optional graph detail keeps older viewers able to decode and fall back to the graph.
@@ -625,6 +634,26 @@ public class ArGraphScreen extends AbstractGraphScreen {
     }
 
     // ── 输入映射 / input mapping ──
+
+    /** 教程输入坐标 = 面板命中投影（与悬停同一条射线）；出界给哨兵，教程内零命中。
+     *  Tutorial input coords = the panel-hit projection (same ray as hover); off-panel
+     *  gets the sentinel so nothing in the tutorial can be hit. */
+    @Override
+    protected double[] tutorialPointer(double mx, double my) {
+        ArPanelHit hit = isPerfTestRunning() || looking || panelDrag.active() ? null : panelHit(mx, my);
+        return hit != null && hit.onContent()
+            ? new double[] {hit.cx(), hit.cy()}
+            : new double[] {ArPanelViewMath.OFF_PANEL, ArPanelViewMath.OFF_PANEL};
+    }
+
+    /** 搬动面板 / Alt 转视角 / 子界面 / 未就绪 / 等待关闭 / 画布按住未松：全部挂起长按 W。
+     *  Panel carry, look-around, child screens, not-ready, close waits and in-flight canvas
+     *  presses all suspend the hold-W tutorial. */
+    @Override
+    public boolean tutorialBlocked() {
+        return panelDrag.active() || looking || childScreen != null || !readyForEditing()
+            || waitingToClose() || !canvasButtons.isEmpty();
+    }
 
     @Override
     public void handleMouseMoved(double mx, double my) {

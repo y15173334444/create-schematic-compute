@@ -5,6 +5,7 @@ import io.github.y15173334444.create_schematic_compute.client.editor.AmplifierMo
 import io.github.y15173334444.create_schematic_compute.client.editor.ArGraphPresentation;
 import io.github.y15173334444.create_schematic_compute.client.editor.ArPanelBenchmarkView;
 import io.github.y15173334444.create_schematic_compute.client.editor.ArPanelIdleView;
+import io.github.y15173334444.create_schematic_compute.client.editor.ArTutorialPresentation;
 import io.github.y15173334444.create_schematic_compute.client.editor.DisplayToolsSource;
 import io.github.y15173334444.create_schematic_compute.client.editor.EditorSettingsScreen;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
@@ -51,6 +52,7 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
     private ArPanelIdleView idle;
     private EditorSettingsScreen.Preview settings;
     private ArPanelDevices devices;
+    private ArTutorialPresentation tutorial;
     private Kind kind;
     private long epoch;
     private int owner = -1;
@@ -71,6 +73,7 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
         benchmark = new ArPanelBenchmarkView();
         idle = null;
         settings = null;
+        tutorial = new ArTutorialPresentation();
         devices = new ArPanelDevices(host, ignored -> {});
         this.editor = new GraphEditor(host, screen, true);
         this.editor.setSpectatorView(true);
@@ -176,8 +179,15 @@ public final class ArPanelSpectatorView implements ArPanelContentSurface.Content
         if (settings == null && (kind == Kind.GRAPH || kind == Kind.DISPLAY))
             devices.restorePreview(state.getCompound("devices"));
         return switch (kind) {
-            case GRAPH -> settings == null ? graph.render(state.getCompound("graph"), editor, g, mx, my)
-                : settings.render(state.getCompound("settings"), mc, g, screen.width, screen.height, mx, my);
+            case GRAPH -> {
+                // 教程详情 = 操作者画面的全部；教程消失即整只丢弃，回落实时图。
+                // The tutorial detail IS the operator's frame. Drop it wholesale when gone — the live graph resumes.
+                var tut = state.getCompound("tutorial");
+                if (!tut.isEmpty()) yield tutorial.render(tut, screen, g, mc.font, screen.width, screen.height, mx, my);
+                tutorial.reset();
+                yield settings == null ? graph.render(state.getCompound("graph"), editor, g, mx, my)
+                    : settings.render(state.getCompound("settings"), mc, g, screen.width, screen.height, mx, my);
+            }
             case DISPLAY -> {
                 var display = devices.display();
                 var sidebar = state.getCompound("graph");

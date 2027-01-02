@@ -9,6 +9,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.nbt.CompoundTag;
 
 import static io.github.y15173334444.create_schematic_compute.client.editor.EditAreaGeometry.SCRIPT_X;
 import static io.github.y15173334444.create_schematic_compute.client.editor.ScreenTransform.px;
@@ -30,7 +31,7 @@ final class TutorialFormulaPanel extends TutorialPanelStage {
     }
 
     @Override
-    NodeGraph sync(TutorialLesson lesson) {
+    NodeGraph doSync(TutorialLesson lesson) {
         var next = lesson.phase();
         if (next == phase && phase != PANEL_DEMO) return graph;
         boolean opening = next != PANEL_OPEN && next != PANEL_START;
@@ -110,6 +111,15 @@ final class TutorialFormulaPanel extends TutorialPanelStage {
     Pt attention() {
         Box b = expanded ? scriptBox() : arrow();
         return new Pt(b.x() + b.w() / 2f, b.y() + b.h() / 2f);
+    }
+
+    /** 旁观端公式框跟随操作者的实时文本：内容漂移即重建输入框。 / The watch field follows the operator's live text; rebuild on drift. */
+    @Override
+    void applyExtras(CompoundTag draft) {
+        if (field != null && !field.getValue().equals(node.formula)) {
+            state = null;
+            field = null;
+        }
     }
 
     @Override

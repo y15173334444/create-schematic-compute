@@ -135,6 +135,13 @@ public final class TutorialRegistry {
         return entry != null && entry.owner == CustomNodeRegistry.get(customId) ? entry.course : null;
     }
 
+    /** 自定义课程表的只读快照（课程键枚举用）。 / Read-only snapshot of the custom course table (course-key enumeration). */
+    static java.util.Map<String, NodeTutorial> customCourses() {
+        var map = new java.util.HashMap<String, NodeTutorial>();
+        CUSTOM.forEach((id, entry) -> map.put(id, entry.course));
+        return map;
+    }
+
     static void clearForTests() {
         CUSTOM.clear();
     }

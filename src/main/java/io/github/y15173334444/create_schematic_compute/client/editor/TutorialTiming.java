@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.Scene;
+import net.minecraft.nbt.CompoundTag;
 
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,32 @@ final class TutorialTiming {
     void select(Scene scene) {
         current = scene == null ? null : traces.get(scene);
         replay();
+    }
+
+    /** 旁观同步：拍位与播放态随快照拨准。 / Spectator sync: seek and playback state ride the snapshot. */
+    void captureRemote(CompoundTag tag) {
+        if (current == null) return;
+        var t = new CompoundTag();
+        t.putInt("index", index);
+        t.putInt("elapsed", (int) elapsed);
+        t.putBoolean("playing", playing);
+        tag.put("timing", t);
+    }
+
+    /** 不经 replay()：快照的拍位就是权威，重拨回起点会在旁观端闪一帧。
+     *  Skip replay(): the snapshot's tick is authoritative — re-seeking to zero would flicker. */
+    void applyRemote(CompoundTag tag, Scene scene) {
+        current = scene == null ? null : traces.get(scene);
+        var t = tag.getCompound("timing");
+        if (current == null || t.isEmpty()) {
+            index = 0;
+            elapsed = 0;
+            playing = active();
+            return;
+        }
+        index = Math.clamp(t.getInt("index"), 0, size() - 1);
+        elapsed = Math.clamp(t.getInt("elapsed"), 0, STEP_MS - 1);
+        playing = t.getBoolean("playing");
     }
 
     boolean active() { return current != null; }

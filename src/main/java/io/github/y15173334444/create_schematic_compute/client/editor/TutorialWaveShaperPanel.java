@@ -25,7 +25,7 @@ final class TutorialWaveShaperPanel extends TutorialPanelStage {
     }
 
     @Override
-    NodeGraph sync(TutorialLesson lesson) {
+    NodeGraph doSync(TutorialLesson lesson) {
         if (phase != lesson.phase() || step != lesson.panelStep()) {
             boolean start = phase != lesson.phase();
             cancel();

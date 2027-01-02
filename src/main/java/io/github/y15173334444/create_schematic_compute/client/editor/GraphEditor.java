@@ -194,6 +194,11 @@ public class GraphEditor {
             GraphEditor ed = getEditor();
             return ed != null && ed.isNodeDragInProgress();
         }
+        /** 宿主模态手势期间挂起教程提示与长按 W（AR 搬动面板 / 转视角 / 子界面等）；
+         *  其他自定义画布不得借此全局放开教程。 / Modal host gestures (AR panel carry,
+         *  look-around, child screens) suspend tutorial hints and the hold-W trigger;
+         *  this hook must not become a global switch for other custom canvases. */
+        default boolean tutorialBlocked() { return false; }
         /** 本地图被整图替换后的 UI 续命通知（条目 41「按 id 重取活节点」的选中/拖动面）。
          *  UI rebind notification after the local graph was replaced (entry 41's
          *  "re-fetch the live node by id" discipline applied to the selection/drag face). */

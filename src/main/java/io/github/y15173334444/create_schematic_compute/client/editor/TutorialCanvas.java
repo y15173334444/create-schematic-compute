@@ -638,4 +638,52 @@ final class TutorialCanvas {
         g.renderOutline(ScreenTransform.px(point.x()) - radius, ScreenTransform.px(point.y()) - radius,
             2 * radius, 2 * radius, color);
     }
+
+    // ── 旁观同步 / spectator sync ──
+    // 镜头、拖线与误接提示是练习操作的瞬时面；节点位置是课程固定几何，线表在 lesson 里。
+    // Camera, wire drag and mis-plug marks are the transient practice face; node geometry is
+    // course-fixed and the wiring lives in the lesson.
+
+    void captureRemote(net.minecraft.nbt.CompoundTag tag) {
+        tag.putFloat("camX", camX);
+        tag.putFloat("camY", camY);
+        tag.putFloat("zoom", zoom);
+        putPort(tag, "pending", pending);
+        putPort(tag, "attemptedPin", attemptedPin);
+        putPort(tag, "attemptedSource", attemptedSource);
+        tag.putInt("pan", panButton);
+        if (panel != null) {
+            var p = new net.minecraft.nbt.CompoundTag();
+            panel.captureRemote(p);
+            tag.put("panel", p);
+        }
+    }
+
+    void applyRemote(net.minecraft.nbt.CompoundTag tag) {
+        camX = tag.getFloat("camX");
+        camY = tag.getFloat("camY");
+        if (tag.contains("zoom")) {
+            zoom = Math.clamp(tag.getFloat("zoom"), 0.05f, 32f);
+            if (fit > 0) relativeZoom = zoom / fit;
+        }
+        pending = getPort(tag, "pending");
+        attemptedPin = getPort(tag, "attemptedPin");
+        attemptedSource = getPort(tag, "attemptedSource");
+        panButton = tag.contains("pan") ? tag.getInt("pan") : -1;
+        if (panel != null && tag.contains("panel")) panel.applyRemote(tag.getCompound("panel"));
+    }
+
+    private static void putPort(net.minecraft.nbt.CompoundTag tag, String key, Port port) {
+        if (port == null) return;
+        var t = new net.minecraft.nbt.CompoundTag();
+        t.putString("node", port.node());
+        t.putString("pin", port.pinId());
+        tag.put(key, t);
+    }
+
+    private static Port getPort(net.minecraft.nbt.CompoundTag tag, String key) {
+        if (!tag.contains(key)) return null;
+        var t = tag.getCompound(key);
+        return new Port(t.getString("node"), t.getString("pin"));
+    }
 }

@@ -418,4 +418,26 @@ final class TutorialOverlay {
     void pinch(double scale, double x, double y) {
         if (!history && entrance == null) canvas.pinch(scale, x, y);
     }
+
+    // ── 旁观同步 / spectator sync ──
+    // 副本只从快照取状态，不接任何输入方法；对白打字按各客户端语言本地走。
+    // The replica only reads snapshots — no input method is ever called; dialogue typing stays per-client.
+
+    void captureRemote(net.minecraft.nbt.CompoundTag tag) {
+        var lessonTag = new net.minecraft.nbt.CompoundTag();
+        lesson.captureRemote(lessonTag);
+        tag.put("lesson", lessonTag);
+        var canvasTag = new net.minecraft.nbt.CompoundTag();
+        canvas.captureRemote(canvasTag);
+        tag.put("canvas", canvasTag);
+        tag.putBoolean("history", history);
+    }
+
+    void applyRemote(net.minecraft.nbt.CompoundTag tag) {
+        lesson.applyRemote(tag.getCompound("lesson"));
+        canvas.applyRemote(tag.getCompound("canvas"));
+        history = tag.getBoolean("history");
+        // 对白行与课堂对齐后打字计时从零走本地语言文本。 / Align the line; typing restarts on the local translation.
+        syncLine();
+    }
 }

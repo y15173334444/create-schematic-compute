@@ -51,6 +51,15 @@ final class ArPanelMotion {
         // The demo has its own camera. Snap the pointer across the screen change.
         if (x.kind() == Kind.GRAPH && a.active.state().contains("idle") != b.active.state().contains("idle"))
             return false;
+        // 教程进出或示例链换课同样瞬移：指针不从编辑器画面滑进课程画面。
+        // Snap across tutorial transitions and course changes — the pointer never slides from
+        // the editor frame into a lesson frame.
+        if (x.kind() == Kind.GRAPH) {
+            boolean oldLesson = a.active.state().contains("tutorial"), newLesson = b.active.state().contains("tutorial");
+            if (oldLesson != newLesson) return false;
+            if (oldLesson && !Objects.equals(a.active.state().getCompound("tutorial").getString("course"),
+                b.active.state().getCompound("tutorial").getString("course"))) return false;
+        }
         // 只在同一设置页内插值光标，不让指针从旧画面滑过来。
         // Smooth the pointer within a settings page, never across page or replay transitions.
         if (x.kind() == Kind.GRAPH && (a.active.state().contains("settings") || b.active.state().contains("settings"))) {

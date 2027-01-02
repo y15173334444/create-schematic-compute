@@ -4,6 +4,10 @@ import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
@@ -44,6 +48,9 @@ final class TutorialLesson {
     private int narration, step, cue, wiringRound;
     private long demoMs, durationMs = DEMO_MS;
     private Scene scene;
+    /** 旁观副本：时钟只平滑推进、不自动落线或换幕（步骤以快照为准）。
+     *  Watch replica: the clock only smooths forward — wires land and phases flip on the snapshot. */
+    private boolean remote;
 
     TutorialLesson(NodeTutorial course) {
         this(course, null);
@@ -128,6 +135,9 @@ final class TutorialLesson {
     }
     boolean demonstrating() { return phase == Phase.DEMO || phase == Phase.PANEL_DEMO; }
     void fitNarration(long speechMs) {
+        // 旁观端不按本地台词时长改演示节奏——durationMs 由快照拨准（各客户端语言不同）。
+        // The watch replica never re-times the demo from local speech — the snapshot owns durationMs.
+        if (remote) return;
         if (demonstrating()) durationMs = Math.max(DEMO_MS, speechMs + 120);
     }
     boolean canReplay() { return phase == Phase.PANEL_RESULT || phase == Phase.RESULT && !course.demo().isEmpty(); }
@@ -323,6 +333,12 @@ final class TutorialLesson {
     void tick(long deltaMs) {
         if (timing != null) timing.tick(deltaMs);
         if (!demonstrating() || deltaMs <= 0) return;
+        // 旁观副本只把演示时钟推到幕尾并停住，落线与换幕等操作者的快照。
+        // The watch replica only eases the demo clock to the end of the step — wires land on the operator's snapshot.
+        if (remote) {
+            demoMs = Math.min(durationMs, demoMs + deltaMs);
+            return;
+        }
         while (deltaMs >= durationMs - demoMs) {
             deltaMs -= durationMs - demoMs;
             if (phase == Phase.DEMO) landWire();
@@ -454,5 +470,77 @@ final class TutorialLesson {
             case ALTERNATE -> speak(Phase.PASSED, scene.dialogue(), CURIOUS);
         }
         if (phase == Phase.PASSED) caption = TutorialUi.PREFIX + "passed";
+    }
+
+    // ── 旁观同步 / spectator sync ──
+    // 只序列化课堂推进态；接线表是练习图的最小数据面（一门课只有几个节点）。
+    // Serialize the playback state only. The wiring table is the minimal data plane — a course has a few nodes.
+
+    /** 对白历史只留最近 {@link #HISTORY_LIMIT} 行，回看更早的记录不进同步面。
+     *  Only the latest {@link #HISTORY_LIMIT} lines sync; older transcript stays local. */
+    static final int HISTORY_LIMIT = 48;
+
+    void captureRemote(CompoundTag tag) {
+        if (phase == null) return;
+        tag.putString("phase", phase.name());
+        tag.putInt("step", step);
+        tag.putInt("narration", narration);
+        tag.putInt("cue", cue);
+        tag.putInt("round", wiringRound);
+        tag.putInt("demoMs", (int) Math.clamp(demoMs, 0, Integer.MAX_VALUE));
+        tag.putInt("durationMs", (int) Math.clamp(durationMs, 0, Integer.MAX_VALUE));
+        tag.putString("caption", caption == null ? "" : caption);
+        tag.putString("motion", motion == null ? "" : motion.name());
+        tag.putString("label", label);
+        var history = new ListTag();
+        for (int i = Math.max(0, lines.size() - HISTORY_LIMIT); i < lines.size(); i++)
+            history.add(StringTag.valueOf(lines.get(i)));
+        tag.put("lines", history);
+        var wireTag = new ListTag();
+        for (var entry : wires.entrySet()) {
+            var wire = new CompoundTag();
+            wire.putString("tn", entry.getKey().node());
+            wire.putString("tp", entry.getKey().pinId());
+            wire.putString("fn", entry.getValue().node());
+            wire.putString("fp", entry.getValue().pinId());
+            wireTag.add(wire);
+        }
+        tag.put("wires", wireTag);
+        if (timing != null) timing.captureRemote(tag);
+    }
+
+    /** 把快照拨成旁观副本的权威状态。场景与读数按接线表重推，不搬对象。
+     *  Apply the snapshot as the watch replica's authority. Scenes and readouts re-derive from the wiring. */
+    void applyRemote(CompoundTag tag) {
+        remote = true;
+        var name = tag.getString("phase");
+        for (Phase candidate : Phase.values())
+            if (candidate.name().equals(name)) { phase = candidate; break; }
+        step = Math.max(0, tag.getInt("step"));
+        narration = Math.max(0, tag.getInt("narration"));
+        cue = Math.max(0, tag.getInt("cue"));
+        wiringRound = Math.max(0, tag.getInt("round"));
+        demoMs = Math.max(0, tag.getInt("demoMs"));
+        durationMs = Math.max(DEMO_MS, tag.getInt("durationMs"));
+        caption = tag.getString("caption");
+        motion = EXPLAIN;
+        var motionName = tag.getString("motion");
+        for (TutorialMotion candidate : TutorialMotion.values())
+            if (candidate.name().equals(motionName)) { motion = candidate; break; }
+        label = tag.getString("label");
+        lines.clear();
+        for (var line : tag.getList("lines", Tag.TAG_STRING))
+            if (lines.size() < HISTORY_LIMIT) lines.add(line.getAsString());
+        if (lines.isEmpty()) lines.add(TutorialUi.PREFIX + "retry");
+        wires.clear();
+        var wireTag = tag.getList("wires", Tag.TAG_COMPOUND);
+        for (int i = 0; i < wireTag.size(); i++) {
+            var wire = wireTag.getCompound(i);
+            var from = new Port(wire.getString("fn"), wire.getString("fp"));
+            var to = new Port(wire.getString("tn"), wire.getString("tp"));
+            wires.put(to, from);
+        }
+        scene = scenes.get(wires);
+        if (timing != null) timing.applyRemote(tag, scene);
     }
 }

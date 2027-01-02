@@ -7,6 +7,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.nbt.CompoundTag;
 
 import java.util.Map;
 import java.util.Set;
@@ -23,17 +24,60 @@ abstract class TutorialPanelStage {
     boolean expanded;
     float x, y, zoom = 1;
     private int pan = -1;
+    /** 旁观快照的草稿：sync 的换幕重建（restore/demonstrate）之后再压回操作者当前值。
+     *  The remote draft lands after sync's transition rebuilds (restore/demonstrate), so they cannot clobber it. */
+    private CompoundTag pendingDraft;
 
     TutorialPanelStage(Screen screen, NodeTutorial.Node target) {
         node = TutorialGraphs.add(graph, target);
         renderer = new NodeRenderer(v -> px(x) + v * zoom, v -> px(y) + v * zoom, screen);
     }
 
-    abstract NodeGraph sync(TutorialLesson lesson);
+    final NodeGraph sync(TutorialLesson lesson) {
+        var result = doSync(lesson);
+        if (pendingDraft != null) {
+            var draft = pendingDraft;
+            pendingDraft = null;
+            ArTutorialPresentation.applyNode(draft, node);
+            applyExtras(draft);
+        }
+        return result;
+    }
+
+    abstract NodeGraph doSync(TutorialLesson lesson);
     abstract WireGeometry.Pt attention();
     abstract void fit();
     abstract GraphEditor.EditState editState();
     abstract void highlight(GuiGraphics g);
+
+    // ── 旁观同步 / spectator sync ──
+
+    void captureRemote(CompoundTag tag) {
+        tag.putBoolean("expanded", expanded);
+        tag.putFloat("x", x);
+        tag.putFloat("y", y);
+        tag.putFloat("zoom", zoom);
+        var draft = new CompoundTag();
+        ArTutorialPresentation.captureNode(draft, node);
+        captureExtras(draft);
+        tag.put("draft", draft);
+    }
+
+    void applyRemote(CompoundTag tag) {
+        expanded = tag.getBoolean("expanded");
+        x = tag.getFloat("x");
+        y = tag.getFloat("y");
+        if (tag.contains("zoom")) zoom = Math.clamp(tag.getFloat("zoom"), 0.05f, 32f);
+        pendingDraft = tag.getCompound("draft").copy();
+        // 先落一次值，再由下一次 sync 的同款覆盖兜住换幕重建。 / Land now; the next sync re-lands after any transition rebuild.
+        ArTutorialPresentation.applyNode(pendingDraft, node);
+        applyExtras(pendingDraft);
+    }
+
+    /** 面板自有的可见状态（半截输入等）。 / Panel-owned visible state (half-typed input and the like). */
+    void captureExtras(CompoundTag draft) {}
+
+    void applyExtras(CompoundTag draft) {}
 
     int editTop() { return EditAreaGeometry.editAreaTopWithChart(node, zoom); }
     int width() { return NodeRenderer.nw(node); }

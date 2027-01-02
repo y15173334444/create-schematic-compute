@@ -119,6 +119,37 @@ final class TutorialPanelControls {
     }
 
     Control control(String key) { return controls.get(key); }
+
+    // ── 旁观同步：数字框里的半截输入与列表滚动也要随操作者走。 ──
+    // ── Spectator sync: the half-typed number and list scroll follow the operator. ──
+
+    void captureRemote(net.minecraft.nbt.CompoundTag tag) {
+        if (editing != null) {
+            for (var entry : controls.entrySet()) {
+                if (entry.getValue() != editing) continue;
+                tag.putString("editKey", entry.getKey());
+                tag.putString("editText", draft == null ? "" : draft);
+                tag.putInt("editCaret", caret);
+                break;
+            }
+        }
+        if (scroll != 0) tag.putInt("scroll", scroll);
+    }
+
+    void applyRemote(net.minecraft.nbt.CompoundTag tag) {
+        scroll = Math.max(0, tag.getInt("scroll"));
+        if (!tag.contains("editKey")) {
+            blur();
+            return;
+        }
+        var control = controls.get(tag.getString("editKey"));
+        if (control == null) {
+            blur();
+            return;
+        }
+        edit(control, tag.getString("editText"));
+        caret = Math.clamp(tag.getInt("editCaret"), 0, draft.length());
+    }
     int fieldIndex(Control control) {
         return node.type == NodeType.DEBUG_SIGNAL_GEN ? control.row - 2 : control.row;
     }

@@ -30,7 +30,7 @@ final class TutorialCommentPanel extends TutorialPanelStage {
     }
 
     @Override
-    NodeGraph sync(TutorialLesson lesson) {
+    NodeGraph doSync(TutorialLesson lesson) {
         var next = lesson.phase();
         int index = lesson.panelStep();
         if (phase != next || step != index) {

@@ -292,9 +292,12 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         else if (closeWait.timedOut()) drawEditNotice(g, "close_timeout", false);
         else if (editor.corrections.showNotice(System.nanoTime())) drawEditNotice(g, "edit_rejected", false);
         else if (editor.showSettingsWait()) drawEditNotice(g, "close_waiting", true);
-        // AR 面板使用世界坐标与移动键，本轮限于普通编辑器。 / AR uses world-space input and movement keys.
-        else if (!bench && wake == null && !(this instanceof io.github.y15173334444.create_schematic_compute.client.ArGraphScreen)
-                && minecraft != null && minecraft.isWindowActive() && minecraft.screen == this)
+        // 教程提示对普通编辑器与 AR 面板同源：AR 传入的悬停坐标已是面板内容画布空间，
+        // 模态手势（搬动面板 / 转视角 / 子界面）经 Host#tutorialBlocked 挂起长按。
+        // One hint path for the normal editor and AR panels alike: AR hover coords already
+        // live in panel-canvas space, and modal host gestures (panel carry, look-around,
+        // child screens) suspend the hold through Host#tutorialBlocked.
+        else if (!bench && wake == null && minecraft != null && minecraft.isWindowActive() && minecraft.screen == this)
             tutorial.hint(g, font, editor, width, height, mx, my, perfNow);
         else tutorial.cancelHold();
         // tooltip 由 GraphEditor/NodeRenderer 自行绘制（AbstractContainerScreen.renderTooltip 仅画槽位提示，无槽位界面下为空操作）
@@ -432,7 +435,8 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
 
     @Override public final boolean mouseClicked(double mx, double my, int btn) {
         interacted = true;
-        if (tutorial.click(mx, my, btn, width, height)) return true;
+        double[] pointer = tutorial.active() ? tutorialPointer(mx, my) : new double[] {mx, my};
+        if (tutorial.click(pointer[0], pointer[1], btn, width, height)) return true;
         // 运镜录制期间**所有点击都吞掉**（含侧栏隐藏后那块区域）：唯一取消入口是 Esc，
         // 避免观众/录制者点窗口聚焦时误触而被提前结束。
         // During the cinematic run every click is swallowed (including the hidden sidebar):
@@ -444,7 +448,8 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         return idle.mousePressed(btn, System.nanoTime(), toggle) || handleMouseClicked(mx, my, btn);
     }
     @Override public final boolean mouseReleased(double mx, double my, int btn) {
-        if (tutorial.release(mx, my, btn)) return true;
+        double[] pointer = tutorial.active() ? tutorialPointer(mx, my) : new double[] {mx, my};
+        if (tutorial.release(pointer[0], pointer[1], btn)) return true;
         // 启动测试的按键已被待机时钟记为按下。即使编辑器锁定也要清除这条记录。
         // The idle clock saw the click that started the run. Clear its hold even while input is locked.
         boolean consumed = idle.mouseReleased(btn, System.nanoTime());
@@ -456,13 +461,15 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
         if (!idle.mouseMoved(System.nanoTime())) handleMouseMoved(mx, my);
     }
     @Override public final boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
-        if (tutorial.drag(mx, my, btn, dx, dy)) return true;
+        double[] pointer = tutorial.active() ? tutorialPointer(mx, my) : new double[] {mx, my};
+        if (tutorial.drag(pointer[0], pointer[1], btn, dx, dy)) return true;
         if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         return idle.mouseDragged(btn, System.nanoTime()) || handleMouseDragged(mx, my, btn, dx, dy);
     }
     @Override public final boolean mouseScrolled(double mx, double my, double sx, double sy) {
         interacted = true;
-        if (tutorial.scroll(mx, my, sy)) return true;
+        double[] pointer = tutorial.active() ? tutorialPointer(mx, my) : new double[] {mx, my};
+        if (tutorial.scroll(pointer[0], pointer[1], sy)) return true;
         if (closeWait.waiting() || editor.perfBench.isRunning()) return true;
         return idle.activity(System.nanoTime()) || handleMouseScrolled(mx, my, sx, sy);
     }
@@ -677,4 +684,13 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
      * 默认空实现。 / Pre-close hook; default no-op.
      */
     protected void preClose() {}
+
+    /** 教程输入的坐标折算：默认恒等。AR 把窗口 GUI 坐标投影到面板内容画布（出界给 OFF_PANEL 哨兵，
+     *  教程内不产生命中）。 / Tutorial input coordinate folding: identity by default. AR projects
+     *  window-GUI coords onto the panel content canvas (an OFF_PANEL sentinel off-panel — no
+     *  tutorial hit there). */
+    protected double[] tutorialPointer(double mx, double my) { return new double[] {mx, my}; }
+
+    /** 旁观快照里的教程详情；未开教程时 null。 / Tutorial details for the spectator snapshot; null when idle. */
+    protected final CompoundTag captureTutorialState() { return ArTutorialPresentation.capture(tutorial); }
 }

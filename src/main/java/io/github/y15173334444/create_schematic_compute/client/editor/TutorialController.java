@@ -32,6 +32,15 @@ final class TutorialController {
 
     boolean active() { return overlay != null; }
     TutorialLesson lesson() { return overlay.lesson; }
+    TutorialOverlay overlay() { return overlay; }
+
+    /** 旁观快照的教程详情；未开教程时 null。 / Tutorial details for the spectator snapshot; null when idle. */
+    net.minecraft.nbt.CompoundTag captureRemote() {
+        if (overlay == null) return null;
+        var tag = new net.minecraft.nbt.CompoundTag();
+        overlay.captureRemote(tag);
+        return tag;
+    }
 
     void open(boolean firstVisit, NodeTutorial course) {
         overlay = new TutorialOverlay(screen, firstVisit, course);
@@ -76,6 +85,7 @@ final class TutorialController {
     static boolean eligible(GraphEditor ed) {
         if (ed.showMenu || ed.host.canvasInput() != null || ed.host.isPixelEditorOpen()
                 || ed.host.getPresenceMode() != 0 || ed.host.isDisplayDragInProgress()
+                || ed.host.tutorialBlocked()
                 || ed.draggingWire || ed.isNodeDragInProgress() || ed.resizingComment != null
                 || ed.chart.draggingCtrlNode >= 0 || ed.chart.draggingXMarkerNode >= 0
                 || ed.panning || ed.boxSelecting || ed.nodeLibDrag.isPressed()
@@ -128,20 +138,35 @@ final class TutorialController {
 
     void cancelHold() { hold.hover(null); }
 
-    void hint(GuiGraphics g, Font f, GraphEditor ed, int w, int h, int mx, int my, long now) {
-        if (!eligible(ed)) { cancelHold(); return; }
+    /** 提示条状态：null = 本帧不画（教程已开 / 不合格 / 无目标且首见提示期已过）。
+     *  Hint bar state; null = nothing to draw this frame. */
+    record HintState(boolean hovering) {}
+
+    /** 悬停与长按推进（不绘制、不写偏好）——hint() 的可测内核，也是无头测试的入口。
+     *  Hover and hold advance without drawing or preference writes — the testable core of hint(). */
+    HintState advanceHold(GraphEditor ed, int mx, int my, long now) {
+        if (!eligible(ed)) { cancelHold(); return null; }
         var hit = target(ed, mx, my);
         hold.hover(hit);
         if (hold.consume(now)) {
             open(!TutorialPreferences.introSeen(), hit.course());
-            return;
+            return null;
         }
-        if (!TutorialPreferences.hintSeen()) {
-            hintUntil = now + 5_500_000_000L;
-            TutorialPreferences.markHintSeen();
-        }
-        if (hit == null && now >= hintUntil) return;
-        String label = text(hit == null ? "hint" : "hold");
+        // 首见提示窗口只武装一次（hint() 首帧即标记已见）；无头路径不写偏好，靠此自限。
+        // The first-hint window arms once (hint() marks it seen on the first drawn frame);
+        // headless paths never write prefs, so this guard keeps the window finite there too.
+        if (!TutorialPreferences.hintSeen() && hintUntil == 0) hintUntil = now + 5_500_000_000L;
+        if (hit == null && now >= hintUntil) return null;
+        return new HintState(hit != null);
+    }
+
+    void hint(GuiGraphics g, Font f, GraphEditor ed, int w, int h, int mx, int my, long now) {
+        var state = advanceHold(ed, mx, my, now);
+        // 首见提示标记只在真绘制的入口写，无头路径不碰本机偏好文件。
+        // The first-hint flag is written only from the drawing entry — headless paths never touch the local prefs file.
+        if (state != null && !TutorialPreferences.hintSeen()) TutorialPreferences.markHintSeen();
+        if (state == null) return;
+        String label = text(state.hovering() ? "hold" : "hint");
         int bar = Math.min(w - 12, f.width(label) + 16);
         int x = (w - bar) / 2, y = h - 29;
         var t = EditorTheme.get();

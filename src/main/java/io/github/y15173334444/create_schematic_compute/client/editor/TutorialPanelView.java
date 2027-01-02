@@ -103,7 +103,7 @@ final class TutorialPanelView extends TutorialPanelStage {
     }
 
     @Override
-    NodeGraph sync(TutorialLesson lesson) {
+    NodeGraph doSync(TutorialLesson lesson) {
         var phase = lesson.phase();
         int offset = channelOffset();
         if (last != phase || index != lesson.panelStep()) {
@@ -221,6 +221,13 @@ final class TutorialPanelView extends TutorialPanelStage {
 
     @Override
     GraphEditor.EditState editState() { return controls.state(graph); }
+
+    /** 数字框半截输入随操作者走。 / Half-typed numbers follow the operator. */
+    @Override
+    void captureExtras(net.minecraft.nbt.CompoundTag draft) { controls.captureRemote(draft); }
+
+    @Override
+    void applyExtras(net.minecraft.nbt.CompoundTag draft) { controls.applyRemote(draft); }
 
     @Override
     void highlight(GuiGraphics g) {

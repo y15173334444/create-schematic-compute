@@ -94,7 +94,7 @@ final class TutorialSignalSetup extends TutorialPanelStage {
     }
 
     @Override
-    NodeGraph sync(TutorialLesson lesson) {
+    NodeGraph doSync(TutorialLesson lesson) {
         String next = draft(lesson);
         if (phase == lesson.phase() && step == lesson.panelStep() && Objects.equals(draft, next)) return graph;
         boolean refit = phase == PANEL_OPEN || lesson.phase() == PANEL_OPEN || phase == PANEL_RESULT;
