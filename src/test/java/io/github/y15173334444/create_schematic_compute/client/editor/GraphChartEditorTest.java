@@ -126,6 +126,16 @@ class GraphChartEditorTest {
     }
 
     @Test
+    void waveShaperLabelsBothAudioPinsWithoutChangingTheirIds() {
+        var shape = new GraphNode(2, NodeType.WSHAPE, 0, 0);
+        assertAll(
+            () -> assertEquals("pin.create_schematic_compute.audio", shape.inputLabel(0)),
+            () -> assertEquals("pin.create_schematic_compute.audio", shape.outputLabel(0)),
+            () -> assertEquals("audio:0", shape.inputPinId(0)),
+            () -> assertEquals("audio:0", shape.outputPinId(0)));
+    }
+
+    @Test
     void curveNodesUseFixedYRanges() {
         var ch = chart();
         var amp = new GraphNode(1, NodeType.AMP, 0, 0);

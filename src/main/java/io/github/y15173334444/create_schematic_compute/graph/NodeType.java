@@ -364,7 +364,7 @@ public enum NodeType {
         case MUSIC -> i==0?pk("play"):i==1?pk("stop"):pk("seek");
         case AMP -> i==0?pk("audio"):pk("gain");
         case ANGLE_UNWRAP -> i==0?pk("a"):pk("b");
-        case CHANNEL, SPEAKER_PLAY -> pk("audio");
+        case WSHAPE, CHANNEL, SPEAKER_PLAY -> pk("audio");
         case VEC3_CONST -> i==0?pk("x"):i==1?pk("y"):pk("z");
         case VEC3_JOIN -> i==0?pk("x"):i==1?pk("y"):pk("z");
         case VEC3_SPLIT, VEC3_LENGTH, VEC3_NORMALIZE -> pk("vec");
@@ -420,7 +420,7 @@ public enum NodeType {
         case STRESS -> i == 0 ? pk("pct") : i == 1 ? pk("used") : i == 2 ? pk("unused") : pk("left");
         case RPM -> pk("rpm");
         case MUSIC -> i==0?pk("audio"):i==1?pk("playing"):i==2?pk("tick"):i==3?pk("seconds"):pk("done");
-        case AMP -> pk("audio");
+        case AMP, WSHAPE -> pk("audio");
         case CHANNEL -> pk("audio"); // 声道名由 GraphNode.outputLabel 覆盖（聚合/左/右）
         case VEC3_CONST, VEC3_JOIN, VEC3_ADD, VEC3_SUB, VEC3_SCALE, VEC3_CROSS, VEC3_NORMALIZE -> pk("vec");
         case VEC3_SPLIT -> i==0?pk("x"):i==1?pk("y"):pk("z");
