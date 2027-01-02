@@ -161,7 +161,8 @@ public class NodeRenderer {
     Boolean panelToolbarBottom;
     boolean toolbarAtBottom() { return panelToolbarBottom != null ? panelToolbarBottom : isToolbarBottom(); }
     /** 工具栏按钮行 Y（渲染与命中单源）。/ Toolbar button-row Y (single source for render + hit). */
-    public static int toolbarBtnY(int height) { return isToolbarBottom() ? height - 22 : 2; }
+    public static int toolbarBtnY(int height) { return toolbarBtnY(height, isToolbarBottom()); }
+    static int toolbarBtnY(int height, boolean bottom) { return bottom ? height - 22 : 2; }
 
     public static void toggleToolbarBottom() { toolbarBottom = !isToolbarBottom(); saveToolbarBottom(); }
 
@@ -1160,7 +1161,7 @@ public class NodeRenderer {
         // 工具栏位置：顶部(默认，贴左上角)或底部。顶栏退役后三键直接贴 y=2。
         // Toolbar position: top (default, hugging the corner) or bottom. The top bar is
         // retired, so the three buttons sit at y=2 directly.
-        int btnY = toolbarAtBottom() ? height - 22 : 2;
+        int btnY = toolbarBtnY(height, toolbarAtBottom());
         // 关闭按钮（最左）
         int cX = 4, cW = 18;
         g.fill(cX, btnY, cX+cW, btnY+btnH, 0xFF4A3028);

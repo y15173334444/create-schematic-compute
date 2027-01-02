@@ -367,6 +367,9 @@ public final class EditorKeys {
      *  combo in the buffer is voided). */
     public static void clearBuffer() { buffer.clear(); }
 
+    /** 切图后不延续半截键鼠组合。 / Never complete a partial keyboard or mouse sequence in another graph. */
+    static void clearGraphSequences() { buffer.clear(); mouseBuffer.clear(); }
+
     /** (key, mods) 是否命中 PAN 的按住组合键（修饰包含语义，与 {@link #stepsMatch} 同：
      *  裸键绑定时任何修饰组合都命中）。未绑键盘返回 false。
      *  Does (key, mods) hit PAN's hold combo (modifier containment, same as

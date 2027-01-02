@@ -50,6 +50,27 @@ class ParamFieldGraphReplaceTest implements GraphEditor.Host {
     }
 
     @Test
+    void escapeBlursTheChildFieldBeforeReturningToTheMainGraph() {
+        editor.enterSubGraph(root.addNode(NodeType.ENCAPSULATION, 0, 0));
+        var child = addConstant(3);
+        var field = openField(child);
+        field.setFocused(true);
+        field.setValue("42");
+        assertTrue(editor.keyPressed(256, 0, 0));
+        assertFalse(field.isFocused());
+        assertTrue(editor.isInSubGraph());
+        assertEquals(42, child.params[0]);
+        assertEquals(1, editor.history.undoDepth());
+        assertEquals("42", sent.getFirst().stringValue());
+        assertEquals(GraphEditor.ff3Faithful(42), sent.getLast().stringValue());
+        assertTrue(sent.stream().allMatch(op -> op.ownerNodeId() == editor.ownerNodeId()));
+        sent.clear();
+        assertTrue(editor.keyPressed(256, 0, 0));
+        assertFalse(editor.isInSubGraph());
+        assertTrue(sent.isEmpty(), "leaving after blur must not send the edit again");
+    }
+
+    @Test
     void reusedFieldWritesOnlyToTheLiveChildAfterFullSync() {
         var main = addConstant(17);
         var owner = root.addNode(NodeType.ENCAPSULATION, 0, 0);

@@ -72,6 +72,110 @@ class GraphCloseWaitTest {
     }
 
     @Test
+    void escapeLeavesOneLevelPerPressAndRestoresTheCamera() {
+        var s = new EditorScreen();
+        var ed = s.editor;
+        ed.camX = 18; ed.camY = 42; ed.zoom = 1.5f;
+        ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
+        ed.viewBookmarks.startTransition(900, 800, 2);
+        ed.viewBookmarks.beginKeybindDraft();
+        assertTrue(s.keyPressed(256, 0, 0));
+        assertTrue(ed.isInSubGraph());
+        assertFalse(ed.viewBookmarks.handleEscClose(), "the first Esc dismissed the naming dialog");
+        assertTrue(s.keyPressed(256, 0, 0));
+        assertTrue(ed.isInSubGraph(), "key repeat must not leave the box");
+        s.keyReleased(256, 0, 0);
+        assertTrue(s.keyPressed(256, 0, 0));
+        assertFalse(ed.isInSubGraph());
+        ed.viewBookmarks.advanceCameraTransition();
+        assertEquals(18, ed.camX);
+        assertEquals(42, ed.camY);
+        assertEquals(1.5f, ed.zoom);
+        assertTrue(s.keyPressed(256, 0, 0));
+        assertEquals(0, s.closes);
+        assertEquals(0, s.commits);
+        s.keyReleased(256, 0, 0);
+        assertTrue(s.keyPressed(256, 0, 0));
+        assertEquals(1, s.closes);
+    }
+
+    @Test
+    void escapingWhileDrawingAWireCancelsTheGestureBeforeLeaving() {
+        var s = new EditorScreen();
+        s.editor.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
+        s.editor.draggingWire = true;
+        s.editor.wireFromNode = 1;
+        s.keyPressed(256, 0, 0);
+        assertFalse(s.editor.draggingWire);
+        assertEquals(-1, s.editor.wireFromNode);
+        assertTrue(s.editor.isInSubGraph());
+        assertTrue(s.sent.isEmpty());
+        assertEquals(0, s.closes);
+    }
+
+    @Test
+    void returningFlushesDraftsUnderTheOldOwnerWithoutClosingOrWaitingForAcks() {
+        var s = new EditorScreen();
+        s.editor.enterSubGraph(s.add(NodeType.ENCAPSULATION));
+        var child = s.add(NodeType.CONST);
+        s.editor.registerEnter(null, () -> s.setValue(child));
+        s.keyPressed(256, 0, 0);
+        assertFalse(s.editor.isInSubGraph());
+        assertFalse(s.waitingToClose());
+        assertEquals(1, s.sent.size());
+        s.ack(0, 7);
+        s.ack(1, 11);
+        assertEquals(3, s.sent.size());
+        assertEquals(GraphOp.setParam(BlockPos.ZERO, 7, 11, 0, 32, ACTOR), s.sent.getLast());
+        assertEquals(0, s.closes);
+    }
+
+    @Test
+    void aRemoteRemovalCannotCommitTheAbandonedDraftToTheParent() {
+        var s = new EditorScreen();
+        var owner = s.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        s.editor.enterSubGraph(owner);
+        s.editor.registerEnter(null, () -> fail("automatic rebind must not flush a stale child"));
+        s.graph.removeNode(owner.id);
+        s.editor.rebindSubGraphPath();
+        assertFalse(s.editor.isInSubGraph());
+        assertTrue(s.sent.isEmpty());
+    }
+
+    @Test
+    void navigationAndSidebarReturnBothCommitWithoutClosing() throws Exception {
+        EditPanelUploadRoundTripTest.bootstrapHeadlessGui();
+        for (var section : List.of(GraphSidebar.Section.NONE, GraphSidebar.Section.NODES, GraphSidebar.Section.GRAPH)) {
+            var s = new EditorScreen();
+            s.width = 640;
+            s.height = 360;
+            var ed = s.editor;
+            ed.sidebar.restoreNavigation(new GraphSidebar.Navigation(section, 0, false));
+            var before = ed.sidebar.navigation();
+            var owner = s.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+            ed.enterSubGraph(owner);
+            var child = ed.getGraph().addNode(NodeType.CONST, 0, 0);
+            ed.registerEnter(null, () -> s.setValue(child));
+            assertEquals(before, ed.sidebar.navigation());
+            if (section == GraphSidebar.Section.GRAPH) {
+                int[] r = ed.sidebar.backRect();
+                assertTrue(ed.clickGraphPanelBody(r[0] + 2, r[1] + 2, 0));
+            } else {
+                boolean bottom = section == GraphSidebar.Section.NODES;
+                ed.renderer.panelToolbarBottom = bottom;
+                int y = bottom ? 340 : 6;
+                assertTrue(s.mouseClicked(6, y, 1));
+                assertTrue(ed.isInSubGraph());
+                assertTrue(s.mouseClicked(6, y, 0));
+            }
+            assertFalse(ed.isInSubGraph());
+            assertEquals(before, ed.sidebar.navigation());
+            assertEquals(0, s.closes);
+            assertEquals(List.of(GraphOp.setParam(BlockPos.ZERO, owner.id, child.id, 0, 32, ACTOR)), s.sent);
+        }
+    }
+
+    @Test
     void alreadySentEditsAndBareAddsCloseImmediately() {
         var s = new EditorScreen();
         s.setValue(s.graph.addNode(NodeType.CONST, 0, 0));

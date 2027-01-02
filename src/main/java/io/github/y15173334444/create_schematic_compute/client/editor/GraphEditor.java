@@ -1304,12 +1304,21 @@ public class GraphEditor {
         bindEncapsulation(encapNode);
         // 子图顶栏没有名称框：进入时交出焦点，避免隐藏的输入框继续吃键盘。
         // The sub-graph top bar has no name box: release focus on entry so the hidden
-        // EditBox keeps eating keystrokes.
+        // EditBox cannot keep eating keystrokes.
         if (topBarNameEdit != null) topBarNameEdit.setFocused(false);
-        camX = 0; camY = 0; zoom = 1f;
+        viewBookmarks.restoreCamera(0, 0, 1f);
         clearScopeUi();
         // 菜单和服务端建点共用子图准入。 / Same subgraph gate as server admission.
         setNodeFilter(parentFilter);
+    }
+
+    /** 用户主动返回时在原图提交草稿。远端删除、旁观和重绑只切换视图。
+     *  Flush local edits under the old owner only on user navigation. Rebinds and spectator changes stay passive. */
+    void returnToMainGraph() {
+        if (!isInSubGraph() || spectatorView || perfBench.isRunning()) return;
+        commitPendingDragsForClose();
+        commitPendingEditsForClose();
+        exitSubGraph();
     }
 
     /** 退出子图，返回父图 (Exit sub-graph, return to parent graph) */
@@ -1317,7 +1326,7 @@ public class GraphEditor {
         if (graphStack.isEmpty()) return;
         var state = graphStack.removeLast();
         encapsulationParent = graphStack.isEmpty() ? null : graphStack.getLast().parentNode();
-        camX = state.camX(); camY = state.camY(); zoom = state.zoom();
+        viewBookmarks.restoreCamera(state.camX(), state.camY(), state.zoom());
         clearScopeUi();
         nodeFilter = mainNodeFilter;
     }
@@ -1352,6 +1361,12 @@ public class GraphEditor {
     /** 切图时丢弃未完成的交互，防止松手时改到另一张图的同号节点。
      *  Discard gestures on scope changes so releasing cannot edit a namesake in another graph. */
     private void clearScopeUi() {
+        if (!spectatorView) EditorKeys.clearGraphSequences();
+        showMenu = scrollingMenu = panning = panByKey = tabHeld = false;
+        commentOps.scrollingComment = null;
+        popups.hotbarNode = null;
+        if (popups.editingCommentColorNode != null || colorPicker.isVisible()) popups.closeCommentColorPopup();
+        viewBookmarks.cancelScopeInteraction();
         expandedNodeIds.clear(); nodeEditStatesById.clear(); enterActions.clear();
         editStateSignatures.clear();
         lastInitGeneration = -1;
@@ -1590,7 +1605,7 @@ public class GraphEditor {
         return NodeEditStateFactory.create(this, node);
     }
 
-    /** 切换节点展开/折叠（封装节点双击进入子图编辑，其余节点内联展开） (Toggle node expand/collapse; encapsulation nodes enter sub-graph, others inline-expand) */
+    /** 封装的展开按钮进入子图，其他节点原地展开。 / Expand opens the child graph for a box, other nodes expand inline. */
     void toggleExpand(GraphNode node) {
         if (presence.isNodeLockedByOther(node.id, ownerNodeId())) return; // soft lock (same scope only)
         if (node.type == NodeType.ENCAPSULATION) {
@@ -2203,10 +2218,9 @@ public class GraphEditor {
                 // 网格吸附/书签/工具栏位置三键已迁往图标条；封装导入/导出按钮已迁往侧边栏「文件」面板。
                 // Grid snap / bookmarks / toolbar position moved into the rail; the encap
                 // import/export buttons moved into the sidebar Files panel.
+            } else if (isInSubGraph() && !perfBench.isRunning()) {
+                EncapNavigation.forEditor(this).render(g, mx, my, graph.nodes.size() > MAX_NODES);
             }
-            // 封装模式标识住进侧边栏「方块」板块（renderGraphPanelBody 子图分支）。
-            // The encapsulation-mode indicator lives in the sidebar "Block" section
-            // (renderGraphPanelBody's sub-graph branch).
             // 导入/导出反馈文字 (Import/export feedback text)
             popups.renderImportFeedback(g);
             // 书签列表面板 + 命名对话框（已拆至 GraphViewBookmarks，逐字搬迁 / split into GraphViewBookmarks, bodies moved verbatim）
@@ -2440,8 +2454,18 @@ public class GraphEditor {
         // own handling (chrome buttons, hotbar, colour picker, node hits) never runs.
         CanvasInput canvas = host.canvasInput();
         if (canvas != null) return canvas.click(mx, my, btn);
-        if (chart.tryDebugChartClick(mx, my, btn, graph)) return true;
         if (popups.tryCommentColorPopupClick(mx, my, btn)) return true;
+        // 导航盖在图表和节点上，但不能穿过弹窗。 / The navigation is above charts and nodes, below popups.
+        if (isInSubGraph() && !perfBench.isRunning()) {
+            var nav = EncapNavigation.forEditor(this);
+            if (nav.contains(mx, my)) {
+                if (colorPicker.isVisible()) return colorPicker.mouseClicked(mx, my, btn);
+                if (popups.tryHotbarPopupClick(mx, my, btn)) return true;
+                if (btn == 0 && nav.overBack(mx, my)) returnToMainGraph();
+                return true;
+            }
+        }
+        if (chart.tryDebugChartClick(mx, my, btn, graph)) return true;
         commitFocusedEnterActions();
         if (tryChromeClick(mx, my, btn, graph)) return true;
         if (tryAddMenuClick(mx, my, btn, graph)) return true;
@@ -2479,18 +2503,14 @@ public class GraphEditor {
         // the canvas-interaction pipeline too.
         if(btn==0 || panOnlyClick){
             showMenu=false;
-            // 重绑平移键不作用于任何 chrome：工具栏 / 子图 Back / 右下角按钮上按下不平移。
-            // The rebound pan button never acts on chrome: no panning over the toolbar,
-            // the sub-graph Back button or the bottom-right corner buttons.
+            // 重绑平移键不穿过工具栏。 / Rebound pan buttons cannot pan through the toolbar.
             if (panOnlyClick) {
                 int scrW = host.canvasWidth(), scrH = host.canvasHeight();
                 int toolY = NodeRenderer.toolbarBtnY(scrH);
                 boolean overToolbar = !isInSubGraph() && my >= toolY && my <= toolY + 18 && mx >= 4
                     && mx <= host.toolbarWidth();
-                boolean overBack = isInSubGraph() && mx >= scrW - 52 && mx <= scrW - 6
-                    && my >= 3 && my <= 19;
                 boolean overCorner = mx >= scrW - 22 && my >= scrH - 44;
-                if (overToolbar || overBack || overCorner) return true;
+                if (overToolbar || overCorner) return true;
             }
             // 预计算 z-order 排序候选（供每个展开节点做遮挡判断） (Pre-compute z-order sorted candidates for occlusion checks on each expanded node)
             var clickCandidates = spatialIndex.queryPoint(s2cX(mx), s2cY(my)).stream()
@@ -2782,8 +2802,6 @@ public class GraphEditor {
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
     private boolean tryChromeClick(double mx, double my, int btn, NodeGraph graph) {
     if(btn==0){
-        // 子图 Back 点击住进侧边栏「方块」板块（GraphSidebar.backRect，几何与渲染一致）。
-        // Sub-graph Back click lives in the sidebar "Block" section (GraphSidebar.backRect).
         // 工具栏按钮（子图模式下隐藏） (Toolbar buttons, hidden in sub-graph mode)
         if (!isInSubGraph()) {
             int btnY = NodeRenderer.toolbarBtnY(host.canvasHeight());
@@ -2839,8 +2857,8 @@ public class GraphEditor {
     boolean clickGraphPanelBody(double mx, double my, int btn) {
         if (isInSubGraph()) {
             int[] r = sidebar.backRect();
-            if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) {
-                exitSubGraph();
+            if (btn == 0 && mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) {
+                returnToMainGraph();
             }
             return true;
         }

@@ -116,10 +116,6 @@ void pollGamepadBindings() {
         // Sidebar settings-page keyboard (Esc/Enter handled by the page; the rest belongs to the focus).
         if (ed.sidebar.pageKey(key, sc, mod)) return true;
         var graph = ed.getGraph();
-        // 键位绑定查表用的修饰键快照 / modifier snapshot for the binding lookups
-        boolean modC = net.minecraft.client.gui.screens.Screen.hasControlDown();
-        boolean modS = net.minecraft.client.gui.screens.Screen.hasShiftDown();
-        boolean modA = net.minecraft.client.gui.screens.Screen.hasAltDown();
         // D: 搜索框菜单键盘 / search box menu keyboard
         if (tryMenuKey(key)) return true;
         // 书签命名对话框 / bookmark name dialog（已拆至 GraphViewBookmarks / split into GraphViewBookmarks）
@@ -148,12 +144,21 @@ void pollGamepadBindings() {
         // node fields and the canvas sequence engine get nothing.
         GraphEditor.CanvasInput canvas = ed.host.canvasInput();
         if (canvas != null) return canvas.key(key, sc, mod);
+        if (key == 256 && ed.isInSubGraph()) {
+            escapeSubGraph(sc, mod);
+            return true;
+        }
         for (var st : ed.nodeEditStatesById.values()) for (var f : st.fields) if (f.isFocused()) return f.keyPressed(key, sc, mod);
         // 键盘动作序列引擎（画布交互态 —— 输入框聚焦已在前转发 return）：
         // 完整命中 → 分发执行；前缀推进 → 消费等待；无关键 → 落到后续硬编码键处理。
         // Keyboard-action sequence engine (canvas state — focused inputs returned
         // above): full match → dispatch, prefix advance → consumed while waiting,
         // irrelevant keys fall through to the hardcoded handlers below.
+        if (key == 256) { EditorKeys.clearGraphSequences(); return false; }
+        // 键位绑定查表用的修饰键快照 / modifier snapshot for the binding lookups
+        boolean modC = net.minecraft.client.gui.screens.Screen.hasControlDown();
+        boolean modS = net.minecraft.client.gui.screens.Screen.hasShiftDown();
+        boolean modA = net.minecraft.client.gui.screens.Screen.hasAltDown();
         int seqMods = (modC ? EditorKeys.MOD_CTRL : 0) | (modS ? EditorKeys.MOD_SHIFT : 0) | (modA ? EditorKeys.MOD_ALT : 0);
         // 输入框优先，教程只响应已悬停的节点。 / Text fields take priority over a tutorial hold.
         if (ed.host instanceof AbstractGraphScreen screen && screen.tutorial.beginHold(ed, key, seqMods)) return true;
@@ -216,6 +221,28 @@ void pollGamepadBindings() {
             }
         }
         return false;
+    }
+
+    /** 子图里的 Esc 先收起临时交互，再退出封装。活动输入框先处理自己的补全弹窗。
+     *  Dismiss transient UI before leaving the subgraph. A focused field gets first refusal for autocomplete. */
+    private void escapeSubGraph(int sc, int mod) {
+        if (ed.popups.hotbarNode != null) { ed.popups.hotbarNode = null; return; }
+        if (ed.viewBookmarks.panelVisible()) { ed.viewBookmarks.closePanel(); return; }
+        for (var st : ed.nodeEditStatesById.values()) {
+            for (var field : st.fields) {
+                if (!field.isFocused()) continue;
+                if (!field.keyPressed(256, sc, mod)) {
+                    ed.commitFocusedEditBox();
+                    field.setFocused(false);
+                }
+                return;
+            }
+        }
+        if (ed.draggingWire || ed.boxSelecting || ed.isNodeDragInProgress()) {
+            ed.commitPendingDragsForClose();
+            return;
+        }
+        ed.returnToMainGraph();
     }
 
     /** 6f 后半拆出：原 keyPressed 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
