@@ -95,6 +95,8 @@ final class TutorialOverlay {
         String top = text(switch (lesson.phase()) {
             case PANEL_START, PANEL_PRACTICE, PANEL_PASSED -> "panel.practice";
             case PRACTICE, PASSED -> "exercise";
+            case PANEL_DEMO, PANEL_RESULT -> lesson.course() == EncapTutorials.BOX ? "encapsulation.child" : "panel.demo";
+            case PANEL_OPEN -> lesson.course() == EncapTutorials.BOX ? "example" : "panel.demo";
             default -> lesson.showingPanel() ? "panel.demo" : "example";
         });
         g.drawString(font, top, 7, 7, t.textBright(), false);

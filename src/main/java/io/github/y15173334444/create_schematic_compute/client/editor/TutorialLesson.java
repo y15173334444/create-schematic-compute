@@ -40,7 +40,7 @@ final class TutorialLesson {
     private Phase phase;
     private TutorialMotion motion;
     private String caption;
-    private int narration, step, cue;
+    private int narration, step, cue, wiringRound;
     private long demoMs, durationMs = DEMO_MS;
     private Scene scene;
 
@@ -56,11 +56,13 @@ final class TutorialLesson {
             : course == InputTutorials.course(NodeType.SPLIT) ? "line.split.fixed"
             : course == SpatialTutorials.POSE_CONVERT ? "line.pose_convert.fixed" : null;
         scriptedPaths = fixedWireHint != null || course == AngleTutorials.DIRECTION
-            || course == SpatialTutorials.POSITION || InputTutorials.contains(course) || DisplayTutorials.contains(course);
+            || course == SpatialTutorials.POSITION || InputTutorials.contains(course) || DisplayTutorials.contains(course)
+            || EncapTutorials.contains(course);
         exercise = course == FormulaTutorial.COURSE
             ? new Setup(FormulaTutorial.SETUP, FormulaTutorial.INVITE, FormulaTutorial.TASK, FormulaTutorial.SUCCESS)
             : DisplayTutorials.setup(course);
-        setup = exercise != null ? exercise.lines()
+        setup = course == EncapTutorials.BOX ? TutorialEncapSetup.lines()
+            : exercise != null ? exercise.lines()
             : part != null && part.hasSetup() ? TutorialSignalSetup.lines(part.type()) : List.of();
         if (previous != null) {
             lines.addAll(previous.history());
@@ -130,6 +132,7 @@ final class TutorialLesson {
         if ((phase == Phase.INTRO || phase == Phase.PREDICT) && !course.demo().isEmpty())
             return course.demo().getFirst().wire().to();
         if (phase != Phase.PRACTICE) return null;
+        if (course == EncapTutorials.OUTPUT) return course.demo().getLast().wire().to();
         // 多个示例输入仍未连接时，让玩家自行选择顺序。 / Leave the order open when several inputs are free.
         Port free = null;
         for (Wire wire : example) {
@@ -140,7 +143,10 @@ final class TutorialLesson {
         return free;
     }
 
+    int wiringRound() { return wiringRound; }
+
     private void resetGraph() {
+        wiringRound++;
         if (timing != null) timing.select(null);
         wires.clear();
         for (Wire wire : course.initial()) wires.put(wire.to(), wire.from());
@@ -318,16 +324,24 @@ final class TutorialLesson {
         if (phase == Phase.PRACTICE) speak(phase, course.practice().invalid(), RETRY);
     }
 
+    private boolean scriptedWire(Port from, Port to) {
+        return scenes.keySet().stream().anyMatch(s -> from.equals(s.get(to)));
+    }
+
+    // 只有封装输出允许在已占用的端口上直接换源。 / Only an encapsulation output accepts a live replacement.
+    boolean canReplace(Port from, Port to) {
+        return course == EncapTutorials.OUTPUT && !from.equals(source(to)) && scriptedWire(from, to);
+    }
+
     void connect(Port from, Port to) {
         if (phase != Phase.PRACTICE || from == null || to == null) return;
         // 保护上游，坐标课只接受指定的行。附属课程仍可声明稀疏的部分解。
         // Protect upstream routes and limit coordinate exercises to the named rows. Addons can use sparse scenes.
-        if (from.node().equals(to.node()) || scriptedPaths
-                && scenes.keySet().stream().noneMatch(s -> from.equals(s.get(to)))) {
+        if (from.node().equals(to.node()) || scriptedPaths && !scriptedWire(from, to)) {
             invalidWire();
         } else if (fixedInput(to)) {
             speak(phase, TutorialUi.PREFIX + fixedWireHint, RETRY);
-        } else if (wires.containsKey(to)) {
+        } else if (wires.containsKey(to) && !canReplace(from, to)) {
             String key = scene != null && !scene.occupied().isEmpty() ? scene.occupied() : course.practice().occupied();
             speak(phase, key, RETRY);
         } else if (!wires.isEmpty() && DisplayTutorials.singleWire(course)) {

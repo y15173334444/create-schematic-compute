@@ -6,6 +6,7 @@ import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.W
 import io.github.y15173334444.create_schematic_compute.client.editor.TutorialLesson.Phase;
 import io.github.y15173334444.create_schematic_compute.client.editor.WireGeometry.Pt;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
@@ -42,6 +43,7 @@ final class TutorialCanvas {
     private TutorialTimingStrip strip;
     private final TutorialProbeTable probeTable;
     private final TutorialMonitorPreview monitor;
+    final TutorialEncapLink outputLink;
     private float[] monitorInputs;
     private boolean inPanel;
     private Map<Integer, GraphEditor.EditState> panels;
@@ -58,7 +60,8 @@ final class TutorialCanvas {
         gap = course == InputTutorials.course(NodeType.SPLIT) ? 40 : 52;
         var signal = SignalTutorials.example(course);
         monitor = DisplayTutorials.contains(course) ? new TutorialMonitorPreview() : null;
-        if (signal != null && signal.hasSetup()) panel = new TutorialSignalSetup(screen, signal.type());
+        if (course == EncapTutorials.BOX) panel = new TutorialEncapSetup(screen);
+        else if (signal != null && signal.hasSetup()) panel = new TutorialSignalSetup(screen, signal.type());
         else if (course == FormulaTutorial.COURSE) panel = new TutorialFormulaPanel(screen);
         else if (DisplayTutorials.hasFields(course))
             panel = new TutorialDisplayPanel(screen, NodeType.BY_ID.get(course.target()));
@@ -81,8 +84,10 @@ final class TutorialCanvas {
             if (node.isChannelNode()) node.bandTypes.replaceAll(ignored -> PinType.EMPTY);
         }
         subject = nodes.get(course.target());
+        outputLink = course == EncapTutorials.OUTPUT ? new TutorialEncapLink(graph) : null;
         // 输入节点在左，读数和结果高亮跟随右侧探针。 / Input sources sit on the left, results at the right-hand probe.
-        readoutNode = InputTutorials.contains(course) ? nodes.get(InputTutorials.PROBE.key()) : subject;
+        readoutNode = InputTutorials.contains(course) || course == EncapTutorials.BOX
+            ? nodes.get(InputTutorials.PROBE.key()) : subject;
         probeTable = InputTutorials.table(course);
         TutorialGraphs.preset(subject, course.panel());
         if (monitor != null) {
@@ -129,7 +134,8 @@ final class TutorialCanvas {
 
     private boolean expanded(GraphNode node) {
         return node == clock || node.type == NodeType.CONST || node.type == NodeType.VEC3_CONST || node.isChannelNode()
-            || node == subject && panel != null && node.type != NodeType.CUSTOM;
+            || NodeAdmission.isEncapsulationPort(node.type)
+            || node == subject && panel != null && node.type != NodeType.CUSTOM && node.type != NodeType.ENCAPSULATION;
     }
 
     private float nodeHeight(GraphNode node) {
@@ -153,20 +159,31 @@ final class TutorialCanvas {
             // Mirror the selected tick on the state button. Unwiring restores the demonstrated starting state.
             subject.params[1] = lesson.timing().active() ? lesson.timing().output() : 1;
         }
+        if (!mirrored.equals(lesson.connections())) mirrorChanges(lesson);
+        if (outputLink != null) outputLink.beginRound(lesson.wiringRound());
+        return graph;
+    }
+
+    private void mirrorChanges(TutorialLesson lesson) {
         var next = lesson.connections();
-        if (mirrored.equals(next)) return graph;
         mirrored.forEach((to, from) -> {
-            if (!from.equals(next.get(to)))
-                graph.removeConnectionByPinIds(outputs.get(from).node.id, from.pinId(), inputs.get(to).node.id, to.pinId());
+            if (from.equals(next.get(to))) return;
+            var source = outputs.get(from).node;
+            var target = inputs.get(to).node;
+            // 同型换源要保留外线，直接交给图的原子替换。删除内线须使用此刻的完整类型段。
+            // Swap in place to preserve same-type external wires. Remove inner wires by their current typed IDs.
+            if (target.type == NodeType.ENCAP_OUTPUT && next.containsKey(to)) return;
+            graph.removeConnectionByPinIds(source.id, source.type == NodeType.ENCAP_INPUT ? source.outputPinId(0) : from.pinId(),
+                target.id, target.type == NodeType.ENCAP_OUTPUT ? target.inputPinId(0) : to.pinId());
         });
         next.forEach((to, from) -> {
             if (!from.equals(mirrored.get(to)))
                 graph.addConnectionWithPinIds(outputs.get(from).node.id, from.pinId(), inputs.get(to).node.id, to.pinId());
         });
-        if (readoutNode != subject) InputTutorials.mirrorProbe(subject, readoutNode, lesson);
+        if (lesson.course() == EncapTutorials.BOX) EncapTutorials.mirrorProbe(readoutNode, lesson);
+        else if (readoutNode != subject) InputTutorials.mirrorProbe(subject, readoutNode, lesson);
         mirrored = Map.copyOf(next);
         monitorInputs = null;
-        return graph;
     }
 
     void layout(int x, int y, int width, int height) {
@@ -184,6 +201,7 @@ final class TutorialCanvas {
             strip = new TutorialTimingStrip(area, subject.type);
             height = strip.chart().y() - y;
         } else if (probeTable != null) height = probeTable.layout(area);
+        else if (outputLink != null) height = outputLink.layout(area);
         left = x;
         top = y;
         if (this.width == width && this.height == height) return;
@@ -298,7 +316,8 @@ final class TutorialCanvas {
     }
 
     boolean overSampleTable(double x, double y, TutorialLesson lesson) {
-        return monitor != null && monitor.bounds().has(x, y)
+        return outputLink != null && outputLink.contains(x, y)
+            || monitor != null && monitor.bounds().has(x, y)
             || !lesson.showingPanel() && (strip != null && strip.chart().has(x, y)
             || probeTable != null && probeTable.bounds().has(x, y));
     }
@@ -311,7 +330,7 @@ final class TutorialCanvas {
             return true;
         }
         // 跳过面板后的首个手势可能早于下一帧绘制。 / A click after skipping can precede the next frame.
-        if (inPanel) preview(lesson);
+        if (inPanel || outputLink != null) preview(lesson);
         if (dragging() || panButton >= 0) return true;
         if (strip != null && strip.click(x, y, button, lesson.timing())) return true;
         if (probeTable != null && probeTable.bounds().has(x, y)) return true;
@@ -391,6 +410,8 @@ final class TutorialCanvas {
         if (pin == null) return false;
         attemptedPin = pin;
         lesson.disconnect(pin);
+        // 同帧内先拆后接也是两次编辑。 / A cut followed by a drag in the same frame is still two edits.
+        if (outputLink != null) preview(lesson);
         return true;
     }
 
@@ -463,6 +484,7 @@ final class TutorialCanvas {
         }
         if (strip != null) strip.render(g, font, lesson.timing(), mx, my);
         if (probeTable != null) probeTable.render(g, font, lesson);
+        if (outputLink != null) outputLink.render(g, font);
     }
 
     // 仅在切换手调图或接线变化时更新样本，手调参数由小屏直接读取。
@@ -487,8 +509,9 @@ final class TutorialCanvas {
                 panels = new HashMap<>();
                 for (var node : graph.nodes) {
                     if (!expanded(node)) continue;
-                    var state = node.isChannelNode() || node == subject && monitor != null
-                        ? new SpectatorEditState(graph, node) : NodeEditStateFactory.createIdlePreview(graph, node);
+                    boolean readOnly = node.isChannelNode() || NodeAdmission.isEncapsulationPort(node.type)
+                        || node == subject && monitor != null;
+                    var state = readOnly ? new SpectatorEditState(graph, node) : NodeEditStateFactory.createIdlePreview(graph, node);
                     if (node.type == NodeType.TEXT) {
                         int available = NodeRenderer.nw(node) - TutorialDisplayPanel.controlLeft(font, node.type) - 12;
                         state.fields.getFirst().setValue(TutorialMonitorPreview.fitText(font, node.displayText, available));
@@ -527,7 +550,8 @@ final class TutorialCanvas {
             boolean busSource = focus != null && outputs.get(focus).node.type == NodeType.BUS_IN;
             boolean panelTarget = target != null && (inputs.get(target).node.type == NodeType.BUS_OUT
                 || TutorialGraphs.coordinateInputs(inputs.get(target).node));
-            int tint = dragging() && target != null && lesson.source(target) != null ? NodeRenderer.ERR() : NodeRenderer.CWD();
+            int tint = dragging() && target != null && lesson.source(target) != null
+                && !lesson.canReplace(pending, target) ? NodeRenderer.ERR() : NodeRenderer.CWD();
             if (focus != null && !busSource) highlight(g, output(focus), NodeRenderer.CWD());
             if (target != null && !panelTarget) highlight(g, input(target), tint);
             boolean showResult = phase == Phase.RESULT || phase == Phase.INVITE || phase == Phase.PASSED;
@@ -543,9 +567,28 @@ final class TutorialCanvas {
             // 编辑区引脚在面板内部，必须在底板之后画引导框。 / Panel pin guides sit above the background.
             if (busSource) highlight(g, pinCenter(focus, false), NodeRenderer.CWD());
             if (panelTarget) highlight(g, pinCenter(target, true), tint);
+            if (zoom < .75f && EncapTutorials.contains(lesson.course())) drawPortNames(g, font);
             drawReadout(g, font, lesson.readout(), showResult);
         } finally {
             g.disableScissor();
+        }
+    }
+
+    // 小窗口下保留屏幕字号，两个同名的封装输出可按 V、L 分辨。
+    // Keep port names at screen size so the two Output nodes remain distinguishable at low zoom.
+    private void drawPortNames(GuiGraphics g, Font font) {
+        for (var node : graph.nodes) {
+            int x = ScreenTransform.nodeX(this::screenX, node);
+            int y = ScreenTransform.nodeY(this::screenY, node) - font.lineHeight - 6;
+            int w = ScreenTransform.px(NodeRenderer.nw(node) * zoom);
+            if (node.type == NodeType.ENCAPSULATION) {
+                g.drawString(font, node.inputLabel(0), x, y, EncapTutorials.color(node.inputType(0)));
+                String out = node.outputLabel(0);
+                g.drawString(font, out, x + w - font.width(out), y, EncapTutorials.color(node.outputType(0)));
+            } else if (NodeAdmission.isEncapsulationPort(node.type)) {
+                var type = node.type == NodeType.ENCAP_INPUT ? node.outputType(0) : node.inputType(0);
+                g.drawCenteredString(font, node.displayText, x + w / 2, y, EncapTutorials.color(type));
+            }
         }
     }
 

@@ -17,7 +17,7 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Scre
 abstract class TutorialPanelStage {
     final NodeGraph graph = NodeGraph.isolatedPreview();
     final GraphNode node;
-    private final NodeRenderer renderer;
+    final NodeRenderer renderer;
     Box view = new Box(0, 0, 0, 0);
     boolean expanded;
     float x, y, zoom = 1;

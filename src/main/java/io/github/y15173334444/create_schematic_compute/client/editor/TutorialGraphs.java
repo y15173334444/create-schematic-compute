@@ -30,12 +30,13 @@ final class TutorialGraphs {
             return graph.addNode(NodeType.CUSTOM, spec.typeId(), 0, 0);
         NodeType type = NodeType.BY_ID.get(spec.typeId());
         if (type == null || signal == null && type != NodeType.CONST && TutorialRegistry.builtIn(type) == null
-                && !InputTutorials.helper(course, spec))
+                && !InputTutorials.helper(course, spec) && !EncapTutorials.contains(course))
             throw new IllegalArgumentException("Unsupported or unknown tutorial node " + spec.typeId());
         GraphNode node = graph.addNode(type, 0, 0);
         if (type == NodeType.CONST) node.params[0] = spec.value();
         if (signal != null) signal.configure(node);
         InputTutorials.configure(course, node);
+        if (EncapTutorials.contains(course)) EncapTutorials.configure(graph, node, spec);
         // 解析后再收集动态引脚。单节点演示从默认公式开始，接线图使用示范终稿。
         // Resolve dynamic pins before indexing. The panel starts at the default, wiring at the finished example.
         if (course == FormulaTutorial.COURSE && type == NodeType.FORMULA)
@@ -81,9 +82,13 @@ final class TutorialGraphs {
     // 每个输入最多一条线。按输入匹配，忽略作者与玩家的接线顺序。
     // One wire per input. Match by destination, regardless of declaration or gesture order.
     static Map<Port, Port> wiring(List<Wire> wires) {
+        return wiring(wires, false);
+    }
+
+    private static Map<Port, Port> wiring(List<Wire> wires, boolean swapOutput) {
         Map<Port, Port> map = new HashMap<>();
         for (var wire : wires) {
-            if (map.put(wire.to(), wire.from()) != null)
+            if (map.put(wire.to(), wire.from()) != null && !swapOutput)
                 throw new IllegalArgumentException("Duplicate tutorial input " + wire.to());
         }
         return Map.copyOf(map);
@@ -103,7 +108,7 @@ final class TutorialGraphs {
             var node = add(graph, spec, course);
             boolean clock = TimingTutorials.contains(course) && spec.equals(TimingTutorials.CLOCK);
             if (signal == null && !clock && !spec.key().equals(course.target()) && !helper(node.type)
-                    && !InputTutorials.helper(course, spec))
+                    && !InputTutorials.helper(course, spec) && !EncapTutorials.contains(course))
                 throw new IllegalArgumentException("Unsupported tutorial helper " + spec.typeId());
             if (node.type == NodeType.CUSTOM && !spec.typeId().startsWith(namespace))
                 throw new IllegalArgumentException("Foreign tutorial node " + spec.typeId());
@@ -119,14 +124,16 @@ final class TutorialGraphs {
 
         var demonstrated = new ArrayList<>(course.initial());
         for (var step : course.demo()) demonstrated.add(step.wire());
-        var example = wiring(demonstrated);
+        // 只有输出课的演示会按次序换源。每个静态场景仍要求每个输入只有一个来源。
+        // Only the output demo swaps sources in sequence. Every snapshot still needs unique destinations.
+        var example = wiring(demonstrated, course == EncapTutorials.OUTPUT);
         var initial = wiring(course.initial());
-        validatePorts(demonstrated, inputs, outputs);
+        validatePorts(course, demonstrated, inputs, outputs);
 
         Set<Map<Port, Port>> seen = new HashSet<>();
         boolean solved = false;
         for (Scene scene : course.scenes()) {
-            validatePorts(scene.wires(), inputs, outputs);
+            validatePorts(course, scene.wires(), inputs, outputs);
             var state = wiring(scene.wires());
             if (!seen.add(state)) throw new IllegalArgumentException("Duplicate tutorial scene " + state);
             if (scene.feedback() == Feedback.CORRECT || scene.feedback() == Feedback.ALTERNATE) {
@@ -192,12 +199,21 @@ final class TutorialGraphs {
         return false;
     }
 
-    private static void validatePorts(List<Wire> wires, Set<Port> inputs, Set<Port> outputs) {
+    private static void validatePorts(NodeTutorial course, List<Wire> wires, Set<Port> inputs, Set<Port> outputs) {
+        // 内部端口开始时是灰色。逐条在空白副本上接线，按真实推断规则校验每个场景。
+        // Inner ports start grey. Replay each scene in a fresh preview to validate real type inference.
+        boolean dynamic = course == EncapTutorials.INPUT || course == EncapTutorials.OUTPUT;
+        var graph = dynamic ? NodeGraph.isolatedPreview() : null;
+        Map<String, GraphNode> nodes = dynamic ? new HashMap<>() : Map.of();
+        if (dynamic) {
+            for (var spec : course.nodes()) nodes.put(spec.key(), add(graph, spec, course));
+        }
         for (Wire wire : wires) {
             if (!outputs.contains(wire.from()) || !inputs.contains(wire.to())
-                || PinId.typeOf(wire.from().pinId())
-                    != PinId.typeOf(wire.to().pinId())
-                || wire.from().node().equals(wire.to().node()))
+                || wire.from().node().equals(wire.to().node())
+                || (dynamic ? !graph.addConnectionWithPinIds(nodes.get(wire.from().node()).id, wire.from().pinId(),
+                        nodes.get(wire.to().node()).id, wire.to().pinId())
+                    : PinId.typeOf(wire.from().pinId()) != PinId.typeOf(wire.to().pinId())))
                 throw new IllegalArgumentException("Invalid tutorial wire " + wire);
         }
     }

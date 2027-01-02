@@ -90,6 +90,9 @@ public final class TutorialRegistry {
             case WORLD_VIEW, ATTITUDE, FORWARD, ACCELERATION, VELOCITY -> InputTutorials.course(type);
             case SPLIT -> InputTutorials.course(type);
             case TEXT, DATA, IMAGE, IMAGE_SEQUENCE, HUD_PITCH_LADDER -> DisplayTutorials.course(type);
+            case ENCAPSULATION -> EncapTutorials.BOX;
+            case ENCAP_INPUT -> EncapTutorials.INPUT;
+            case ENCAP_OUTPUT -> EncapTutorials.OUTPUT;
             default -> null;
         };
     }
