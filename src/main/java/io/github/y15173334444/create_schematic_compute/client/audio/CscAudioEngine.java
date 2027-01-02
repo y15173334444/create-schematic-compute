@@ -104,7 +104,7 @@ public final class CscAudioEngine {
      * {@code waveLut} = 本批波形整形 LUT（null = 无整形）。
      */
     public static void play(NoteEvent e, double x, double y, double z, double radius,
-                            float lateSeconds, long speakerTag, float[] waveLut) {
+                            float lateSeconds, long speakerTag, float[] waveLut, long dispatchGameTick) {
         var mc = Minecraft.getInstance();
         if (mc.level == null || e == null) return;
         float vol = masterRecordsVolume();
@@ -119,7 +119,8 @@ public final class CscAudioEngine {
             var right = lt.right();
             pan = (float) ((dx * right.x + dy * right.y + dz * right.z) / dist);
         }
-        schedule(e, pan, distGain, vol, lateSeconds, speakerTag, false, waveLut);
+        schedule(e, pan, distGain, vol, lateSeconds, speakerTag, false, waveLut,
+            AudioMixer.onsetTick(dispatchGameTick, e.delaySeconds()));
     }
 
     /**
@@ -131,11 +132,11 @@ public final class CscAudioEngine {
         if (mc.level == null || e == null) return;
         float vol = masterRecordsVolume();
         if (vol <= 0f) return;
-        schedule(e, 0f, 1f, vol, 0f, 0L, true, null);   // 本地试听无网络迟到 / audition is local
+        schedule(e, 0f, 1f, vol, 0f, 0L, true, null, Long.MIN_VALUE);   // 本地试听无网络迟到 / audition is local
     }
 
     private static void schedule(NoteEvent e, float pan, float distGain, float vol, float lateSeconds,
-                                 long sourceTag, boolean listener, float[] waveLut) {
+                                 long sourceTag, boolean listener, float[] waveLut, long onsetTick) {
         float[] sample = SampleBank.sample(e.mappedInstrument());
         if (sample == null) return;
         int rate = SampleBank.rate(e.mappedInstrument());
@@ -146,7 +147,7 @@ public final class CscAudioEngine {
         ensureChannel();
         long target = targetFrameFor(e, lateSeconds);
         long placed = mixer.scheduleAtFrame(target, sample, rate, e.pitchMultiplier(),
-            gain * lr[0], gain * lr[1], sourceTag, listener, waveLut);
+            gain * lr[0], gain * lr[1], sourceTag, listener, waveLut, onsetTick);
         long now = System.nanoTime();
         DIAG.onSchedule(target, placed, now);
         DIAG.onBatch(e.delaySeconds(), now);
@@ -163,8 +164,8 @@ public final class CscAudioEngine {
      *  预播窗口内的音符因传输停止/跳转而失效。引擎未挂载时无排队可清，静默返回。
      *  Stop-marker entry ({@code MusicStopPacket}): cancel a speaker's queued unplayed
      *  voices, stale after a transport stop/seek inside the pre-roll window. */
-    public static void cancelFutureForSpeaker(long speakerTag) {
-        if (mixer != null) mixer.cancelFuture(speakerTag);
+    public static void cancelFutureForSpeaker(long speakerTag, long stopTick) {
+        if (mixer != null) mixer.cancelFuture(speakerTag, stopTick);
     }
 
     /** 编辑器试听停止：清除试听未播的排队声部。 / editor audition stop: cancel the audition's queued unplayed voices. */

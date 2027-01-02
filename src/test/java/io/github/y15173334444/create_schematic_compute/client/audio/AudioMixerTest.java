@@ -82,6 +82,77 @@ class AudioMixerTest {
         assertTrue(peak(tail) > 0f, "a voice that had started keeps ringing through the stop");
     }
 
+    private static void worldNote(AudioMixer mixer, long frame, long speaker, long dispatch, float delay) {
+        float[] sample = new float[128];
+        java.util.Arrays.fill(sample, 0.5f);
+        mixer.scheduleAtFrame(frame, sample, AudioMixer.SAMPLE_RATE, 1.0, 1f, 1f, speaker, false,
+            null, AudioMixer.onsetTick(dispatch, delay));
+    }
+
+    @Test
+    void stopPreservesTheSameDueNoteOnBothSidesOfTheMixerCursor() {
+        // 同一服务端事件，一端已经起音，另一端还差 5 帧。两端均应听到这一声。
+        // Same event, one client already mixing and the other five frames behind. Both must play.
+        for (long frame : new long[]{0, 13}) {
+            AudioMixer mixer = new AudioMixer();
+            worldNote(mixer, frame, 7, 53643, 0f);
+            mixer.render(new float[16], 8);
+            assertEquals(0, mixer.cancelFuture(7, 53645));
+            float[] out = new float[64];
+            mixer.render(out, 32);
+            assertTrue(peak(out) > 0f);
+        }
+    }
+
+    @Test
+    void stopCancelsOldNotesAtAndAfterTheCutButNotNewNotesOrOtherSpeakers() {
+        AudioMixer m = new AudioMixer();
+        worldNote(m, 0, 7, 100, .1f);    // 恰好到游标，尚未渲染 / at cursor, not rendered
+        worldNote(m, 8, 7, 100, .5f);
+        worldNote(m, 8, 9, 100, .5f);
+        m.schedule(8, ramp(32), AudioMixer.SAMPLE_RATE, 1.0, 1f, 1f, 7, true);
+        assertEquals(2, m.cancelFuture(7, 102));
+        assertEquals(1, m.cancelListenerFuture());
+        assertEquals(1, m.cancelFuture(9, 102));
+        assertEquals(0, m.activeVoices());
+
+        // 跳转包序先 STOP 再发新音。 / Seek sends STOP before the new batch in the same tick.
+        worldNote(m, 0, 7, 102, 0f);
+        float[] out = new float[16];
+        m.render(out, 8);
+        assertTrue(peak(out) > 0f);
+    }
+
+    @Test
+    void stopPreservesAnAlreadyRenderedTailEvenWhenPlaybackRanAhead() {
+        AudioMixer m = new AudioMixer();
+        worldNote(m, 0, 7, 50, .2f);
+        m.render(new float[8], 4);
+        assertEquals(0, m.cancelFuture(7, 53));
+        float[] after = new float[16];
+        m.render(after, 8);
+        assertTrue(peak(after) > 0f);
+    }
+
+    @Test
+    void stopUsesOriginalSubTickDelayRegardlessOfLocalPlacement() {
+        long dispatch = 1L << 34;
+        assertEquals(dispatch, AudioMixer.onsetTick(dispatch, .049f));
+        assertEquals(dispatch + 1, AudioMixer.onsetTick(dispatch, .05f));
+        assertEquals(dispatch + 7, AudioMixer.onsetTick(dispatch, .35f));
+        assertEquals(dispatch + 40, AudioMixer.onsetTick(dispatch, 2f));
+        AudioMixer m = new AudioMixer();
+        worldNote(m, 80, 7, dispatch, .049f);
+        worldNote(m, 0, 7, dispatch, .05f);
+        assertEquals(1, m.cancelFuture(7, dispatch + 1));
+        float[] early = new float[32];
+        m.render(early, 16);
+        assertEquals(0f, peak(early));
+        float[] later = new float[160];
+        m.render(later, 80);
+        assertTrue(peak(later) > 0f);
+    }
+
     @Test
     void pitchRatioSpeedsUpPlayback() {
         AudioMixer m = new AudioMixer();

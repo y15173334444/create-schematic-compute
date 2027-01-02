@@ -168,9 +168,9 @@ public class AllPackets {
      *  {@code playToServer} goes through {@link #rateLimited}. */
     @net.neoforged.bus.api.SubscribeEvent
     public static void register(final RegisterPayloadHandlersEvent event) {
-        // 监听键改为长整型，求值快照可携带子图进度。阻止旧端误读新包。
-        // Scoped monitor keys and child progress require matching packet formats.
-        final PayloadRegistrar registrar = event.registrar(SchematicCompute.MOD_ID + "_2");
+        // 音响停止包新增服务端游戏刻，旧端无法按同一时间线取消预播。
+        // Speaker stops carry a server tick. Both ends must agree on the cancellation timeline.
+        final PayloadRegistrar registrar = event.registrar(SchematicCompute.MOD_ID + "_3");
         // 保存/编译：只带坐标的请求，服务端在权威图上执行编译语义——不再上传整图（issue #17）
         // Save/compile: position-only request; the server runs compile semantics on its own graph (issue #17)
         registrar.playToServer(

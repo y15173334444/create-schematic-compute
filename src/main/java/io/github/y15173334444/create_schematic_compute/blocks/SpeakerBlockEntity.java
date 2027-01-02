@@ -142,7 +142,7 @@ public class SpeakerBlockEntity extends SyncedGraphBlockEntity implements Speake
     public void stopPlayback() {
         if (level == null || level.isClientSide()) return;
         PacketDistributor.sendToPlayersTrackingChunk((ServerLevel) level,
-            new ChunkPos(worldPosition), new MusicStopPacket(worldPosition));
+            new ChunkPos(worldPosition), new MusicStopPacket(worldPosition, level.getGameTime()));
     }
 
     /** 应用设置（C2S 设置包）：gain/radius/mute 是 BE 播放设置。图不在这里动——节点由玩家在
