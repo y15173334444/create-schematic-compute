@@ -10,6 +10,16 @@
 > batches follow the three review documents; the plan and deferral rationale live in
 > `docs/1.3.0-debt-cleanup-plan.md`.
 
+### 多人音频停止 / Multiplayer audio stops
+
+- 修复快速停止或撤销重做时两位玩家听到的最后一声可能不同的问题。音响按服务端时刻取消预播，已起音的声音自然衰减。客户端和服务端需要一起更新。 / Fixed inconsistent final notes during quick stops and undo or redo. Speakers cancel queued notes on the server timeline and let sounding voices decay naturally. Update clients and servers together.
+
+### 封装 I/O 与宿主支持 / Encapsulation I/O and host support
+
+- 在子图内接线即可自动切换浮点、向量和音频引脚。纯直通默认浮点，孤立口回灰。旧档中仅连在孤立口外面的线会被剪除。 / Internal wires set float, vector and audio pin types automatically. Direct pass-throughs default to float. Loading an old graph removes outside wires on internally disconnected ports.
+- 所有可编辑宿主默认支持一层封装。子图可使用所属宿主的运算、控制、音频、显示和雷达节点，频道和红石留在主图。详见[封装 I/O 规则](../docs/encapsulation-io-pin-types.md)。 / Editable hosts now support one level of encapsulation by default, including control, audio, display and radar nodes. Channels and redstone stay in the main graph.
+- 新图使用 v10 存档。功放监听和子图快照更新了网络格式，多人游戏需同步更新客户端与服务端。 / Graphs now use save format v10. Update both clients and servers for the new monitor and snapshot packets.
+
 ### 缺失节点与连线恢复 / Missing nodes and wire recovery
 
 - 暂时卸载附属或遇到未知节点类型时，图会保留原始节点数据和连线。占位节点停止运行，虚线不传递信号。恢复兼容的节点定义并重载后，保留的连线重新生效。 / Graphs retain node data and wires when an addon is absent or a node type is unknown. Placeholders do not run, and dashed wires carry no signal. Reloading with compatible node definitions restores the remaining wires.

@@ -114,7 +114,7 @@ Both use a pinless `CUSTOM` at runtime. The shared `GraphEvaluator.evalExt` entr
 - `song` — MUSIC 节点曲目（NBS 原始字节，NBT 键 `song`；坏数据降级空曲不炸节点）/ Song bytes for MUSIC nodes (NBT key `song`; malformed data degrades to an empty song)
 - `layerIndex, imageSequenceFrames, layoutX, layoutY, displayScale, displayRotation, moveScale` — IMAGE 显示布局 / Image display layout
 - `commentWidth, commentHeight, commentBgColor, commentBorderColor, commentTextColor, commentScrollOff` — COMMENT 节点样式 / Comment node styling
-- `subGraph` — ENCAPSULATION 子图（递归嵌套）/ Nested sub-graph
+- `subGraph` — ENCAPSULATION 单层子图 / One level of encapsulation
 - `expanded` — 编辑器展开状态 / Editor expanded state
 - `sortB` — Z 序 / Z-order
 - `dynamicInputCount, dynamicOutputCount, outputLabels, cachedScript, formulaIssues` — FORMULA 解析状态（`ensureScriptParsed()` 维护）/ Parsed script state
@@ -191,7 +191,7 @@ change methods), O(1) lookup caches, and topological sort.
 
 **求值器自身字段 / Evaluator-Owned Fields**：
 - `outputs` — `Map<nodeId, float[]>` 中间输出 / Intermediate outputs
-- `subEvaluators` — ENCAPSULATION 子图递归求值器（懒创建 + generation 陈旧检测）/ Lazy sub-evaluators with stale detection
+- `subEvaluators` — ENCAPSULATION 子图求值器（懒创建 + generation 陈旧检测）/ Lazy sub-evaluators with stale detection
 - `subGraphGenerations` — 子图代际缓存 / Sub-graph generation cache
 - `subDelayQueues` / `subFlipflopStates` / `subPulseTimers` — 子图时序组件状态 / Sub-graph sequential state
 - `debugTime` — DEBUG_SIGNAL_GEN 相位时间 / Phase time (persisted via RuntimeState)
@@ -225,8 +225,11 @@ change methods), O(1) lookup caches, and topological sort.
 > 主图时序状态（`pidState`/`delayQueues`/`flipflopStates`/`pulseTimers`）**不是**求值器字段——由 `RuntimeState` 持有，作为 `evaluate()` 参数传入并回写。
 > / Main-graph sequential state is NOT a field — it lives in `RuntimeState` and is passed into `evaluate()`.
 
-**ENCAP 注入 / ENCAP Injection (v1.2.4)**：外部连线按 **pinId**（`String.valueOf(subNode.id)`）匹配并注入 `ENCAP_INPUT`，不依赖缓存位置；子图输出经 `captureSnapshot()` 合并进 `EvalSnapshot.subOutputs`/`subDebugTimes`。
-/ Outer inputs injected into ENCAP_INPUT by pinId; sub-graph outputs merged into the snapshot.
+**封装引脚与求值 / Encapsulation pins and evaluation**
+
+- `NodeGraph` 先按子图内的消费者给输入定型，再处理直通和输出。父图按 `类型码:子节点编号` 解析外线。子图重新接线时按最终类型裁剪父图外线，撤销先恢复内线。详见[封装 I/O 规则](encapsulation-io-pin-types.md)。 / Child consumers determine types before pass-throughs and outputs. The parent resolves each wire by type and child ID. Undo restores inner wires first.
+- `EncapEval` 在同一 tick 注入、求值并收集结果。每张图有自己的浮点表和载荷表。向量和音频跨边界传引用，保留音频停止标志。子图输出保留到下次注入前，供宿主取值和快照读取。 / Each graph owns its output and payload maps. Vectors and audio references cross the boundary in the same tick, including audio stops. Hosts can still read child outputs after snapshot capture.
+- `ScopedNode` 用封装编号与图内节点编号区分控制输出、运动完成脉冲、曲目、显示图层和雷达目标。主图用 -1 标记，单一控制器按主图优先、同层存储顺序选择。 / Host lookups use owner and local node ID. Owner -1 identifies the root. Single-controller hosts search the root first, then children in storage order.
 
 **FORMULA 内联门控 / FORMULA Inline Gating (v1.2.5 刀5)**：FORMULA 在拓扑位置原地求值（无中央队列、无 1-tick 延迟）；循环边界协作超时（每 16 迭代墙钟检查，超 `FormulaCompute.sliceNs()` 即挂起存 carrier 于 `GraphNode.formulaCarrier`，下 tick 寻径续算）；emit-on-done——spread 期间输出冻结，done 才写新值；done 且输入未变整节点跳过（1e-3 容差）；输入变更默认严格冻结、`warm` 参数 opt-in 温启动；MAX_ITER 1M 按 spread 累计兜底 shed；tick 级去重（脚本,输入）由 `FormulaCompute` 提供。**K6 deadline 兜底（2026-10-31 接线）**：表达式栈机 `evaluateValue` 以**调用内局部计数**每 256 ops 采样 tick deadline（`deadlineExhausted()` 带 0=未接线守卫），超限抛 `DeadlineShedException` 对闭式巨脚本紧急 shed——解释器转 `fromDeadline` 挂起（carrier 保住、输出保持 lastGood、**不计 yield** 不挤压循环份额）；公平规则 = 仅节点自身超份额（执行墙钟 > slice）才计连续超时（`formulaDeadlineStreak`，输出阶段每 tick 恰计一次），连续 20 tick 走 MAX_ITER 同款冻结并记录当时预算值（`formulaFrozenBudgetMs`）——**预算调大下一 tick 自动解冻**（装不下再重新冻结记录新值）；MAX_ITER 冻结按迭代数裁定、与预算无关不参与解冻；聚合压力受害者（其它源拖慢 tick、自身在份额内）只保持不惩罚；DEBUG 试算/曲线瞬态豁免。
 / FORMULA evaluates in place at its topological position (no central queue, no added tick latency); cooperative timeout at loop boundaries (wall clock every 16 iterations, suspends past `FormulaCompute.sliceNs()` with a carrier on `GraphNode.formulaCarrier`, resumed next tick via seek execution); emit-on-done — outputs frozen during spread, fresh on done; done nodes skip while inputs unchanged (1e-3); input change = strict freeze by default, warm restart opt-in via the `warm` param; MAX_ITER 1M spread-wide sheds pathological loops; per-tick (script, inputs) dedup via `FormulaCompute`. **K6 deadline backstop (wired 2026-10-31)**: the expression machine `evaluateValue` samples the tick deadline every 256 ops via a **call-local counter** (`deadlineExhausted()` carries the 0=unwired guard) and throws `DeadlineShedException` to emergency-shed closed-form monsters — the interpreter converts it to a `fromDeadline` suspend (carrier kept, outputs hold lastGood, **no yield counted** so loops keep their shares); the fairness rule counts consecutive overflows only when the node itself outlives its own slice (`formulaDeadlineStreak`, exactly once per tick even when the output phase sheds), and 20 consecutive ticks take the MAX_ITER-style freeze recording the budget at freeze time (`formulaFrozenBudgetMs`) — **a raised budget thaws the node next tick automatically** (it re-freezes under the new key if it still doesn't fit); the MAX_ITER freeze is ruled by iteration count, budget-independent, and never thaws; aggregate-pressure victims only hold; the DEBUG probe/curve take the transient exemption.
@@ -247,7 +250,7 @@ graph 包对平台/宿主包**零出边**——求值期需要的平台能力经
 / Serializable runtime state snapshot, owned by the BE.
 
 **持久化状态 / Persisted State**：`pidState`, `delayQueues`, `flipflopStates`, `pulseTimers`, `debugTime`, `nodeEdge`（触发电平，v1.2.5 起持久化）/ Trigger level, persisted since v1.2.5, `customStates`（公开 API 波 1：自定义节点状态 blob，nodeId → 第三方不透明 NBT；挂起检查点与完成写回共此表）/ custom-node state blobs (wave 1: nodeId → the provider's opaque NBT; suspension checkpoints and completion write-backs share this table)
-**子图状态 / Sub-graph State**：`SubState` — 每个 ENCAPSULATION 节点独立的上述五类状态 / Independent state per encapsulation node
+**子图状态 / Sub-graph State**：`SubState` — 每个封装直接持有各自的运行态，包含时序、触发沿与自定义节点检查点。按所属图保存、恢复并剪枝。 / Each child owns its timing, trigger and custom checkpoint maps. Persistence and pruning follow graph scope.
 **API**：`clear()`、`save()`/`load()`（NBT 键 `pid/nodeEdge/delay/ff/pt/dt/custom/sub`）、`putAllFrom(src)`（存档恢复的唯一入口，继承线与 Kinetic 线共用）、`getOrCreateSubState(id)`、`pruneToAliveIds(aliveIds)`（按存活节点剪除时序/积分状态含辅助槽 `-(id+1)`/`id+100000`/`id+200000`，重编译保留状态用）/ prune sequential/integral state to alive nodes incl. aux slots (used by recompiles to preserve state)
 
 > **恢复语义（v1.2.5 阶段 0 统一）/ Restore semantics (unified in v1.2.5 phase 0)**：
@@ -312,19 +315,23 @@ DEBUG_SIGNAL_GEN 信号计算（无状态静态方法）。
 - 方法 / Methods：`computeCurve()`、`compileFormula()`、`setModeName()`、`computeVisibleRange()`（p1–p99 稳健自动缩放 / percentile robust auto-scale）
 
 ### EvalSnapshot
-不可变 record：`(outputs, debugTimes, subOutputs, subDebugTimes, formulaSpreads)`。服务端→客户端广播。
+不可变 record：`(outputs, debugTimes, subOutputs, subDebugTimes, formulaSpreads, subFormulaSpreads)`。服务端→客户端广播。
 / Immutable record for server→client broadcast. Sub-graph (ENCAP) outputs and debug times merged since v1.2.4; `formulaSpreads`（刀5）携带 FORMULA 节点 spread 渲染态进度（0=空闲、0..1=repeat 进度、-1=while 不定），仅渲染进度条、无数值。/ `formulaSpreads` (knife 5) carries FORMULA spread render-state progress (0 = idle, 0..1 = repeat progress, -1 = indeterminate while) — render-only, no values.
 
+服务端按接收顺序把封装内外的边界接线和拆线操作也回传给发起者，以免迟到的换源操作剪掉撤销时刚恢复的外线。并发接线遭拒时只重放相关口的定型线和目标引脚当前的来源。监听设置使用包含封装编号的长整型键，子图进度在快照末尾按需发送。客户端和服务端使用相同的网络版本 `create_schematic_compute_3`。 / The server echoes boundary edits in order on both sides of a box. After a conflict it replays only the affected constraints and current driver. Scoped monitor keys, child progress and timestamped speaker stops require matching network versions.
+
 ### GraphMigration / NbtVersions
-- `NbtVersions.DATA_VERSION = 6`（`VERSION_KEY = "data_version"`）/ Data format version 6
-- `GraphMigration.migrate(rawTag, registries)` — 顺序执行 V1→V2→V3→**V4**→**V5**→**V6** 迁移
+- `NbtVersions.DATA_VERSION = 10`（`VERSION_KEY = "data_version"`）/ Data format version 10
+- `GraphMigration.migrate(rawTag, registries)` — 顺序执行 V1→V2→V3→**V4**→**V5**→**V6**→V7→V8→V9→V10 迁移
 - **V3→V4（v1.2.4）**：为每条连线派生稳定 `fPinId`/`tPinId`（FORMULA=变量名、ENCAP=子节点 ID、BUS=频段名）；pinId 无法映射的连线丢弃 / Derive stable pinIds; drop unmappable connections
 - **V4→V5（v1.2.5）**：ENCAPSULATION 子图递归迁移。（早期草稿曾盖章 AR HUD 锚定 `am`/`ay`/`ap`——该功能从未落地，已移除；未实现字段与渲染消费前不要加回）/ Recurse into ENCAPSULATION sub-graphs. (An earlier draft stamped AR-HUD anchors `am`/`ay`/`ap` — never landed, removed again; do not re-add without implementing the fields + renderer.)
 - **V5→V6（v1.2.5.2）**：① ENCODER 清零从编辑区参数改为节点体 0 号输入——旧连线 `tPinId="0"` 显式钉死，清掉过期 `reset` 参数；② PID / PID_POWER 追加 `deadband` 参数（|err|≤deadband 时积分保持，不增长也不清除；默认 0.001）——旧节点补默认值，用户已设值不覆盖 / ① ENCODER reset moves to body input 0 — pin old `tPinId="0"` wires explicitly and drop the stale `reset` param; ② PID / PID_POWER gain a trailing `deadband` param (integral holds when |err| ≤ deadband — neither grows nor clears; default 0.001); legacy nodes get the default, user-set values survive
+- **V6→V9** 依次补齐 ANGLE_UNWRAP 的模式、MUSIC 的播放参数和 pinId 类型段。 / Add angle-unwrapping mode, music playback controls and pin type segments.
+- **V9→V10** 递归升级子图，在装载内线后推导封装引脚类型。旧直通保留浮点，仅有外线的口回灰并剪线。旧运动指令缺少所属封装时归主图。 / Upgrade child graphs and derive types from loaded internal wires. Float pass-throughs survive. Empty ports lose dangling outer wires. Old motion commands belong to the root.
 
 ### GraphFileFormat（2026-11-28 文件系统线 / the file-system line）
 - 图文件格式纯函数面（无头可测）：新格式 `<方块类型>+<数据>.nbt`（压缩 NBT 包装 = `FormatVersion` + `SourceBlockType` 类型戳 + `Graph` = `NodeGraph.save` 产物——与存盘同一条 round-trip 面，`GraphMigration` 自动生效）；旧版封装导出件（已发布 1.2.x，单 GraphNode NBT）解析时归一化为单节点片段、免类型戳检；文件名三态解析（已知短类型前缀 / 未知前缀或无前缀 = 兼容件 / 数据段可含 `+`）
-- `buildFragment`（导出片段：调试节点剔除 + 端点过滤，`adoptNode` 保真契约）/ `insertFragment`（服务端落图：id 换发 + 锚点偏移 + 环校验，全有或全无）/ `validateFragmentAdmission`（与 `NodeAdmission.violation` 同判据：名单 ∪ 装载普查谓词 + 作用域 ENCAP_INPUT/OUTPUT + customNodeId 卫生）/ The graph file format's pure face (headless-testable): the new `<blocktype>+<data>.nbt` wrapper (FormatVersion + a SourceBlockType stamp + Graph = a NodeGraph.save product riding the same round-trip surface as world saves, so GraphMigration applies), legacy encapsulation exports normalized into one-node fragments exempt from the stamp, three-shape filename parsing; buildFragment (export fragment) / insertFragment (server landing, all-or-nothing) / validateFragmentAdmission (the NodeAdmission.violation criterion)
+- `buildFragment`（导出片段：调试节点剔除 + 端点过滤，独立复制节点并保留图层和子节点编号）/ `insertFragment`（服务端落图：id 换发 + 锚点偏移 + 环校验，全有或全无）/ `validateFragmentAdmission`（与 `NodeAdmission.violation` 同判据：名单 ∪ 装载普查谓词 + 作用域 ENCAP_INPUT/OUTPUT + customNodeId 卫生）/ The graph file format's pure face (headless-testable): the new `<blocktype>+<data>.nbt` wrapper (FormatVersion + a SourceBlockType stamp + Graph = a NodeGraph.save product riding the same round-trip surface as world saves, so GraphMigration applies), legacy encapsulation exports normalized into one-node fragments exempt from the stamp, three-shape filename parsing; buildFragment (export fragment) / insertFragment (server landing, all-or-nothing) / validateFragmentAdmission (the NodeAdmission.violation criterion)
 
 ### SpatialIndex / ZOrder（v1.2.3 遮挡系统 / occlusion system）
 - `ZOrder` — A/B/C 三层遮挡记录（网格→注释→连线→节点→覆盖层→工具提示）/ Occlusion record
@@ -534,7 +541,8 @@ joiners have no pending ops and always load the authoritative graph.
 | S→C | `RuntimeStateSyncPacket` | 时序组件状态同步（含子图 flipflop）/ Sequential state sync (incl. sub-graph flipflop) |
 | S→C | `BlobDataSyncPacket` | Blob 数据转发 / Blob data relay |
 | S→C | `MonitorRedstoneSyncPacket` | Monitor 红石输入同步 / Monitor redstone input sync |
-| S→C | `NoteEventPacket` | 音符事件（音响/听者坐标 + 本 tick 事件 + radius；`dispatchGameTick` 供迟到校正）；发声委托 `CscAudioEngine` / Note events (speaker or listener pos + this tick's events + radius; `dispatchGameTick` for late-dispatch correction); playback delegates to `CscAudioEngine` |
+| S→C | `NoteEventPacket` | 音符带音响下发刻与原始延迟。客户端按这两项计算起音刻，另用迟到量校正本地播放帧。 / Each note uses its dispatch tick and original delay for onset. Late arrival adjusts local placement only. |
+| S→C | `MusicStopPacket` | 音响位置与服务端停止刻。取消同一音响尚未混出样本、且在停止刻或以后才到期的旧声部。跳转时先停后发。 / Speaker position and server stop tick. Drop unrendered old voices due at or after the cut. A seek sends the stop before the new notes. |
 | S→C | `ScanSableResponsePacket` | 终端按世界坐标绘图、按结构坐标编辑。附属宿主用 `host:<方块翻译键>` 和服务端自定义名复用两个字符串字段，客户端翻译类型名。 / The terminal plots world positions and edits at plot addresses. For bound addons the two strings carry `host:<translation key>` and the custom name for client-side localization. |
 | C→S | `BudgetSetPacket` | 公式预算调整请求（K6；服务端裁定 OP、钳 0.5–20、写当前世界 SERVER 配置并广播）/ Formula-budget adjust request (K6; the server rules on OP, clamps 0.5–20, writes this world's SERVER config and broadcasts) |
 | S→C | `BudgetSyncPacket` | 公式预算权威值 + 该玩家调整权限（登录同步 + 运行期广播；落点 `BudgetClientState`）/ Authoritative formula budget + the player's can-adjust ruling (login sync + runtime broadcast; lands in `BudgetClientState`) |
@@ -630,7 +638,7 @@ Sable 子层级兼容工具 / Sable sub-level compat utilities.
 - `join(level, pos, uuid)` — 加入会话 / Join session
 - `leave(level, pos, uuid)` — 离开会话 / Leave session
 - `applyOp(level, pos, op, player)` — 验证 + 执行 + 广播 + ACK / Validate + execute + broadcast + ack
-- `editTarget` 为编辑和导入核实封装父节点。`NodeAdmission.typeViolation` 只允许在子图创建封装输入和输出，其余类型沿用宿主名单和装载普查。 / Edits and imports validate the parent through `editTarget`. Encapsulation ports require a subgraph. Other types follow the host allowlist and load-time census.
+- `editTarget` 为编辑和导入核实封装父节点。可编辑宿主默认开放一层封装，空名单或显式排除时禁用。`NodeAdmission.allowedInSubGraph` 令边界口仅用于子图，频道、红石与封装体仅用于主图。 / Edits and imports validate the parent. Editable hosts get one level by default unless excluded. Ports belong to children. Channels, redstone and boxes belong to the root.
 - `applyGraphImport(level, pos, player, gbe, ownerNodeId, anchor, blobId)` — 图文件导入落地（追加式片段：blob 取回 → 严格同型 → 准入 → 全有或全无落图 → 落盘 + 全量同步；不进 op 流/opLogs）+ 纯核 `applyGraphImportBytes` 无头可测 / graph-file import landing (an additive fragment: blob retrieval → strict same-type → admission → all-or-nothing insertion → persist + full sync; not op-flow/opLogs) with the headless-testable pure core `applyGraphImportBytes`
 
 ---
@@ -871,8 +879,8 @@ ServerLevel.tick()
       → ClientboundGraphEvalPacket → tracking clients
 ```
 
-> 刀5 挂起时 FORMULA 输出冻结（emit-on-done），spread 进度经 `EvalSnapshot.formulaSpreads` 同步客户端渲染进度条。
-> / On knife-5 suspension the FORMULA outputs stay frozen (emit-on-done); spread progress syncs to clients via `EvalSnapshot.formulaSpreads` for the render bar.
+> 刀5 挂起时 FORMULA 输出冻结（emit-on-done），主图和封装的进度分别经 `EvalSnapshot.formulaSpreads` 与 `subFormulaSpreads` 同步客户端渲染进度条。
+> / On knife-5 suspension the FORMULA outputs stay frozen (emit-on-done); the main and child progress bars use `EvalSnapshot.formulaSpreads` and `subFormulaSpreads`, respectively.
 
 ### 音频链（每 tick / Audio Chain, per tick）
 
@@ -884,7 +892,7 @@ ServerLevel.tick()
   → BUS_IN 音频分支 读频段（新鲜度门控 + 消费者游标 exactly-once）→ SPEAKER_PLAY
   → SpeakerSink 交付 → NoteEventPacket（坐标 + 事件 + radius + dispatchGameTick）→ 追踪玩家 / tracking players
 客户端 / client
-  → CscAudioEngine：绝对帧落点调度（预播 0.2 s）→ AudioMixer（混音/密度增益分级/限幅）
+  → CscAudioEngine：绝对帧落点调度（预播 2 s）→ AudioMixer（混音/密度增益分级/限幅）
   → CscAudioStream（80 ms × 4 direct buffer）→ OpenAL STREAMING 声部
 ```
 

@@ -1,5 +1,7 @@
 # 节点分类与方块名单重构 / Node Category &amp; Per-Block Allowance Plan — ✅ 已实施
 
+> 2027-01-02 更新。下文为原名单设计。所有可编辑宿主现在默认开放单层封装，附属可显式排除。详见[封装 I/O 规则](encapsulation-io-pin-types.md)。
+>
 > **状态**：✅ **已实施（2026-09-25）**。规划起草于 2026-09-25，基线 `bb98e8c`；
 > 实现落地 `NodeCategory` / `NodeAllowance` / `BlockNodeAllowances`，10 个屏幕改走
 > `setNodeAllowance`。蓝图额外保留 `input_pose`（见 §4.5）。

@@ -60,7 +60,7 @@ pinId = 类型码 ":" 参段
 |---|---|---|
 | FORMULA 输入 | 公式变量名 | `float:A` |
 | FORMULA 输出 | `@output` 标签，空则 `outN` | `float:out0` |
-| ENCAP 输入/输出 | 子节点 id 十进制 | `float:12` |
+| ENCAP 输入/输出 | 子节点 id 十进制 | `vec3:12` |
 | BUS_OUT 输入 / BUS_IN 输出 | 频段名（如 `band_0`） | `audio:band_0` |
 | PRIVATE 输入/输出 | 十进制索引 | `audio:0` |
 | 通用（含参数引脚、自定义节点） | 十进制索引 | `float:0` |
@@ -85,7 +85,8 @@ pinId = 类型码 ":" 参段
 | BUS 频段引脚 | `bandTypes` 表（与 `signalBands` 平行，逐频段声明） |
 | PRIVATE 引脚 | `bandTypes` 单元素（= 频道声明类型） |
 | CHANNEL 声道引脚 | 随布局表全 AUDIO |
-| FORMULA / ENCAP / CUSTOM / 参数引脚 | FLOAT |
+| FORMULA / CUSTOM / 参数引脚 | FLOAT |
+| ENCAP | 由子图内线推导，见[封装 I/O 规则](encapsulation-io-pin-types.md) |
 
 **`bandTypes`**：节点 NBT 新键（类型码字符串表，缺省全 FLOAT）；频段编辑行提供类型切换（float→audio→vec3 循环）。
 
@@ -157,8 +158,9 @@ JOIN/SPLIT 是浮点世界与向量世界的桥（现有 POSITION/VELOCITY 等�
 
 ## 8. 开放设计点（未定形态，勿当已决）
 
+> 2027-01-02 更新。ENCAP 的音频、向量和浮点跨图传输已在[封装 I/O 规则](encapsulation-io-pin-types.md)中落实。
+
 - **公开 API 未冻结**——附属开发阶段可能调整。自定义节点（CustomNodeType）引脚类型化**不在本批锁形态**：本批只保证类型段为其零成本留位（CUSTOM 引脚参段=索引、类型码=float；将来 schema 加 pinTypes 时按未发版纪律直接改、不写兼容），schema 形态待附属开发阶段与 API 一起定。
-- ENCAP 子图边界引脚类型化（音频/向量过封装边界）——现状 FLOAT，另批。
 - FORMULA 内建向量运算（向量进公式脚本）——另批。
 
 ---
