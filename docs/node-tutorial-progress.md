@@ -7,8 +7,9 @@
 > ✅ 2026-12-31 [v31 控制骨架](starry-night-control-rig.md)已接入。17 条控制通道复用 v30 美术定稿，支持离线采样和模拟面捕。<br>
 > ✅ 2026-12-31 定稿已更新至 v30。新增跟线、点头和纠错动作，精修倾听与好奇，保留六条对话转场。[实机验收](#练习动作与实机验收)已通过。<br>
 > ✅ [游戏内交互设计](node-tutorial-design.md)已定稿，涵盖首次登场、右侧教程栏、临时示例图和练习反馈。<br>
-> ✅ 开发版本内置 95 课，覆盖[节点指南第 4–98 项](node-guide.md#4-加法--add)，支持[附属为自有节点注册教程](addon-node-kit-plan.md#14-附属节点教程)。在普通节点图编辑器中悬停画布节点或常驻库磁贴，长按 `W` 进入。<br>
-> ✅ 2027-01-02 [移除旧「音频输出」](#旧音频输出移除验证)，教程仍为 95 课。下一项是[第 99 项「声道拆分」](node-guide.md#99-声道拆分--channel-split)。<br>
+> ✅ 开发版本内置 96 课，覆盖[节点指南第 4–99 项](node-guide.md#4-加法--add)，支持[附属为自有节点注册教程](addon-node-kit-plan.md#14-附属节点教程)。在普通节点图编辑器中悬停画布节点或常驻库磁贴，长按 `W` 进入。<br>
+> 🔶 2027-01-02 [声道拆分课](#声道拆分自动化验证)已通过自动化测试，待客户端验收。下一项是[第 100 项「播放」](node-guide.md#100-播放--speaker-play)。<br>
+> ✅ 2027-01-02 [移除旧「音频输出」](#旧音频输出移除验证)，其后指南条目顺序递补。<br>
 > 🔶 2027-01-02 [波形整形课](#波形整形自动化验证)与普通编辑器音频引脚标签已通过自动化测试，待客户端验收。<br>
 > 🔶 2027-01-02 [功放课](#功放自动化验证)与普通编辑器增益接线修复已通过自动化测试，待客户端验收。<br>
 > 🔶 2027-01-02 [曲目课](#曲目自动化验证)已通过自动化测试，待客户端验收。[循环设置差异](#曲目循环设置差异)单独跟进。<br>
@@ -51,6 +52,16 @@
 游戏中的 `entrance.full` 播到第 156 帧（6.5 秒）收翼，随后由当前课程接管动作。工程中最后 5 秒的旧倾听仅用于原始登场预览。
 
 对话切换时，洛星遥从上一帧实际显示的姿势开始，用 0.25 秒过渡到正在播放的新片段。混合占用片段开头的 6 帧时间，六条转场仍保持原时长。例如在好奇的偏头动作中途切换到讲解时，头颈会从当前角度逐渐转回。打开对话记录会暂停动作，返回后从原进度继续。
+
+### 声道拆分自动化验证
+
+2027-01-02，为[指南第 99 项](node-guide.md#99-声道拆分--channel-split)加入中英文讲解、静音演示与两段可选练习。[声道拆分课](node-tutorial-design.md#声道拆分)使用声像居中、键位 45 的竖琴音符。立体声下左右权重各约 0.707。换成 5.1 后，中置权重为 1，其余五路为 0。
+
+- ✅ [面板操作](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/ChannelSplitTutorialPanelTest.java)与[接线手势](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/ChannelSplitTutorialInteractionTest.java)覆盖 320×240、854×480 两种窗口。检查五档按钮、按钮间隙、动态输出、重播、跳过、预接线保护、缩放、六路试接和删线重接。
+- ✅ [求值验证](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/ChannelSplitTutorialTest.java)用主图和封装子图副本对照六个声道。默认波形整形原样传递所选声道，保留上游增益、停止标记和曲线链。四声道切到 5.1 时左环绕线跟随 `audio:ls` 移位，切回立体声时断开。
+- ✅ [入口](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialRegistryTest.java)检查 12 种宿主的画布和常驻库。[退出恢复](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialScreenTest.java)确认功放电脑、音响主图和子图中的原有 7.1 布局与右侧环绕连线不变。[同名频道隔离](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/IsolatedPreviewGraphTest.java)确认示例音频不改写实图中的向量声明。
+- ✅ 641 项教程测试全部通过。全量共 3,075 项，3,050 项通过，0 项失败。本机缺少 Cargo，25 项原生公式测试跳过。运行包、源码包和 Javadoc 构建完成。中英文各新增 37 个教程译键，各有 2,484 个。96 课的注册顺序与指南第 4–99 项一致。
+- 🔶 未启动客户端。待实机复核中英文小窗口下的布局按钮、声道名、接线提示和静音效果。
 
 ### 旧音频输出移除验证
 

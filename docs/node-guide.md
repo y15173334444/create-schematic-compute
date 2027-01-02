@@ -1496,15 +1496,15 @@ On an Amplifier Computer or Speaker, connect audio to Wave Shaper’s left pin. 
 ## 99. 声道拆分 / Channel Split
 
 - **枚举名 / Type**: `CHANNEL` · 稳定 id: `channel`
-- **接口 / Interface**: 1 入 in → 0 出 out · 参数 params: `layout`
+- **接口 / Interface**: 1 入 in → 1 / 2 / 4 / 6 / 8 出 out · 参数 params: `layout`
 
 **说明（中文）**
 
-声道拆分：把输入的多声道音源按音符声像拆成各声道输出（聚合/左/右/…，等功率）。输出声道数在编辑区选择。
+在功放电脑或音响上，声道拆分按布局和音符声像分配音频。聚合原样通过。立体声把居中音符等功率分给左、右两路，权重各约 0.707。四声道增加左右环绕。5.1 增加中置和低音，7.1 再加左右侧环绕。切换布局时，同名声道保留连线，消失的声道会断线。长按 W 可静音练习。切到 5.1，把「中置」接到「波形整形」的「音频」口。示例竖琴音符的声像居中、键位为 45，中置权重为 1，其余五路为 0。各输出口传递的都是音频。
 
 **Description (English)**
 
-Channel split: splits the incoming multi-channel source into per-channel outputs (mix / left / right / ... by note panning, equal-power). Output channel count is chosen in the edit panel.
+On an Amplifier Computer or Speaker, Channel Split routes audio by layout and note panning. Mix passes the input through. Stereo gives a centered note equal left and right weights of about 0.707. Quad adds left and right surround. 5.1 adds center and sub-bass. 7.1 adds two side channels. Wires stay on matching channels. Removing a channel removes its wire. Hold W for a silent lesson. Switch to 5.1 and wire center to Wave Shaper’s audio input. For the centered harp note at key 45, center has weight 1 and the other five channels have weight 0. All outputs carry audio.
 
 ---
 
