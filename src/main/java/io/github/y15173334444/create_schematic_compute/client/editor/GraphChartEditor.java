@@ -14,6 +14,7 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeType;
  *  **New chart behaviour lands here.**
  */
 final class GraphChartEditor {
+    static final long DOUBLE_CLICK_MS = 300;
 
     final GraphEditor ed;
 
@@ -119,7 +120,7 @@ final class GraphChartEditor {
             }
             // 2. 双击空白处添加控制点（仅在 XY 图区域内）
             long now = System.currentTimeMillis();
-            boolean isDoubleClick = (now - lastClickMs < 300);
+            boolean isDoubleClick = (now - lastClickMs < DOUBLE_CLICK_MS);
             lastClickMs = now;
             if (isDoubleClick) {
                 GraphNode hover = ed.hits.hitNode(mx, my);
@@ -191,7 +192,7 @@ final class GraphChartEditor {
     /** 获取节点的 Y 轴映射参数。返回 {minV, scale, chartY, chartH}。
      *  Get Y-axis mapping params for a node. Returns {minV, scale, chartY, chartH}.
      *  Screen-Y → value: v = minV + (chartY + chartH - screenY) / scale */
-    float[] yScale(GraphNode n) {
+    static float[] yScale(GraphNode n) {
         float bodyH = NodeRenderer.HH + NodeRenderer.PH * (n.functionalInputs() + n.outputs());
         int chartY = (int) bodyH, chartH = 80;
         // AMP/WSHAPE：固定值域（AMP 0..1；WSHAPE 0..2 允许过驱），无自动缩放。
@@ -207,12 +208,12 @@ final class GraphChartEditor {
     }
 
     /** 将屏幕 Y 坐标转为曲线值。 / Convert screen Y to curve value. */
-    float screenYToValue(float[] ys, float screenY) {
+    static float screenYToValue(float[] ys, float screenY) {
         return ys[0] + (ys[2] + ys[3] - screenY) / ys[1];
     }
 
     /** 将曲线值转为屏幕 Y 坐标。 / Convert curve value to screen Y. */
-    float valueToScreenY(float[] ys, float v) {
+    static float valueToScreenY(float[] ys, float v) {
         return ys[2] + ys[3] - (v - ys[0]) * ys[1];
     }
 
@@ -289,18 +290,21 @@ final class GraphChartEditor {
      *  Update control point X and Y during drag (X clamped between neighbors to prevent crossing). */
     void updateControlPoint(GraphNode n, int idx, double mx, double my) {
         float sx = ed.c2sX(n.x), sy = ed.c2sY(n.y);
-        int nodeW = NodeRenderer.WIDE_NW;
-        float[] ys = yScale(n);
-        int chartX = 2, chartW = nodeW - 4;
-        // Y: 自动缩放范围
+        float graphX = (float) ((mx - sx) / ed.zoom);
         float graphY = (float) ((my - sy) / ed.zoom);
+        movePoint(n, idx, graphX, graphY, yScale(n));
+    }
+
+    // 普通画布和教程共用节点局部坐标，只改控制点，不触发同步。
+    // Both canvases use node-local coordinates. Moving the point here never sends a graph operation.
+    static void movePoint(GraphNode n, int idx, float graphX, float graphY, float[] ys) {
+        int chartX = 2, chartW = NodeRenderer.WIDE_NW - 4;
         n.curveY[idx] = screenYToValue(ys, graphY);
         // Y: 钳制在可见范围内 / Y: clamp to visible range
         float minV = ys[0], maxV = ys[0] + ys[3] / ys[1];
         if (n.curveY[idx] < minV) n.curveY[idx] = minV;
         if (n.curveY[idx] > maxV) n.curveY[idx] = maxV;
-        // X: 夹在前后点之间（首点≥0，末点≤1）
-        float graphX = (float) ((mx - sx) / ed.zoom);
+        // 横坐标始终介于相邻点之间。 / Keep X between its neighbors.
         float t = (graphX - chartX) / chartW;
         float minX = (idx > 0) ? n.curveX[idx - 1] : 0f;
         float maxX = (idx < n.curveX.length - 1) ? n.curveX[idx + 1] : 1f;

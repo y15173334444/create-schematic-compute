@@ -105,6 +105,7 @@ public final class TutorialRegistry {
             case STRESS, RPM -> InputTutorials.course(type);
             case MUSIC -> InputTutorials.course(type);
             case AMP -> AmplifierTutorial.COURSE;
+            case WSHAPE -> WaveShaperTutorial.COURSE;
             default -> null;
         };
     }

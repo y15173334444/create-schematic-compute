@@ -72,10 +72,11 @@ final class TutorialController {
 
     // 浮动添加菜单会将字母转入搜索。仅常驻库和正常画布可触发。
     // The floating menu treats letters as search input. Only pinned tiles and canvas nodes qualify.
-    private static boolean eligible(GraphEditor ed) {
+    static boolean eligible(GraphEditor ed) {
         if (ed.showMenu || ed.host.canvasInput() != null || ed.host.isPixelEditorOpen()
                 || ed.host.getPresenceMode() != 0 || ed.host.isDisplayDragInProgress()
                 || ed.draggingWire || ed.isNodeDragInProgress() || ed.resizingComment != null
+                || ed.chart.draggingCtrlNode >= 0 || ed.chart.draggingXMarkerNode >= 0
                 || ed.panning || ed.boxSelecting || ed.nodeLibDrag.isPressed()
                 || ed.popups.hotbarNode != null || ed.popups.editingCommentColorNode != null
                 || ed.colorPicker.isVisible() || ed.viewBookmarks.panelVisible() || ed.isGraphNameEditing()
@@ -101,7 +102,8 @@ final class TutorialController {
     // 设备专用课遵守当前图的过滤器，包括旧图中残留的节点。
     // Enforce host-specific admission even for nodes left in legacy graphs.
     static TutorialHold.Target resolve(boolean library, int id, NodeType type, String customId, Predicate<NodeType> filter) {
-        if ((type == NodeType.SPEED_CTRL || type == NodeType.TX_OUT || type == NodeType.POSITION || type == NodeType.AMP
+        if ((type == NodeType.SPEED_CTRL || type == NodeType.TX_OUT || type == NodeType.POSITION
+                || type == NodeType.AMP || type == NodeType.WSHAPE
                 || InputTutorials.course(type) != null || DisplayTutorials.course(type) != null
                 || type == NodeType.ENCAPSULATION || NodeAdmission.isEncapsulationPort(type)
                 || type == NodeType.RELAY_A || type == NodeType.RELAY_B || type == NodeType.COMMENT

@@ -8,6 +8,7 @@ import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.PinId;
+import io.github.y15173334444.create_schematic_compute.graph.PinType;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -18,6 +19,9 @@ import java.util.Set;
 
 /** 注册和播放共用节点构造与接线规则。 / Registration and playback share graph and wiring rules. */
 final class TutorialGraphs {
+    static final Node AUDIO_BUS = new Node(NodeType.BUS_IN.id, NodeType.BUS_IN.id, 0);
+    static final Port SOUND = new Port(AUDIO_BUS.key(), "audio:sound");
+
     private TutorialGraphs() {}
 
     static GraphNode add(NodeGraph graph, Node spec) {
@@ -54,9 +58,20 @@ final class TutorialGraphs {
         };
     }
 
-    // 手调与接线分属两个临时图，使用相同的预设曲线。 / Both isolated stages start with the same preset curves.
+    static boolean usesAudioBus(NodeTutorial course) {
+        return course == AmplifierTutorial.COURSE || course == WaveShaperTutorial.COURSE;
+    }
+
+    // 示例音频只声明在临时图中。整形课的手调从默认直线开始，接线图用演示终稿。
+    // Declare audio only on the isolated graph. The shaper starts straight and uses the final curve for wiring.
     static void configureExample(NodeTutorial course, GraphNode node) {
-        if (course == AmplifierTutorial.COURSE) AmplifierTutorial.configure(node);
+        if (node.type == NodeType.BUS_IN && usesAudioBus(course)) {
+            node.signalName = "drive";
+            node.signalBands.add("sound");
+            node.bandTypes.add(PinType.AUDIO);
+        } else if (course == AmplifierTutorial.COURSE) AmplifierTutorial.configure(node);
+        else if (course == WaveShaperTutorial.COURSE && node.type == NodeType.WSHAPE)
+            WaveShaperTutorial.setPoint(node, WaveShaperTutorial.GOAL);
         else InputTutorials.configure(course, node);
     }
 
@@ -113,7 +128,7 @@ final class TutorialGraphs {
             var node = add(graph, spec, course);
             boolean clock = TimingTutorials.contains(course) && spec.equals(TimingTutorials.CLOCK);
             if (signal == null && !clock && !spec.key().equals(course.target()) && !helper(node.type)
-                    && !InputTutorials.helper(course, spec) && !AmplifierTutorial.helper(course, spec)
+                    && !InputTutorials.helper(course, spec) && !(usesAudioBus(course) && AUDIO_BUS.equals(spec))
                     && !EncapTutorials.contains(course))
                 throw new IllegalArgumentException("Unsupported tutorial helper " + spec.typeId());
             if (node.type == NodeType.CUSTOM && !spec.typeId().startsWith(namespace))

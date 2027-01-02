@@ -58,10 +58,11 @@ final class TutorialLesson {
             : course == SwitchTutorials.RELAY_A || course == SwitchTutorials.RELAY_B ? "line.relay.fixed" : null;
         scriptedPaths = fixedWireHint != null || course == AngleTutorials.DIRECTION
             || course == SpatialTutorials.POSITION || InputTutorials.contains(course) || DisplayTutorials.contains(course)
-            || EncapTutorials.contains(course) || course == AmplifierTutorial.COURSE;
+            || EncapTutorials.contains(course) || TutorialGraphs.usesAudioBus(course);
         exercise = course == FormulaTutorial.COURSE
             ? new Setup(FormulaTutorial.SETUP, FormulaTutorial.INVITE, FormulaTutorial.TASK, FormulaTutorial.SUCCESS)
-            : course == CommentTutorial.COURSE ? CommentTutorial.SETUP : DisplayTutorials.setup(course);
+            : course == CommentTutorial.COURSE ? CommentTutorial.SETUP
+            : course == WaveShaperTutorial.COURSE ? WaveShaperTutorial.SETUP : DisplayTutorials.setup(course);
         setup = course == EncapTutorials.BOX ? TutorialEncapSetup.lines()
             : exercise != null ? exercise.lines()
             : part != null && part.hasSetup() ? TutorialSignalSetup.lines(part.type()) : List.of();
@@ -116,7 +117,7 @@ final class TutorialLesson {
 
     int panelSteps() {
         if (exercise != null && phase == Phase.PANEL_PRACTICE)
-            return course == CommentTutorial.COURSE ? 2 : 1;
+            return course == CommentTutorial.COURSE || course == WaveShaperTutorial.COURSE ? 2 : 1;
         if (!setup.isEmpty()) return setup.size() - 2;
         return phase == Phase.PANEL_PRACTICE ? course.panel().goals().size() : course.panel().demo().size();
     }
@@ -240,6 +241,24 @@ final class TutorialLesson {
         } else show(phase, CommentTutorial.RETRY_SIZE, RETRY);
     }
 
+    // 双击只能完成加点。删点回到第一步，拖动只在松手时核对目标。
+    // Double-click only adds the point. Deletion restarts the task. Check the drag only on release.
+    void checkWavePoint(GraphNode draft) {
+        if (course != WaveShaperTutorial.COURSE || phase != Phase.PANEL_PRACTICE) return;
+        if (draft.curveX.length == 2) {
+            if (step == 0) speak(phase, WaveShaperTutorial.LINE + "retry_add", RETRY);
+            else {
+                step = 0;
+                show(phase, WaveShaperTutorial.RESET, LISTEN);
+            }
+        } else if (step == 0) {
+            step = 1;
+            show(phase, WaveShaperTutorial.DRAG, CORRECT);
+        } else if (draft.curveX[1] == WaveShaperTutorial.MID && draft.curveY[1] == WaveShaperTutorial.GOAL) {
+            show(Phase.PANEL_PASSED, exercise.success(), CORRECT);
+        } else speak(phase, WaveShaperTutorial.LINE + "retry_drag", RETRY);
+    }
+
     void checkFormula(GraphNode draft) {
         if (!writingFormula()) return;
         String error = FormulaTutorial.problem(draft);
@@ -331,6 +350,10 @@ final class TutorialLesson {
     void practice() {
         if (phase == Phase.PANEL_INVITE) {
             step = 0;
+            if (course == WaveShaperTutorial.COURSE) {
+                show(Phase.PANEL_PRACTICE, exercise.task(), LISTEN);
+                return;
+            }
             var start = course == CommentTutorial.COURSE ? CommentTutorial.START
                 : new Line(TutorialUi.PREFIX + "panel.expand", TutorialUi.PREFIX + "panel.expand.caption");
             show(Phase.PANEL_START, start, LISTEN);

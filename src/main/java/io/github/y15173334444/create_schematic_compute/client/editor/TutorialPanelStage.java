@@ -54,7 +54,8 @@ abstract class TutorialPanelStage {
 
     void click(double mx, double my, int button, TutorialLesson lesson) {
         if (dragging() || pan >= 0 || !view.has(mx, my)) return;
-        if (button == 0 && node.type != NodeType.COMMENT && !expanded && arrow().has(mx, my)) {
+        if (button == 0 && node.type != NodeType.COMMENT && !expanded && NodeRenderer.hasExpandIndicator(node)
+                && arrow().has(mx, my)) {
             lesson.expandPanel();
             sync(lesson);
             return;
@@ -104,7 +105,7 @@ abstract class TutorialPanelStage {
         }
         renderer.renderNodes(g, graph, graph.nodes, Set.of(), null, states.keySet(), states,
             0, 0, zoom, mx, my, null, Map.of());
-        if (!expanded) {
+        if (!expanded && NodeRenderer.hasExpandIndicator(node)) {
             var a = arrow();
             g.renderOutline(a.x() - 2, a.y() - 2, a.w() + 4, a.h() + 4, NodeRenderer.CWD());
         } else highlight(g);

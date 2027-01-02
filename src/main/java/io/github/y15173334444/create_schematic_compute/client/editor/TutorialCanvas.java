@@ -65,6 +65,7 @@ final class TutorialCanvas {
         if (course == EncapTutorials.BOX) panel = new TutorialEncapSetup(screen);
         else if (signal != null && signal.hasSetup()) panel = new TutorialSignalSetup(screen, signal.type());
         else if (course == CommentTutorial.COURSE) panel = new TutorialCommentPanel(screen);
+        else if (course == WaveShaperTutorial.COURSE) panel = new TutorialWaveShaperPanel(screen);
         else if (course == FormulaTutorial.COURSE) panel = new TutorialFormulaPanel(screen);
         else if (DisplayTutorials.hasFields(course))
             panel = new TutorialDisplayPanel(screen, NodeType.BY_ID.get(course.target()));
@@ -82,8 +83,8 @@ final class TutorialCanvas {
                 inputs.put(new Port(spec.key(), node.inputPinId(i)), new Pin(node, i));
             for (int i = 0; i < TutorialGraphs.visibleOutputs(node); i++)
                 outputs.put(new Port(spec.key(), node.outputPinId(i)), new Pin(node, i));
-            // 信号课要从空槽演示定型。功放课的音频频段已声明，仅缺接线。
-            // Signal lessons teach type inference. The amplifier lesson starts with a declared audio band.
+            // 信号课从空槽演示定型。音频课使用已声明的频段。
+            // Signal lessons teach type inference. Audio lessons start with a declared band.
             if (signal != null && node.isChannelNode()) node.bandTypes.replaceAll(ignored -> PinType.EMPTY);
         }
         subject = nodes.get(course.target());
@@ -138,7 +139,7 @@ final class TutorialCanvas {
     private boolean expanded(GraphNode node) {
         return node == clock || node.type == NodeType.CONST || node.type == NodeType.VEC3_CONST || node.isChannelNode()
             || NodeAdmission.isEncapsulationPort(node.type)
-            || node == subject && panel != null && node.type != NodeType.CUSTOM
+            || node == subject && panel != null && NodeRenderer.hasExpandIndicator(node) && node.type != NodeType.CUSTOM
                 && node.type != NodeType.ENCAPSULATION && node.type != NodeType.COMMENT;
     }
 
