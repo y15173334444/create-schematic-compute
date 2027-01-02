@@ -54,7 +54,7 @@ class ArPanelLiveSyncTest {
     }
 
     @Test
-    void runSwitchAndAllFiveEvalFieldsReachThePanelWithoutABlockEntity() {
+    void runSwitchAndAllEvalFieldsReachThePanelWithoutABlockEntity() {
         var oldRunning = ArPanelLiveSync.running;
         var oldEval = ArPanelLiveSync.eval;
         try {
@@ -65,15 +65,36 @@ class ArPanelLiveSyncTest {
 
             roundTrip(ArPanelStatePacket.CODEC, new ArPanelStatePacket(POS, true)).dispatch();
             var snapshot = EvalSnapshot.capture(Map.of(2, new float[]{1f, 2f}), Map.of(2, 10f),
-                Map.of(5, Map.of(2, new float[]{3f})), Map.of(5, Map.of(2, 20f)), Map.of(7, 0.5f));
+                Map.of(5, Map.of(2, new float[]{3f})), Map.of(5, Map.of(2, 20f)), Map.of(7, 0.5f),
+                Map.of(5, Map.of(7, 0.25f), 6, Map.of(7, -1f)));
             roundTrip(ClientboundGraphEvalPacket.CODEC, ClientboundGraphEvalPacket.of(POS, snapshot)).dispatch(null);
             roundTrip(ArPanelStatePacket.CODEC, new ArPanelStatePacket(POS, false)).dispatch();
             assertEquals(List.of(true, false), switches);
             assertEquals(1, samples.size());
             assertTrue(snapshot.sameContent(samples.get(0)));
+            assertEquals(0.5f, samples.get(0).getFormulaSpread(7));
+            assertEquals(0.25f, samples.get(0).forOwner(5).getFormulaSpread(7));
+            assertEquals(-1f, samples.get(0).forOwner(6).getFormulaSpread(7));
         } finally {
             ArPanelLiveSync.running = oldRunning;
             ArPanelLiveSync.eval = oldEval;
+        }
+    }
+
+    @Test
+    void rootOnlySnapshotKeepsTheOriginalPacketLayout() {
+        var legacy = new ClientboundGraphEvalPacket(POS, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(7, 0.5f));
+        var buf = Unpooled.buffer();
+        try {
+            ClientboundGraphEvalPacket.CODEC.encode(buf, legacy);
+            // 坐标、四个空表、一个公式进度。 / Position, four empty tables and one formula progress entry.
+            assertEquals(Long.BYTES + 4 + 1 + 1 + Float.BYTES, buf.readableBytes());
+            var decoded = ClientboundGraphEvalPacket.CODEC.decode(buf);
+            assertFalse(buf.isReadable());
+            assertEquals(legacy.formulaSpreads(), decoded.formulaSpreads());
+            assertTrue(decoded.subFormulaSpreads().isEmpty());
+        } finally {
+            buf.release();
         }
     }
 

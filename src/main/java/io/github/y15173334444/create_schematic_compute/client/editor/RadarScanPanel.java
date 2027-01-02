@@ -2,6 +2,10 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.client.renderer.RadarBlockEntityRenderer;
+import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
+import io.github.y15173334444.create_schematic_compute.radar.TargetAssignment;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -26,6 +30,8 @@ public final class RadarScanPanel {
     private static final int LOCK_TICKS = 1280; // 0..128 格，0.1 步 / 0..128 blocks in 0.1 steps
     private static final int PREVIEW_H = 110;
     private static final int ROW_H = 24;
+    private static final int TARGET_H = 15;
+    private static final String RADAR = "gui.create_schematic_compute.radar.";
 
     private final RadarSettingsSource source;
     private final Runnable close;
@@ -106,8 +112,13 @@ public final class RadarScanPanel {
     }
 
     public void render(GuiGraphics g, Font font, int x, int y, int width, int height,
-                       double mx, double my, float pt) {
-        if (width != laidOutW || height != laidOutH || this.x != x || this.y != y) layout(x, y, width, height);
+                       double mx, double my, float pt, GraphEditor.Host host) {
+        var targets = Targets.read(host);
+        int totalHeight = 2 * ROW_H + TARGET_H * (1 + targets.outputs().size());
+        if (width != laidOutW || height != laidOutH || this.x != x || this.y != y || contentH != totalHeight) {
+            contentH = totalHeight;
+            layout(x, y, width, height);
+        }
         // 预览钉在页顶，扫描说明叠在预览框内，下方只剩控件区滚动。
         // The preview is pinned at the page top; the legend overlays the preview box and
         // only the controls below scroll.
@@ -128,11 +139,66 @@ public final class RadarScanPanel {
         g.enableScissor(x, viewportTop, x + w, viewportBottom);
         try {
             for (AbstractWidget widget : widgets) widget.render(g, (int) mx, (int) my, pt);
+            drawTargets(g, font, targets);
         } finally {
             g.disableScissor();
         }
         drawScrollbar(g);
         for (AbstractWidget widget : footer) widget.render(g, (int) mx, (int) my, pt);
+    }
+
+    /** 普通屏与 AR 的分配表都读宿主根图和服务端快照，草稿预览不改变实测值。
+     *  Both screens and AR read the root graph and server snapshot, independent of the preview draft. */
+    record Targets(NodeGraph root, List<ScopedNode> outputs, EvalSnapshot snapshot) {
+        static Targets read(GraphEditor.Host host) {
+            var root = host.getGraph();
+            var snapshot = host.isRunning() ? host.getCachedEvalSnapshot() : null;
+            return new Targets(root, TargetAssignment.outputs(root), snapshot == null ? EvalSnapshot.EMPTY : snapshot);
+        }
+
+        int entityId(ScopedNode output) {
+            int owner = output.ownerNodeId(), id = output.node().id;
+            // 3 号输出为实体编号。零表示未分配，结构的负编号有效。
+            // Pin 3 carries the entity ID. Zero is unassigned and negative structure IDs are valid.
+            float value = owner == -1 ? snapshot.get(id, 3) : snapshot.getSub(owner, id, 3);
+            return Float.isFinite(value) ? (int) value : 0;
+        }
+
+        String ownerName(ScopedNode output) {
+            var owner = root.findNode(output.ownerNodeId());
+            return owner == null || owner.displayText == null ? "" : owner.displayText.strip();
+        }
+    }
+
+    private void drawTargets(GuiGraphics g, Font font, Targets targets) {
+        int top = viewportTop + 2 * ROW_H - scroll;
+        int right = x + contentW - 3;
+        var theme = EditorTheme.get();
+        var outputs = targets.outputs();
+        if (top + TARGET_H > viewportTop && top < viewportBottom) {
+            var heading = Component.translatable(RADAR + "target_outputs", outputs.size());
+            var entity = Component.translatable(RADAR + "target_entity");
+            g.drawString(font, heading, x + 3, top + 3, theme.textBright(), false);
+            g.drawString(font, entity, right - font.width(entity), top + 3, theme.textBright(), false);
+        }
+        top += TARGET_H;
+        int first = Math.max(0, (viewportTop - top) / TARGET_H);
+        for (int i = first; i < outputs.size(); i++) {
+            int rowY = top + i * TARGET_H;
+            if (rowY >= viewportBottom) break;
+            var output = outputs.get(i);
+            int owner = output.ownerNodeId();
+            String scope = owner == -1 ? Component.translatable(RADAR + "target_main").getString()
+                : Component.translatable(RADAR + "target_owner", owner).getString() + " " + targets.ownerName(output);
+            String label = "#" + output.node().id + "  " + scope;
+            int id = targets.entityId(output);
+            String entity = id == 0 ? "—" : Integer.toString(id);
+            int entityX = right - font.width(entity);
+            if ((i & 1) == 0) g.fill(x, rowY, x + contentW, rowY + TARGET_H, theme.insetBg());
+            g.drawString(font, EditorSettingsChrome.fit(font, label, entityX - x - 8), x + 3, rowY + 3,
+                theme.text(), false);
+            g.drawString(font, entity, entityX, rowY + 3, id == 0 ? theme.textMuted() : theme.textBright(), false);
+        }
     }
 
     /** 扫描说明叠在预览框内（左下角、半透明底），调参时与画面同屏。 / The scan legend
@@ -164,12 +230,13 @@ public final class RadarScanPanel {
         previewBaseY = y;
         viewportTop = y + PREVIEW_H + 14;
         viewportBottom = y + height - 24;
-        contentH = 2 * ROW_H;
         scrollMax = Math.max(0, contentH - (viewportBottom - viewportTop));
         scroll = Math.clamp(scroll, 0, scrollMax);
         contentW = width - (scrollMax > 0 ? 8 : 0);
         widgets.clear();
-        focused = null;
+        // 增删目标导致重新布局时，保留正在编辑的输入框。
+        // Keep the active field when target changes resize the list.
+        if (footer.contains(focused)) focus(null);
         sbDrag = false;
 
         int cy = viewportTop - scroll;

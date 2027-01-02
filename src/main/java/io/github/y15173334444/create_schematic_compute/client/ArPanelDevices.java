@@ -8,13 +8,11 @@ import io.github.y15173334444.create_schematic_compute.client.editor.RadarSettin
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.MonitorBeView;
-import io.github.y15173334444.create_schematic_compute.graph.MusicMonitorTargets;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.network.AmplifierSettingsPacket;
 import io.github.y15173334444.create_schematic_compute.network.MonitorSettingsPacket;
 import io.github.y15173334444.create_schematic_compute.network.RadarSettingsPacket;
 import io.github.y15173334444.create_schematic_compute.network.RadarVisualSettingsPacket;
-import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -24,7 +22,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
-import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -89,7 +86,7 @@ final class ArPanelDevices {
             tag.putBoolean("hud", monitor.isHudMode());
             tag.putFloat("virtual", monitor.getVirtualImageScale());
         } else if (amplifier() != null) {
-            tag.putInt("audio", amplifier.monitoredNode());
+            tag.putLong("audio", amplifier.monitoredKey());
         }
         return tag;
     }
@@ -119,7 +116,7 @@ final class ArPanelDevices {
             radar.visual = new RadarVisualSettingsPacket(pos, Math.clamp(tag.getInt("style"), 0, 1),
                 Math.clamp(tag.getInt("scale"), 1, 32), number(tag, "x"), number(tag, "y"), number(tag, "z"));
         } else if (tag.contains("audio")) {
-            amplifier.audio = new AmplifierSettingsPacket(pos, tag.getInt("audio"));
+            amplifier.audio = new AmplifierSettingsPacket(pos, tag.getLong("audio"));
         }
     }
 
@@ -201,25 +198,12 @@ final class ArPanelDevices {
     }
 
     private final class Amplifier implements AmplifierMonitorSource {
-        private static final int AUTO = -1;
         private AmplifierSettingsPacket audio;
 
-        @Override public List<Candidate> candidates() {
-            return MusicMonitorTargets.musicCandidates(host.getGraph()).stream().map(n -> {
-                String name = n.song == null ? "" : n.song.songName;
-                return new Candidate(n.id, name.isBlank()
-                    ? I18n.get("gui.create_schematic_compute.amplifier.monitor_untitled") : name);
-            }).toList();
-        }
-
-        @Override public int monitoredNode() { return audio.nodeId(); }
-        @Override public int effectiveNodeId() {
-            var node = MusicMonitorTargets.resolve(host.getGraph(), monitoredNode(), AUTO);
-            return node == null ? AUTO : node.id;
-        }
-        @Override public void pickAuto() { pick(AUTO); }
-        @Override public void pick(int id) {
-            send.accept(new AmplifierSettingsPacket(host.getBlockPos(), id));
+        @Override public GraphEditor.Host host() { return host; }
+        @Override public long monitoredKey() { return audio.nodeKey(); }
+        @Override public void pick(long nodeKey) {
+            send.accept(new AmplifierSettingsPacket(host.getBlockPos(), nodeKey));
         }
     }
 

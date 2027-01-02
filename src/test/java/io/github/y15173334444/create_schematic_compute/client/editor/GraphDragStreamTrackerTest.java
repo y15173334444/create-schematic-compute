@@ -56,6 +56,26 @@ class GraphDragStreamTrackerTest {
         }
     }
 
+    @Test
+    void displayPreviewShowsAllScopesAndRestoresEachNode() {
+        var graph = new NodeGraph();
+        var root = graph.addNode(NodeType.TEXT, 0, 0);
+        var owner = graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        owner.subGraph = new NodeGraph();
+        var child = owner.subGraph.addNode(NodeType.TEXT, 0, 0);
+        assertEquals(root.id, child.id);
+        tr.storeRemoteDrag(pkt(-1, Entry.displayLayout(root.id, .1f, .2f)));
+        tr.storeRemoteDrag(pkt(owner.id, Entry.displayLayout(child.id, .7f, .8f), Entry.pos(child.id, 20, 30)));
+        now = STEP;
+        assertTrue(tr.beginDisplayFrame(graph));
+        assertEquals(.1f, root.layoutX);
+        assertEquals(.7f, child.layoutX);
+        assertEquals(0f, child.x);
+        tr.endFrame(graph);
+        assertEquals(.5f, root.layoutX);
+        assertEquals(.5f, child.layoutX);
+    }
+
     // 发送侧 / Send side
 
     @Test

@@ -1196,15 +1196,15 @@ Pitch Ladder appears in Monitor HUD mode with a running snapshot. Pitch shifts t
 ## 79. 封装 / Encapsulation
 
 - **枚举名 / Type**: `ENCAPSULATION` · 稳定 id: `encapsulation`
-- **接口 / Interface**: 0 入 in → 0 出 out
+- **接口 / Interface** 由子图输入、输出节点决定 / Dynamic inputs and outputs defined by child ports
 
 **说明（中文）**
 
-封装：把一组节点打包成带动态引脚的单节点——输入/输出引脚由内部 ENCAP_INPUT / ENCAP_OUTPUT 的数量与名字决定；双击进入子图编辑，可导出为 .nbt 复用。子图内不允许再嵌套封装，导出时会剔除调试节点。只能在蓝图编辑器中新建。
+点击封装节点上的 ▶ 进入子图。点击工具栏的「← 主图」或按 Esc 返回主图。所有可编辑宿主默认支持一层封装。先接内线，父图引脚会自动显示浮点、向量或音频类型。灰色引脚暂时不能从外部接线。子图通过封装输入和输出通信，频道和红石节点留在主图。导出 .nbt 时会剔除调试节点。
 
 **Description (English)**
 
-Encapsulation: packs a group of nodes into a single node with dynamic pins — inputs/outputs mirror the inner ENCAP_INPUT/ENCAP_OUTPUT count and names. Double-click to enter the sub-graph; export to .nbt for reuse. Encapsulations cannot nest inside each other, and debug nodes are stripped on export. Creatable in the Blueprint editor only.
+Click ▶ on the encapsulation node to enter the subgraph. Click the toolbar’s back arrow or press Esc to return to the main graph. Editable hosts support one level of encapsulation by default. Wire the inside first to set each pin to float, vector or audio. Grey pins cannot accept outside wires. Use encapsulation ports to communicate and keep channels and redstone in the main graph. Exporting to .nbt strips debug nodes.
 
 ---
 
@@ -1215,11 +1215,11 @@ Encapsulation: packs a group of nodes into a single node with dynamic pins — i
 
 **说明（中文）**
 
-封装输入：只在封装子图内使用。它把父图上连到该封装节点第 i 个引脚的值作为 val 暴露给子图内部节点读取；其名字（<=32 字符）就是父图对应引脚的标签。
+在子图中，将封装输入接到需要信号的节点。第一个有明确类型的接收端决定类型，可同时接多个同型接收端。只直连封装输出时默认浮点，再接向量或音频接收端时直通线一起切换。输入名称会显示在父图上。
 
 **Description (English)**
 
-Encapsulation input: only inside a sub-graph. It exposes the value wired to the encapsulation's i-th pin as val for the inner nodes to read; its name (<=32 chars) labels that pin on the parent encapsulation.
+Connect this input to one or more internal consumers of the same type. The first typed consumer sets the type. A direct connection to an encapsulation output defaults to float and follows any typed consumer you add. The input name labels the parent pin.
 
 ---
 
@@ -1230,11 +1230,11 @@ Encapsulation input: only inside a sub-graph. It exposes the value wired to the 
 
 **说明（中文）**
 
-封装输出：只在封装子图内使用。它把子图内部某个值收集为该封装节点的第 i 个动态输出引脚；名字就是父图上的引脚标签，删除或重排它会牵动父图既有连线。
+封装输出跟随唯一的内部来源。把新线拖到已接线的输出上可直接换源。改名、重排和同型换源都保留外线。类型改变或断开来源时，会剪掉该口的外线，撤销时一起恢复。
 
 **Description (English)**
 
-Encapsulation output: only inside a sub-graph. It collects an inner value as the encapsulation's i-th dynamic output pin; its name labels the pin on the parent, and deleting or reordering it affects existing parent connections.
+The output follows one internal source. Drag another wire onto it to replace the source. Renaming, reordering and same-type replacements keep outside wires. Changing the type or disconnecting the source cuts those wires. Undo restores them.
 
 ---
 

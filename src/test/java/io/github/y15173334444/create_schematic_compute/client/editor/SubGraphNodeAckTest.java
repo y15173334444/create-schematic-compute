@@ -58,6 +58,12 @@ class SubGraphNodeAckTest implements GraphEditor.Host {
         var census = NodeAdmission.census(server);
         editor.setNodeFilter(BlockNodeAllowances.BLUEPRINT::allows);
         editor.enterSubGraph(parent);
+        // 宿主 resize 后会再次设置名单。 / Hosts reapply the roster on resize.
+        editor.setNodeFilter(BlockNodeAllowances.BLUEPRINT::allows);
+        assertFalse(editor.nodeFilter.test(NodeType.ENCAPSULATION));
+        assertFalse(editor.nodeFilter.test(NodeType.REDSTONE_IN));
+        assertFalse(editor.nodeFilter.test(NodeType.BUS_IN));
+        assertTrue(editor.nodeFilter.test(NodeType.ADD));
         for (var type : List.of(NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT)) {
             assertTrue(editor.nodeFilter.test(type));
             drop(type);

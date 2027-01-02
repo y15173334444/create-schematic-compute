@@ -1,5 +1,8 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.MusicMonitorTargets;
+import net.minecraft.client.resources.language.I18n;
+
 import java.util.List;
 
 /**
@@ -11,33 +14,43 @@ import java.util.List;
  */
 public interface AmplifierMonitorSource {
 
-    /** 一行候选：MUSIC 节点 id 与曲名。 / One candidate row: the MUSIC node id and song name.
-     *  @param nodeId 节点 id / the node id
-     *  @param label 行显示名 / the row label */
-    record Candidate(int nodeId, String label) {}
+    /** 作用域键区分同号曲目。 / The scoped key distinguishes equal local IDs. */
+    record Candidate(long key, String label) {}
 
-    /** 监听候选（图内 MUSIC 节点，y 升序、id 决胜）；列表顺序即「自动」的目标顺序。
-     *  The candidates (MUSIC nodes, y ascending with an id tie-break); the list order is the
-     *  auto target's order.
-     *  @return 候选 / the candidates */
-    List<Candidate> candidates();
+    GraphEditor.Host host();
 
-    /** 设置里记着的监听目标（自动 = 负数，具体值见实现；悬空编号也原样给出）。
-     *  The target the setting holds (auto = negative, see the implementation; dangling ids
-     *  come through as-is).
-     *  @return 设置值 / the setting */
-    int monitoredNode();
+    /** 普通屏和 AR 共用标题。 / Shared by the regular screen and AR. */
+    static String songLabel(int owner, String name) {
+        return owner == -1 ? name : "[" + I18n.get("node.create_schematic_compute.encapsulation")
+            + " #" + owner + "] " + name;
+    }
 
-    /** 实际生效的节点 id（自动或悬空回落的解析结果）；没有 MUSIC 节点时 &lt; 0。
-     *  The effectively monitored node id (auto or the dangling fallback); &lt; 0 with no
-     *  MUSIC node.
-     *  @return 生效 id / the effective id */
-    int effectiveNodeId();
+    /** 设置包不经过图操作队列。等封装和曲目都有正式编号才允许点选。
+     *  Settings bypass the graph op queue. Offer a row only once both IDs are confirmed. */
+    default List<Candidate> candidates() {
+        var editor = host().getEditor();
+        return MusicMonitorTargets.musicCandidates(host().getGraph()).stream()
+            .filter(s -> editor == null || (!editor.awaitingNodeId(-1, s.ownerNodeId())
+                && !editor.awaitingNodeId(s.ownerNodeId(), s.node().id)))
+            .map(s -> {
+                String name = s.node().song == null ? "" : s.node().song.songName;
+                if (name.isBlank()) name = I18n.get("gui.create_schematic_compute.amplifier.monitor_untitled");
+                return new Candidate(s.key(), songLabel(s.ownerNodeId(), name));
+            }).toList();
+    }
+
+    /** 原设置，悬空时也保留。 / Keep the saved pin even when dangling. */
+    long monitoredKey();
+
+    /** 实际监听的键，-1 表示无曲目。 / Effective key, or -1 if there is no song. */
+    default long effectiveKey() {
+        var node = MusicMonitorTargets.resolve(host().getGraph(), monitoredKey(), -1);
+        return node == null ? -1 : node.key();
+    }
 
     /** 选「自动（图最上方）」。 / Picks auto (the graph's topmost node). */
-    void pickAuto();
+    default void pickAuto() { pick(-1); }
 
-    /** 指定一个 MUSIC 节点。 / Pins a MUSIC node.
-     *  @param nodeId 节点 id / the node id */
-    void pick(int nodeId);
+    /** 指定一首曲目。 / Pin one song. */
+    void pick(long nodeKey);
 }

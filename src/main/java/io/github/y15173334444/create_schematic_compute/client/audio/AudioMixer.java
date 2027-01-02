@@ -53,6 +53,7 @@ public final class AudioMixer {
         double step;            // 每输出帧前进量（变调）
         float gainL, gainR;
         long startFrame;        // 起音的全局输出帧
+        long onsetTick;         // 按服务端时间计算的起音刻 / onset on the server timeline
         long tag;               // 来源标签（世界播放 = 音响坐标 asLong）/ source tag (world = speaker pos.asLong)
         boolean listener;       // 试听声部（编辑器，无坐标）/ audition voice (editor, position-less)
     }
@@ -162,6 +163,20 @@ public final class AudioMixer {
     public synchronized long scheduleAtFrame(long absoluteFrame, float[] sample, int srcRate,
                                              double pitchRatio, float gainL, float gainR,
                                              long sourceTag, boolean listener, float[] waveLut) {
+        return scheduleAtFrame(absoluteFrame, sample, srcRate, pitchRatio, gainL, gainR,
+            sourceTag, listener, waveLut, Long.MIN_VALUE);
+    }
+
+    // 按原始延迟换算采样帧，再取所在游戏刻。客户端迟到校正只调整本机落点。
+    // Quantize the original delay to samples, then take its tick. Lateness affects local placement only.
+    static long onsetTick(long dispatchGameTick, float delaySeconds) {
+        long delayFrames = Math.round(Math.max(0f, delaySeconds) * SAMPLE_RATE);
+        return dispatchGameTick + delayFrames / (SAMPLE_RATE / 20);
+    }
+
+    synchronized long scheduleAtFrame(long absoluteFrame, float[] sample, int srcRate,
+                                     double pitchRatio, float gainL, float gainR,
+                                     long sourceTag, boolean listener, float[] waveLut, long onsetTick) {
         if (sample == null || sample.length < 2) return renderedFrames;
         if (gainL == 0f && gainR == 0f) return renderedFrames;
         if (voices.size() >= MAX_VOICES) {
@@ -181,6 +196,7 @@ public final class AudioMixer {
         v.gainL = gainL * density;
         v.gainR = gainR * density;
         v.startFrame = Math.max(renderedFrames, absoluteFrame);
+        v.onsetTick = onsetTick;
         v.tag = sourceTag;
         v.listener = listener;
         voices.add(v);
@@ -188,9 +204,9 @@ public final class AudioMixer {
     }
 
     /**
-     * 清除某来源<b>尚未起音</b>的声部（停止标记语义）：已起音的声部自然衰减不受影响——
+     * 按本地游标清除某来源<b>尚未起音</b>的声部（无服务端时钟的调度）：已起音的声部自然衰减不受影响——
      * 停止要安静的是「还没响的」，而不是掐断正在响的尾巴。
-     * Cancel a source's <b>not-yet-started</b> voices (stop-marker semantics): voices already
+     * Use the local cursor for <b>not-yet-started</b> voices without a server clock: voices already
      * sounding keep their natural release — a stop silences the future, not the ringing present.
      *
      * @param sourceTag 来源标签（世界播放 = 音响坐标 {@code BlockPos.asLong()}） / the source tag
@@ -199,6 +215,14 @@ public final class AudioMixer {
     public synchronized int cancelFuture(long sourceTag) {
         int before = voices.size();
         voices.removeIf(v -> !v.listener && v.tag == sourceTag && v.startFrame > renderedFrames);
+        return before - voices.size();
+    }
+
+    /** 世界音响按服务端起音刻清理旧队列。同刻旧音也取消，已混出的声音自然衰减。
+     *  A world stop drops pending notes due at or after its tick. Already mixed voices ring out. */
+    public synchronized int cancelFuture(long sourceTag, long stopTick) {
+        int before = voices.size();
+        voices.removeIf(v -> !v.listener && v.tag == sourceTag && v.onsetTick >= stopTick && v.pos == 0);
         return before - voices.size();
     }
 

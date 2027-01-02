@@ -18,9 +18,13 @@ import java.util.ArrayDeque;
  * @param kind         指令类型（复用 NodeType.ROTATE/MOVE/WAIT）/ command kind
  * @param value        ROTATE=度、MOVE=米、WAIT=tick / degrees, meters, or ticks
  * @param rpm          指令级输出转速；0 = 回落输入轴转速 / command-level RPM; 0 = fall back to input shaft
+ * @param ownerNodeId 发令节点所属封装，主图为 -1 / source scope, -1 at root
  * @param sourceNodeId 入队节点 ID（完成脉冲回写目标）/ enqueueing node id (done-pulse target)
  */
-public record MotionCommand(NodeType kind, float value, float rpm, int sourceNodeId) {
+public record MotionCommand(NodeType kind, float value, float rpm, int sourceNodeId, int ownerNodeId) {
+    public MotionCommand(NodeType kind, float value, float rpm, int sourceNodeId) {
+        this(kind, value, rpm, sourceNodeId, -1);
+    }
 
     /** 栈容量上限（防高频触发无限积压）。 Max stack depth (anti-flood). */
     public static final int MAX_STACK = 64;
@@ -31,13 +35,15 @@ public record MotionCommand(NodeType kind, float value, float rpm, int sourceNod
         t.putFloat("v", value);
         t.putFloat("r", rpm);
         t.putInt("src", sourceNodeId);
+        if (ownerNodeId >= 0) t.putInt("owner", ownerNodeId);
         return t;
     }
 
     public static MotionCommand load(CompoundTag t) {
         NodeType kind = NodeType.BY_ID.get(t.getString("k"));
         if (kind == null) kind = NodeType.WAIT;
-        return new MotionCommand(kind, t.getFloat("v"), t.getFloat("r"), t.getInt("src"));
+        return new MotionCommand(kind, t.getFloat("v"), t.getFloat("r"), t.getInt("src"),
+            t.contains("owner") ? t.getInt("owner") : -1);
     }
 
     /** 栈序列化/恢复辅助。 Stack list (de)serialisation helpers. */

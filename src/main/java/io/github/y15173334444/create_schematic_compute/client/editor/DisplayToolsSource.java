@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.MonitorScreenGeometry;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -111,25 +112,30 @@ public interface DisplayToolsSource {
      *  @return 是否有拖拽被取消 / whether a drag was cancelled */
     boolean cancelLayerDrag();
 
-    /** 当前选中的元素节点 id；-1 = 无。 / The selected element's node id; -1 = none.
-     *  @return 节点 id / node id */
-    int selectedLayerId();
+    /** 保留原组件引用，提交草稿时可跟随临时 ID 回执。 / Keep the original target through ID remaps. */
+    ScopedNode selectedLayer();
+
+    /** 选中元素的所属封装，主图为 -1。 / Selected layer's owner, -1 for the root. */
+    int selectedLayerOwner();
 
     /** 元素是否被队友占用（软锁）。 / Whether a teammate holds the element (soft lock).
+     *  @param owner 所属封装 / owning encapsulation
      *  @param nodeId 节点 id / node id
      *  @return 是否被占用 / locked or not */
-    boolean layerLocked(int nodeId);
+    boolean layerLocked(int owner, int nodeId);
 
     /** 元素的显示缩放；节点不在时为 1。 / The element's display scale; 1 when the node is gone.
+     *  @param owner 所属封装 / owning encapsulation
      *  @param nodeId 节点 id / node id
      *  @return 缩放 / scale */
-    float layerScale(int nodeId);
+    float layerScale(int owner, int nodeId);
 
     /** 元素的显示旋转（度）；节点不在时为 0。 / The element's display rotation in degrees; 0
      *  when the node is gone.
+     *  @param owner 所属封装 / owning encapsulation
      *  @param nodeId 节点 id / node id
      *  @return 旋转 / rotation */
-    float layerRotation(int nodeId);
+    float layerRotation(int owner, int nodeId);
 
     /**
      * 改元素的缩放/旋转：null = 不改该字段。{@code ship} 为 false 时只改本地值（拖动滑块期间的
@@ -137,10 +143,10 @@ public interface DisplayToolsSource {
      * <p>Sets an element's scale/rotation; null leaves that field alone. With {@code ship}
      * false only the local value changes (live preview while a slider moves); true also ships
      * the layout op.</p>
-     * @param nodeId 节点 id / node id
+     * @param target 原图层 / original layer
      * @param scale 新缩放或 null / new scale or null
      * @param rotation 新旋转或 null / new rotation or null
      * @param ship 是否发包 / whether to ship
      */
-    void setLayerScaleRotation(int nodeId, Float scale, Float rotation, boolean ship);
+    void setLayerScaleRotation(ScopedNode target, Float scale, Float rotation, boolean ship);
 }

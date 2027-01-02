@@ -3,7 +3,8 @@ package io.github.y15173334444.create_schematic_compute.client.renderer;
 import io.github.y15173334444.create_schematic_compute.client.GeometryConstants;
 import io.github.y15173334444.create_schematic_compute.blocks.MonitorBlock;
 import io.github.y15173334444.create_schematic_compute.blocks.MonitorBlockEntity;
-import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.client.MonitorLayers;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
@@ -18,7 +19,7 @@ import net.minecraft.world.phys.AABB;
 import org.joml.Quaternionf;
 
 import java.lang.reflect.Field;
-import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,8 +63,14 @@ public class MonitorBlockEntityRenderer implements BlockEntityRenderer<MonitorBl
         }
     }
 
-    private final java.util.WeakHashMap<MonitorBlockEntity, java.util.HashMap<Integer, CachedImageMesh>>
+    private final java.util.WeakHashMap<MonitorBlockEntity, java.util.HashMap<Long, CachedImageMesh>>
         imageMeshCache = new java.util.WeakHashMap<>();
+
+    private final java.util.WeakHashMap<MonitorBlockEntity, MonitorLayers> layerCache = new java.util.WeakHashMap<>();
+
+    private List<ScopedNode> layers(MonitorBlockEntity be) {
+        return layerCache.computeIfAbsent(be, ignored -> new MonitorLayers()).backToFront(be.getNodeGraph());
+    }
 
     private static final Field STARTED_BUILDERS, FIXED_BUFFERS, SHARED_BUFFER, LAST_SHARED_TYPE;
     static {
@@ -90,8 +97,9 @@ public class MonitorBlockEntityRenderer implements BlockEntityRenderer<MonitorBl
         if (be == null || be.getNodeGraph() == null) return;
         // HUD 模式：玻璃面板 + 内容直接绘制（见 renderHud——纯官方接口，无离屏 FBO）
         // HUD mode: glass panel + content drawn directly (see renderHud — official interfaces, no FBO)
-        if (be.hudMode) { HudRenderer.renderHud(be, poseStack, buffer); return; }
-        if (be.getNodeGraph().nodes.isEmpty()) return;
+        var layers = layers(be);
+        if (be.hudMode) { HudRenderer.renderHud(be, poseStack, buffer, layers); return; }
+        if (layers.isEmpty()) return;
 
         // Read server-authoritative evaluation snapshot (synced via ClientboundGraphEvalPacket).
         // When not running, snapshot is null — display-only nodes (IMAGE, TEXT) still render,
@@ -100,13 +108,6 @@ public class MonitorBlockEntityRenderer implements BlockEntityRenderer<MonitorBl
         // DATA 节点和信号驱动 IMAGE 偏移需跳过。
         var snapshot = be.getCachedEvalSnapshot();
         boolean evalAvailable = be.isRunning() && snapshot != null;
-
-        boolean hasContent = false;
-        for (var n : be.getNodeGraph().nodes)
-            if (n.type == NodeType.TEXT || n.type == NodeType.DATA
-                || n.type == NodeType.IMAGE || n.type == NodeType.IMAGE_SEQUENCE)
-                { hasContent = true; break; }
-        if (!hasContent) return;
 
         float hw = be.screenWidth * 0.5f;
         float hh = be.screenLength * 0.5f;
@@ -152,16 +153,42 @@ public class MonitorBlockEntityRenderer implements BlockEntityRenderer<MonitorBl
         addThickLine(sceneBuf, m, r, t, r, b, 0.01, 0.0005f, BR, BG, BB, 1f);
         addThickLine(sceneBuf, m, r, b, l, b, 0.01, 0.0005f, BR, BG, BB, 1f);
         addThickLine(sceneBuf, m, l, b, l, t, 0.01, 0.0005f, BR, BG, BB, 1f);
-        // Collect IMAGE/IMAGE_SEQUENCE nodes and sort by layerIndex (back→front)
-        var imgNodes = new java.util.ArrayList<GraphNode>();
-        for (var n : be.getNodeGraph().nodes) {
-            if (n.type == NodeType.IMAGE || n.type == NodeType.IMAGE_SEQUENCE) imgNodes.add(n);
-        }
-        imgNodes.sort((n1, n2) -> Integer.compare(n1.layerIndex, n2.layerIndex));
-        for (var n : imgNodes) {
+        // 同一画布按图层顺序提交。切回图片前冲刷文字，重新获取画笔，避免跨类型覆盖顺序颠倒。
+        // Draw on one plane. Flush text and reacquire the pixel buffer when switching back to images.
+        boolean pendingText = false;
+        for (var layer : layers) {
+            var n = layer.node();
+            if (n.type == NodeType.HUD_PITCH_LADDER) continue;
+            if (n.type == NodeType.TEXT || n.type == NodeType.DATA) {
+                float nx = cx + n.layoutX * cw;
+                float ny = cy - n.layoutY * ch;
+                if (n.type == NodeType.DATA && !evalAvailable) continue; // need eval output / 需要评估输出
+                String str = n.type == NodeType.DATA
+                    ? String.format("%.1f", snapshot.input(be.getNodeGraph(), layer, 0))
+                    : n.displayText;
+                if (str.isEmpty()) continue;
+                int color = n.textColor != 0 ? n.textColor : (n.type == NodeType.DATA ? 0xFF88FF88 : 0xFFCCCCCC);
+                float s = GeometryConstants.FONT_BLOCK_SCALE * n.displayScale;
+                poseStack.pushPose();
+                float fw = font.width(str), fh = 10f;
+                poseStack.translate(nx + fw * s / 2f, ny - fh * s / 2f, 0f);
+                poseStack.mulPose(Axis.ZP.rotationDegrees(-n.displayRotation));
+                poseStack.scale(s, -s, s);
+                poseStack.translate(-fw / 2f, -fh / 2f, 0);
+                font.drawInBatch(str, 0, 0, color, false,
+                    poseStack.last().pose(), buffer, Font.DisplayMode.NORMAL, 0, 0xF000F0);
+                poseStack.popPose();
+                pendingText = true;
+                continue;
+            }
+            if (pendingText) {
+                flushTextNoCull(buffer, null, null, 0f);
+                sceneBuf = buffer.getBuffer(MonitorRenderTypes.SCREEN_PIXEL);
+                pendingText = false;
+            }
             // X/Y/rotation signal offsets (0 when not running / 未运行时为 0)
-            float ox = evalAvailable ? be.getNodeGraph().getInputValue(n.id, 0, snapshot.outputs()) : 0;
-            float oy = evalAvailable ? be.getNodeGraph().getInputValue(n.id, 1, snapshot.outputs()) : 0;
+            float ox = evalAvailable ? snapshot.input(be.getNodeGraph(), layer, 0) : 0;
+            float oy = evalAvailable ? snapshot.input(be.getNodeGraph(), layer, 1) : 0;
             float msX = n.params.length > 0 ? n.params[0] : 0.01f;
             float msY = n.params.length > 1 ? n.params[1] : 0.01f;
             float rotScale = n.params.length > 2 ? n.params[2] : 1f;
@@ -173,14 +200,14 @@ public class MonitorBlockEntityRenderer implements BlockEntityRenderer<MonitorBl
             int[] pixels = n.imagePixels;
             int rotPin = n.type == NodeType.IMAGE_SEQUENCE ? 3 : 2;
             if (n.type == NodeType.IMAGE_SEQUENCE) {
-                int frameIdx = evalAvailable ? Math.round(be.getNodeGraph().getInputValue(n.id, 2, snapshot.outputs())) : 0;
+                int frameIdx = evalAvailable ? Math.round(snapshot.input(be.getNodeGraph(), layer, 2)) : 0;
                 if (n.imageSequenceFrames != null && !n.imageSequenceFrames.isEmpty()) {
                     frameIdx = Math.max(0, Math.min(frameIdx, n.imageSequenceFrames.size() - 1));
                     pixels = n.imageSequenceFrames.get(frameIdx);
                 }
             }
             if (pixels == null || pixels.length != n.imageWidth * n.imageHeight) continue;
-            float rotInput = evalAvailable ? be.getNodeGraph().getInputValue(n.id, rotPin, snapshot.outputs()) : 0;
+            float rotInput = evalAvailable ? snapshot.input(be.getNodeGraph(), layer, rotPin) : 0;
             float effectiveRot = n.displayRotation + rotInput * rotScale;
             // Clamp the TOP-LEFT anchor so the rotated bounding box stays inside the content
             // area. layoutX/Y is the top-left corner (matching the editor's draw/drag/hit-test),
@@ -203,7 +230,7 @@ public class MonitorBlockEntityRenderer implements BlockEntityRenderer<MonitorBl
             float nx = cx + cpx * cw;
             float ny = cy - cpy * ch;
             poseStack.pushPose();
-            poseStack.translate(nx + halfW, ny - halfH, -n.layerIndex * 0.00001f);
+            poseStack.translate(nx + halfW, ny - halfH, 0f);
             poseStack.mulPose(Axis.ZP.rotationDegrees(-effectiveRot));
             poseStack.translate(-halfW, halfH, 0);
             var m2 = poseStack.last().pose();
@@ -211,15 +238,15 @@ public class MonitorBlockEntityRenderer implements BlockEntityRenderer<MonitorBl
             // P1-4 (allocation-only ruling): the per-pixel scan only happens on cache
             // invalidation; per frame we merely emit the cached vertices.
             var perBe = imageMeshCache.computeIfAbsent(be, k -> new java.util.HashMap<>());
-            CachedImageMesh mesh = perBe.get(n.id);
-            int gen = be.getNodeGraph().graphGeneration;
+            CachedImageMesh mesh = perBe.get(layer.key());
+            int gen = ScopedNode.graph(be.getNodeGraph(), layer.ownerNodeId()).graphGeneration;
             if (mesh == null || mesh.generation != gen || mesh.pixels != pixels
                 || mesh.pixelVersion != n.imagePixelsVersion
                 || mesh.w != n.imageWidth || mesh.h != n.imageHeight
                 || mesh.scale != n.displayScale) {
                 mesh = new CachedImageMesh(gen, pixels, n.imagePixelsVersion, n.imageWidth, n.imageHeight,
                     n.displayScale, MonitorClipMath.buildImageMesh(pixels, n.imageWidth, n.imageHeight, cell));
-                perBe.put(n.id, mesh);
+                perBe.put(layer.key(), mesh);
             }
             float[] verts = mesh.verts;
             for (int vi = 0; vi < verts.length; vi += 6) {
@@ -229,36 +256,7 @@ public class MonitorBlockEntityRenderer implements BlockEntityRenderer<MonitorBl
             poseStack.popPose();
         }
 
-        // ── Text (uses font's own RenderType, sort by layerIndex back→front) ──
-        var textNodes = new java.util.ArrayList<GraphNode>();
-        for (var n : be.getNodeGraph().nodes) {
-            if (n.type == NodeType.TEXT || n.type == NodeType.DATA) textNodes.add(n);
-        }
-        textNodes.sort((n1, n2) -> Integer.compare(n1.layerIndex, n2.layerIndex));
-        for (var n : textNodes) {
-            float nx = cx + n.layoutX * cw;
-            float ny = cy - n.layoutY * ch;
-            if (n.type == NodeType.DATA && !evalAvailable) continue; // need eval output / 需要评估输出
-            String str = n.type == NodeType.DATA
-                ? String.format("%.1f", be.getNodeGraph().getInputValue(n.id, 0, snapshot.outputs()))
-                : n.displayText;
-            if (str.isEmpty()) continue;
-            int color = n.textColor != 0 ? n.textColor : (n.type == NodeType.DATA ? 0xFF88FF88 : 0xFFCCCCCC);
-            float s = GeometryConstants.FONT_BLOCK_SCALE * n.displayScale;
-            poseStack.pushPose();
-            float fw = font.width(str), fh = 10f;
-            poseStack.translate(nx + fw * s / 2f, ny - fh * s / 2f, -n.layerIndex * 0.00001f);
-            poseStack.mulPose(Axis.ZP.rotationDegrees(-n.displayRotation));
-            poseStack.scale(s, -s, s);
-            poseStack.translate(-fw / 2f, -fh / 2f, 0);
-            font.drawInBatch(str, 0, 0, color, false,
-                poseStack.last().pose(), buffer, Font.DisplayMode.NORMAL, 0, 0xF000F0);
-            poseStack.popPose();
-        }
-
-        // ── Flush font with NO_CULL (border + pixels are flushed by endBatch) ──
-        // 3D 模式不锚定（文字直接画屏幕，深度正常）——传 null 走无锚定路径。
-        flushTextNoCull(buffer, null, null, 0f);
+        if (pendingText) flushTextNoCull(buffer, null, null, 0f);
 
         poseStack.popPose();
     }
@@ -366,20 +364,7 @@ public class MonitorBlockEntityRenderer implements BlockEntityRenderer<MonitorBl
         // HUD 模式：玻璃始终可渲染（内容可为空），包围盒覆盖玻璃体积（面板大于方块时必做）
         // HUD mode: the glass always renders (content may be empty); the box must cover it
         if (be.hudMode) return HudRenderer.hudGlassAabb(be);
-        if (be.getNodeGraph() == null || be.getNodeGraph().nodes.isEmpty()) {
-            return AABB.INFINITE;
-        }
-        boolean hasDisplayContent = false;
-        for (var n : be.getNodeGraph().nodes) {
-            if (n.type == NodeType.TEXT || n.type == NodeType.DATA
-                || n.type == NodeType.IMAGE || n.type == NodeType.IMAGE_SEQUENCE) {
-                hasDisplayContent = true;
-                break;
-            }
-        }
-        if (!hasDisplayContent) {
-            return AABB.INFINITE;
-        }
+        if (layers(be).isEmpty()) return AABB.INFINITE;
 
         // screenX/Z offset rotated by block facing (same as renderer)
         float fx = be.screenX, fz = be.screenZ, fy = be.screenY;

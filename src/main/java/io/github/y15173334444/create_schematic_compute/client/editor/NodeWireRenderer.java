@@ -45,24 +45,31 @@ final class NodeWireRenderer {
         // One batch for the whole A=2 section: every wire quad accumulates into the same
         // gui batch with a single endBatch at the end (the PERF-2 follow-on, viable after
         // the §3.8 audit — the per-fill auto endBatch ~50k/frame was the measured cost).
+        var offsets = WireGeometry.fanOffsets(graph, zoom);
         batch.begin(g);
-        for(var c : graph.connections) {
+        for(var c : graph.storedConnections()) {
             GraphNode fn = graph.findNode(c.fromId);
             GraphNode tn = graph.findNode(c.toId);
             if(fn==null||tn==null) continue;
             // 锚点取自 WireGeometry（命中与渲染同源）/ anchors from WireGeometry (shared with hit-testing)
-            var from = WireGeometry.fromAnchor(fn, c.fromPin, zoom);
-            var to = WireGeometry.toAnchor(tn, c.toPin, zoom);
+            boolean inactive = graph.isInactiveConnection(c);
+            var from = WireGeometry.fromAnchor(fn, c, inactive, zoom);
+            var to = WireGeometry.toAnchor(tn, c, inactive, zoom);
+            var offset = inactive ? offsets.get(c) : null;
             float wx1 = from.x(), wx2 = to.x();
             // cull: both endpoints outside viewport edge
-            if ((wx1 < vpLeft && wx2 < vpLeft) || (wx1 > vpRight && wx2 > vpRight)) continue;
+            if (offset == null && ((wx1 < vpLeft && wx2 < vpLeft) || (wx1 > vpRight && wx2 > vpRight))) continue;
             float wy1 = from.y(), wy2 = to.y();
-            if ((wy1 < vpTop && wy2 < vpTop) || (wy1 > vpBottom && wy2 > vpBottom)) continue;
+            if (offset == null && ((wy1 < vpTop && wy2 < vpTop) || (wy1 > vpBottom && wy2 > vpBottom))) continue;
             // 连线根由吸附的节点原点派生（抖动治理 JIT-1）：与引脚圆同点，拖动时锁死不爬。
             // Wire roots derive from the snapped node origins (jitter fix JIT-1): the same
             // point as the pin circles, no crawling during drags.
             float x1 = ScreenTransform.anchorX(c2sX, fn, from, zoom), y1 = ScreenTransform.anchorY(c2sY, fn, from, zoom);
             float x2 = ScreenTransform.anchorX(c2sX, tn, to, zoom), y2 = ScreenTransform.anchorY(c2sY, tn, to, zoom);
+            if (inactive) {
+                bezier(batch, zoom, x1, y1, x2, y2, NodeRenderer.CPE(), true, offset);
+                continue;
+            }
             // 连线按声明载荷类型三态着色（音频青/向量品红/浮点金；两端取音频或向量优先级高的）
             // Wires tint by declared payload type (teal=audio, magenta=vector, gold=float;
             // the higher-priority end wins).
@@ -71,7 +78,7 @@ final class NodeWireRenderer {
             if (wt == PinType.AUDIO || wt2 == PinType.AUDIO) wt = PinType.AUDIO;
             else if (wt == PinType.VEC3 || wt2 == PinType.VEC3) wt = PinType.VEC3;
             bezier(batch, zoom, x1, y1, x2, y2, wt == PinType.AUDIO ? NodeRenderer.CWA()
-                : wt == PinType.VEC3 ? NodeRenderer.CV() : NodeRenderer.CW());
+                : wt == PinType.VEC3 ? NodeRenderer.CV() : NodeRenderer.CW(), false, null);
         }
         batch.end();
     }
@@ -95,7 +102,7 @@ final class NodeWireRenderer {
         PinType source = NodeRenderer.displayedOutputType(graph, fn, wireFromPin);
         batch.begin(g);
         bezier(batch, zoom, x1, y1, x2, y2, source == PinType.AUDIO ? NodeRenderer.CWA()
-            : source == PinType.VEC3 ? NodeRenderer.CV() : NodeRenderer.CWD());
+            : source == PinType.VEC3 ? NodeRenderer.CV() : NodeRenderer.CWD(), false, null);
         batch.end();
     }
 
@@ -121,21 +128,25 @@ final class NodeWireRenderer {
      *     zoom 1 下的斜线观感从「行阶梯增厚」变为精确描边。</li>
      * </ol>
      */
-    private void bezier(Batch batch, float zoom, float x1, float y1, float x2, float y2, int c) {
+    private void bezier(Batch batch, float zoom, float x1, float y1, float x2, float y2, int c, boolean dashed,
+                        WireGeometry.Pt offset) {
         int sw = screen.width, sh = screen.height;
-        if (Math.max(x1, x2) < -1f || Math.min(x1, x2) > sw + 1f
-            || Math.max(y1, y2) < -1f || Math.min(y1, y2) > sh + 1f) return;
+        // 分开的曲线不再单调。用扩展包围盒裁剪，保留可能进入视口的弧顶。
+        // Fanned curves need not be monotone. Cull by expanded bounds to retain a visible apex.
+        float ox = offset == null ? 0 : Math.abs(offset.x()), oy = offset == null ? 0 : Math.abs(offset.y());
+        if (Math.max(x1, x2) + ox < -1f || Math.min(x1, x2) - ox > sw + 1f
+            || Math.max(y1, y2) + oy < -1f || Math.min(y1, y2) - oy > sh + 1f) return;
         float t0 = 0f, t1 = 1f;
-        if (Math.min(x1, x2) < -1f) {
+        if (offset == null && Math.min(x1, x2) < -1f) {
             if (x1 < x2) t0 = Math.max(t0, crossT(x1, x2, -1f, true)); else t1 = Math.min(t1, crossT(x1, x2, -1f, true));
         }
-        if (Math.max(x1, x2) > sw + 1f) {
+        if (offset == null && Math.max(x1, x2) > sw + 1f) {
             if (x1 < x2) t1 = Math.min(t1, crossT(x1, x2, sw + 1f, true)); else t0 = Math.max(t0, crossT(x1, x2, sw + 1f, true));
         }
-        if (Math.min(y1, y2) < -1f) {
+        if (offset == null && Math.min(y1, y2) < -1f) {
             if (y1 < y2) t0 = Math.max(t0, crossT(y1, y2, -1f, false)); else t1 = Math.min(t1, crossT(y1, y2, -1f, false));
         }
-        if (Math.max(y1, y2) > sh + 1f) {
+        if (offset == null && Math.max(y1, y2) > sh + 1f) {
             if (y1 < y2) t1 = Math.min(t1, crossT(y1, y2, sh + 1f, false)); else t0 = Math.max(t0, crossT(y1, y2, sh + 1f, false));
         }
         if (t1 <= t0) return;
@@ -148,6 +159,9 @@ final class NodeWireRenderer {
         // Steps come off a 16px-bucketed chord (jitter batch 1): a 1px endpoint step cannot
         // change the step count, so the wire never re-samples wholesale mid-drag.
         int steps = Math.max(6, Math.min(48, (int) (((int) chord / 16 * 16) * 0.15f)));
+        // 虚线按可见弦长分段，奇数段保证首尾都着色。整条曲线仍可剪线。
+        // Dash the visible chord in an odd number of segments to paint both ends. The entire curve is hittable.
+        if (dashed) steps = Math.clamp((int) ((chord + 2 * (ox + oy)) / 8) | 1, 3, 255);
         float half = wireHalfWidth(zoom);
         float px = ax, py = ay;
         for (int i = 1; i <= steps; i++) {
@@ -155,7 +169,11 @@ final class NodeWireRenderer {
             // 曲线取点与命中同源 / curve sampling shared with hit-testing
             float nx = WireGeometry.bezierX(x1, x2, t);
             float ny = WireGeometry.bezierY(y1, y2, t);
-            batch.quad(px, py, nx, ny, half, c);
+            if (offset != null) {
+                nx += WireGeometry.fan(offset.x(), t);
+                ny += WireGeometry.fan(offset.y(), t);
+            }
+            if (!dashed || (i & 1) != 0) batch.quad(px, py, nx, ny, half, c);
             px = nx; py = ny;
         }
     }

@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
+import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.FormulaParser;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeConnection;
@@ -161,7 +162,8 @@ public class NodeRenderer {
     Boolean panelToolbarBottom;
     boolean toolbarAtBottom() { return panelToolbarBottom != null ? panelToolbarBottom : isToolbarBottom(); }
     /** 工具栏按钮行 Y（渲染与命中单源）。/ Toolbar button-row Y (single source for render + hit). */
-    public static int toolbarBtnY(int height) { return isToolbarBottom() ? height - 22 : 2; }
+    public static int toolbarBtnY(int height) { return toolbarBtnY(height, isToolbarBottom()); }
+    static int toolbarBtnY(int height, boolean bottom) { return bottom ? height - 22 : 2; }
 
     public static void toggleToolbarBottom() { toolbarBottom = !isToolbarBottom(); saveToolbarBottom(); }
 
@@ -234,6 +236,7 @@ public class NodeRenderer {
     }
 
     static String nodeTitle(GraphNode node) {
+        if (node.isPlaceholder()) return I18n.get("gui.create_schematic_compute.missing_node", node.placeholderTypeId());
         if (node.type == NodeType.CUSTOM) {
             var spec = io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry.get(node.customId);
             if (spec != null) return CustomNodeText.title(spec);
@@ -336,7 +339,10 @@ public class NodeRenderer {
      *  This frame's drop poses per spawning node (scale + pivot; the library drop animation,
      *  written by GraphEditor every frame). */
     public java.util.Map<Integer, NodeLibraryDrag.SpawnPose> spawnPoses = java.util.Collections.emptyMap();
-    public io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot evalSnapshot = io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY;
+    public EvalSnapshot evalSnapshot = EvalSnapshot.EMPTY;
+    /** 每帧按当前画布取一次快照视图，供仅接收本地节点编号的控件使用。
+     *  Scope the snapshot once per frame for widgets that only see local node IDs. */
+    private EvalSnapshot localSnapshot = EvalSnapshot.EMPTY;
     /** 当前渲染的封装子图节点 ID（-1 = 主图）。用于从 EvalSnapshot 读取子图 debugTime。
      *  Current encap node ID being rendered (-1 = main graph). Used to read sub-graph debugTime from EvalSnapshot. */
     public int currentEncapId = -1;
@@ -388,6 +394,7 @@ public class NodeRenderer {
                              Map<Integer, Boolean> flipflopStates,
                              Map<Integer, String> lockedNodes) {
         customHints.beginFrame();
+        localSnapshot = evalSnapshot == null ? EvalSnapshot.EMPTY : evalSnapshot.forOwner(currentEncapId);
         expandedNodeIds = editNodeIds != null ? editNodeIds : java.util.Collections.emptySet();
         nodeEditStatesById = editStates != null ? editStates : java.util.Collections.emptyMap();
         int w = screen.width, h = screen.height;
@@ -508,6 +515,10 @@ public class NodeRenderer {
         return type.paramNames.length > 0 || EXPAND_INDICATOR_TYPES.contains(type);
     }
 
+    static boolean hasExpandIndicator(GraphNode node) {
+        return !node.isPlaceholder() && hasExpandIndicator(node.type);
+    }
+
     /** PERF-1 文字 LOD 判定（纯逻辑面，headless 锚测）：zoom 达阈值或该节点展开编辑中
      *  才画「次要文字」（引脚标签 / encap 摘要）——阈值下 9px 标签渲染过小不可读，
      *  跳过即省逐 pin 的 I18n 查表与 {@code font.width} 测量。标题 / 警告 / 锁名 /
@@ -571,7 +582,7 @@ public class NodeRenderer {
             var bandPose = g.pose();
             bandPose.pushPose();
             bandPose.translate(0, by0, 0); // 带原点 = 引脚行之下（局部坐标）
-            customPaintCtx.bind(n, spec, graph, g, bx1 - bx0, bandH, zoom, detail, evalSnapshot,
+            customPaintCtx.bind(n, spec, graph, g, bx1 - bx0, bandH, zoom, detail, localSnapshot,
                 System.currentTimeMillis());
             long start = System.nanoTime();
             try {
@@ -700,10 +711,15 @@ public class NodeRenderer {
         g.fill(0, 0, nodeW, localH, CN());
         // C=1: 节点头部（内缩 2 局部像素 = 边框总厚）
         g.fill(FRAME_INSET, FRAME_INSET, nodeW - FRAME_INSET, HH, CH());
-        drawStr(g, nodeTitle(n), TITLE_X, TITLE_Y, CNT());
+        if (n.isPlaceholder()) {
+            String title = EditorSettingsChrome.fit(Minecraft.getInstance().font, nodeTitle(n), nodeW - 2 * TITLE_X);
+            drawStr(g, title, TITLE_X, TITLE_Y, ERR());
+        } else {
+            drawStr(g, nodeTitle(n), TITLE_X, TITLE_Y, CNT());
+        }
         // 刀5:FORMULA spread 进度条(无数值,只有进度)/ knife 5: spread progress bar (no value shown)
-        if (n.type == NodeType.FORMULA && evalSnapshot != null) {
-            float prog = evalSnapshot.getFormulaSpread(n.id);
+        if (n.type == NodeType.FORMULA) {
+            float prog = localSnapshot.getFormulaSpread(n.id);
             if (prog != 0f) {
                 int barX = 4, barY = HH + 3, barW = nodeW - 8, barH = 3;
                 g.fill(barX, barY, barX + barW, barY + barH, 0xFF333340);
@@ -744,7 +760,7 @@ public class NodeRenderer {
             drawStr(g, "§c⚠", nodeW - 30, 4, ERR());
         }
         // C=2: 展开指示器
-        if (hasExpandIndicator(n.type)) {
+        if (hasExpandIndicator(n)) {
             drawStr(g, editing ? (n.type == NodeType.ENCAPSULATION ? "§b▶▶" : "§6▼") : (n.type == NodeType.ENCAPSULATION ? "§b▶" : "§7▶"), nodeW - 18, 4, CT);
         }
         // C=2: 封装节点体部摘要（detailText 门控：MessageFormat.format 每帧分配，低缩放不可读）
@@ -792,7 +808,7 @@ public class NodeRenderer {
                         Math.round(sx + nodeW * zoom), Math.round(sy + (editLocalY + viewH) * zoom));
                 }
                 try {
-                    io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.renderAt(g, 0, editLocalY, nodeW, n, editSt, zoom, lmx, lmy, flipflopStates, evalSnapshot);
+                    io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.renderAt(g, 0, editLocalY, nodeW, n, editSt, zoom, lmx, lmy, flipflopStates, localSnapshot);
                 } finally {
                     if (clipped) g.disableScissor();
                 }
@@ -813,7 +829,7 @@ public class NodeRenderer {
         }
         // C=3.7: 自定义节点体部带（公开 API 自绘缝，见 docs/addon-node-kit-plan.md §3）
         // C=3.7: custom-node body band (the public-API drawing seam, plan §3)
-        if (n.type == NodeType.CUSTOM) {
+        if (n.type == NodeType.CUSTOM && !n.isPlaceholder()) {
             paintCustomBand(g, n, graph, nodeW, sx, sy, zoom, detailText);
         }
         // C=4: 边框（pose 局部 1px：外框 + 内暗线）——屏幕宽度 = zoom 像素，与编辑区分割线
@@ -1136,7 +1152,7 @@ public class NodeRenderer {
         // 工具栏位置：顶部(默认，贴左上角)或底部。顶栏退役后三键直接贴 y=2。
         // Toolbar position: top (default, hugging the corner) or bottom. The top bar is
         // retired, so the three buttons sit at y=2 directly.
-        int btnY = toolbarAtBottom() ? height - 22 : 2;
+        int btnY = toolbarBtnY(height, toolbarAtBottom());
         // 关闭按钮（最左）
         int cX = 4, cW = 18;
         g.fill(cX, btnY, cX+cW, btnY+btnH, 0xFF4A3028);

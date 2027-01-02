@@ -263,9 +263,13 @@ class ArPanelMotionTest {
         assertEquals(.5f, mid.getFloat("x"));
         assertEquals(.75f, mid.getFloat("y"));
         assertEquals(3, mid.getInt("drop"));
+        var sibling = state.copy();
+        sibling.getCompound("display").putInt("owner", 12);
+        motion.accept(active(Kind.DISPLAY, .5f, sibling), CAMERA, 2 * FRAME);
+        assertSame(sibling, motion.sample(2 * FRAME).active().state());
         var released = state.copy();
         released.getCompound("display").putInt("drag", -1);
-        motion.accept(active(Kind.DISPLAY, .5f, released), CAMERA, 2 * FRAME);
-        assertSame(released, motion.sample(2 * FRAME).active().state());
+        motion.accept(active(Kind.DISPLAY, .5f, released), CAMERA, 3 * FRAME);
+        assertSame(released, motion.sample(3 * FRAME).active().state());
     }
 }

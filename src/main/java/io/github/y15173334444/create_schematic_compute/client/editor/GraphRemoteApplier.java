@@ -116,9 +116,7 @@ final class GraphRemoteApplier {
                 ? io.github.y15173334444.create_schematic_compute.graph.OpType.values()[op.paramIndex()]
                 : io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_CONN; // 旧回执无类型：按连线处理 / legacy receipts carry no type
             if (graph != null && refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_CONN) {
-                // The op carries the rejected ADD_CONN details — remove the local connection.
-                // For non-originator editors this is a no-op (they never applied it).
-                graph.removeConnection(op.fromId(), op.fromPin(), op.toId(), op.toPin());
+                ed.history.rejectWire(graph, op);
             } else if (refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE_REQUEST
                 && op.tempId() > 0) {
                 ed.onAddNodeRejected(op.tempId());
@@ -165,7 +163,7 @@ final class GraphRemoteApplier {
             if (n != null) n.expanded = true;
             // UI 半边（展开集合 + 编辑状态）只作用于当前正在编辑的同一作用域。
             // UI half (expanded set + edit states) only for the scope currently on screen.
-            if (sameScope && n != null && !ed.expandedNodeIds.contains(n.id)) {
+            if (sameScope && n != null && !n.isPlaceholder() && !ed.expandedNodeIds.contains(n.id)) {
                 ed.expandedNodeIds.add(n.id);
                 ed.nodeEditStatesById.put(n.id, NodeEditStateFactory.create(ed, n));
             }

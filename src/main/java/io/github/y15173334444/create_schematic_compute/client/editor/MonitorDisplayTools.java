@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import net.minecraft.client.gui.GuiGraphics;
 
 /**
@@ -45,16 +46,18 @@ public abstract class MonitorDisplayTools implements DisplayToolsSource, GraphEd
 
     @Override public boolean cancelLayerDrag() { return displayEditor.cancelLayerDrag(); }
 
-    @Override public int selectedLayerId() { return displayEditor.selectedLayerId(); }
+    @Override public ScopedNode selectedLayer() { return displayEditor.liveSelected(); }
 
-    @Override public boolean layerLocked(int nodeId) { return displayEditor.layerLocked(nodeId); }
+    @Override public int selectedLayerOwner() { return displayEditor.selectedLayerOwner(); }
 
-    @Override public float layerScale(int nodeId) { return displayEditor.layerScale(nodeId); }
+    @Override public boolean layerLocked(int owner, int nodeId) { return displayEditor.layerLocked(owner, nodeId); }
 
-    @Override public float layerRotation(int nodeId) { return displayEditor.layerRotation(nodeId); }
+    @Override public float layerScale(int owner, int nodeId) { return displayEditor.layerScale(owner, nodeId); }
 
-    @Override public void setLayerScaleRotation(int nodeId, Float scale, Float rotation, boolean ship) {
-        displayEditor.setLayerScaleRotation(nodeId, scale, rotation, ship);
+    @Override public float layerRotation(int owner, int nodeId) { return displayEditor.layerRotation(owner, nodeId); }
+
+    @Override public void setLayerScaleRotation(ScopedNode target, Float scale, Float rotation, boolean ship) {
+        displayEditor.setLayerScaleRotation(target, scale, rotation, ship);
     }
 
     @Override public boolean click(double mx, double my, int button) {

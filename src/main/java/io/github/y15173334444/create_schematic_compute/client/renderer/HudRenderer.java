@@ -4,6 +4,7 @@ import io.github.y15173334444.create_schematic_compute.client.GeometryConstants;
 import io.github.y15173334444.create_schematic_compute.blocks.MonitorBlock;
 import io.github.y15173334444.create_schematic_compute.blocks.MonitorBlockEntity;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
@@ -28,7 +29,7 @@ import static io.github.y15173334444.create_schematic_compute.client.renderer.Mo
 import static io.github.y15173334444.create_schematic_compute.client.renderer.MonitorClipMath.projectGlassCornersToCanvas;
 import static io.github.y15173334444.create_schematic_compute.client.renderer.MonitorClipMath.rotatedAabb;
 import java.lang.reflect.Field;
-import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -241,7 +242,8 @@ final class HudRenderer {
         return out;
     }
 
-    static void renderHud(MonitorBlockEntity be, PoseStack poseStack, MultiBufferSource buffer) {
+    static void renderHud(MonitorBlockEntity be, PoseStack poseStack, MultiBufferSource buffer,
+                          List<ScopedNode> layers) {
         float hw = be.screenWidth * 0.5f, hh = be.screenLength * 0.5f;
         var mc = Minecraft.getInstance();
         var font = mc.font;
@@ -468,15 +470,85 @@ final class HudRenderer {
         // dominant GC-jitter term on image walls).
         float[] scratchMaskImg = new float[8];
         float[] scratchPxQuad = new float[8];
-        var imgNodes = new ArrayList<GraphNode>();
-        for (var n : graph.nodes) {
-            if (n.type == NodeType.IMAGE || n.type == NodeType.IMAGE_SEQUENCE) imgNodes.add(n);
-        }
-        imgNodes.sort((n1, n2) -> Integer.compare(n1.layerIndex, n2.layerIndex));
-        for (var n : imgNodes) {
+        boolean pendingText = false;
+        for (var layer : layers) {
+            var n = layer.node();
+            if (n.type == NodeType.TEXT || n.type == NodeType.DATA) {
+                if (n.type == NodeType.DATA && !evalAvailable) continue; // 需评估输出
+                String str = n.type == NodeType.DATA
+                    ? String.format("%.1f", snapshot.input(graph, layer, 0))
+                    : n.displayText;
+                if (str.isEmpty()) continue;
+                int color = n.textColor != 0 ? n.textColor : (n.type == NodeType.DATA ? 0xFF88FF88 : 0xFFCCCCCC);
+                // 文字世界尺寸随虚像缩放（内容整体放大，merge-plan §3.4）
+                // Text world size follows the virtual-image scale (content grows as a whole, §3.4)
+                float s = GeometryConstants.FONT_BLOCK_SCALE * n.displayScale * vis;
+                // 画布定位：layout 左上角（所有组件贴画布，无玩家相机投影）
+                // Canvas positioning: layout top-left (all components on the panel canvas)
+                float nx = cx + n.layoutX * cw;
+                float ny = cy - n.layoutY * ch;
+                float fw = font.width(str), fh = 10f;
+                float rad = (float)Math.toRadians(-n.displayRotation);
+                float cosR = (float)Math.cos(rad), sinR = (float)Math.sin(rad);
+                float cxr = nx + fw * s / 2f, cyr = ny - fh * s / 2f; // 字符串中心（内容局部）
+                // 字符级 4 边形遮罩（AABB 快检）：逐字符旋转后 AABB 与遮罩 AABB 求交，
+                // 完全在玩家透过玻璃可见区域外的字符跳过（「hud 只在玻璃上显示」对文字
+                // 同样生效）。字符级 AABB 近似——遮罩边界处字符整画（可接受）。
+                // Per-glyph 4-gon mask (AABB quick reject): each glyph's rotated AABB vs
+                // the mask AABB — glyphs fully outside the region seen through the glass
+                // are skipped (the "HUD shows only on the glass" rule applies to text
+                // too). Glyph-level AABB approximation — boundary glyphs draw whole.
+                float adv = 0f;
+                var fontSet = hudFontSet(font);
+                var canvasM = poseStack.last().pose();
+                for (int ci = 0; ci < str.length(); ci++) {
+                    float cwCh = font.width(String.valueOf(str.charAt(ci)));
+                    float gx0 = nx + adv * s, gy0 = ny;
+                    float gx1 = gx0 + cwCh * s, gy1 = gy0 + fh * s;
+                    adv += cwCh;
+                    float[] ga = rotatedAabb(gx0, gy0, gx1, gy1, cxr, cyr, cosR, sinR);
+                    if (ga[2] <= maskAabb[0] || ga[0] >= maskAabb[2]
+                        || ga[3] <= maskAabb[1] || ga[1] >= maskAabb[3]) continue; // 字符在遮罩外
+                    // 手动字形 + 锚定（2026-08-24 方案 X）：charMat 复刻原 drawInBatch 的
+                    // 字符变换链（T(cxr,cyr)·R(-rot)·S(s,-s,s)·T(-fw/2+adv-cwCh,-fh/2)），
+                    // 字形 4 角经它 → 画布矩阵 → 锚定到玻璃深度 → textBuf。
+                    // Manual glyph + anchor (plan X): charMat replicates the original
+                    // drawInBatch character chain; glyph corners → canvas matrix →
+                    // anchored to the glass depth → textBuf.
+                    var charMat = new org.joml.Matrix4f()
+                        .translate(cxr, cyr, 0f)
+                        .rotateZ((float) Math.toRadians(-n.displayRotation))
+                        .scale(s, -s, s)
+                        .translate(-fw / 2f + adv - cwCh, -fh / 2f, 0f);
+                    emitTextGlyph(textBuf, fontSet, str.charAt(ci), canvasM, bobViewRot, emitMat,
+                        glassZ, charMat, maskQuad, color);
+                }
+                pendingText = true;
+                continue;
+            }
+            // HUD 两种缓冲都不写深度。文字上方有图形时先按顺序冲刷前一批，继续复用堆外内存。
+            // Neither HUD buffer writes depth. Finish each text run before the next graphic and reuse the bytes.
+            if (pendingText) {
+                drawDepthAnchored(canvasBuf);
+                drawTextAnchored(textBuf);
+                HUD_CANVAS_BYTES.clear();
+                HUD_TEXT_BYTES.clear();
+                canvasBuf = new BufferBuilder(HUD_CANVAS_BYTES,
+                    VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+                textBuf = new BufferBuilder(HUD_TEXT_BYTES,
+                    VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP);
+                pendingText = false;
+            }
+            if (n.type == NodeType.HUD_PITCH_LADDER) {
+                if (!evalAvailable) continue;
+                drawPitchLadder(n, be, poseStack, canvasBuf, textBuf, hw * vis, hh * vis, glassZ, bobViewRot, emitMat,
+                    maskQuad, font, snapshot.input(graph, layer, 0), snapshot.input(graph, layer, 1));
+                pendingText = true;
+                continue;
+            }
             // X/Y/rotation 信号偏移（未运行时为 0）
-            float ox = evalAvailable ? graph.getInputValue(n.id, 0, snapshot.outputs()) : 0;
-            float oy = evalAvailable ? graph.getInputValue(n.id, 1, snapshot.outputs()) : 0;
+            float ox = evalAvailable ? snapshot.input(graph, layer, 0) : 0;
+            float oy = evalAvailable ? snapshot.input(graph, layer, 1) : 0;
             float msX = n.params.length > 0 ? n.params[0] : 0.01f;
             float msY = n.params.length > 1 ? n.params[1] : 0.01f;
             float rotScale = n.params.length > 2 ? n.params[2] : 1f;
@@ -488,14 +560,14 @@ final class HudRenderer {
             int[] pixels = n.imagePixels;
             int rotPin = n.type == NodeType.IMAGE_SEQUENCE ? 3 : 2;
             if (n.type == NodeType.IMAGE_SEQUENCE) {
-                int frameIdx = evalAvailable ? Math.round(graph.getInputValue(n.id, 2, snapshot.outputs())) : 0;
+                int frameIdx = evalAvailable ? Math.round(snapshot.input(graph, layer, 2)) : 0;
                 if (n.imageSequenceFrames != null && !n.imageSequenceFrames.isEmpty()) {
                     frameIdx = Math.max(0, Math.min(frameIdx, n.imageSequenceFrames.size() - 1));
                     pixels = n.imageSequenceFrames.get(frameIdx);
                 }
             }
             if (pixels == null || pixels.length != n.imageWidth * n.imageHeight) continue;
-            float rotInput = evalAvailable ? graph.getInputValue(n.id, rotPin, snapshot.outputs()) : 0;
+            float rotInput = evalAvailable ? snapshot.input(graph, layer, rotPin) : 0;
             float effectiveRot = n.displayRotation + rotInput * rotScale;
             // 画布定位：左上角锚点 clamp（与 3D 模式一致：上界 1-2*bbHalf）；HUD 面板整幅无边框。
             // Canvas positioning: top-left anchor clamp (same as 3D mode). All components are
@@ -513,7 +585,7 @@ final class HudRenderer {
             float nx = cx + cpx * cw;
             float ny = cy - cpy * ch;
             poseStack.pushPose();
-            poseStack.translate(nx + halfW, ny - halfH, 0.001f - n.layerIndex * 0.00001f);
+            poseStack.translate(nx + halfW, ny - halfH, 0.001f);
             poseStack.mulPose(Axis.ZP.rotationDegrees(-effectiveRot));
             poseStack.translate(-halfW, halfH, 0);
             var m2 = poseStack.last().pose();
@@ -624,79 +696,6 @@ final class HudRenderer {
             }
             poseStack.popPose();
         }
-
-        // ── TEXT/DATA（layerIndex 排序，同世界渲染；y-up 无需镜像缩放） ──
-        var textNodes = new ArrayList<GraphNode>();
-        for (var n : graph.nodes) {
-            if (n.type == NodeType.TEXT || n.type == NodeType.DATA) textNodes.add(n);
-        }
-        textNodes.sort((n1, n2) -> Integer.compare(n1.layerIndex, n2.layerIndex));
-        for (var n : textNodes) {
-            if (n.type == NodeType.DATA && !evalAvailable) continue; // 需评估输出
-            String str = n.type == NodeType.DATA
-                ? String.format("%.1f", graph.getInputValue(n.id, 0, snapshot.outputs()))
-                : n.displayText;
-            if (str.isEmpty()) continue;
-            int color = n.textColor != 0 ? n.textColor : (n.type == NodeType.DATA ? 0xFF88FF88 : 0xFFCCCCCC);
-            // 文字世界尺寸随虚像缩放（内容整体放大，merge-plan §3.4）
-            // Text world size follows the virtual-image scale (content grows as a whole, §3.4)
-            float s = GeometryConstants.FONT_BLOCK_SCALE * n.displayScale * vis;
-            // 画布定位：layout 左上角（所有组件贴画布，无玩家相机投影）
-            // Canvas positioning: layout top-left (all components on the panel canvas)
-            float nx = cx + n.layoutX * cw;
-            float ny = cy - n.layoutY * ch;
-            float fw = font.width(str), fh = 10f;
-            float rad = (float)Math.toRadians(-n.displayRotation);
-            float cosR = (float)Math.cos(rad), sinR = (float)Math.sin(rad);
-            float cxr = nx + fw * s / 2f, cyr = ny - fh * s / 2f; // 字符串中心（内容局部）
-            // 字符级 4 边形遮罩（AABB 快检）：逐字符旋转后 AABB 与遮罩 AABB 求交，
-            // 完全在玩家透过玻璃可见区域外的字符跳过（「hud 只在玻璃上显示」对文字
-            // 同样生效）。字符级 AABB 近似——遮罩边界处字符整画（可接受）。
-            // Per-glyph 4-gon mask (AABB quick reject): each glyph's rotated AABB vs
-            // the mask AABB — glyphs fully outside the region seen through the glass
-            // are skipped (the "HUD shows only on the glass" rule applies to text
-            // too). Glyph-level AABB approximation — boundary glyphs draw whole.
-            float adv = 0f;
-            var fontSet = hudFontSet(font);
-            var canvasM = poseStack.last().pose();
-            for (int ci = 0; ci < str.length(); ci++) {
-                float cwCh = font.width(String.valueOf(str.charAt(ci)));
-                float gx0 = nx + adv * s, gy0 = ny;
-                float gx1 = gx0 + cwCh * s, gy1 = gy0 + fh * s;
-                adv += cwCh;
-                float[] ga = rotatedAabb(gx0, gy0, gx1, gy1, cxr, cyr, cosR, sinR);
-                if (ga[2] <= maskAabb[0] || ga[0] >= maskAabb[2]
-                    || ga[3] <= maskAabb[1] || ga[1] >= maskAabb[3]) continue; // 字符在遮罩外
-                // 手动字形 + 锚定（2026-08-24 方案 X）：charMat 复刻原 drawInBatch 的
-                // 字符变换链（T(cxr,cyr)·R(-rot)·S(s,-s,s)·T(-fw/2+adv-cwCh,-fh/2)），
-                // 字形 4 角经它 → 画布矩阵 → 锚定到玻璃深度 → textBuf。
-                // Manual glyph + anchor (plan X): charMat replicates the original
-                // drawInBatch character chain; glyph corners → canvas matrix →
-                // anchored to the glass depth → textBuf.
-                var charMat = new org.joml.Matrix4f()
-                    .translate(cxr, cyr, 0f)
-                    .rotateZ((float) Math.toRadians(-n.displayRotation))
-                    .scale(s, -s, s)
-                    .translate(-fw / 2f + adv - cwCh, -fh / 2f, 0f);
-                emitTextGlyph(textBuf, fontSet, str.charAt(ci), canvasM, bobViewRot, emitMat,
-                    glassZ, charMat, maskQuad, color);
-            }
-        }
-
-        // ── HUD_PITCH_LADDER（画布姿态仪：tan 透视刻度 + pitch 平移地平线 + roll 旋转，Phase 2） ──
-        if (evalAvailable) {
-            var hudNodes = new ArrayList<GraphNode>();
-            for (var n : graph.nodes) {
-                if (n.type == NodeType.HUD_PITCH_LADDER) hudNodes.add(n);
-            }
-            hudNodes.sort((n1, n2) -> Integer.compare(n1.layerIndex, n2.layerIndex));
-            for (var n : hudNodes) {
-                // 姿态仪画布随虚像缩放（内容整体放大，merge-plan §3.4）
-                // The ladder canvas follows the virtual-image scale (§3.4)
-                drawPitchLadder(n, be, poseStack, canvasBuf, textBuf, hw * vis, hh * vis, glassZ, bobViewRot, emitMat,
-                    maskQuad, maskAabb, font, snapshot.outputs());
-            }
-        }
         poseStack.popPose(); // 远处画布（×D）结束 / end of the far canvas (×D)
 
         // 深度锚定冲刷：绑定 hud_depth_anchor 着色器、写入 GlassNdcZ（玻璃面板中心
@@ -714,6 +713,22 @@ final class HudRenderer {
         poseStack.popPose(); // 面板 / panel
     }
 
+
+    // 每个活节点独立平滑，换图或删除后允许回收；不同图的同号节点不能互相插值。
+    // Smooth each live node independently. Replacement or removal releases its history.
+    private static final Map<GraphNode, float[]> attitudes = new java.util.WeakHashMap<>();
+
+    static float[] smoothAttitude(GraphNode node, float pitch, float roll) {
+        float[] value = attitudes.get(node);
+        if (value == null || Float.isNaN(value[0]) || Float.isNaN(value[1])) {
+            value = new float[]{pitch, roll};
+            attitudes.put(node, value);
+        } else {
+            value[0] += (pitch - value[0]) * 0.25f;
+            value[1] += (roll - value[1]) * 0.25f;
+        }
+        return value;
+    }
 
     /** 姿态仪画布（2026-08-24 全新样式，细线 + 不透明 alpha=1——光影/Iris/Veil 会剔除
      *  半透明元素）：① 白色四段中空十字准星（固定画布中心，不随姿态移动/旋转）；
@@ -734,29 +749,29 @@ final class HudRenderer {
     static void drawPitchLadder(GraphNode n, MonitorBlockEntity be, PoseStack poseStack,
             BufferBuilder buf, BufferBuilder textBuf, float hw, float hh, float glassZ,
             org.joml.Matrix4f bobViewRot, org.joml.Matrix4f emitMat,
-            float[] maskQuad, float[] maskAabb, Font font,
-            java.util.Map<Integer, float[]> outputs) {
-        // 虚像缩放系数：姿态仪画布（hw/hh）已由调用方放大，标注字号需同乘（§3.4）
-        // Virtual-image scale: the caller already scaled the canvas (hw/hh); the
-        // degree-label size must scale with it (§3.4).
+            float[] maskQuad, Font font, float targetPitch, float targetRoll) {
         float vis = be.virtualImageScale;
-        float targetPitch = be.getNodeGraph().getInputValue(n.id, 0, outputs);
-        float targetRoll = be.getNodeGraph().getInputValue(n.id, 1, outputs);
-        // 姿态平滑：20Hz 数据 → 60fps 指数插值（真实 HUD 姿态仪连续平滑，不跳变）。
-        // Attitude smoothing: 20Hz data → 60fps exponential interpolation.
-        float pitch, roll;
-        if (Float.isNaN(be.smoothPitch) || Float.isNaN(be.smoothRoll)) {
-            be.smoothPitch = targetPitch; be.smoothRoll = targetRoll;
-            pitch = targetPitch; roll = targetRoll;
-        } else {
-            be.smoothPitch += (targetPitch - be.smoothPitch) * 0.25f;
-            be.smoothRoll += (targetRoll - be.smoothRoll) * 0.25f;
-            pitch = be.smoothPitch; roll = be.smoothRoll;
+        float[] attitude = smoothAttitude(n, targetPitch, targetRoll);
+        float pitch = attitude[0], roll = attitude[1];
+
+        // 位置以姿态仪中心为锚，默认 (0.5, 0.5) 保持原来的居中效果。遮罩也转入同一局部坐标。
+        // Center anchor preserves the default position. Transform the glass mask into the same local space.
+        float x = (n.layoutX * 2 - 1) * hw, yOffset = (1 - n.layoutY * 2) * hh;
+        float scale = Math.max(0.001f, n.displayScale);
+        float rotation = (float)Math.toRadians(-n.displayRotation);
+        float cos = (float)Math.cos(rotation), sin = (float)Math.sin(rotation);
+        maskQuad = maskQuad.clone();
+        for (int i = 0; i < maskQuad.length; i += 2) {
+            float dx = maskQuad[i] - x, dy = maskQuad[i + 1] - yOffset;
+            maskQuad[i] = (cos * dx + sin * dy) / scale;
+            maskQuad[i + 1] = (cos * dy - sin * dx) / scale;
         }
+        float[] maskAabb = polyAabb(maskQuad);
         float range = n.params.length > 0 ? Math.max(1f, Math.min(180f, n.params[0])) : 90f;
         float interval = n.params.length > 1 ? Math.max(1f, n.params[1]) : 5f;
-        var m = poseStack.last().pose();
-        float z = 0.001f - n.layerIndex * 0.00001f;
+        var m = new org.joml.Matrix4f(poseStack.last().pose())
+            .translate(x, yOffset, 0f).rotateZ(rotation).scale(scale, scale, 1f);
+        float z = 0.001f;
         double rad = Math.toRadians(roll);
         double cr = Math.cos(rad), sr = Math.sin(rad);
         // 样式常量（2026-08-24：细线 + 不透明）/ style constants (thin + opaque)

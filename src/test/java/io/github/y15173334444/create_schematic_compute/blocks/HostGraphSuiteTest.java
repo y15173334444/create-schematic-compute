@@ -82,6 +82,38 @@ class HostGraphSuiteTest {
     }
 
     @Test
+    void monitorChildChangesReachViewersAndStopClearsAllControllers() {
+        var block = be();
+        class Monitor extends StubSableDevice implements io.github.y15173334444.create_schematic_compute.network.CoalescedFullSync {
+            @Override public BlockEntity asBlockEntity() { return block; }
+            @Override public void requestFullSync() {}
+        }
+        var server = new GraphHost(new Monitor());
+        var client = graphHost();
+        var owner = server.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        owner.subGraph = new NodeGraph();
+        var layer = owner.subGraph.addNode(NodeType.TEXT, 0, 0);
+        var first = new CompoundTag();
+        server.saveHostNBT(first, null);
+        client.loadHostNBT(first, null, true);
+        layer.displayText = "inside";
+        owner.subGraph.bumpGeneration();
+        var updated = new CompoundTag();
+        server.saveHostNBT(updated, null);
+        assertEquals(first.getInt("hostGraphGen"), updated.getInt("hostGraphGen"));
+        client.loadHostNBT(updated, null, true);
+        assertEquals("inside", client.graph.findNode(owner.id).subGraph.findNode(layer.id).displayText);
+        server.runtimeState.pidState.put(1, 1f);
+        var sub = server.runtimeState.getOrCreateSubState(owner.id);
+        sub.pidState.put(1, 4f);
+        sub.flipflopStates.put(1, true);
+        server.clearPidState();
+        assertTrue(server.runtimeState.pidState.isEmpty());
+        assertTrue(sub.pidState.isEmpty());
+        assertTrue(sub.flipflopStates.get(1));
+    }
+
+    @Test
     @DisplayName("入会整图补齐同代际的子图修改，仍保护本地编辑 / join refreshes stale subgraphs without overwriting pending edits")
     void joinRefreshesOnlyAfterAnAcceptedReplacement() {
         var block = be();

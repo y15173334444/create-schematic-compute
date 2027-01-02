@@ -709,18 +709,9 @@ public class GraphHost {
      *  Full rebuild preserving all main-graph runtime state (pruned to alive nodes);
      *  applies the evaluator customizer. */
     public void recompileEvaluatorFull() {
-        Map<Integer, Float> savedPid = null;
-        Map<Integer, java.util.ArrayDeque<Float>> savedDelay = null;
-        Map<Integer, Boolean> savedFf = null;
-        Map<Integer, Integer> savedPulse = null;
-        Map<Integer, Float> savedDebugTime = null;
-        Map<Integer, RuntimeState.SubState> savedSubStates = null;
-        // 触发电平记忆必须跨重编译保留：编辑器里每次改动都会重编译，清掉 nodeEdge
-        // 会把"常高"触发误判为新上升沿 → 指令栈被反复入队（"输入指令后一直在转"）。
-        // Trigger-level memory must survive recompiles: every editor change recompiles,
-        // and wiping nodeEdge misjudges a held-high trigger as a NEW rising edge,
-        // re-enqueueing commands forever ("command never stops").
-        Map<Integer, Boolean> savedNodeEdge = null;
+        // 所有图直接保留权威运行态，别在重编译时清掉附属检查点。
+        // Keep authoritative maps across rebuilds, including addon checkpoints.
+        if (evaluator != null) evaluator.saveDebugTimes(runtimeState);
         // 发布者清理改吃不别名键集差集（known-open-issues 条目『频道释放依赖快照路径
         // （含别名死守卫）』）：lastBusOutKeys 与图对象无别名、diff 恒真；旧
         // lastEvaluatedGraph 别名 diff（oldGraph 与 graph 同对象、守卫恒空转）随字段退役。
@@ -732,16 +723,7 @@ public class GraphHost {
         var deletedNames = BusChannelHelper.deletedBusNames(graph, removedPublishers);
         if (!deletedNames.isEmpty()) BusChannelHelper.syncDeletedBusNames(deletedNames, pos(), lvl());
         unregisterRemovedBusOutNodes(removedPublishers);
-        if (evaluator != null) {
-            savedPid = new HashMap<>(runtimeState.pidState);
-            savedDelay = new HashMap<>(runtimeState.delayQueues);
-            savedFf = new HashMap<>(runtimeState.flipflopStates);
-            savedPulse = new HashMap<>(runtimeState.pulseTimers);
-            savedDebugTime = new HashMap<>(runtimeState.debugTime);
-            if (!runtimeState.subStates.isEmpty()) savedSubStates = new HashMap<>(runtimeState.subStates);
-            savedNodeEdge = new HashMap<>(runtimeState.nodeEdge);
-            runtimeState.clear();
-        }
+        pruneRuntimeStateToAlive();
         evaluator = new GraphEvaluator(graph);
         evaluator.setSignalBus(io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT);
         evaluator.setAudioBands(io.github.y15173334444.create_schematic_compute.network.AudioBands.PORT);
@@ -750,27 +732,7 @@ public class GraphHost {
         // rebuild (a dimension switch picks up the new values automatically).
         evaluator.setCustomLevel(lvl() instanceof net.minecraft.server.level.ServerLevel sl ? sl : null);
         evaluator.setCustomHostPos(pos());
-        if (savedSubStates != null) {
-            var aliveIds = new HashSet<Integer>();
-            for (var n : graph.nodes)
-                if (n.type == NodeType.ENCAPSULATION) aliveIds.add(n.id);
-            for (var entry : savedSubStates.entrySet())
-                if (aliveIds.contains(entry.getKey()))
-                    runtimeState.subStates.put(entry.getKey(), entry.getValue());
-        }
         evaluator.restoreSubState(runtimeState);
-        if (savedPid != null) runtimeState.pidState.putAll(savedPid);
-        if (savedNodeEdge != null) runtimeState.nodeEdge.putAll(savedNodeEdge);
-        if (savedDelay != null) runtimeState.delayQueues.putAll(savedDelay);
-        if (savedFf != null) runtimeState.flipflopStates.putAll(savedFf);
-        if (savedPulse != null) runtimeState.pulseTimers.putAll(savedPulse);
-        if (savedDebugTime != null && !savedDebugTime.isEmpty()) {
-            var alive = new HashSet<Integer>();
-            for (var n : graph.nodes) alive.add(n.id);
-            savedDebugTime.keySet().removeIf(k -> !RuntimeState.aliveStateKeys(alive).contains(k));
-            evaluator.restoreDebugTimes(savedDebugTime);
-        }
-        pruneRuntimeStateToAlive();
         lastGraphGeneration = graph.graphGeneration;
         if (evaluatorCustomizer != null) evaluatorCustomizer.accept(evaluator);
         if (BusChannelHelper.reRegisterChannels(graph, lastBusOutKeys, pos(), lvl())) {
@@ -783,64 +745,12 @@ public class GraphHost {
 
     /** 按当前图剪除已删除节点的运行时状态。 / Prune runtime state of removed nodes. */
     private void pruneRuntimeStateToAlive() {
-        var alive = new HashSet<Integer>();
-        for (var n : graph.nodes) alive.add(n.id);
-        runtimeState.pruneToAliveIds(alive);
+        runtimeState.pruneGraph(graph);
     }
 
-    /** 最小化重建（保留 debugTime，不搬其余运行时状态）。供 Monitor / SpeedProxy 使用。
-     *  跨重建保留 debugTime（DEBUG_SIGNAL_GEN 相位累加器），使频率发生模式在图编辑后
-     *  平滑继续；同时检测并注销已删除的 BUS_OUT 节点，防止已删除频道泄漏。
-     *  与 Full 的实质差异：不 clear/restore 主图运行时状态（映射原样留存，
-     *  末尾按存活节点剪除）。
-     *  Minimal rebuild (preserves debugTime, moves no other runtime state); used by
-     *  Monitor and SpeedProxy. Keeps the DEBUG_SIGNAL_GEN phase accumulator across
-     *  rebuilds so frequency-generate mode continues smoothly after graph edits, and
-     *  unregisters removed BUS_OUT nodes so deleted channels don't leak. The material
-     *  difference from Full: it never clears/restores the main-graph runtime maps —
-     *  they persist as-is and are pruned to alive nodes at the tail.
-     *  <p>自 SyncedGraphBlockEntity.recompileEvaluatorLight 移植（阶段 1 收敛）；
-     *  无求值器定制回调（该路径的宿主用不到）。
-     *  Ported from SyncedGraphBlockEntity.recompileEvaluatorLight (phase 1 convergence);
-     *  no evaluator customizer (that path's hosts never used one). */
+    /** 轻量宿主也保留子图状态。 / Lightweight hosts retain child state too. */
     public void recompileEvaluatorLight() {
-        // 销毁旧求值器前保存 debugTime / save debugTime before destroying the old evaluator
-        if (evaluator != null) evaluator.saveDebugTimes(runtimeState);
-        // 发布者清理改吃不别名键集差集（同 Full 路径口径）。
-        // Publisher cleanup rides the non-aliased key-set diff (same discipline as Full).
-        var removedPublishers = BusChannelHelper.removedPublisherKeys(graph, lastBusOutKeys);
-        var deletedNames = BusChannelHelper.deletedBusNames(graph, removedPublishers);
-        if (!deletedNames.isEmpty()) BusChannelHelper.syncDeletedBusNames(deletedNames, pos(), lvl());
-        // 注销自上次重编译以来已删除的 BUS_OUT 节点 / unregister BUS_OUT nodes removed since last recompile
-        unregisterRemovedBusOutNodes(removedPublishers);
-        evaluator = new GraphEvaluator(graph);
-        evaluator.setSignalBus(io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT);
-        evaluator.setAudioBands(io.github.y15173334444.create_schematic_compute.network.AudioBands.PORT);
-        // 自定义节点宿主注入（同 Full 路径——两路都要，未来 Light 宿主不重演「level 缺席」）。
-        // Custom-node host injection (same as the Full path — both paths, so future Light
-        // hosts never replay a "level absent" bug).
-        evaluator.setCustomLevel(lvl() instanceof net.minecraft.server.level.ServerLevel sl ? sl : null);
-        evaluator.setCustomHostPos(pos());
-        // 定制回调（encoderView / commandSink 等）必须在每条重建路径上重放——与 Full 一致；
-        // 只挂 Full 时，未来用 Light 的宿主会重演「ENCODER 恒 0」。
-        // The evaluator customizer must replay on EVERY rebuild path — same as Full;
-        // hanging it off Full only would re-run the "ENCODER pinned at 0" bug for any
-        // future Light host that carries a customizer.
-        if (evaluatorCustomizer != null) evaluatorCustomizer.accept(evaluator);
-        // 从 RuntimeState 恢复 debugTime，使频率模式相位保持 / restore debugTime so the phase persists
-        if (!runtimeState.debugTime.isEmpty()) evaluator.restoreDebugTimes(runtimeState.debugTime);
-        lastGraphGeneration = graph.graphGeneration;
-        // 保留积分状态（PID/ACCUMULATOR/INTEGRATOR），仅剪除已删除节点——编辑不再清空积分
-        // Preserve integral state, prune only removed nodes — edits no longer wipe integrals.
-        pruneRuntimeStateToAlive();
-        // 基于快照键的重新注册以保留频道所有权 / snapshot-key-based re-registration keeps channel ownership
-        if (BusChannelHelper.reRegisterChannels(graph, lastBusOutKeys, pos(), lvl())) {
-            needsFullSync = true;
-            markDirty();
-            pushBlockUpdate();
-        }
-        // 快照当前 BUS_OUT 键供下次重编译检测删除 / snapshot BUS_OUT keys for next recompile's removal detection
-        snapshotBusOutKeys();
+        recompileEvaluatorFull();
     }
 
     /** 注销上次重编译后已删除节点的 BUS_OUT / 私有发布节点（改名 = 旧名移除，占用与值随之释放）。
@@ -885,11 +795,11 @@ public class GraphHost {
     // ── 引擎间接管（继承线合并用）/ inter-engine adoption (inheritance-line merge) ──
 
     /**
-     * 吸收另一个引擎的状态：注销本图 BUS 通道 → 整体接管 graph/running → 清空运行时状态。
+     * 吸收另一个引擎的状态：注销本图 BUS 通道 → 整体接管图和各层运行态。
      * 由继承线（SyncedGraphBlockEntity）的 IMergeableBE.accept 在类型判定通过后调用；
      * 类型特定字段由宿主 BE 的 acceptTypeSpecific 钩子另行搬运，不经此方法。
      * Adopt another engine's state: unregister this graph's BUS channels, take over
-     * graph/running wholesale, clear runtime state. Called from the inheritance line's
+     * the graph and its scoped runtime state. Called from the inheritance line's
      * IMergeableBE.accept after the type check passes; type-specific fields are carried
      * by the host BE's acceptTypeSpecific hook, not here.
      *
@@ -900,8 +810,12 @@ public class GraphHost {
         // about to be replaced wholesale, so skipping this leaks references.
         unregisterBusChannels(graph);
         graph = src.graph;
+        if (src.evaluator != null) src.evaluator.saveDebugTimes(src.runtimeState);
         updateRunningState(src.running);
+        evaluator = null;
+        invalidateEvaluator();
         runtimeState.clear();
+        runtimeState.putAllFrom(src.runtimeState);
     }
 
     // ── 运行态收尾 / stop-running helper ──
@@ -1127,9 +1041,15 @@ public class GraphHost {
      *  Writes common fields (graph/running/runtime); type-specific data appended by host. */
     public void saveHostNBT(CompoundTag t, HolderLookup.Provider r) {
         t.put("graph", graph.save(r));
-        // 主图代际用于过滤重复推送。移动节点或修改子图时，它可能保持不变。
-        // Filter repeated pushes by root generation. Moves and subgraph edits can leave it unchanged.
+        // 显示器的旁观者也要收到子图画布变化。此计数仅用于过滤重复推送，不触发主图重编译。
+        // Include child edits in the monitor's update stamp without recompiling the root evaluator.
         t.putInt("hostGraphGen", graph.graphGeneration);
+        if (owner instanceof io.github.y15173334444.create_schematic_compute.network.CoalescedFullSync) {
+            int children = 0;
+            for (var n : graph.nodes)
+                if (n.type == NodeType.ENCAPSULATION && n.subGraph != null) children += n.subGraph.graphGeneration;
+            t.putInt("hostChildGen", children);
+        }
         t.putBoolean("running", running);
         t.put("runtime", runtimeState.save());
     }
@@ -1138,6 +1058,7 @@ public class GraphHost {
      *  The hostGraphGen (root generation) of the last successful load;
      *  MIN_VALUE = nothing loaded yet. */
     private int lastLoadedGraphGen = Integer.MIN_VALUE;
+    private int lastLoadedChildGen;
 
     /** 客户端面板初始/显式整图同步与已追踪的 BE 共享对象，避免同一 op 执行两次。
      *  A tracked client BE shares the panel's initial or explicit snapshot so ops apply once. */
@@ -1177,7 +1098,9 @@ public class GraphHost {
             // 普通推送（如雷达目标）同代际可跳过。入会前可能漏收操作，入会整图仍需读取。
             // Deduplicate ordinary pushes (e.g. radar targets). The join snapshot covers edits missed before joining.
             boolean joining = clientSide && t.hasUUID(GraphJoinPacket.DEVICE_ID_TAG);
-            boolean sameGeneration = tagGen != -1 && tagGen == lastLoadedGraphGen && graph != null && graphReady;
+            int childGen = t.getInt("hostChildGen");
+            boolean sameGeneration = tagGen != -1 && tagGen == lastLoadedGraphGen
+                && childGen == lastLoadedChildGen && graph != null && graphReady;
             if ((joining || !sameGeneration) && !owner.isGraphReplaceBlocked(pendingLocalOps)) {
                 // 阶段 1：判定收敛到 GraphHostOwner —— 原先此处与 SyncedGraphBlockEntity
                 // 各写一份，两线判定漂移会让客户端行为不一致。
@@ -1197,6 +1120,7 @@ public class GraphHost {
                 this.graphReady = true;
                 this.pendingLocalOps = 0;
                 this.lastLoadedGraphGen = tagGen;
+                this.lastLoadedChildGen = childGen;
                 if (clientSide) {
                     graph.bumpGeneration();
                     // 整图替换后续命开着编辑器的客户端 UI 对象态（选中表/拖动起点按 id
@@ -1214,7 +1138,8 @@ public class GraphHost {
                     // with the recorded generation at 0, freezing the old evaluator
                     // forever — bump + lastGraphGeneration = -1 forces next-tick recompile.
                     graph.bumpGeneration();
-                    lastGraphGeneration = -1;
+                    evaluator = null;
+                    invalidateEvaluator();
                 }
             }
         }
@@ -1233,6 +1158,7 @@ public class GraphHost {
             // subStates added with phase 0: the native line (Blueprint /
             // ProgramComputer / Radar) has always restored sub-graph state, and missing
             // it here zeroed every timing node inside an encapsulation on reload.
+            runtimeState.clear();
             runtimeState.putAllFrom(RuntimeState.load(t.getCompound("runtime")));
         }
         markDirty();
@@ -1268,7 +1194,10 @@ public class GraphHost {
     public boolean graphHasCycles() { return graph.hasCycles(); }
 
     /** @see GraphBlockEntity#clearPidState */
-    public void clearPidState() { runtimeState.pidState.clear(); }
+    public void clearPidState() {
+        runtimeState.pidState.clear();
+        for (var child : runtimeState.subStates.values()) child.pidState.clear();
+    }
 
     /** @see GraphBlockEntity#syncFlipflopStates */
     public void syncFlipflopStates(Map<Integer, Boolean> states) {

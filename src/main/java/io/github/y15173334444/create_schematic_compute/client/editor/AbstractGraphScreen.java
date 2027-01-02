@@ -468,12 +468,12 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
     }
     @Override public final boolean keyPressed(int key, int sc, int mod) {
         interacted = true;
-        if (tutorial.key(key, mod)) return true;
         if (key == 256) {
-            // 长按 Esc 的重复事件不能确认放弃。 / Holding Esc across the timeout cannot confirm discard.
-            if (escapeDown && closeWait.timedOut()) return true;
+            // 一次按下只退一层，也不能越过关屏超时确认。 / One press backs out one level, never past a discard prompt.
+            if (escapeDown) return true;
             escapeDown = true;
         }
+        if (tutorial.key(key, mod)) return true;
         if (closeWait.waiting()) return true;
         // 性能测试运行中吞掉全部键盘：Esc（256）只取消测试，不关屏；F9 在测试期间也失效。
         // While a perf test runs every key is swallowed: Esc (256) only cancels the test and
@@ -482,12 +482,12 @@ public abstract class AbstractGraphScreen extends Screen implements GraphEditor.
             if (key == 256) editor.perfBench.cancel(); // GLFW_KEY_ESCAPE
             return true;
         }
-        boolean toggle = !isPixelEditorOpen() && allowsIdleMode() && EditorKeys.matchesIdleToggle(key, editorMods());
+        boolean toggle = key != 256 && !isPixelEditorOpen() && allowsIdleMode() && EditorKeys.matchesIdleToggle(key, editorMods());
         return idle.keyPressed(key, System.nanoTime(), toggle) || handleKeyPressed(key, sc, mod);
     }
     @Override public final boolean keyReleased(int key, int sc, int mod) {
-        if (tutorial.keyUp(key)) return true;
         if (key == 256) escapeDown = false;
+        if (tutorial.keyUp(key)) return true;
         if (closeWait.waiting() || editor.perfBench.isRunning()) return true; // 与 keyPressed 同一把输入锁 / same input lock
         return idle.keyReleased(key, System.nanoTime()) || handleKeyReleased(key, sc, mod);
     }

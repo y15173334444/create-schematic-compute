@@ -138,7 +138,7 @@ class EncapSubRuntimePassthroughTest {
         assertEquals(1, f.sink().enqueued.size());
         // 宿主完成指令：sourceNodeId 置在顶层求值器 → 必须透传给子求值器
         // Host completes the command: the source id lands on the top evaluator → must reach the sub-evaluator
-        f.ev().setCompletedNodeId(f.mv().id);
+        f.ev().setCompletedNode(f.encap().id, f.mv().id);
         tick(f);
         var snap = f.ev().captureSnapshot();
         var subOut = snap.subOutputs().get(f.encap().id);
@@ -168,7 +168,7 @@ class EncapSubRuntimePassthroughTest {
 
         var ev = new GraphEvaluator(outer);
         ev.restoreSubState(new RuntimeState());
-        var transports = new HashMap<Integer, MusicTransport>();
+        var transports = new HashMap<Long, MusicTransport>();
         ev.setAudioTransports(transports);
         var seat = new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0);
 
@@ -177,11 +177,11 @@ class EncapSubRuntimePassthroughTest {
         // Without the runtime view the play edge is misjudged every tick → playFromHead
         // resets the cursor each tick; with the fix the transport advances monotonically.
         ev.evaluate(List.of(), Map.of(), DT, seat);
-        float h1 = transports.get(music.id).headTick();
+        float h1 = transports.get(ScopedNode.key(encap.id, music.id)).headTick();
         ev.evaluate(List.of(), Map.of(), DT, seat);
-        float h2 = transports.get(music.id).headTick();
+        float h2 = transports.get(ScopedNode.key(encap.id, music.id)).headTick();
         ev.evaluate(List.of(), Map.of(), DT, seat);
-        float h3 = transports.get(music.id).headTick();
+        float h3 = transports.get(ScopedNode.key(encap.id, music.id)).headTick();
         assertEquals(1f, h1, 0.0001f, "one NBS tick advanced after the first play");
         assertTrue(h2 > h1 && h3 > h2, "held-high play must advance the transport, not restart it (h2="
             + h2 + ", h3=" + h3 + ")");

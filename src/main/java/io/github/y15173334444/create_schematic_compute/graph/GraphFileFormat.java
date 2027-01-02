@@ -24,10 +24,9 @@ import net.minecraft.core.HolderLookup;
  * 不参与严格同型验证（节点级准入仍由白名单把门）。裸 {@code nodes} 键的整图标签
  * （手工文件）也按片段收编。
  *
- * <p><b>片段保真契约</b>：{@link #buildFragment} 采用 {@code adoptNode} 收编**原节点对象**
- * （{@code shallowCopyWithNewId} 会把 sortB+1 带到最前，破坏导出保真）——片段是只读快照，
- * 构建后立即序列化，不落回当前图。{@link #insertFragment} 侧的片段来自文件解析
- * （自有对象），就地换 id / 挪位安全。
+ * <p>片段使用独立节点和连线，保留原图层与子节点编号。选区内重新定型不能影响源图。
+ * Fragments own their nodes and wires, preserving layers and child ids. Inferring types
+ * inside a selection must never change the source graph.
  *
  * <p>The graph file format for the sidebar "Files" panel — parsing of the new
  * {@code <blocktype>+<data>.nbt} wrapper and of legacy encapsulation exports (released
@@ -145,25 +144,25 @@ public final class GraphFileFormat {
 
     /**
      * 从源图按节点集构建导出片段：调试节点剔除（沿旧封装导出口径），两端都在集内的连线
-     * 带稳定 pinId 复制（无 pinId 的旧线按索引）。节点对象原样收编（只读快照契约，见类注）。
+     * 带稳定 pinId 复制（无 pinId 的旧线按索引）。保留节点原始层次。
      * <p>Builds an export fragment from the source graph by node id set: debug nodes
      * excluded (the legacy encapsulation-export discipline), connections with both
      * endpoints inside the set copied with stable pinIds (legacy index-only wires by
-     * index). Node objects are adopted as-is (read-only snapshot contract, see class doc).
+     * index). Preserves node layers.
      */
     public static NodeGraph buildFragment(NodeGraph source, Set<Integer> nodeIds) {
         NodeGraph frag = new NodeGraph();
         for (GraphNode n : source.nodes) {
             if (!nodeIds.contains(n.id) || n.type.isDebug()) continue;
-            frag.adoptNode(n);
+            frag.adoptNode(n.copyForGraph());
             frag.nextNodeId = Math.max(frag.nextNodeId, n.id + 1);
         }
-        for (NodeConnection c : source.connections) {
+        for (NodeConnection c : source.storedConnections()) {
             if (!nodeIds.contains(c.fromId) || !nodeIds.contains(c.toId)) continue;
             if (frag.findNode(c.fromId) == null || frag.findNode(c.toId) == null) continue; // 调试节点剪除后的悬空线 / dangling after debug pruning
-            boolean added = (c.fromPinId != null && c.toPinId != null)
-                && frag.addConnectionWithPinIds(c.fromId, c.fromPinId, c.toId, c.toPinId);
-            if (!added) frag.addConnection(c.fromId, c.fromPin, c.toId, c.toPin); // pinId 解析失败回落索引（导出不丢线） / fall back to indices so exports never drop wires
+            // 不走接线即发布。导出不能改写频道声明，失效线同样保留原始身份。
+            // Avoid publishing while exporting. Inactive wires also keep both original identities.
+            frag.adoptConnection(c.withEndpointIds(c.fromId, c.toId));
         }
         return frag;
     }
@@ -236,13 +235,15 @@ public final class GraphFileFormat {
      * 片段准入预检（客户端 UX 快速反馈与服务端权威验证共用判据）。返回 null = 通过，
      * 否则拒绝原因。判据与 {@link NodeAdmission#violation} 同法：
      * <ul>
+     *   <li>逐层检查子图，拒绝当前无法校验的占位数据。</li>
      *   <li>逐节点类型面（{@code typeAdmission} 谓词 = 名单 ∪ 装载普查，调用方拼装）；</li>
      *   <li>{@code ENCAP_INPUT}/{@code ENCAP_OUTPUT} 仅按子图作用域判定，独立于主图名单和装载普查。</li>
      *   <li>customNodeId 卫生（仅 CUSTOM 哨兵可携带、CUSTOM 必须携带）+ D5 名单
      *       （注册 ∧ 名单 ∪ 装载普查；{@code rosterHostKey} 缺席按空名单 fail-closed）。</li>
      * </ul>
      * <p>Fragment admission pre-check (one criterion shared by the client's UX fast-path
-     * and the server's authoritative gate). Returns null on pass, else the refusal reason.
+     * and the server's authoritative gate). Rejects opaque placeholders at any depth.
+     * Returns null on pass, else the refusal reason.
      * Same shape as {@link NodeAdmission#violation}: per-node type plane (the
      * {@code typeAdmission} predicate = allowlist ∪ load census, assembled by the caller);
      * {@code ENCAP_INPUT}/{@code ENCAP_OUTPUT} only in subgraph scope, independently of
@@ -256,6 +257,9 @@ public final class GraphFileFormat {
                                                    boolean inSubGraph,
                                                    Set<String> loadTimeCustomIds) {
         for (GraphNode n : fragment.nodes) {
+            // 客户端的原始占位数据无法按当前节点定义校验，等提供方恢复后再导入。
+            // Opaque client data cannot be validated until the node definition is available.
+            if (n.isPlaceholder() || n.unknownTypeFallback) return "unavailable node type at " + n.id;
             boolean hasCid = n.customId != null && !n.customId.isEmpty();
             if (n.type == NodeType.CUSTOM) {
                 if (!hasCid) return "customNodeId absent on CUSTOM " + n.id;
@@ -272,6 +276,11 @@ public final class GraphFileFormat {
             String violation = NodeAdmission.typeViolation(n.type, inSubGraph,
                 typeAdmission != null && typeAdmission.test(n.type));
             if (violation != null) return violation;
+            if (n.subGraph != null) {
+                String nested = validateFragmentAdmission(n.subGraph, typeAdmission,
+                    rosterHostKey, true, loadTimeCustomIds);
+                if (nested != null) return nested;
+            }
         }
         return null;
     }

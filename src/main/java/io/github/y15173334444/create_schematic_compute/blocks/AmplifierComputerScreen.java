@@ -1,25 +1,22 @@
 package io.github.y15173334444.create_schematic_compute.blocks;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
+import io.github.y15173334444.create_schematic_compute.client.ArPanelMedia;
 import io.github.y15173334444.create_schematic_compute.client.editor.AbstractGraphScreen;
 import io.github.y15173334444.create_schematic_compute.client.editor.AmplifierMonitorSource;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
 import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
-import io.github.y15173334444.create_schematic_compute.graph.MusicMonitorTargets;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.network.AmplifierSettingsPacket;
 import io.github.y15173334444.create_schematic_compute.network.BlueprintTogglePacket;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -39,43 +36,25 @@ import java.util.Map;
  */
 public class AmplifierComputerScreen extends AbstractGraphScreen {
 
-    // ── Double-click tracking ──
-    private long lastClickTime = 0;
-    private int lastClickNodeId = -1;
+    private final ArPanelMedia mediaClick = new ArPanelMedia();
 
     /** 侧栏「监听音频」页的数据缝（页只读候选与目标；提交经设置包）。
      *  The Monitor Audio sidebar page's data seam (the page reads candidates and the target;
      *  submissions ride the settings packet). */
     private final AmplifierMonitorSource amplifierSource = new AmplifierMonitorSource() {
-        @Override public List<Candidate> candidates() {
-            var list = new ArrayList<Candidate>();
-            for (var n : MusicMonitorTargets.musicCandidates(getGraph()))
-                list.add(new Candidate(n.id, songLabel(n)));
-            return list;
-        }
+        @Override public GraphEditor.Host host() { return AmplifierComputerScreen.this; }
 
-        @Override public int monitoredNode() {
+        @Override public long monitoredKey() {
             var be = getBE();
             return be != null ? be.monitoredNode : AmplifierComputerBlockEntity.AUTO_MONITOR;
         }
 
-        @Override public int effectiveNodeId() {
-            var be = getBE();
-            int pinned = be != null ? be.monitoredNode : AmplifierComputerBlockEntity.AUTO_MONITOR;
-            GraphNode eff = AmplifierComputerBlockEntity.resolveMonitoredNode(getGraph(), pinned);
-            return eff != null ? eff.id : AmplifierComputerBlockEntity.AUTO_MONITOR;
-        }
-
-        @Override public void pickAuto() { pick(AmplifierComputerBlockEntity.AUTO_MONITOR); }
-
-        @Override public void pick(int nodeId) {
+        @Override public void pick(long nodeKey) {
             var be = getBE();
             if (be == null) return;
-            // 客户端字段即时反馈，权威值随块更新回推（静音钮同款随点随发）。
-            // The client field updates at once, the authoritative value rides the block
-            // update back (same apply-on-click contract as the mute switch).
-            be.monitoredNode = nodeId;
-            PacketDistributor.sendToServer(new AmplifierSettingsPacket(be.getBlockPos(), nodeId));
+            // 即时预览，服务端设置包回推校正。 / Preview immediately, reconcile with the server's settings packet.
+            be.monitoredNode = nodeKey;
+            PacketDistributor.sendToServer(new AmplifierSettingsPacket(be.getBlockPos(), nodeKey));
         }
     };
 
@@ -114,65 +93,23 @@ public class AmplifierComputerScreen extends AbstractGraphScreen {
 
     @Override public AmplifierMonitorSource amplifierMonitorSource() { return amplifierSource; }
 
-    /** 行显示名：曲名（NBS 元数据），空则「未命名曲目」。 / row label: the song name (NBS metadata), or "untitled". */
-    private static String songLabel(GraphNode n) {
-        String s = n.song != null ? n.song.songName : "";
-        return s.isBlank() ? I18n.get("gui.create_schematic_compute.amplifier.monitor_untitled") : s;
-    }
-
-    // ── 双击 MUSIC 节点 → NBS 编辑器 / double-click a MUSIC node → the NBS editor ──
-
     @Override
     protected boolean handleMouseClicked(double mx, double my, int btn) {
-        // 性能测试运行中：输入锁统一走基类（Esc=取消、其余吞掉），双击进 NBS 编辑器不得绕锁
-        // （否则测中切屏，测量直接作废）。
-        // While a perf test runs the base class owns the input lock (Esc cancels, everything
-        // else is swallowed); double-click-to-NBS-editor must not bypass it (a mid-test screen
-        // switch would void the measurement).
-        if (isPerfTestRunning()) return super.mouseClicked(mx, my, btn);
-        if (btn == 0 && getBE() != null) {
-            long now = System.currentTimeMillis();
-            GraphNode clicked = null;
-            float hitSx = 0, hitSy = 0;
-            for (var n : getBE().getNodeGraph().nodes) {
-                if (n.type != NodeType.MUSIC) continue;
-                float sx = editor.c2sX(n.x), sy = editor.c2sY(n.y);
-                float sw = GraphEditor.NW * editor.zoom;
-                float nh = (GraphEditor.HH + GraphEditor.PH * (n.inputs() + n.outputs())) * editor.zoom + 4;
-                if (mx >= sx && mx <= sx + sw && my >= sy && my <= sy + nh) {
-                    clicked = n; hitSx = sx; hitSy = sy; break;
-                }
-            }
-            if (clicked != null) {
-                // 展开指示器区域让给展开切换（与 MonitorScreen 同口径）
-                float ix = hitSx + (GraphEditor.NW - 22) * editor.zoom;
-                float iy = hitSy + 2 * editor.zoom;
-                float is = 12 * editor.zoom;
-                boolean onExpand = mx >= ix && mx <= ix + is && my >= iy && my <= iy + is;
-                if (!onExpand && clicked.id == lastClickNodeId && now - lastClickTime < 400) {
-                    openNbsEditor(clicked);
-                    lastClickNodeId = -1;
-                    return true;
-                }
-                if (!onExpand) { lastClickTime = now; lastClickNodeId = clicked.id; }
-                else { lastClickNodeId = -1; }
-            } else {
-                lastClickNodeId = -1;
-            }
-        }
+        mediaClick.beginPress();
         return super.handleMouseClicked(mx, my, btn);
+    }
+
+    /** 复用编辑器的当前画布命中、遮挡与软锁判定，跨图同号不构成双击。
+     *  Hit testing, occlusion and soft locks use the active canvas. Matching IDs across graphs never pair. */
+    @Override public boolean onNodeBodyClick(GraphNode node) {
+        if (isPerfTestRunning() || node.type != NodeType.MUSIC || !mediaClick.hit(node, System.nanoTime())) return false;
+        openNbsEditor(node);
+        return true;
     }
 
     /** NBS 与原屏共享编辑会话。 / Keep the same editor session while the piano roll is open. */
     @net.neoforged.api.distmarker.OnlyIn(net.neoforged.api.distmarker.Dist.CLIENT)
     private void openNbsEditor(GraphNode node) {
-        if (node.type != NodeType.MUSIC) return;
-        // 入口软锁：被他人选中/编辑（占用框在显示）即拒绝打开——双击检测不经 GraphEditor
-        // 的命中拒绝路径，必须在入口自拦。
-        // Entry soft lock: refuse when another player has the node selected/edited (the lock
-        // frame is showing) — the double-click detection bypasses GraphEditor's hit-rejection
-        // path, so the entry must gate itself.
-        if (editor.isNodeLockedByOther(node.id, editor.ownerNodeId())) return;
         var mc = Minecraft.getInstance();
         mc.setScreen(new io.github.y15173334444.create_schematic_compute.client.NbsEditorScreen(
             blockPos, node, mc.screen, editor.ownerNodeId()));

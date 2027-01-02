@@ -1,8 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
-import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
-import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -10,7 +9,7 @@ import net.minecraft.nbt.CompoundTag;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+
 
 import static io.github.y15173334444.create_schematic_compute.client.GeometryConstants.*;
 import static io.github.y15173334444.create_schematic_compute.client.editor.MonitorDisplayEditor.ff1;
@@ -21,7 +20,7 @@ import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
  * 图层列表渲染（缩略图/幽灵行/落点指示线/滚动条）、行命中与拖拽排序（PRESSED→DRAGGING 状态机、
  * 自动滚动、SET_LAYER_INDEX 定向同步）与滚动条拖拽。列表画在调用方给定的矩形里——侧栏「显示布局」
  * 工具页的一段，不再自己贴屏幕右缘定位。共享状态（selectedDisplayNode）与共享原语
- * （sendOp/getEvalOutputs/renderPixels）留在 MonitorDisplayEditor，经 ed 引用取用——本类不建
+ * （sendOp/snapshot/renderPixels）留在 MonitorDisplayEditor，经 ed 引用取用——本类不建
  * 继承体系，是编辑器的协作对象。
  * <p>The layer list of the holographic monitor display-layout editor (topology-review §三
  * P7 three-way split, relocated verbatim from MonitorDisplayEditor): the list render
@@ -30,7 +29,7 @@ import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
  * scrollbar drag. The list draws inside a rect the caller supplies — a section of the
  * sidebar's Display Layout tool page — and no longer positions itself against the screen's
  * right edge. Shared state (selectedDisplayNode) and shared primitives (sendOp /
- * getEvalOutputs / renderPixels) stay on MonitorDisplayEditor, reached through the ed
+ * snapshot / renderPixels) stay on MonitorDisplayEditor, reached through the ed
  * reference — a collaborator object, no inheritance hierarchy.</p>
  */
 final class MonitorLayerPanel {
@@ -45,7 +44,6 @@ final class MonitorLayerPanel {
 
     /** 统一 op 出口（经编辑器的 temp-id 漏斗）。/ unified op outlet via the editor funnel. */
     private void sendOp(GraphOp op) { ed.sendOp(op); }
-    private Map<Integer, float[]> getEvalOutputs() { return ed.getEvalOutputs(); }
     private void renderPixels(GuiGraphics g, int[] pixels, int x, int y, int cellSize, int gridW, int gridH) {
         ed.renderPixels(g, pixels, x, y, cellSize, gridW, gridH);
     }
@@ -60,7 +58,7 @@ final class MonitorLayerPanel {
     // ── Layer drag-and-drop state ──
     private enum LayerDragState { IDLE, PRESSED, DRAGGING }
     private LayerDragState layerDragState = LayerDragState.IDLE;
-    private GraphNode layerDragNode = null;        // the node being dragged
+    private ScopedNode layerDragNode = null;        // the node being dragged
     private int layerDragOrigIndex = -1;           // original position in full sorted list
     private int layerDropIndex = -1;               // where the drop indicator draws
     private double layerDragStartMy = 0;           // mouse Y when click started
@@ -91,8 +89,7 @@ final class MonitorLayerPanel {
         bx = x; by = y; bw = width; bh = height;
         // 内凹井底：列表区在页里自成一块。 / An inset well: the list reads as its own block in the page.
         g.fill(bx, by, bx + bw, by + bh, EditorTheme.get().insetBg());
-        var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-        List<GraphNode> layers = getDisplayLayers(graph);
+        List<ScopedNode> layers = getDisplayLayers();
         if (layers.isEmpty()) return;
 
         int visibleRows = Math.min(layers.size(), maxRows());
@@ -117,11 +114,12 @@ final class MonitorLayerPanel {
         for (int vi = 0; vi < visibleRows; vi++) {
             int idx = layerScroll + vi;
             if (idx >= layers.size()) break;
-            var n = layers.get(idx);
+            var layer = layers.get(idx);
+            var n = layer.node();
             int ry = by + vi * LAYER_ROW_H;
-            boolean isSel = ed.selectedDisplayNode != null && ed.selectedDisplayNode.id == n.id;
+            boolean isSel = ed.selectedDisplayNode != null && ed.selectedDisplayNode.key() == layer.key();
             boolean isDragged = layerDragState == LayerDragState.DRAGGING
-                             && layerDragNode != null && layerDragNode.id == n.id;
+                             && layerDragNode != null && layerDragNode.key() == layer.key();
 
             if (isDragged) {
                 // 原位留一个压暗的占位 / a dimmed placeholder stays at the original slot
@@ -140,16 +138,12 @@ final class MonitorLayerPanel {
             // Thumbnail
             int thumbX = bx + LAYER_PANEL_PADDING;
             int thumbY = ry + (LAYER_ROW_H - LAYER_THUMB_SIZE) / 2;
-            renderLayerThumbnail(g, n, thumbX, thumbY, LAYER_THUMB_SIZE);
+            renderLayerThumbnail(g, layer, thumbX, thumbY, LAYER_THUMB_SIZE);
 
             // Type icon + node name
-            String typeIcon = switch (n.type) {
-                case TEXT -> "T"; case DATA -> "D"; case IMAGE -> "I"; case IMAGE_SEQUENCE -> "S";
-                case HUD_PITCH_LADDER -> "H"; default -> "?";
-            };
             int labelX = thumbX + LAYER_THUMB_SIZE + LAYER_THUMB_MARGIN;
             int labelY = ry + 5;
-            g.drawString(Minecraft.getInstance().font, typeIcon + " #" + n.id,
+            g.drawString(Minecraft.getInstance().font, label(layer, bx + bw - labelX - 20),
                 labelX, labelY, isSel ? 0xFFFFFF88 : 0xFFCCCCCC, false);
 
             // Color swatch for TEXT/DATA
@@ -171,12 +165,8 @@ final class MonitorLayerPanel {
             int ghostThumbX = bx + LAYER_PANEL_PADDING;
             int ghostThumbY = ghostY + (LAYER_ROW_H - LAYER_THUMB_SIZE) / 2;
             renderLayerThumbnail(g, layerDragNode, ghostThumbX, ghostThumbY, LAYER_THUMB_SIZE);
-            String ghostIcon = switch (layerDragNode.type) {
-                case TEXT -> "T"; case DATA -> "D"; case IMAGE -> "I"; case IMAGE_SEQUENCE -> "S";
-                case HUD_PITCH_LADDER -> "H"; default -> "?";
-            };
             int ghostLabelX = ghostThumbX + LAYER_THUMB_SIZE + LAYER_THUMB_MARGIN;
-            g.drawString(Minecraft.getInstance().font, ghostIcon + " #" + layerDragNode.id,
+            g.drawString(Minecraft.getInstance().font, label(layerDragNode, bx + bw - ghostLabelX - 8),
                 ghostLabelX, ghostY + 5, 0xFFFFFFFF, false);
         }
 
@@ -247,13 +237,15 @@ final class MonitorLayerPanel {
     // 只预览重排的位置，不调用输入或提交路径。 / Preview a reorder without input or commit callbacks.
     void capturePresentation(CompoundTag tag) {
         tag.putInt("scroll", layerScroll);
-        tag.putInt("reorder", isDragActive() ? layerDragNode.id : -1);
+        tag.putInt("reorderOwner", isDragActive() ? layerDragNode.ownerNodeId() : -1);
+        tag.putInt("reorder", isDragActive() ? layerDragNode.node().id : -1);
         tag.putInt("drop", layerDropIndex);
     }
 
     void restorePresentation(CompoundTag tag) {
         layerScroll = Math.max(0, tag.getInt("scroll"));
-        layerDragNode = host.be().getNodeGraph().findNode(tag.getInt("reorder"));
+        layerDragNode = ed.findLayer(tag.contains("reorderOwner") ? tag.getInt("reorderOwner") : -1,
+            tag.getInt("reorder"));
         layerDragState = layerDragNode == null ? LayerDragState.IDLE : LayerDragState.DRAGGING;
         layerDropIndex = Math.clamp(tag.getInt("drop"), -1, 65536);
     }
@@ -281,6 +273,7 @@ final class MonitorLayerPanel {
     boolean tryRowPress(double mx, double my) {
         int clickedLayerIdx = hitRow(mx, my);
         if (clickedLayerIdx < 0) return false;
+        if (ed.layerLocked(ed.selectedDisplayNode)) return true;
         // Initiate potential drag
         layerDragState = LayerDragState.PRESSED;
         layerDragNode = ed.selectedDisplayNode;
@@ -295,8 +288,7 @@ final class MonitorLayerPanel {
 
     /** 滚动条拇指拖动中（mouseMoved）。/ The scrollbar thumb is being dragged. */
     private void scrollBarDragTo(double my) {
-        var graph3 = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-        List<GraphNode> layers3 = getDisplayLayers(graph3);
+        List<ScopedNode> layers3 = getDisplayLayers();
         if (layers3.isEmpty()) return;
         int maxRows3 = maxRows();
         int visRows3 = Math.min(layers3.size(), maxRows3);
@@ -313,8 +305,7 @@ final class MonitorLayerPanel {
     /** 滚动条拇指按下 → 开始拖动。返回 true = 已消费。
      *  Scrollbar thumb press → begin a thumb drag. True when consumed. */
     private boolean handleLayerScrollbarPress(double mx, double my) {
-        var graph2 = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-        List<GraphNode> layers2 = getDisplayLayers(graph2);
+        List<ScopedNode> layers2 = getDisplayLayers();
         if (layers2.isEmpty()) return false;
         int maxRows2 = maxRows();
         int visRows2 = Math.min(layers2.size(), maxRows2);
@@ -335,24 +326,34 @@ final class MonitorLayerPanel {
     }
 
     // ── Layer panel ──
-    private List<GraphNode> getDisplayLayers(NodeGraph graph) {
-        List<GraphNode> layers = new ArrayList<>();
-        for (var n : graph.nodes) {
-            if (n.type == NodeType.TEXT || n.type == NodeType.DATA
-                || n.type == NodeType.IMAGE || n.type == NodeType.IMAGE_SEQUENCE)
-                layers.add(n);
-        }
-        layers.sort((a, b) -> Integer.compare(b.layerIndex, a.layerIndex));
-        return layers;
+    /** 图层面板与绘制严格反序，同层也按实际遮挡顺序命中。
+     *  Reverse the actual draw list, including ties, for front-to-back picking. */
+    List<ScopedNode> getDisplayLayers() {
+        return ed.drawOrder().reversed();
+    }
+
+    private String label(ScopedNode layer, int width) {
+        String icon = switch (layer.node().type) {
+            case TEXT -> "T"; case DATA -> "D"; case IMAGE -> "I"; case IMAGE_SEQUENCE -> "S";
+            case HUD_PITCH_LADDER -> "H"; default -> "?";
+        };
+        String node = icon + " #" + layer.node().id;
+        if (layer.ownerNodeId() < 0) return node;
+        String path = "#" + layer.ownerNodeId() + " › " + node;
+        String full = net.minecraft.client.resources.language.I18n.get("node.create_schematic_compute.encapsulation")
+            + " " + path;
+        var font = Minecraft.getInstance().font;
+        if (font.width(full) <= width) return full;
+        return font.width(path) <= width ? path : layer.ownerNodeId() + "›" + layer.node().id;
     }
 
     /** 元素个数（空列表提示用）。 / How many elements there are (for the empty-list hint). */
     int count() {
-        var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-        return getDisplayLayers(graph).size();
+        return getDisplayLayers().size();
     }
 
-    private void renderLayerThumbnail(GuiGraphics g, GraphNode node, int x, int y, int size) {
+    private void renderLayerThumbnail(GuiGraphics g, ScopedNode layer, int x, int y, int size) {
+        var node = layer.node();
         // Dark background
         g.fill(x, y, x + size, y + size, EditorTheme.get().insetBg());
 
@@ -366,9 +367,7 @@ final class MonitorLayerPanel {
                     x + (size - tw) / 2, y + (size - 8) / 2, tc, false);
             }
             case DATA -> {
-                var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-                var evalOutputs2 = getEvalOutputs();
-                float val = graph.getInputValue(node.id, 0, evalOutputs2);
+                float val = ed.snapshot().input(ed.root(), layer, 0);
                 String valStr = ff1(val);
                 int dc = node.textColor != 0 ? node.textColor : 0xFF88FF88;
                 int tw = Minecraft.getInstance().font.width(valStr);
@@ -384,9 +383,7 @@ final class MonitorLayerPanel {
                 }
             }
             case IMAGE_SEQUENCE -> {
-                var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-                var evalOutputs3 = getEvalOutputs();
-                int frameIdx = Math.round(graph.getInputValue(node.id, 2, evalOutputs3));
+                int frameIdx = Math.round(ed.snapshot().input(ed.root(), layer, 2));
                 int[] pixels = null;
                 if (node.imageSequenceFrames != null && !node.imageSequenceFrames.isEmpty()) {
                     frameIdx = Math.max(0, Math.min(frameIdx, node.imageSequenceFrames.size() - 1));
@@ -425,8 +422,7 @@ final class MonitorLayerPanel {
     private int hitRow(double mx, double my) {
         if (!laidOut() || mx < bx || mx > bx + bw) return -1;
 
-        var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-        List<GraphNode> layers = getDisplayLayers(graph);
+        List<ScopedNode> layers = getDisplayLayers();
         if (layers.isEmpty()) return -1;
 
         if (my < by || my > by + maxRows() * LAYER_ROW_H) return -1;
@@ -441,8 +437,7 @@ final class MonitorLayerPanel {
     // ── Layer drag-and-drop helpers ──
 
     private void updateLayerDropIndex(double my) {
-        var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-        List<GraphNode> layers = getDisplayLayers(graph);
+        List<ScopedNode> layers = getDisplayLayers();
         if (layers.isEmpty()) return;
 
         int visibleRows = Math.min(layers.size(), maxRows());
@@ -472,8 +467,7 @@ final class MonitorLayerPanel {
         long now = System.currentTimeMillis();
         if (now - lastAutoScrollTime < LAYER_AUTOSCROLL_TICK) return;
 
-        var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-        List<GraphNode> layers = getDisplayLayers(graph);
+        List<ScopedNode> layers = getDisplayLayers();
         if (layers.isEmpty()) return;
 
         int maxScroll = Math.max(0, layers.size() - maxRows());
@@ -487,45 +481,32 @@ final class MonitorLayerPanel {
     }
 
     void applyLayerReorder() {
-        var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-        if (layerDragNode == null) return;
+        layerDragNode = ed.liveLayer(layerDragNode);
+        if (layerDragNode == null || ed.layerLocked(layerDragNode)) return;
+        reorder(layerDragNode, layerDropIndex);
+    }
 
-        List<GraphNode> layers = getDisplayLayers(graph);
-        int fromIdx = -1;
-        for (int i = 0; i < layers.size(); i++) {
-            if (layers.get(i).id == layerDragNode.id) { fromIdx = i; break; }
-        }
+    void reorder(ScopedNode layer, int dropIndex) {
+        var layers = new ArrayList<>(getDisplayLayers());
+        int fromIdx = layers.indexOf(layer);
         if (fromIdx < 0) return;
+        int toIdx = Math.clamp(dropIndex > fromIdx ? dropIndex - 1 : dropIndex, 0, layers.size() - 1);
+        if (fromIdx == toIdx) return;
+        layers.add(toIdx, layers.remove(fromIdx));
 
-        int toIdx = layerDropIndex;
-        if (toIdx > fromIdx) toIdx--;
-        if (fromIdx == toIdx) return; // no movement
-
-        // Remove dragged node then insert at target position
-        GraphNode dragged = layers.remove(fromIdx);
-        if (toIdx < 0) toIdx = 0;
-        if (toIdx > layers.size()) toIdx = layers.size();
-        layers.add(toIdx, dragged);
-
-        // Reassign layerIndex: front (top) gets highest value, back gets lowest
-        // Use nextLayerIndex as the base to avoid collisions
-        int base = graph.nextLayerIndex + 1000;
-        for (int i = 0; i < layers.size(); i++) {
-            layers.get(i).layerIndex = base + (layers.size() - i);
-        }
-        // Update nextLayerIndex so future nodes appear in front
-        graph.nextLayerIndex = base + layers.size() + 1;
-
-        graph.bumpGeneration();
-        // 定向同步图层序（不再全量上传）：每个节点的 layerIndex 各发一个 SET_LAYER_INDEX op，
-        // 服务端应用并广播，不会用本客户端整图快照冲掉其他玩家的并发编辑。
-        // Targeted layer-order sync (no full upload): one SET_LAYER_INDEX op per node; the
-        // server applies and broadcasts them without clobbering other players' concurrent
-        // edits with a whole-graph snapshot.
+        // 用紧凑的图层号避免每次拖动都拉大渲染深度，只发送发生变动的节点。
+        // Keep render depths compact. Only changed layers need a directed op.
         var uid = host.playerUUID();
-        for (var ln : layers) {
-            sendOp(GraphOp.setLayerIndex(
-                host.blockPos(), -1, ln.id, ln.layerIndex, uid));
+        for (int i = 0; i < layers.size(); i++) {
+            var entry = layers.get(i);
+            var n = entry.node();
+            int index = layers.size() - i;
+            if (n.layerIndex == index) continue;
+            n.layerIndex = index;
+            var graph = ScopedNode.graph(ed.root(), entry.ownerNodeId());
+            graph.nextLayerIndex = Math.max(graph.nextLayerIndex, index + 1);
+            graph.bumpGeneration();
+            sendOp(GraphOp.setLayerIndex(host.blockPos(), entry.ownerNodeId(), n.id, index, uid));
         }
     }
 

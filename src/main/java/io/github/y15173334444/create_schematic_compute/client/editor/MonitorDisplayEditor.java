@@ -2,6 +2,9 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.ArPanelCursor;
 import io.github.y15173334444.create_schematic_compute.client.GeometryConstants;
+import io.github.y15173334444.create_schematic_compute.client.MonitorLayers;
+import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -11,7 +14,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 
-import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 
 import static io.github.y15173334444.create_schematic_compute.client.GeometryConstants.*;
@@ -49,11 +52,13 @@ public final class MonitorDisplayEditor {
         BlockPos blockPos();
         void sendOp(GraphOp op);
         UUID playerUUID();
-        /** 独立像素编辑器由普通显示器屏打开。 / Only the regular monitor opens a separate pixel editor. */
-        default void openPixelEditor(GraphNode node) {}
     }
 
     private final Host host;
+    private final MonitorLayers order = new MonitorLayers();
+
+    NodeGraph root() { return host.be() == null ? null : host.be().getNodeGraph(); }
+    List<ScopedNode> drawOrder() { return order.backToFront(root()); }
     /** 图层面板协作对象（拓扑 P7 三分；构造器内装配——依赖已赋值的 host）。 */
     private final MonitorLayerPanel layers;
     /** 显示区画布协作对象（拓扑 P7 三分；构造器内装配——依赖已赋值的 host）。 */
@@ -144,67 +149,84 @@ public final class MonitorDisplayEditor {
      *  Esc cancels an in-progress layer reorder; true when a drag was cancelled. */
     public boolean cancelLayerDrag() { return layers.cancelDrag(); }
 
-    /** 当前选中的元素节点 id；-1 = 无。 / The selected element's node id; -1 = none. */
+    /** 选中组件的图内编号和所属封装，主图或无选中时 owner 为 -1。
+     *  The selection is identified by its node ID and owner. Root or no selection uses owner -1. */
     public int selectedLayerId() {
-        GraphNode n = liveSelected();
-        return n != null ? n.id : -1;
+        var layer = liveSelected();
+        return layer == null ? -1 : layer.node().id;
     }
 
-    /** 元素是否被队友占用（软锁）。 / Whether a teammate holds the element (soft lock). */
-    public boolean layerLocked(int nodeId) { return host.editor().isDisplayNodeLocked(nodeId); }
-
-    /** 元素的显示缩放；节点不在时为 1。 / The element's display scale; 1 when the node is gone. */
-    public float layerScale(int nodeId) {
-        GraphNode n = findNode(nodeId);
-        return n != null ? n.displayScale : 1f;
+    public int selectedLayerOwner() {
+        var layer = liveSelected();
+        return layer == null ? -1 : layer.ownerNodeId();
     }
 
-    /** 元素的显示旋转（度）；节点不在时为 0。 / The element's display rotation in degrees; 0
-     *  when the node is gone. */
-    public float layerRotation(int nodeId) {
-        GraphNode n = findNode(nodeId);
-        return n != null ? n.displayRotation : 0f;
+    public boolean layerLocked(int owner, int nodeId) {
+        return host.editor().presence.isDisplayNodeLocked(nodeId, owner);
     }
 
-    /** 改元素的缩放/旋转：null = 不改该字段；{@code ship} 为 true 时同时发布局 op。
-     *  <p>Sets an element's scale/rotation; null leaves that field alone, and {@code ship}
-     *  also ships the layout op.</p> */
-    public void setLayerScaleRotation(int nodeId, Float scale, Float rotation, boolean ship) {
-        GraphNode n = findNode(nodeId);
-        if (n == null) return;
+    boolean layerLocked(ScopedNode layer) {
+        return layerLocked(layer.ownerNodeId(), layer.node().id);
+    }
+
+    public float layerScale(int owner, int nodeId) {
+        var layer = findLayer(owner, nodeId);
+        return layer == null ? 1f : layer.node().displayScale;
+    }
+
+    public float layerRotation(int owner, int nodeId) {
+        var layer = findLayer(owner, nodeId);
+        return layer == null ? 0f : layer.node().displayRotation;
+    }
+
+    /** 换选中时仍须把未提交的改动发给原图层。
+     *  A pending edit must reach the original layer even after selection changes. */
+    public void setLayerScaleRotation(ScopedNode target, Float scale, Float rotation, boolean ship) {
+        var layer = liveLayer(target);
+        if (layer == null) return;
+        GraphNode n = layer.node();
         boolean changed = false;
         if (scale != null && scale != n.displayScale) { n.displayScale = scale; changed = true; }
         if (rotation != null && rotation != n.displayRotation) { n.displayRotation = rotation; changed = true; }
-        if (changed) {
-            // 画布与世界渲染都直接读节点字段；bump 代际让画布的元素缓存重建。
-            // The canvas and the world renderer read the node's fields directly; bumping the
-            // generation rebuilds the canvas's element cache.
-            host.be().getNodeGraph().bumpGeneration();
+        if (changed) ScopedNode.graph(root(), layer.ownerNodeId()).bumpGeneration();
+        if (ship) shipLayout(layer);
+    }
+
+    ScopedNode findLayer(int owner, int nodeId) {
+        var graph = root();
+        if (graph == null || nodeId < 0) return null;
+        var node = ScopedNode.find(graph, owner, nodeId);
+        return MonitorLayers.isLayer(node) ? new ScopedNode(owner, node) : null;
+    }
+
+    /** 回执原地改号，优先跟随原节点；换图后再按作用域重新绑定。
+     *  Follow the original object across ID remaps, then rebind by scope after graph replacement. */
+    ScopedNode liveLayer(ScopedNode layer) {
+        if (layer == null) return null;
+        int owner = layer.ownerNodeId(), id = layer.node().id;
+        var current = ScopedNode.find(root(), owner, id);
+        if (current == layer.node()) return layer;
+        if (owner >= 0) {
+            for (var candidate : drawOrder()) if (candidate.node() == layer.node()) return candidate;
         }
-        if (ship) shipLayout(n);
+        return MonitorLayers.isLayer(current) ? new ScopedNode(owner, current) : null;
     }
 
-    private GraphNode findNode(int nodeId) {
-        return host.be() != null ? host.be().getNodeGraph().findNode(nodeId) : null;
+    ScopedNode liveSelected() {
+        selectedDisplayNode = liveLayer(selectedDisplayNode);
+        if (draggedDisplayNode != null) {
+            var live = liveLayer(draggedDisplayNode);
+            draggedDisplayNode = live != null && live.node() == draggedDisplayNode.node() ? live : null;
+        }
+        return selectedDisplayNode;
     }
 
-    /** 按 id 重取活着的选中节点。整图同步替换后 selectedDisplayNode 可能指向旧图的孤儿——
-     *  按 id 映射到当前图，映射不到（已删）则视为无选中。
-     *  <p>Re-fetches the live selected node by id. After a whole-graph sync the selection
-     *  can point at an orphan of the old graph — it maps onto the current graph by id, and a
-     *  missing id (deleted) reads as no selection.</p> */
-    private GraphNode liveSelected() {
-        if (selectedDisplayNode == null) return null;
-        GraphNode cur = findNode(selectedDisplayNode.id);
-        if (cur != null) selectedDisplayNode = cur;
-        return cur;
-    }
-
-    /** 发布一个元素的布局（松手 / 应用时的最终 op）。 / Ships one element's layout (the final
-     *  op on release or apply). */
-    private void shipLayout(GraphNode n) {
+    private void shipLayout(ScopedNode layer) {
+        var n = layer.node();
+        layer = liveLayer(layer);
+        if (layer == null || layer.node() != n) return;
         sendOp(GraphOp.setDisplayLayout(
-            host.blockPos(), -1, n.id,
+            host.blockPos(), layer.ownerNodeId(), n.id,
             n.layoutX, n.layoutY,
             n.displayScale, n.displayRotation,
             n.moveScale, host.playerUUID()));
@@ -213,11 +235,11 @@ public final class MonitorDisplayEditor {
     public int presenceMode() { return active ? 1 : 0; }
     public float presenceCursorX() { return active ? lastDisplayMouseX : -1f; }
     public float presenceCursorY() { return active ? lastDisplayMouseY : -1f; }
-    public int presenceDraggedNodeId() { return draggedDisplayNode != null ? draggedDisplayNode.id : -1; }
+    public int presenceDraggedNodeId() { return draggedDisplayNode != null ? draggedDisplayNode.node().id : -1; }
     /** 当前选中元素的节点 id（-1 = 无）—— 经 presence 上报，锁跟随选择而非仅拖动。
      *  The selected element's node id (-1 = none) — reported via presence so the lock
      *  follows the selection, not just the drag. */
-    public int presenceSelectedNodeId() { return selectedDisplayNode != null ? selectedDisplayNode.id : -1; }
+    public int presenceSelectedNodeId() { return selectedLayerId(); }
 
     /** 显示区整帧渲染入口（屏幕 renderGraphCanvas 调用）/ display-area render entry. */
     public void render(GuiGraphics g, int mx, int my) {
@@ -230,11 +252,9 @@ public final class MonitorDisplayEditor {
         editor.sampleDragFrame();
         // 先推进独立布局操作，再让组件与软锁框读取同一帧的拖动预览。帧末还原图真值。
         // Advance isolated layout ops first. Components and lock frames share one drag preview.
-        var graph = editor.getGraph();
-        boolean moving = advanceLayoutLerp(graph, System.nanoTime());
-        int owner = editor.ownerNodeId();
-        boolean shadowActive = editor.dragStream.hasFreshOverlay(owner);
-        if (shadowActive) editor.dragStream.beginFrame(graph, owner);
+        var graph = root();
+        boolean moving = graph != null && advanceLayoutLerp(graph, System.nanoTime());
+        boolean shadowActive = graph != null && editor.dragStream.beginDisplayFrame(graph);
         try {
             canvas.renderDisplayArea(g, mx, my, null, moving || shadowActive);
             renderDisplayPresence(g);
@@ -251,12 +271,14 @@ public final class MonitorDisplayEditor {
      *  Capture layer interaction only. Images and evaluation still come from the replicated graph. */
     public CompoundTag capturePresentation() {
         var tag = new CompoundTag();
+        tag.putInt("owner", selectedLayerOwner());
         tag.putInt("selected", presenceSelectedNodeId());
         tag.putInt("drag", presenceDraggedNodeId());
         tag.putFloat("w", pagePreviewW);
         tag.putFloat("h", pagePreviewL);
-        var n = liveSelected();
-        if (n != null) {
+        var layer = liveSelected();
+        if (layer != null) {
+            var n = layer.node();
             tag.putFloat("x", n.layoutX);
             tag.putFloat("y", n.layoutY);
             tag.putFloat("scale", n.displayScale);
@@ -271,8 +293,9 @@ public final class MonitorDisplayEditor {
     public void renderPresentation(CompoundTag tag, GuiGraphics g, int mx, int my) {
         if (!host.editor().spectatorView()) return;
         active = true;
-        selectedDisplayNode = findNode(tag.getInt("selected"));
-        draggedDisplayNode = findNode(tag.getInt("drag"));
+        int owner = tag.contains("owner") ? tag.getInt("owner") : -1;
+        selectedDisplayNode = findLayer(owner, tag.getInt("selected"));
+        draggedDisplayNode = findLayer(owner, tag.getInt("drag"));
         pagePreviewW = previewSize(tag.getFloat("w"));
         pagePreviewL = previewSize(tag.getFloat("h"));
         layers.restorePresentation(tag);
@@ -283,16 +306,16 @@ public final class MonitorDisplayEditor {
     private static float previewSize(float v) { return v >= 0.1f && v <= 256 ? v : -1; }
 
     void previewLayer(CompoundTag tag, java.util.List<DisplayElement> elements) {
-        var n = selectedDisplayNode;
-        if (n == null) return;
+        if (selectedDisplayNode == null) return;
+        var n = selectedDisplayNode.node();
         float x = tag.getFloat("x"), y = tag.getFloat("y");
         float scale = tag.getFloat("scale"), rotation = tag.getFloat("rotation");
         if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1 && scale > 0 && scale <= 256
                 && Math.abs(rotation) <= 36000)) return;
         for (int i = 0; i < elements.size(); i++) {
             var el = elements.get(i);
-            if (el.nodeId() != n.id) continue;
-            elements.set(i, new DisplayElement(n.id, el.type(), el.text(), el.value(), el.pixels(), el.label(),
+            if (el.layer().key() != selectedDisplayNode.key()) continue;
+            elements.set(i, new DisplayElement(el.layer(), el.type(), el.text(), el.value(), el.pixels(), el.label(),
                 x + el.x() - n.layoutX, y + el.y() - n.layoutY,
                 scale, rotation + el.rotation() - n.displayRotation, el.color(), el.imgW(), el.imgH()));
             return;
@@ -381,10 +404,10 @@ public final class MonitorDisplayEditor {
 
     // ── Dragging state (display mode) ──
     /** 拖拽中的元素（包级：MonitorDisplayCanvas 读写；路由/接缝也在编辑器侧读写）。 */
-    GraphNode draggedDisplayNode = null;
+    ScopedNode draggedDisplayNode = null;
     /** 选中元素（包级：MonitorLayerPanel 行命中写、面板渲染读 / package: written by the
      *  layer panel's row hit, read by its render）。 */
-    GraphNode selectedDisplayNode = null;
+    ScopedNode selectedDisplayNode = null;
     // （dragOffX/Y 与拖拽节流状态已随拓扑 P7 迁至 MonitorDisplayCanvas /
     //  dragOffX/Y and the drag throttle moved to MonitorDisplayCanvas）
     // 显示模式下最近一次鼠标屏幕坐标（存在包用）
@@ -403,6 +426,15 @@ public final class MonitorDisplayEditor {
     /** 无拖动预览的布局操作按实际时间平滑，最后一帧也需重建显示缓存。
      *  Time isolated layout ops independently of frame rate, refreshing the cache through the final frame. */
     static boolean advanceLayoutLerp(NodeGraph graph, long now) {
+        boolean active = advanceScope(graph, now);
+        for (var owner : graph.nodes) {
+            if (owner.type == NodeType.ENCAPSULATION && owner.subGraph != null)
+                active |= advanceScope(owner.subGraph, now);
+        }
+        return active;
+    }
+
+    private static boolean advanceScope(NodeGraph graph, long now) {
         boolean active = false;
         for (var n : graph.nodes) {
             if (n.layoutLerpT < 1f) {
@@ -424,7 +456,7 @@ public final class MonitorDisplayEditor {
         var mc = Minecraft.getInstance();
         var graph = host.be() != null ? host.be().getNodeGraph() : null;
         if (graph == null) return;
-        var elements = collectDisplayElements(graph, getEvalOutputs());
+        var elements = collectDisplayElements(graph, drawOrder(), snapshot());
         for (var p : presences.values()) {
             if (p.mode() != 1) continue; // 仅显示布局模式的临场数据 / display-layout presences only
             int color = GraphPresenceTracker.playerColor(p.player());
@@ -442,19 +474,15 @@ public final class MonitorDisplayEditor {
             // lock invisible, looking grabbable.
             int lockedId = p.displayDraggedNodeId() >= 0 ? p.displayDraggedNodeId() : p.selectedNodeId();
             if (lockedId >= 0) {
-                var elem = findInElements(elements, lockedId);
+                var elem = findInElements(elements, ScopedNode.key(p.ownerNodeId(), lockedId));
                 if (elem != null) {
                     var da = computeDisplayArea();
                     var ci = getContentArea(da);
                     float guiScale = da.w * FONT_BLOCK_SCALE / Math.max(getContentWorldW(), 0.01f);
                     float s = guiScale * elem.scale;
-                    float ew = (elem.type == NodeType.IMAGE || elem.type == NodeType.IMAGE_SEQUENCE)
-                        ? elem.imgW * IMAGE_CELL_FONT
-                        : Minecraft.getInstance().font.width(elem.text.isEmpty() ? " " : elem.text);
-                    float eh = (elem.type == NodeType.IMAGE || elem.type == NodeType.IMAGE_SEQUENCE)
-                        ? elem.imgH * IMAGE_CELL_FONT : 10;
-                    float ex = ci[0] + elem.x * ci[2];
-                    float ey = ci[1] + elem.y * ci[3];
+                    float ew = elem.width(), eh = elem.height();
+                    float ex = elem.left(ci, s);
+                    float ey = elem.top(ci, s);
                     float[] bb = elemRotAABB(ex, ey, ew * s, eh * s, elem.rotation);
                     int dr = ci[0] + ci[2], db = ci[1] + ci[3];
                     if (bb[2] > dr) ex -= (bb[2] - dr);
@@ -526,49 +554,63 @@ public final class MonitorDisplayEditor {
     /** Get the world-space content width (screenWidth - 2*margin) for guiScale computation */
     float getContentWorldW() { return Math.max(getEffectiveScreenW() - (2 * BEZEL_MARGIN), 0.01f); }
 
-    /** Read evaluation outputs from the server-authoritative snapshot (synced via ClientboundGraphEvalPacket).
-     *  包级：MonitorLayerPanel 缩略图取值 / package: also read by MonitorLayerPanel's thumbnails. */
-    Map<Integer, float[]> getEvalOutputs() {
+    /** 所有图层共用本帧的服务端快照。 / All layers read the same server snapshot. */
+    EvalSnapshot snapshot() {
         var be = host.be();
-        if (be == null) return java.util.Collections.emptyMap();
-        return be.getCachedEvalSnapshot().outputs();
+        var result = be == null || !be.isRunning() ? null : be.getCachedEvalSnapshot();
+        return result == null ? EvalSnapshot.EMPTY : result;
     }
 
-    // renderDisplayArea 已随拓扑 P7 迁至 MonitorDisplayCanvas（体逐字）/ moved verbatim to MonitorDisplayCanvas
+    record DisplayElement(ScopedNode layer, NodeType type, String text, float value, int[] pixels,
+        String label, float x, float y, float scale, float rotation, int color, int imgW, int imgH) {
+        // 姿态仪为中心锚点，文字和像素图为左上角。 / Ladders use a center anchor, other layers top left.
+        float left(int[] ci, float s) {
+            return ci[0] + x * ci[2] - (type == NodeType.HUD_PITCH_LADDER ? width() * s / 2 : 0);
+        }
+        float top(int[] ci, float s) {
+            return ci[1] + y * ci[3] - (type == NodeType.HUD_PITCH_LADDER ? height() * s / 2 : 0);
+        }
+        float width() {
+            return switch (type) {
+                case IMAGE, IMAGE_SEQUENCE -> imgW * IMAGE_CELL_FONT;
+                case HUD_PITCH_LADDER -> 72;
+                default -> Minecraft.getInstance().font.width(type == NodeType.DATA ? ff1(value) : text.isEmpty() ? " " : text);
+            };
+        }
+        float height() {
+            return switch (type) {
+                case IMAGE, IMAGE_SEQUENCE -> imgH * IMAGE_CELL_FONT;
+                case HUD_PITCH_LADDER -> 48;
+                default -> 10;
+            };
+        }
+    }
 
-    // ── Layer panel ──（渲染/命中/拖拽排序一族已按拓扑 P7 迁出至 MonitorLayerPanel /
-    //                   the render / hit / drag-reorder family lives in MonitorLayerPanel）
-
-    /** Returns clicked layer index in full sorted list, or -1 if no hit */
-    // （行命中与拖拽排序助手已按拓扑 P7 迁出至 MonitorLayerPanel /
-    //   the row-hit and drag-reorder helpers live in MonitorLayerPanel）
-
-    record DisplayElement(int nodeId, NodeType type, String text, float value, int[] pixels,
-        String label, float x, float y, float scale, float rotation, int color, int imgW, int imgH) {}
-
-    static DisplayElement findInElements(java.util.List<DisplayElement> elements, int nodeId) {
-        for (var e : elements) if (e.nodeId == nodeId) return e;
+    static DisplayElement findInElements(List<DisplayElement> elements, long key) {
+        for (var e : elements) if (e.layer().key() == key) return e;
         return null;
     }
 
-    java.util.List<DisplayElement> collectDisplayElements(NodeGraph graph, Map<Integer, float[]> outputs) {
-        var list = new java.util.ArrayList<DisplayElement>();
-        for (var n : graph.nodes) {
+    List<DisplayElement> collectDisplayElements(NodeGraph graph, List<ScopedNode> layers, EvalSnapshot snapshot) {
+        var list = new java.util.ArrayList<DisplayElement>(layers.size());
+        for (var layer : layers) {
+            var n = layer.node();
             switch (n.type) {
                 case TEXT -> {
                     int tc = n.textColor != 0 ? n.textColor : 0xFFCCCCCC;
-                    list.add(new DisplayElement(n.id, n.type, n.displayText, 0, null, "", n.layoutX, n.layoutY, n.displayScale, n.displayRotation, tc, 0, 0));
+                    list.add(new DisplayElement(layer, n.type, n.displayText, 0, null, "", n.layoutX, n.layoutY, n.displayScale, n.displayRotation, tc, 0, 0));
                 }
                 case DATA -> {
-                    float val = graph.getInputValue(n.id, 0, outputs);
+                    float val = snapshot.input(graph, layer, 0);
                     String lbl = n.params.length > 0 ? ff3(n.params[0]) : "val";
                     int dc = n.textColor != 0 ? n.textColor : 0xFF88FF88;
-                    list.add(new DisplayElement(n.id, n.type, "", val, null, lbl, n.layoutX, n.layoutY, n.displayScale, n.displayRotation, dc, 0, 0));
+                    list.add(new DisplayElement(layer, n.type, "", val, null, lbl, n.layoutX, n.layoutY, n.displayScale, n.displayRotation, dc, 0, 0));
                 }
-                case IMAGE -> {
-                    float ox = graph.getInputValue(n.id, 0, outputs);
-                    float oy = graph.getInputValue(n.id, 1, outputs);
-                    float rotIn = graph.getInputValue(n.id, 2, outputs);
+                case IMAGE, IMAGE_SEQUENCE -> {
+                    float ox = snapshot.input(graph, layer, 0);
+                    float oy = snapshot.input(graph, layer, 1);
+                    boolean sequence = n.type == NodeType.IMAGE_SEQUENCE;
+                    float rotIn = snapshot.input(graph, layer, sequence ? 3 : 2);
                     float msX = n.params.length > 0 ? n.params[0] : 0.01f;
                     float msY = n.params.length > 1 ? n.params[1] : 0.01f;
                     float rotScale = n.params.length > 2 ? n.params[2] : 1f;
@@ -577,62 +619,25 @@ public final class MonitorDisplayEditor {
                     float dx = ox * (invX ? -msX : msX);
                     float dy = oy * (invY ? -msY : msY);
                     float effRot = n.displayRotation + rotIn * rotScale;
-                    float[] cp = clampImageNorm(n, n.layoutX + dx, n.layoutY + dy, effRot);
-                    list.add(new DisplayElement(n.id, n.type, "", 0, n.imagePixels, "", cp[0], cp[1], n.displayScale, effRot, 0, n.imageWidth, n.imageHeight));
-                }
-                case IMAGE_SEQUENCE -> {
-                    float ox = graph.getInputValue(n.id, 0, outputs);
-                    float oy = graph.getInputValue(n.id, 1, outputs);
-                    int frameIdx = Math.round(graph.getInputValue(n.id, 2, outputs));
-                    float rotIn = graph.getInputValue(n.id, 3, outputs);
-                    float msX = n.params.length > 0 ? n.params[0] : 0.01f;
-                    float msY = n.params.length > 1 ? n.params[1] : 0.01f;
-                    float rotScale = n.params.length > 2 ? n.params[2] : 1f;
-                    boolean invX = n.params.length > 3 && n.params[3] > 0.5f;
-                    boolean invY = n.params.length > 4 && n.params[4] > 0.5f;
-                    float dx = ox * (invX ? -msX : msX);
-                    float dy = oy * (invY ? -msY : msY);
-                    float effRot = n.displayRotation + rotIn * rotScale;
-                    int[] pixels = null;
-                    if (n.imageSequenceFrames != null && !n.imageSequenceFrames.isEmpty()) {
+                    int[] pixels = n.imagePixels;
+                    if (sequence && n.imageSequenceFrames != null && !n.imageSequenceFrames.isEmpty()) {
+                        int frameIdx = Math.round(snapshot.input(graph, layer, 2));
                         frameIdx = Math.max(0, Math.min(frameIdx, n.imageSequenceFrames.size() - 1));
                         pixels = n.imageSequenceFrames.get(frameIdx);
                     }
                     float[] cp = clampImageNorm(n, n.layoutX + dx, n.layoutY + dy, effRot);
-                    list.add(new DisplayElement(n.id, n.type, "", 0, pixels, "", cp[0], cp[1], n.displayScale, effRot, 0, n.imageWidth, n.imageHeight));
+                    list.add(new DisplayElement(layer, n.type, "", 0, pixels, "", cp[0], cp[1], n.displayScale, effRot, 0, n.imageWidth, n.imageHeight));
                 }
                 case HUD_PITCH_LADDER -> {
                     // 共形俯仰梯：编辑器里用固定相机模拟预览（layout 作符号组偏移，默认居中）
                     // Conformal pitch ladder: fixed-camera mock preview in the editor (layout = group offset)
-                    list.add(new DisplayElement(n.id, n.type, "", 0, null, "", n.layoutX, n.layoutY, n.displayScale, 0, 0, 0, 0));
+                    list.add(new DisplayElement(layer, n.type, "", 0, null, "", n.layoutX, n.layoutY, n.displayScale, n.displayRotation, 0, 0, 0));
                 }
             }
         }
-        list.sort((a, b) -> {
-            GraphNode na = graph.findNode(a.nodeId()), nb = graph.findNode(b.nodeId());
-            int la = na != null ? na.layerIndex : 0;
-            int lb = nb != null ? nb.layerIndex : 0;
-            return compareDrawOrder(la, lb);
-        });
         return list;
     }
 
-    /** 显示画布的绘制序：layerIndex 升序 = 从后往前画，最后画的在最前（与世界 / HUD 渲染同序）。
-     *  图层列表按同一语义降序排（上方 = layerIndex 更高 = 最前）。
-     *  Draw order of the editor canvas: ascending layerIndex = back to front, the last drawn
-     *  being the front-most (the same order as the world and HUD renderers). The layer list
-     *  sorts descending on the same semantics (top row = higher layerIndex = front-most).
-     *  @param a 前者 layerIndex / the first layer index
-     *  @param b 后者 layerIndex / the second layer index
-     *  @return 比较结果 / the comparison */
-    static int compareDrawOrder(int a, int b) {
-        return Integer.compare(a, b);
-    }
-
-    /** Clamp IMAGE normalized position using rotated-AABB-aware bounds,
-     *  matching MonitorBlockEntityRenderer's clamping (lines 124-133).
-     *  使用旋转 AABB 感知边界裁剪 IMAGE 归一化位置，
-     *  与 MonitorBlockEntityRenderer 的裁剪逻辑一致（第 124-133 行）。 */
     /** Clamp IMAGE normalized position — delegates to shared GeometryConstants.
      *  裁剪 IMAGE 归一化位置 — 委托给共享的 GeometryConstants。 */
     private float[] clampImageNorm(GraphNode n, float rawX, float rawY, float rotation) {
@@ -663,22 +668,4 @@ public final class MonitorDisplayEditor {
         }
     }
 
-    /** 显示区拖拽是否进行中（整图同步守卫用）。 */
-public boolean isDisplayDragInProgress() { return draggedDisplayNode != null; }
-
-    /** 存在包编辑模式：显示布局模式下为 1。 */
-public int getPresenceMode() { return active ? 1 : 0; }
-    /** 显示布局模式下的光标屏幕 X；节点图模式返回 -1 走图光标。 */
-public float getPresenceCursorX() { return active ? lastDisplayMouseX : -1f; }
-    /** 显示布局模式下的光标屏幕 Y；节点图模式返回 -1 走图光标。 */
-public float getPresenceCursorY() { return active ? lastDisplayMouseY : -1f; }
-    /** 显示布局编辑器中正在拖拽的节点 id。 */
-public int getPresenceDraggedNodeId() { return draggedDisplayNode != null ? draggedDisplayNode.id : -1; }
-
-    // handleDisplayAreaClick 已随拓扑 P7 迁至 MonitorDisplayCanvas（体逐字）/ moved verbatim to MonitorDisplayCanvas
-
-    // updateDisplayDrag 已随拓扑 P7 迁至 MonitorDisplayCanvas（体逐字）/ moved verbatim to MonitorDisplayCanvas
 }
-
-
-

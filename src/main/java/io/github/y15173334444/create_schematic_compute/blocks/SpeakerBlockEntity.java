@@ -45,7 +45,7 @@ public class SpeakerBlockEntity extends SyncedGraphBlockEntity implements Speake
     /** 红石静音的运行时态（每 tick 采样邻居信号；不持久化、不覆盖用户设置）。 */
     private boolean redstoneMuted;
 
-    private final Map<Integer, MusicTransport> audioTransports = new HashMap<>();
+    private final Map<Long, MusicTransport> audioTransports = new HashMap<>();
 
     public SpeakerBlockEntity(BlockPos pos, BlockState s) {
         super(SchematicCompute.SPEAKER_BE.get(), pos, s);
@@ -142,7 +142,7 @@ public class SpeakerBlockEntity extends SyncedGraphBlockEntity implements Speake
     public void stopPlayback() {
         if (level == null || level.isClientSide()) return;
         PacketDistributor.sendToPlayersTrackingChunk((ServerLevel) level,
-            new ChunkPos(worldPosition), new MusicStopPacket(worldPosition));
+            new ChunkPos(worldPosition), new MusicStopPacket(worldPosition, level.getGameTime()));
     }
 
     /** 应用设置（C2S 设置包）：gain/radius/mute 是 BE 播放设置。图不在这里动——节点由玩家在

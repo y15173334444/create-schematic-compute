@@ -40,6 +40,16 @@ final class CustomNodeHints {
                   int screenLeft, int screenRight) {
         // 后画的不透明节点也会遮挡下层提示。 / An opaque node painted later covers earlier hints.
         if (x >= 0 && x < width) candidate = null;
+        // 占位标题可能被截断，悬停时显示完整标识。 / Show the full ID when a placeholder title is clipped.
+        if (node.isPlaceholder()) {
+            if (x >= 0 && x < width) {
+                candidate = new Target("gui.create_schematic_compute.missing_node", node.placeholderTypeId(), false);
+                nodeId = node.id;
+                left = screenLeft;
+                right = screenRight;
+            }
+            return;
+        }
         if (node.type != NodeType.CUSTOM) return;
         var spec = CustomNodeRegistry.get(node.customId);
         if (spec == null) return;

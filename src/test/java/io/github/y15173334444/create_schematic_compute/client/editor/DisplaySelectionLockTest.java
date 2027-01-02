@@ -34,6 +34,16 @@ class DisplaySelectionLockTest {
     }
 
     @Test
+    void displayLockDoesNotLeakAcrossEqualLocalIds() {
+        var peers = single(new GraphPresencePacket(
+            net.minecraft.core.BlockPos.ZERO, UUID.randomUUID(), "Dev2",
+            12, 0f, 0f, 7, -1, -1, 0, 0f, 0f, null, (byte) 1, 7, false));
+        assertTrue(GraphPresenceTracker.displayNodeLocked(peers, 7, 12));
+        assertFalse(GraphPresenceTracker.displayNodeLocked(peers, 7, 13));
+        assertFalse(GraphPresenceTracker.displayNodeLocked(peers, 7));
+    }
+
+    @Test
     @DisplayName("selection alone holds the lock / 仅选中即持锁")
     void selectedElementIsLocked() {
         assertTrue(GraphPresenceTracker.displayNodeLocked(single(presence((byte) 1, -1, 7)), 7),

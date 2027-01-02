@@ -71,6 +71,9 @@ public final class EvalContext {
      *  o[0] 输出一帧 1，随后宿主清空。瞬态、不持久化。
      *  Done-pulse carrier: set by the host when a command finishes; next tick the
      *  matching node outputs a one-frame 1, then the host clears it. Transient. */
+    // 节点号仅在所属图内唯一。 / Node IDs are local to their graph.
+    public int ownerNodeId = -1;
+    public int completedOwnerNodeId = -1;
     public Integer completedNodeId;
     /** 本 tick 的 game time（宿主 BE 每 tick 注入）——音频频段读取的新鲜度门控基准：
      *  AudioBands 只认本刻/上一刻发布的引用，发布方停机/卸载后陈旧事件自愈失效。
@@ -124,7 +127,7 @@ public final class EvalContext {
     public SpeakerSink speakerSink;
     /** MUSIC 传输状态表（nodeId → 传输），由宿主 BE 注入并经类型段 NBT 持久化。
      *  Per-MUSIC-node transport, injected + persisted by the host BE. */
-    public Map<Integer, MusicTransport> audioTransports;
+    public Map<Long, MusicTransport> audioTransports;
     /** 音频宿主方块坐标（AUDIO_OUT 频道 owner = 坐标 + 节点 id）。
      *  Host block position for AUDIO_OUT channel ownership. */
     public BlockPos audioHostPos;
@@ -203,7 +206,7 @@ public final class EvalContext {
      *  dedup key (blocks same-stamp re-serves after a publisher's abrupt stop/unload; the
      *  order-flip duty is now owned by the global topology — see AudioBands' class doc). */
     public String consumerKey(GraphNode node) {
-        return (audioHostPos != null ? audioHostPos.asLong() : 0L) + "#" + node.id;
+        return (audioHostPos != null ? audioHostPos.asLong() : 0L) + "#" + ScopedNode.key(ownerNodeId, node.id);
     }
 
     /** 音频引用表键：{@code nodeId << 16 | pin}。 / audio-ref table key: {@code nodeId << 16 | pin}. */

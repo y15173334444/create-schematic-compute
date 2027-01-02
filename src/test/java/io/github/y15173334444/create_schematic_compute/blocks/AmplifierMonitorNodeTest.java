@@ -3,6 +3,11 @@ package io.github.y15173334444.create_schematic_compute.blocks;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.MusicTransport;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import java.util.HashMap;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +35,8 @@ class AmplifierMonitorNodeTest {
     }
 
     private static GraphNode resolve(NodeGraph g, int pinned) {
-        return AmplifierComputerBlockEntity.resolveMonitoredNode(g, pinned);
+        var target = AmplifierComputerBlockEntity.resolveMonitoredNode(g, pinned);
+        return target == null ? null : target.node();
     }
 
     @Test
@@ -108,5 +114,56 @@ class AmplifierMonitorNodeTest {
         var notMusic = g.addNode(NodeType.ADD, 0, 50);
         assertEquals(current, AmplifierComputerBlockEntity.sanitizedMonitor(current, notMusic.id, g),
             "非 MUSIC 编号拒收 / non-MUSIC id rejected");
+    }
+
+    @Test
+    void sameLocalSongIdPersistsThreeDifferentHeadsAndOnePin() {
+        var transports = new HashMap<Long, MusicTransport>();
+        int[] owners = {-1, 4, 9};
+        for (int owner : owners) {
+            var transport = new MusicTransport();
+            transport.playing = owner == 4;
+            transport.head = owner + 6.25f;
+            transport.nextFire = owner + 26;
+            transports.put(ScopedNode.key(owner, 7), transport);
+        }
+        var tag = new CompoundTag();
+        long pinned = ScopedNode.key(4, 7);
+        AmplifierComputerBlockEntity.saveMusic(tag, transports, pinned);
+        transports.clear();
+        assertEquals(pinned, AmplifierComputerBlockEntity.loadMusic(tag, transports));
+        assertEquals(3, transports.size());
+        for (int owner : owners) {
+            var tr = transports.get(ScopedNode.key(owner, 7));
+            assertEquals(owner == 4, tr.playing);
+            assertEquals(owner + 6.25f, tr.head);
+            assertEquals(owner + 26, tr.nextFire);
+        }
+    }
+
+    @Test
+    void legacyIntsRemainInRootAndInvalidChildCannotPinRoot() {
+        var tag = new CompoundTag();
+        var list = new ListTag();
+        var saved = new CompoundTag();
+        saved.putInt("id", 1);
+        saved.putFloat("head", 42.5f);
+        list.add(saved);
+        tag.put("audioTransports", list);
+        tag.putInt("monitoredNode", 1);
+        var transports = new HashMap<Long, MusicTransport>();
+        assertEquals(1L, AmplifierComputerBlockEntity.loadMusic(tag, transports));
+        assertEquals(42.5f, transports.get(1L).head);
+        var graph = new NodeGraph();
+        var rootSong = addMusic(graph, 0);
+        var owner = graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        owner.subGraph = new NodeGraph();
+        long key = ScopedNode.key(owner.id, rootSong.id);
+        assertEquals(AUTO, AmplifierComputerBlockEntity.sanitizedMonitor(AUTO, key, graph));
+        addMusic(owner.subGraph, 0);
+        assertEquals(key, AmplifierComputerBlockEntity.sanitizedMonitor(AUTO, key, graph));
+        assertEquals(key, AmplifierComputerBlockEntity.sanitizedMonitor(key, ScopedNode.key(-3, rootSong.id), graph));
+        AmplifierComputerBlockEntity.saveMusic(tag, transports, AUTO);
+        assertEquals(AUTO, AmplifierComputerBlockEntity.loadMusic(tag, transports));
     }
 }

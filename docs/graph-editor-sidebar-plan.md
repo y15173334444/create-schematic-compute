@@ -291,14 +291,16 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
     「实时监控 / 测试报告」两个常驻页签替代。切页不触发测试；开测和重测仍是显式动作。
     现行布局、完成态与取消语义见 §三，运镜和测试口径不变。
 
+17. **[封装导航](encapsulation-io-pin-types.md#进入和退出封装)** 更新第 1、3 条。进入子图时导航替换主图的三个按钮，侧栏保持原状。「方块」面板的返回按钮仍可用。
+
 ## 三、布局机制 / Layout mechanics
 
 - **图标条（常驻）**：右缘竖条，宽约 22px，**自制像素图标**（16×16 手绘位图 +
-  悬停提示，不用字形/符号）。自上而下：展开/收起文字签、节点库、图、书签、
+  悬停提示，不用字形/符号）。自上而下：展开/收起文字签、节点库、方块、书签、
   网格吸附、工具栏置底、文件面板、性能监视器、终端，设置沉底。
   *Icon rail (permanent)*: a vertical strip on the right edge, ~22px wide, with
   **self-drawn pixel icons** (hand-authored 16×16 bitmaps + hover tips; no glyphs or
-  symbols). Top to bottom: expand/collapse text tab, node library, graph, bookmarks,
+  symbols). Top to bottom: expand/collapse text tab, node library, Block, bookmarks,
   grid snap, bottom toolbar, files panel, performance monitor, terminal; settings docked at the bottom.
 - **图标条翻页**：高度不足时，功能图标按可用高度分页，左右箭头位于设置上方，首尾页禁用对应方向；
   高度足够时隐藏箭头。展开/收起与设置不参与翻页，已打开的面板不受影响。
@@ -330,14 +332,13 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
   *Direct icons*: grid snap and the toolbar position toggle straight from the rail.
   Grid snap lights up while on; the toolbar position is carried by the icon's two states
   (bar on top / bar at the bottom) with no steady highlight.
-- **顶置工具栏**：缩为 [X][编译][运行] 三键，贴左上角（y=2），不再有整条顶栏。
-  *Top toolbar*: just the three kept buttons, hugging the top-left corner (y=2) —
-  no full-width top bar anymore.
-- **顶栏**：已整条退役；图名/子图返回/模式标识住进侧边栏「图」板块，22px 高度归还画布。
+- **工具栏**在主图显示 [X][编译][运行]，在子图显示「← 主图」、封装编号和节点数量。两者共用左上角或左下角的位置设置。
+  *Toolbar* shows [X][compile][run] in the main graph. In a subgraph it shows a back button, the encapsulation ID and the node count. Both use the same top-left or bottom-left setting.
+- **顶栏**已整条退役，侧栏「方块」面板保留图名编辑、子图返回和模式标识，22px 高度归还画布。
   `TOP_BAR_H` 常量保留给仍按顶条高度定位工具栏的宿主屏（功放电脑 / 音响），图编辑器自身不再引用它排版；
   最后一个自带顶条的表面——全息显示器显示布局模式——已于 2026-12-12 随显示器侧栏线退役。
-  *Top bar*: retired outright; name / Back / mode indicator live in the sidebar's
-  "Graph" section and the 22px returns to the canvas. The `TOP_BAR_H` constant stays
+  Retiring the full-width top bar returns 22px to the canvas. The Block panel retains
+  the name field, back button and mode indicator. The `TOP_BAR_H` constant stays
   for host screens that still offset their toolbar by the strip (amplifier computer / speaker);
   the graph editor no longer lays itself out against it. The last surface with a top strip of
   its own — the monitor's display-layout mode — retired on 2026-12-12 with the monitor sidebar line.
@@ -347,7 +348,7 @@ canvas to fill the rest; the three high-frequency buttons **[X] close · [compil
 | 板块 Section | 内容 Contents | 来源 Source |
 |---|---|---|
 | 节点库 Node library | 节点预览磁贴 + 分类列表 + 搜索 + 双列 + 滚动（在面板体内渲染） | `NodeAddMenu`（预览磁贴；锚点改面板矩形）；拖动建点 = `NodeLibraryDrag` |
-| 图 Graph | 图名编辑（主图）/ 模式标识 + 返回（子图）；进子图时自动展开 | 原顶栏整条 |
+| 方块 Block | 主图可编辑图名，子图显示模式标识和返回按钮。进入子图时保持原有面板状态。 | 原顶栏整条 |
 | 书签 Bookmarks | 视角书签面板（图标条单动作，面板体沿用自身几何） | `GraphViewBookmarks` |
 | 设置 Settings | 单动作：打开设置整屏 | 原顶栏设置按钮 |
 | 文件（占位）Files | 新建图 / 导入 / 导出 / 撤销 / 重做；按钮暂不接行为 | 原封装导入导出动作 |

@@ -5,6 +5,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 
+import java.util.AbstractList;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -52,6 +53,44 @@ public class NodeGraph {
     // until split item 3 (final).
     private final List<NodeConnection> connectionList = new ArrayList<>();
     public final List<NodeConnection> connections = Collections.unmodifiableList(connectionList);
+    // 占位线只参与存档和编辑。保持求值侧 connections 和 inputCache 的既有语义。
+    // Placeholder wires live only in storage and editing. Runtime connections and inputCache stay active-only.
+    private final List<NodeConnection> inactiveConnections = new ArrayList<>();
+    private final List<NodeConnection> stored = Collections.unmodifiableList(new AbstractList<>() {
+        @Override public int size() { return connections.size() + inactiveConnections.size(); }
+        @Override public NodeConnection get(int index) {
+            int active = connections.size();
+            return index < active ? connections.get(index) : inactiveConnections.get(index - active);
+        }
+    });
+
+    /** 所有连线的只读活视图，含失效线。 / Read-only live view of all wires, including inactive ones. */
+    public List<NodeConnection> storedConnections() { return stored; }
+
+    public boolean isInactiveConnection(NodeConnection c) {
+        return isPlaceholder(c.fromId) || isPlaceholder(c.toId);
+    }
+
+    private boolean isPlaceholder(int id) {
+        GraphNode node = nodeMap.get(id);
+        return node != null && node.isPlaceholder();
+    }
+
+    public boolean hasInactiveInput(int nodeId, int pinIdx) {
+        for (var wire : inactiveConnections)
+            if (wire.toId == nodeId && wire.toPin == pinIdx) return true;
+        return false;
+    }
+
+    // 子图独立建图，直到父图有可能存在外线时才需要反向引用。引用不入存档。
+    // A standalone child only needs a transient back-reference once the parent can have wires.
+    private NodeGraph parentGraph;
+    private GraphNode parentBox;
+
+    private boolean hasParent() {
+        return parentGraph != null && parentBox.subGraph == this && parentGraph.findNode(parentBox.id) == parentBox;
+    }
+
     public int nextNodeId = 1;
     public int nextLayerIndex = 1;
     public int nextSortB = 1;
@@ -166,7 +205,7 @@ public class NodeGraph {
             publishChannelDefinition(gone);
         }
         nodes.removeIf(n -> n.id == id);
-        connectionList.removeIf(c -> c.fromId == id || c.toId == id);
+        removeWiresAndClearEncapSlots(c -> c.fromId == id || c.toId == id);
         nodeMap.remove(id);
         signalGraphChange();
     }
@@ -220,18 +259,95 @@ public class NodeGraph {
     // 示例图跳过跨图读写，普通图仍跟随宿主接线。 / Previews skip cross-graph I/O. Regular graphs follow the host binding.
     private SignalBusPort channelPort() { return isolatedPreview ? null : sharedSignalBus; }
 
+    /** 封装连线的只读预检，供手势、服务端和落线共用。只有子图的输出节点可原子换源。
+     *  Read-only preflight for encapsulation wires. Only child outputs can swap live drivers. */
+    public boolean canConnectEncap(int fromId, int fromPin, int toId, int toPin) {
+        GraphNode from = findNode(fromId), to = findNode(toId);
+        if (from == null || to == null || !touchesEncap(from, to) || from.isPlaceholder() || to.isPlaceholder()
+                || from.outputPinId(fromPin) == null || to.inputPinId(toPin) == null
+                || wouldCreateCycle(fromId, toId)) return false;
+        NodeConnection occupied = inputCache.get(key(toId, toPin));
+        if (occupied != null && (to.type != NodeType.ENCAP_OUTPUT
+                || (occupied.fromId == fromId && occupied.fromPin == fromPin))) return false;
+        if (from.type == NodeType.ENCAP_INPUT) {
+            if (to.type == NodeType.ENCAP_OUTPUT) return true;
+            PinType wanted = to.inputType(toPin);
+            if (wanted == PinType.EMPTY) return false;
+            // 直通的 FLOAT 只是缺省，不能据此拒绝第一个明确类型的消费者。
+            // A pass-through's default FLOAT must not lock out the first concrete consumer.
+            for (var wire : stored) {
+                if (wire.fromId != fromId) continue;
+                GraphNode consumer = findNode(wire.toId);
+                if (consumer != null && consumer.type != NodeType.ENCAP_OUTPUT
+                        && !peerAccepts(wire, true, wanted)) return false;
+            }
+            return true;
+        }
+        PinType source = readerUpstreamType(from, fromPin);
+        if (source == null || source == PinType.EMPTY) source = from.outputType(fromPin);
+        if (source == PinType.EMPTY) return false;
+        if (to.type == NodeType.ENCAP_OUTPUT) return true;
+        if (to.isChannelPublisher()) return to.bandTypes != null && toPin < to.bandTypes.size();
+        return source == to.inputType(toPin);
+    }
+
+    /** 按稳定身份预检。内线类型段随接线改变，父图引脚须严格匹配当前类型和子节点编号。
+     *  Preflight by identity. Inner types can drift during wiring, outer pins match type and child id. */
+    public boolean canConnectEncap(int fromId, String fromPinId, int toId, String toPinId) {
+        GraphNode from = findNode(fromId), to = findNode(toId);
+        if (from == null || to == null) return false;
+        int f = from.outputPinIndex(fromPinId), t = to.inputPinIndex(toPinId);
+        return validEncapPinIds(from, fromPinId, f, to, toPinId, t) && canConnectEncap(fromId, f, toId, t);
+    }
+
+    private static boolean validEncapPinIds(GraphNode from, String source, int f, GraphNode to, String target, int t) {
+        if (f < 0 || t < 0 || !PinId.isTyped(source) || !PinId.isTyped(target)) return false;
+        // 只有子图端点和频道声明允许换段。固定引脚的错误类型不能借参段救援替换旧线。
+        // Only inner and channel pins may change domains. A mistyped fixed pin cannot replace a wire.
+        return (from.type == NodeType.ENCAP_INPUT || from.isChannelNode() || PinId.typeOf(source) == from.outputType(f))
+            && (to.type == NodeType.ENCAP_OUTPUT || to.isChannelNode() || PinId.typeOf(target) == to.inputType(t));
+    }
+
+    /** 引脚校验和服务端回显覆盖同一批封装内外线。
+     *  Pin validation and ordered server echoes cover the same inner and outer wires. */
+    public static boolean touchesEncap(GraphNode from, GraphNode to) {
+        return isEncap(from) || isEncap(to);
+    }
+
+    private static boolean isEncap(GraphNode n) {
+        return n != null && (n.type == NodeType.ENCAP_INPUT || n.type == NodeType.ENCAP_OUTPUT
+            || n.type == NodeType.ENCAPSULATION);
+    }
+
     public boolean addConnection(int fromId, int fromPin, int toId, int toPin) {
-        if (inputCache.containsKey(key(toId, toPin))) return false;
-        if (fromId == toId) return false;
-        // Resolve pinIds from nodes
         GraphNode fromNode = nodeMap.get(fromId);
         GraphNode toNode = nodeMap.get(toId);
+        if (touchesEncap(fromNode, toNode)) {
+            if (!canConnectEncap(fromId, fromPin, toId, toPin)) return false;
+            lightReaderFromUpstream(fromNode, fromPin);
+            autoDeclareChannelSlot(fromNode, fromPin, toNode, toPin);
+            if (toNode.type == NodeType.ENCAP_OUTPUT)
+                connectionList.removeIf(c -> c.toId == toId && c.toPin == toPin);
+            return connect(new NodeConnection(fromId, fromNode.outputPinId(fromPin), fromPin,
+                toId, toNode.inputPinId(toPin), toPin));
+        }
+        if (inputCache.containsKey(key(toId, toPin)) || fromId == toId) return false;
+        if ((fromNode != null && fromNode.isPlaceholder()) || (toNode != null && toNode.isPlaceholder())) return false;
+        if (hasInactiveInput(toId, toPin)
+                && (fromNode == null || fromNode.outputPinId(fromPin) == null)) return false;
         lightReaderFromUpstream(fromNode, fromPin);
         autoDeclareChannelSlot(fromNode, fromPin, toNode, toPin);
         if (fromNode != null && toNode != null && !pinDomainsMatch(fromNode, fromPin, toNode, toPin)) return false;
         String fPid = fromNode != null ? fromNode.outputPinId(fromPin) : null;
         String tPid = toNode != null ? toNode.inputPinId(toPin) : null;
-        connectionList.add(new NodeConnection(fromId, fPid, fromPin, toId, tPid, toPin));
+        return connect(new NodeConnection(fromId, fPid, fromPin, toId, tPid, toPin));
+    }
+
+    /** 通过校验的新线才替换旧失效线，避免重装后同一输入有两个来源。
+     *  Only an admitted wire supersedes an inactive source, avoiding two drivers on reinstall. */
+    private boolean connect(NodeConnection wire) {
+        inactiveConnections.removeIf(c -> c.toId == wire.toId && c.toPin == wire.toPin);
+        connectionList.add(wire);
         signalGraphChange();
         return true;
     }
@@ -242,11 +358,50 @@ public class NodeGraph {
      *  follows an actual removal only (no match = no change = no signal). The out-of-class
      *  removeIf family all converges here — a direct write on the read-only view throws. */
     public boolean removeConnectionsIf(java.util.function.Predicate<NodeConnection> filter) {
-        boolean removed = connectionList.removeIf(filter);
+        boolean removed = removeWiresAndClearEncapSlots(filter);
         if (removed) {
             signalGraphChange();
         }
         return removed;
+    }
+
+    private boolean removeWiresAndClearEncapSlots(java.util.function.Predicate<NodeConnection> filter) {
+        var cut = new ArrayList<NodeConnection>();
+        boolean removed = removeStoredIf(c -> {
+            if (!filter.test(c)) return false;
+            var from = findNode(c.fromId);
+            if (from != null && from.type == NodeType.ENCAPSULATION) cut.add(c);
+            return true;
+        });
+        clearEncapSlots(cut);
+        return removed;
+    }
+
+    /** 裁外线与直接断线同样回灰。按稳定身份定位发布槽，避免误清重排或已接新源的槽。
+     *  Pruned outer wires clear publishers just like a disconnect. Respect reordering and new drivers. */
+    private void clearEncapSlots(List<NodeConnection> cut) {
+        for (var wire : cut) {
+            GraphNode from = findNode(wire.fromId), to = findNode(wire.toId);
+            if (from == null || from.type != NodeType.ENCAPSULATION || to == null || !to.isChannelPublisher()) continue;
+            int slot = wire.toPinId == null ? wire.toPin : to.inputPinIndex(wire.toPinId);
+            if (slot >= 0 && stored.stream().noneMatch(c -> c.toId == to.id && c.toPin == slot))
+                disconnectChannelSlot(to.id, slot);
+        }
+    }
+
+    private boolean removeStoredIf(java.util.function.Predicate<NodeConnection> filter) {
+        boolean removed = connectionList.removeIf(filter);
+        return inactiveConnections.removeIf(filter) || removed;
+    }
+
+    private void pruneStale(List<NodeConnection> stale) {
+        connectionList.removeAll(stale);
+        inactiveConnections.removeAll(stale);
+    }
+
+    private void storeConnection(NodeConnection c) {
+        if (isInactiveConnection(c)) inactiveConnections.add(c);
+        else connectionList.add(c);
     }
 
     /** 原样登记一条连线（夹具/外部构造件的落表口，对仗 {@code adoptNode}）：不做引脚域校验、
@@ -255,7 +410,7 @@ public class NodeGraph {
      *  {@code adoptNode}): no pin-domain checks, no declare-at-connect — adds and signals.
      *  Production wire landings go through {@code addConnection*}. */
     public void adoptConnection(NodeConnection c) {
-        connectionList.add(c);
+        storeConnection(c);
         signalGraphChange();
     }
 
@@ -281,15 +436,31 @@ public class NodeGraph {
         nodeMap.remove(oldId);
         node.id = newId;
         nodeMap.put(newId, node);
-        for (int i = 0; i < connectionList.size(); i++) {
-            NodeConnection c = connectionList.get(i);
+        remapConnections(connectionList, oldId, newId);
+        remapConnections(inactiveConnections, oldId, newId);
+        nextNodeId = Math.max(nextNodeId, newId + 1);
+        if (hasParent() && (node.type == NodeType.ENCAP_INPUT || node.type == NodeType.ENCAP_OUTPUT)) {
+            String before = PinId.format(node.encapType, Integer.toString(oldId));
+            String after = PinId.format(node.encapType, Integer.toString(newId));
+            for (var c : parentGraph.stored) {
+                if (node.type == NodeType.ENCAP_INPUT && c.toId == parentBox.id && before.equals(c.toPinId))
+                    c.toPinId = after;
+                if (node.type == NodeType.ENCAP_OUTPUT && c.fromId == parentBox.id && before.equals(c.fromPinId))
+                    c.fromPinId = after;
+            }
+        }
+        signalGraphChange();
+    }
+
+    private static void remapConnections(List<NodeConnection> wires, int oldId, int newId) {
+        for (int i = 0; i < wires.size(); i++) {
+            NodeConnection c = wires.get(i);
             if (c.fromId == oldId || c.toId == oldId) {
-                connectionList.set(i, c.withEndpointIds(
+                wires.set(i, c.withEndpointIds(
                     c.fromId == oldId ? newId : c.fromId,
                     c.toId == oldId ? newId : c.toId));
             }
         }
-        signalGraphChange();
     }
 
     /** 连接即声明（全切换模型不变量，一处写清、全路径生效）：落线时目标是 BUS_OUT 频段脚 /
@@ -402,10 +573,10 @@ public class NodeGraph {
      *  window). With no upstream on either source the pin stays grey — a dark source refuses
      *  wires by ruling (BandAutoDeclareTest). "Label ⟺ connectable" follows: the display face
      *  and the connect gate read one declaration. */
-    private void lightReaderFromUpstream(GraphNode fromNode, int fromPin) {
+    private PinType readerUpstreamType(GraphNode fromNode, int fromPin) {
         if (fromNode == null || (fromNode.type != NodeType.BUS_IN && fromNode.type != NodeType.PRIVATE_IN)
             || fromNode.bandTypes == null || fromPin < 0 || fromPin >= fromNode.bandTypes.size()
-            || fromNode.signalName == null || fromNode.signalName.isEmpty()) return;
+            || fromNode.signalName == null || fromNode.signalName.isEmpty()) return null;
         String band = fromNode.type == NodeType.PRIVATE_IN ? null
             : (fromNode.signalBands != null && fromPin < fromNode.signalBands.size()
                 ? fromNode.signalBands.get(fromPin) : null);
@@ -428,6 +599,11 @@ public class NodeGraph {
                 if (pt != PinType.EMPTY) { t = pt; break; }
             }
         }
+        return t;
+    }
+
+    private void lightReaderFromUpstream(GraphNode fromNode, int fromPin) {
+        PinType t = readerUpstreamType(fromNode, fromPin);
         // 上游为实即**全跟随改写**（不只补空槽）：跨图读方的改型路径——「属性跟频道走」。
         // 上游为空不动槽位（暗源 + 手动声明的既有语义；回灰走镜像/定义事件面）。
         // A real upstream <b>rewrites</b> the slot (not just fills empty ones): the
@@ -460,7 +636,7 @@ public class NodeGraph {
         var stale = new ArrayList<NodeConnection>();
         retargetPinId(reader, PinId.format(oldT, param), PinId.format(t, param), true, stale);
         reader.bandTypes.set(pin, t);
-        if (!stale.isEmpty()) connectionList.removeAll(stale);
+        if (!stale.isEmpty()) pruneStale(stale);
         return true;
     }
 
@@ -523,38 +699,20 @@ public class NodeGraph {
         return f == t && f != PinType.EMPTY;
     }
 
-    /** Add a connection using stable pinIds. The int indices are resolved from the
-     *  pinIds and cached on the connection. Returns false if the input is already
-     *  connected or would create a self-loop. */
+    /** 按稳定身份解析后共用整数路径的校验和原子替换。
+     *  Resolve stable identities before the shared validation and atomic replacement. */
     public boolean addConnectionWithPinIds(int fromId, String fromPinId, int toId, String toPinId) {
-        GraphNode fromNode = nodeMap.get(fromId);
-        GraphNode toNode = nodeMap.get(toId);
-        if (fromNode == null || toNode == null) return false;
-        int fromPin = fromNode.outputPinIndex(fromPinId);
-        int toPin = toNode.inputPinIndex(toPinId);
-        if (fromPin < 0 || toPin < 0) return false;
-        // 录取判定先于声明：被拒的连接（占用/自环）不得改写声明——「落线即声明」的因果
-        // 只跟真正落下的线走。/ Admission before declaration: a rejected connect (occupied
-        // input / self-loop) must not rewrite the declaration — the declare-at-connect
-        // cause only follows wires that actually land.
-        if (inputCache.containsKey(key(toId, toPin))) return false;
-        if (fromId == toId) return false;
-        lightReaderFromUpstream(fromNode, fromPin);
-        autoDeclareChannelSlot(fromNode, fromPin, toNode, toPin);
-        if (!pinDomainsMatch(fromNode, fromPin, toNode, toPin)) return false;
-        // pinId 归一：声明可能刚切换过类型段，以节点当前真相源生成的新形态存储（给定
-        //  pinId 只用于解析索引）。/ pinIds normalise after a possible declare — stored in
-        //  the fresh form from the node's current truth (the given pinIds only resolve pins).
-        connectionList.add(new NodeConnection(fromId, fromNode.outputPinId(fromPin), fromPin,
-            toId, toNode.inputPinId(toPin), toPin));
-        signalGraphChange();
-        return true;
+        GraphNode from = findNode(fromId), to = findNode(toId);
+        if (from == null || to == null || from.isPlaceholder() || to.isPlaceholder()) return false;
+        int f = from.outputPinIndex(fromPinId), t = to.inputPinIndex(toPinId);
+        if (touchesEncap(from, to) && !validEncapPinIds(from, fromPinId, f, to, toPinId, t)) return false;
+        return f >= 0 && t >= 0 && addConnection(fromId, f, toId, t);
     }
 
     public void removeConnection(int fromId, int fromPin, int toId, int toPin) {
         // Try exact match first (index-based); fall back to pinId match if
         // indices were shifted by band reordering between creation and removal.
-        boolean removed = connectionList.removeIf(c ->
+        boolean removed = removeStoredIf(c ->
             c.fromId == fromId && c.fromPin == fromPin
             && c.toId == toId && c.toPin == toPin);
         if (!removed) {
@@ -565,7 +723,7 @@ public class NodeGraph {
             String tPid = toNode != null ? toNode.inputPinId(toPin) : null;
             if (fPid != null || tPid != null) {
                 final String ff = fPid, tt = tPid;
-                removed = connectionList.removeIf(c -> {
+                removed = removeStoredIf(c -> {
                     if (c.fromId != fromId || c.toId != toId) return false;
                     boolean fMatch = ff != null ? ff.equals(c.fromPinId) : c.fromPin == fromPin;
                     boolean tMatch = tt != null ? tt.equals(c.toPinId) : c.toPin == toPin;
@@ -585,9 +743,16 @@ public class NodeGraph {
      *  Both pinIds must be non-null. Returns whether a connection was removed. */
     public boolean removeConnectionByPinIds(int fromId, String fromPinId, int toId, String toPinId) {
         if (fromPinId == null || toPinId == null) return false;
-        boolean removed = connectionList.removeIf(c ->
+        // 拆掉定型线会同时改写剩余直通线的两端。批量撤销仍按唯一一对子节点的 0 号脚识别。
+        // Removing a constraint retypes both pass-through ends. Undo still identifies the same two single pins.
+        GraphNode from = findNode(fromId), target = findNode(toId);
+        boolean direct = from != null && from.type == NodeType.ENCAP_INPUT
+            && target != null && target.type == NodeType.ENCAP_OUTPUT
+            && PinId.isTyped(fromPinId) && PinId.isTyped(toPinId)
+            && "0".equals(PinId.paramOf(fromPinId)) && "0".equals(PinId.paramOf(toPinId));
+        boolean removed = removeStoredIf(c ->
             c.fromId == fromId && c.toId == toId
-            && fromPinId.equals(c.fromPinId) && toPinId.equals(c.toPinId));
+            && (direct || (fromPinId.equals(c.fromPinId) && toPinId.equals(c.toPinId))));
         if (removed) {
             GraphNode to = nodeMap.get(toId);
             disconnectChannelSlot(toId, to != null ? to.inputPinIndex(toPinId) : -1);
@@ -597,7 +762,8 @@ public class NodeGraph {
     }
 
     /** 获取拓扑排序（缓存，仅在连接变化时重算）。
-     *  Get topological order (cached, recomputed only on connection changes). */    public List<Integer> getTopoOrder() {
+     *  Get topological order (cached, recomputed only on connection changes). */
+    public List<Integer> getTopoOrder() {
         if (topoOrder != null) return topoOrder;
         return computeTopoOrder();
     }
@@ -670,6 +836,7 @@ public class NodeGraph {
         topoOrder = null;
         topoVersion++;
         rebuildInputCache();
+        if (hasParent()) parentGraph.invalidateTopo();
     }
 
     private List<Integer> computeTopoOrder() {
@@ -707,6 +874,10 @@ public class NodeGraph {
      *  direct use stays inside the package (load/copy settles, test fixtures) —
      *  cross-package half-patching is compile-time dead (split item 4's tail). */
     void rebuildInputCache() {
+        rebuildInputCache(false);
+    }
+
+    private void rebuildInputCache(boolean loading) {
         // 未知类型码剪线（解析不到即剪的声明侧）：bandTypes 槽位为 null（载入时类型码
         // 解析不到——新版本码/损坏存档）时，该槽位的触点连线剪除——类型合法性优先于
         // 保线。触点判定用**解析后**的引脚索引（pinId 解析环刚把缓存索引刷新过）：
@@ -724,32 +895,75 @@ public class NodeGraph {
         // resave cements it).
         inputCache.clear();
         var stale = new java.util.ArrayList<NodeConnection>();
+        var inner = new ArrayList<NodeConnection>();
         boolean anyIndexChanged = false;
-        for (NodeConnection c : connections) {
-            // Resolve pinIds to current integer indices
-            if (c.toPinId != null) {
-                GraphNode toNode = nodeMap.get(c.toId);
-                if (toNode != null) {
-                    int resolved = toNode.inputPinIndex(c.toPinId);
-                    if (resolved < 0) { stale.add(c); continue; }
-                    if (c.toPin != resolved) { c.toPin = resolved; anyIndexChanged = true; }
-                }
+        for (NodeConnection c : stored) {
+            // 缺失端只保留稳定身份和绘图用的旧索引，已知端仍须按原规则校验和重排。
+            // Keep stable identity and drawing index on the missing end. Resolve the known end as usual.
+            GraphNode from = nodeMap.get(c.fromId), to = nodeMap.get(c.toId);
+            boolean missingSource = from != null && from.isPlaceholder();
+            boolean missingTarget = to != null && to.isPlaceholder();
+            boolean inactive = missingSource || missingTarget;
+            if (inactive && (from == null || to == null || c.fromId == c.toId
+                    || !PinId.isTyped(c.fromPinId) || !PinId.isTyped(c.toPinId))) {
+                stale.add(c);
+                continue;
             }
-            if (c.fromPinId != null) {
-                GraphNode fromNode = nodeMap.get(c.fromId);
-                if (fromNode != null) {
-                    int resolved = fromNode.outputPinIndex(c.fromPinId);
-                    if (resolved < 0) { stale.add(c); continue; }
-                    if (c.fromPin != resolved) { c.fromPin = resolved; anyIndexChanged = true; }
-                }
+            if (to != null && !missingTarget && c.toPinId != null) {
+                int resolved = to.inputPinIndex(c.toPinId);
+                if (resolved < 0) { stale.add(c); continue; }
+                if (c.toPin != resolved) { c.toPin = resolved; anyIndexChanged = true; }
+            }
+            if (from != null && !missingSource && c.fromPinId != null) {
+                int resolved = from.outputPinIndex(c.fromPinId);
+                if (resolved < 0) { stale.add(c); continue; }
+                if (c.fromPin != resolved) { c.fromPin = resolved; anyIndexChanged = true; }
             }
             if (touchesUnknownBandTypeSlot(c)) { stale.add(c); continue; }
-            inputCache.put(key(c.toId, c.toPin), c);
+            // 固定引脚不能只靠同名恢复成别的类型。频道声明随线变化，保留其原有参段救援。
+            // A static pin returning under the same name with a different domain is incompatible.
+            // Channel declarations follow wires, so those pins still allow segment drift.
+            if (loading && ((!missingSource && from.type != NodeType.ENCAP_INPUT
+                        && !TRANSFER_TYPES.contains(from.type) && c.fromPinId != null
+                        && PinId.typeOf(c.fromPinId) != from.outputType(c.fromPin))
+                    || (!missingTarget && to.type != NodeType.ENCAP_OUTPUT
+                        && !TRANSFER_TYPES.contains(to.type) && c.toPinId != null
+                        && PinId.typeOf(c.toPinId) != to.inputType(c.toPin)))) {
+                stale.add(c);
+                continue;
+            }
+            if (touchesEncap(from, to)) {
+                if (from == null || to == null || from.type == NodeType.ENCAP_OUTPUT || to.type == NodeType.ENCAP_INPUT
+                        || (from.type == NodeType.ENCAP_INPUT && c.fromPin != 0)
+                        || (to.type == NodeType.ENCAP_OUTPUT && c.toPin != 0)
+                        || (from.type == NodeType.ENCAPSULATION && from.outputType(c.fromPin) == PinType.EMPTY)
+                        || (to.type == NodeType.ENCAPSULATION && to.inputType(c.toPin) == PinType.EMPTY)) {
+                    stale.add(c);
+                    continue;
+                }
+                if (from.type == NodeType.ENCAP_INPUT || to.type == NodeType.ENCAP_OUTPUT)
+                    inner.add(c);
+            }
         }
+        // 必须先剔除失效的固定引脚，再由剩余内线推导；父图不向子图提供类型。
+        // Reject invalid fixed pins before inferring from surviving inner wires. Parents never supply types.
+        for (GraphNode n : nodes) {
+            if (n.type == NodeType.ENCAP_INPUT || n.type == NodeType.ENCAP_OUTPUT)
+                n.encapType = PinType.EMPTY;
+            if (n.type == NodeType.ENCAPSULATION && n.subGraph != null && n.subGraph != this) {
+                n.subGraph.parentGraph = this;
+                n.subGraph.parentBox = n;
+            }
+        }
+        if (!inner.isEmpty()) inferEncapPins(inner, stale);
         if (!stale.isEmpty()) {
-            connectionList.removeAll(stale);
+            pruneStale(stale);
             anyIndexChanged = true;
+            // 装载期不发布，loadCurrent 在收尾时自愈未接线的声明。
+            // Never publish during load. loadCurrent heals disconnected slots at the end.
+            if (!loading) clearEncapSlots(stale);
         }
+        for (var wire : connections) inputCache.put(key(wire.toId, wire.toPin), wire);
         // 自愈（F15 同款 NBT 自愈，重存即固化）：null 槽位的声明已不可知，清成 EMPTY——
         // 「未连接 ⟺ 灰」取代旧的 FLOAT 缺省（没有连线就没有声明），后续保存写回 "empty"，
         // 不把无法解析的码带进新档。放在触点判定**之后**——先剪线后自愈，标记一次性。
@@ -764,6 +978,47 @@ public class NodeGraph {
                 if (n.bandTypes.get(i) == null) n.bandTypes.set(i, PinType.EMPTY);
         }
         if (anyIndexChanged) bumpGeneration();
+    }
+
+    /** 第一遍只看具体消费者。第二遍补直通缺省，最后统一更新两端完整身份。
+     *  Only concrete consumers constrain input types. Apply direct defaults second and rebind both ends last. */
+    private void inferEncapPins(List<NodeConnection> wires, List<NodeConnection> stale) {
+        Set<Integer> conflicts = new HashSet<>();
+        Set<Integer> driven = new HashSet<>();
+        for (var wire : wires) {
+            GraphNode from = findNode(wire.fromId), to = findNode(wire.toId);
+            if (to.type == NodeType.ENCAP_OUTPUT) {
+                if (!driven.add(to.id)) conflicts.add(to.id);
+                continue;
+            }
+            PinType type = to.isPlaceholder() ? PinId.typeOf(wire.toPinId) : to.inputType(wire.toPin);
+            if (type == PinType.EMPTY || (from.encapType != PinType.EMPTY && from.encapType != type))
+                conflicts.add(from.id);
+            from.encapType = type;
+        }
+        // 损坏档拒绝相互冲突的证据，不按保存顺序任选赢家。
+        // Damaged graphs cannot choose a winner by wire order. Reject contradictory evidence.
+        if (!conflicts.isEmpty()) {
+            for (int id : conflicts) findNode(id).encapType = PinType.EMPTY;
+            for (var wire : wires) {
+                if (conflicts.contains(wire.toId)
+                        || (conflicts.contains(wire.fromId) && findNode(wire.toId).type != NodeType.ENCAP_OUTPUT))
+                    stale.add(wire);
+            }
+            wires.removeAll(stale);
+        }
+        for (var wire : wires) {
+            GraphNode from = findNode(wire.fromId), to = findNode(wire.toId);
+            if (from.type == NodeType.ENCAP_INPUT) {
+                if (from.encapType == PinType.EMPTY) from.encapType = PinType.FLOAT;
+                wire.fromPinId = from.outputPinId(0);
+            }
+            if (to.type == NodeType.ENCAP_OUTPUT) {
+                to.encapType = from.isPlaceholder() ? PinId.typeOf(wire.fromPinId) : from.outputType(wire.fromPin);
+                if (to.encapType == PinType.EMPTY) stale.add(wire);
+                else wire.toPinId = to.inputPinId(0);
+            }
+        }
     }
 
     /** 连线是否触在声明类型码解析不到（bandTypes 槽位 null）的频段/私有引脚上。
@@ -849,7 +1104,7 @@ public class NodeGraph {
                 n.signalBands = want;
                 n.bandTypes = wantT;
                 n.bandsDirty = true;
-                connectionList.removeAll(stale);
+                pruneStale(stale);
                 return;
             }
         }
@@ -872,11 +1127,11 @@ public class NodeGraph {
         n.bandTypes = wantT;
         n.bandsDirty = true;
         for (String removedBand : removed) {
-            connectionList.removeIf(c ->
+            removeStoredIf(c ->
                 (c.fromId == n.id && removedBand.equals(PinId.paramOf(c.fromPinId))) ||
                 (c.toId == n.id && removedBand.equals(PinId.paramOf(c.toPinId))));
         }
-        connectionList.removeAll(stale);
+        pruneStale(stale);
     }
 
     /** PRIVATE_* 频道声明类型变更（单引脚的类型换段重绑：对端声明类型不匹配的连线剪除）。
@@ -892,7 +1147,7 @@ public class NodeGraph {
         retargetPinId(n, oldPid, newPid, true, stale);
         n.bandTypes = new java.util.ArrayList<>(java.util.List.of(newType));
         n.bandsDirty = true;
-        connectionList.removeAll(stale);
+        pruneStale(stale);
         publishChannelDefinition(n);
     }
 
@@ -903,7 +1158,7 @@ public class NodeGraph {
      *  connection goes into {@code stale} for pruning. Legacy null-pinId wires never
      *  participate (existing semantics). */
     private void retargetPinId(GraphNode n, String oldPid, String newPid, boolean peerCheck, List<NodeConnection> stale) {
-        for (NodeConnection c : connections) {
+        for (NodeConnection c : stored) {
             if (c.fromId == n.id && oldPid.equals(c.fromPinId)) {
                 if (peerCheck && !peerAccepts(c, true, PinId.typeOf(newPid))) stale.add(c);
                 else c.fromPinId = newPid;
@@ -923,10 +1178,10 @@ public class NodeGraph {
         if (t == null) return false;
         if (outputSide) {
             GraphNode to = nodeMap.get(c.toId);
-            return to != null && to.inputType(c.toPin) == t;
+            return to != null && (to.isPlaceholder() ? PinId.typeOf(c.toPinId) : to.inputType(c.toPin)) == t;
         }
         GraphNode from = nodeMap.get(c.fromId);
-        return from != null && from.outputType(c.fromPin) == t;
+        return from != null && (from.isPlaceholder() ? PinId.typeOf(c.fromPinId) : from.outputType(c.fromPin)) == t;
     }
 
     private static long key(int nodeId, int pinIdx) {
@@ -990,7 +1245,9 @@ public class NodeGraph {
     public boolean wouldCreateCycle(int fromId, int toId) {
         if (fromId == toId) return true;
         Map<Integer, List<Integer>> adj = new HashMap<>();
-        for (NodeConnection c : connections)
+        // 重装后旧线会恢复，编辑期间也不能借失效路径闭环。
+        // An edit must not close a cycle through a path that will return on reinstall.
+        for (NodeConnection c : stored)
             adj.computeIfAbsent(c.fromId, k -> new ArrayList<>()).add(c.toId);
         Queue<Integer> q = new ArrayDeque<>();
         java.util.Set<Integer> visited = new java.util.HashSet<>();
@@ -1005,6 +1262,27 @@ public class NodeGraph {
         return false;
     }
 
+    /** 父图引脚以子节点 id 命名，递归复制时不能重新编号。
+     *  Parent pins are named after child ids. Never renumber them during recursive copies. */
+    NodeGraph copyPreservingIds() {
+        NodeGraph g = new NodeGraph();
+        g.nextNodeId = nextNodeId;
+        g.nextLayerIndex = nextLayerIndex;
+        g.nextSortB = nextSortB;
+        g.customName = customName;
+        g.bookmarks.addAll(bookmarks);
+        for (GraphNode n : nodes) {
+            GraphNode copy = n.copyForGraph();
+            g.nextNodeId = Math.max(g.nextNodeId, copy.id + 1);
+            g.nodes.add(copy);
+            g.nodeMap.put(copy.id, copy);
+        }
+        for (NodeConnection c : stored)
+            g.storeConnection(c.withEndpointIds(c.fromId, c.toId));
+        g.rebuildInputCache();
+        return g;
+    }
+
     /** 深拷贝整个图，分配新 ID。递归复制封装节点内的子图。
      *  Deep-copy this entire graph with new IDs. Recursively copies sub-graphs inside encapsulation nodes. */
     public NodeGraph copy() {
@@ -1016,13 +1294,9 @@ public class NodeGraph {
             g.nodes.add(dup);
             g.nodeMap.put(dup.id, dup);
         }
-        for (NodeConnection c : connections) {
-            if (idMap.containsKey(c.fromId) && idMap.containsKey(c.toId)) {
-                NodeConnection dup = new NodeConnection(
-                    idMap.get(c.fromId), c.fromPinId, c.fromPin,
-                    idMap.get(c.toId), c.toPinId, c.toPin);
-                g.connectionList.add(dup);
-            }
+        for (NodeConnection c : stored) {
+            if (idMap.containsKey(c.fromId) && idMap.containsKey(c.toId))
+                g.storeConnection(c.withEndpointIds(idMap.get(c.fromId), idMap.get(c.toId)));
         }
         g.rebuildInputCache();
         return g;
@@ -1044,7 +1318,7 @@ public class NodeGraph {
         for (GraphNode n : nodes) nl.add(n.save(registries));
         tag.put("nodes", nl);
         ListTag cl = new ListTag();
-        for (NodeConnection c : connections) cl.add(c.save());
+        for (NodeConnection c : stored) cl.add(c.save());
         tag.put("conns", cl);
         // 序列化共享视角书签 / serialise shared view bookmarks
         if (!bookmarks.isEmpty()) {
@@ -1087,9 +1361,9 @@ public class NodeGraph {
             NodeConnection c = NodeConnection.load(cl.getCompound(i));
             // 忽略引用不存在的节点的连接  /  Skip connections referencing nonexistent nodes
             if (g.nodeMap.containsKey(c.fromId) && g.nodeMap.containsKey(c.toId))
-                g.connectionList.add(c);
+                g.storeConnection(c);
         }
-        g.rebuildInputCache();
+        g.rebuildInputCache(true);
         // 存档自愈（未连接 ⟺ 灰）：BUS_OUT 频段脚没有入线的槽位，声明一律清回 EMPTY——
         // 旧档存量声明（FLOAT 缺省时代 / 断线粘性时代残留）不再带进新会话。「声明」
         // 激活器仍在会话内有效（芯片先行声明可放行下游连接），但不再跨存档存活。
@@ -1107,7 +1381,7 @@ public class NodeGraph {
             for (int i = 0; i < n.bandTypes.size() && i < slots; i++) {
                 if (n.bandTypes.get(i) == PinType.EMPTY) continue;
                 boolean wired = false;
-                for (NodeConnection c : g.connections) {
+                for (NodeConnection c : g.stored) {
                     if (c.toId == n.id && c.toPin == i) { wired = true; break; }
                 }
                 if (!wired) n.bandTypes.set(i, PinType.EMPTY);

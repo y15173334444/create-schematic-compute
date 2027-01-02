@@ -28,15 +28,38 @@ class MusicMonitorTargetsTest {
         GraphNode top = g.addNode(NodeType.MUSIC, 0, 100);
         GraphNode tie = g.addNode(NodeType.MUSIC, 0, 100);
         g.addNode(NodeType.TEXT, 0, 0); // 非 MUSIC 不进候选 / non-MUSIC nodes stay out
-        List<GraphNode> candidates = MusicMonitorTargets.musicCandidates(g);
+        List<ScopedNode> candidates = MusicMonitorTargets.musicCandidates(g);
         assertEquals(3, candidates.size(), "只收 MUSIC 节点");
-        assertEquals(top.id, candidates.get(0).id, "y 最小在最上；同 y 时 id 小者在前");
-        assertEquals(tie.id, candidates.get(1).id);
-        assertEquals(lower.id, candidates.get(2).id);
+        assertEquals(top.id, candidates.get(0).node().id, "y 最小在最上；同 y 时 id 小者在前");
+        assertEquals(tie.id, candidates.get(1).node().id);
+        assertEquals(lower.id, candidates.get(2).node().id);
 
-        assertEquals(top.id, MusicMonitorTargets.resolve(g, -1, -1).id, "自动 = 最上");
-        assertEquals(lower.id, MusicMonitorTargets.resolve(g, lower.id, -1).id, "指定有效即用它");
-        assertEquals(top.id, MusicMonitorTargets.resolve(g, 99999, -1).id, "悬空回落最上");
+        assertEquals(top.id, MusicMonitorTargets.resolve(g, -1, -1).node().id, "自动 = 最上");
+        assertEquals(lower.id, MusicMonitorTargets.resolve(g, lower.id, -1).node().id, "指定有效即用它");
+        assertEquals(top.id, MusicMonitorTargets.resolve(g, 99999, -1).node().id, "悬空回落最上");
         assertNull(MusicMonitorTargets.resolve(new NodeGraph(), -1, -1), "空图无目标");
+    }
+
+    @Test
+    void rootAndSiblingsShareOneListButNeverShareAnIdentity() {
+        var root = new NodeGraph();
+        var a = root.addNode(NodeType.MUSIC, 0, 0);
+        var first = root.addNode(NodeType.ENCAPSULATION, 0, 0);
+        var second = root.addNode(NodeType.ENCAPSULATION, 0, 0);
+        first.subGraph = new NodeGraph();
+        second.subGraph = new NodeGraph();
+        var b = first.subGraph.addNode(NodeType.MUSIC, 0, 0);
+        var c = second.subGraph.addNode(NodeType.MUSIC, 0, 0);
+        assertEquals(a.id, b.id);
+        assertEquals(a.id, c.id);
+        var slots = MusicMonitorTargets.musicCandidates(root);
+        assertEquals(List.of(new ScopedNode(-1, a), new ScopedNode(first.id, b), new ScopedNode(second.id, c)), slots);
+        long pin = slots.getLast().key();
+        assertEquals(c, MusicMonitorTargets.resolve(root, pin, -1).node());
+        b.y = -1;
+        assertEquals(b, MusicMonitorTargets.resolve(root, -1, -1).node());
+        second.subGraph.removeNode(c.id);
+        assertNull(MusicMonitorTargets.find(root, pin));
+        assertEquals(b, MusicMonitorTargets.resolve(root, pin, -1).node());
     }
 }

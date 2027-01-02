@@ -52,6 +52,7 @@ public final class GraphMigration {
             GraphMigration::migrateV6toV7,
             GraphMigration::migrateV7toV8,
             GraphMigration::migrateV8toV9,
+            GraphMigration::migrateV9toV10,
     };
 
     /**
@@ -85,6 +86,21 @@ public final class GraphMigration {
             ver++;
         }
         return tag;
+    }
+
+    /** v9 的封装口原为浮点，保留有效内线。只有外线的空口在子图加载定型后由父图校验裁掉。
+     *  v9 ports were floats. Retain wired ports and prune orphan external wires after child resolution.
+     *  旧宿主的运动和曲目记录缺少图域，读作主图。 / Old host state keys denote the root scope. */
+    private static CompoundTag migrateV9toV10(CompoundTag raw, net.minecraft.core.HolderLookup.Provider registries) {
+        CompoundTag out = raw.copy();
+        var nodes = out.getList("nodes", Tag.TAG_COMPOUND);
+        for (int i = 0; i < nodes.size(); i++) {
+            var n = nodes.getCompound(i);
+            if (NodeType.ENCAPSULATION.id.equals(n.getString("type")) && n.contains("subGraph", Tag.TAG_COMPOUND))
+                n.put("subGraph", migrate(n.getCompound("subGraph"), registries));
+        }
+        out.putInt(NbtVersions.VERSION_KEY, 10);
+        return out;
     }
 
     // ── V0 → V1 ───────────────────────────────────────────────────────────
@@ -652,6 +668,10 @@ public final class GraphMigration {
                 c.contains("fPinId") ? c.getString("fPinId") : null, c.getInt("fPin"));
             String t = retagPinId(toNode, false,
                 c.contains("tPinId") ? c.getString("tPinId") : null, c.getInt("tPin"));
+            // v8 的裸参段已是稳定身份。缺失一端时，沿用对端可证明的载荷类型。
+            // A v8 bare name is already stable. With one missing end, use the known peer's domain.
+            if (fromNode.isPlaceholder()) f = legacyPlaceholderPin(c.getString("fPinId"), t);
+            if (toNode.isPlaceholder()) t = legacyPlaceholderPin(c.getString("tPinId"), f);
             if (f == null || t == null) continue;
             // ②' 端点声明类型严格相等校验（回填+带段化后）。回填按「任一 AUDIO 对端→整段
             //    AUDIO」取或，混接旧档的同一频段会同时喂 AUDIO 与 FLOAT 消费端：段声明为
@@ -682,6 +702,13 @@ public final class GraphMigration {
         return out;
     }
 
+    // 未知端没有名字，或两端都缺失时，不按缓存序号猜测。
+    // Without a name or a known peer, never guess from a cached index.
+    private static String legacyPlaceholderPin(String name, String peerPinId) {
+        PinType domain = PinId.typeOf(peerPinId);
+        return name.isEmpty() || domain == null || domain == PinType.EMPTY ? null : PinId.format(domain, name);
+    }
+
     /** 把节点的声明载荷类型表重置为全 FLOAT（拓扑回填的起点）：BUS_IN/OUT 逐频段、
      *  PRIVATE_IN/OUT 单元素，其余节点空表。 / Reset the declared payload-type table to
      *  all-FLOAT (the backfill's starting point): per-band for BUS_IN/OUT, single-entry
@@ -707,6 +734,16 @@ public final class GraphMigration {
         node.bandTypes.set(pin, PinType.AUDIO);
     }
 
+    /** v8 封装只有浮点引脚。迁移时尚未铺线，不能按新图的 EMPTY 初值推导。
+     *  v8 encapsulations only carried floats. Their wires do not exist at pin derivation time. */
+    private static String legacyPinId(GraphNode node, boolean output, int index) {
+        String pinId = output ? node.outputPinId(index) : node.inputPinId(index);
+        if (pinId != null && (node.type == NodeType.ENCAPSULATION
+                || node.type == NodeType.ENCAP_INPUT || node.type == NodeType.ENCAP_OUTPUT))
+            return PinId.format(PinType.FLOAT, PinId.paramOf(pinId));
+        return pinId;
+    }
+
     /** pinId 带段化改写（单一真相源 = 节点的 pinId 生成值）： / Typed-shape rewrite
      *  (single source of truth = the node's generated pinIds):
      *  <ol>
@@ -729,7 +766,7 @@ public final class GraphMigration {
         String whole = (oldId == null || oldId.isEmpty()) ? null : oldId;
         String byBare = null;
         for (int i = 0; i < 4096; i++) {
-            String g = outputSide ? node.outputPinId(i) : node.inputPinId(i);
+            String g = legacyPinId(node, outputSide, i);
             if (g == null) break;
             if (whole == null) continue;
             if (g.equals(whole)) return whole; // ① 已带段且正确 / already correctly typed
@@ -737,7 +774,7 @@ public final class GraphMigration {
             if (byBare == null && gp.equals(whole)) byBare = g; // ② 裸参读取 / bare-param reading
         }
         if (byBare != null) return byBare;
-        if (whole == null) return outputSide ? node.outputPinId(pinIdx) : node.inputPinId(pinIdx);
+        if (whole == null) return legacyPinId(node, outputSide, pinIdx);
         return null;
     }
 

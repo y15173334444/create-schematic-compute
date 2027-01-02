@@ -151,15 +151,23 @@ final class GraphPresenceTracker {
      *  element. Selection holds the lock (matching the node editor's selection-lock
      *  semantics) — previously only a drag locked, release unlocked, while the local
      *  selection box was still up, so teammates saw a grabbable element. */
-    public boolean isDisplayNodeLocked(int nodeId) { return displayNodeLocked(remotePresences, nodeId); }
+    public boolean isDisplayNodeLocked(int nodeId) { return isDisplayNodeLocked(nodeId, -1); }
+
+    boolean isDisplayNodeLocked(int nodeId, int owner) {
+        return displayNodeLocked(remotePresences, nodeId, owner);
+    }
 
     /** 静态判定（无头可测）：mode 1 的拖拽 id 或选中 id 命中即锁；非法 id 恒不锁。
      *  Static policy (headless-testable): a mode-1 presence's dragged or selected id
      *  matching locks; invalid ids never lock. */
     static boolean displayNodeLocked(Map<UUID, GraphPresencePacket> presences, int nodeId) {
+        return displayNodeLocked(presences, nodeId, -1);
+    }
+
+    static boolean displayNodeLocked(Map<UUID, GraphPresencePacket> presences, int nodeId, int owner) {
         if (nodeId <= 0) return false;
         for (var p : presences.values()) {
-            if (p.mode() != 1) continue;
+            if (p.mode() != 1 || p.ownerNodeId() != owner) continue;
             if (p.displayDraggedNodeId() == nodeId || p.selectedNodeId() == nodeId) return true;
         }
         return false;
@@ -224,9 +232,17 @@ final class GraphPresenceTracker {
         return true;
     }
 
+    /** 共用显示画布上的选中组件可能不在当前节点图。拖动流和存在包必须使用同一归属。
+     *  A selected layer can belong to another graph. Drag and presence packets share its owner. */
+    int currentOwner() {
+        if (ed.host.getPresenceMode() != 1) return ed.ownerNodeId();
+        var source = ed.host.displayToolsSource();
+        return source == null ? -1 : source.selectedLayerOwner();
+    }
+
     GraphPresencePacket sample() {
         long now = clock.getAsLong();
-        int owner = ed.ownerNodeId();
+        int owner = currentOwner();
         byte mode = (byte) ed.host.getPresenceMode();
         boolean display = mode == 1;
         boolean nameEdit = ed.isGraphNameEditing();

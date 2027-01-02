@@ -1,8 +1,13 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.NbsSong;
+import io.github.y15173334444.create_schematic_compute.graph.NodeConnection;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
 import io.github.y15173334444.create_schematic_compute.graph.OpType;
+import io.github.y15173334444.create_schematic_compute.network.SongSync;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,6 +55,10 @@ final class GraphOpHistory {
         final float oldX, oldY, oldVal;
         final String oldStr;
         boolean copiedChild;
+        NbsSong copiedSong;
+        boolean placeholderChange;
+        GraphOp previousSource;
+        java.util.List<GraphOp> cutOuter;
         final java.util.List<UndoEntry> batch; // null = single op; non-null = batch marker
         UndoEntry(io.github.y15173334444.create_schematic_compute.graph.GraphOp op,
                   float oldX, float oldY, float oldVal, String oldStr) {
@@ -92,6 +101,14 @@ final class GraphOpHistory {
     void recordCopiedChild(GraphOp op) {
         var entry = new UndoEntry(op, 0, 0, 0, null);
         entry.copiedChild = true;
+        if (op.type() == OpType.SET_SONG) {
+            // 上传引用只能消费一次。保留复制当时的曲目，避开后续编辑。
+            // Upload references are single-use. Isolate the copied song from subsequent edits.
+            var graph = ed.graphForOwner(op.ownerNodeId());
+            var node = graph == null ? null : graph.findNode(op.targetNodeId());
+            if (node == null || node.type != NodeType.MUSIC || node.song == null) return;
+            entry.copiedSong = node.song.copy();
+        }
         currentBatch.add(entry);
     }
 
@@ -112,7 +129,98 @@ final class GraphOpHistory {
                 0, op.nodeType(), op.x(), op.y(), 0, 0, 0, 0, 0, 0f,
                 op.stringValue(), 0, 0, 0, 0, null, 0, 0, 0, null, 0L, op.actor(), 0, null, op.customNodeId());
         }
-        var entry = new UndoEntry(op, oldX, oldY, oldVal, oldStr);
+        push(new UndoEntry(op, oldX, oldY, oldVal, oldStr));
+    }
+
+    // 仅保留受影响封装的外线。旧源和被剪的外线随原手势撤销。
+    // Capture only this box's wires. Restore its old driver and pruned outer wires with the gesture.
+    record BeforeWire(java.util.List<NodeConnection> outer, GraphOp previousSource) {}
+
+    BeforeWire beforeWireChange(int targetId) {
+        int owner = ed.ownerNodeId();
+        if (owner < 0) return null;
+        var outer = new java.util.ArrayList<NodeConnection>();
+        for (var c : ed.host.getGraph().storedConnections())
+            if (c.fromId == owner || c.toId == owner) outer.add(c);
+        var child = ed.getGraph();
+        var target = child.findNode(targetId);
+        GraphOp previous = null;
+        if (target != null && target.type == NodeType.ENCAP_OUTPUT) {
+            for (var c : child.connections) if (c.toId == targetId) {
+                previous = restoreWire(c, owner);
+                break;
+            }
+        }
+        return new BeforeWire(outer, previous);
+    }
+
+    private GraphOp restoreWire(NodeConnection c, int owner) {
+        return GraphOp.addConn(ed.host.getBlockPos(), owner, c.fromId, c.fromPin,
+            c.toId, c.toPin, c.fromPinId, c.toPinId, ed.host.getPlayerUUID());
+    }
+
+    void recordWireChange(BeforeWire before, GraphOp op, boolean inactive) {
+        var entry = new UndoEntry(op, 0, 0, 0, null);
+        entry.placeholderChange = inactive;
+        if (before != null) {
+            ed.rebuildParentCacheIfInSubGraph();
+            entry.previousSource = before.previousSource();
+            var root = ed.host.getGraph();
+            var retained = new java.util.HashSet<>(root.storedConnections());
+            for (var wire : before.outer()) {
+                if (retained.contains(wire)) continue;
+                if (root.isInactiveConnection(wire)) entry.placeholderChange = true;
+                if (entry.cutOuter == null) entry.cutOuter = new java.util.ArrayList<>();
+                entry.cutOuter.add(restoreWire(wire, -1));
+            }
+        }
+        push(entry);
+    }
+
+    /** 拒绝回执只撤回仍在图上的那条预览。换源时先尝试原子恢复，以免同型外线短暂回灰。
+     *  Revert only the rejected preview. Restore a prior driver atomically to keep same-type outer wires. */
+    void rejectWire(NodeGraph graph, GraphOp receipt) {
+        UndoEntry preview = null;
+        var pins = GraphOp.parseConnPinIds(receipt.stringValue());
+        for (var it = undoStack2.descendingIterator(); it.hasNext();) {
+            var entry = it.next();
+            if (entry.isBatch()) continue;
+            var op = entry.op;
+            if (op.type() != OpType.ADD_CONN || op.ownerNodeId() != receipt.ownerNodeId()
+                    || op.fromId() != receipt.fromId() || op.toId() != receipt.toId()) continue;
+            if (pins != null ? !receipt.stringValue().equals(op.stringValue())
+                    : op.fromPin() != receipt.fromPin() || op.toPin() != receipt.toPin()) continue;
+            preview = entry;
+            it.remove();
+            break;
+        }
+        boolean present = graph.connections.stream().anyMatch(c -> c.fromId == receipt.fromId()
+            && c.toId == receipt.toId()
+            && (pins != null && pins[0] != null ? pins[0].equals(c.fromPinId) : c.fromPin == receipt.fromPin())
+            && (pins != null && pins[1] != null ? pins[1].equals(c.toPinId) : c.toPin == receipt.toPin()));
+        if (!present) return;
+        if (preview != null && preview.previousSource != null
+                && OpExecutor.encapWireAllowed(graph, preview.previousSource)) {
+            OpExecutor.apply(graph, preview.previousSource);
+        } else if (pins != null && pins[0] != null && pins[1] != null) {
+            graph.removeConnectionByPinIds(receipt.fromId(), pins[0], receipt.toId(), pins[1]);
+        } else {
+            graph.removeConnection(receipt.fromId(), receipt.fromPin(), receipt.toId(), receipt.toPin());
+        }
+        if (receipt.ownerNodeId() >= 0) ed.host.getGraph().invalidateTopo();
+        if (preview != null && preview.cutOuter != null)
+            for (var outer : preview.cutOuter) OpExecutor.apply(ed.host.getGraph(), outer);
+    }
+
+    // 普通 ADD_NODE/ADD_CONN 无法恢复占位数据。保留这一步，避免 Ctrl+Z 误撤上一个操作。
+    // Normal add ops cannot restore missing data. Keep a step so Ctrl+Z never undoes an unrelated edit.
+    void recordPlaceholderChange(GraphOp op) {
+        var entry = new UndoEntry(op, 0, 0, 0, null);
+        entry.placeholderChange = true;
+        push(entry);
+    }
+
+    private void push(UndoEntry entry) {
         if (batchDepth > 0) {
             currentBatch.add(entry);
         } else {
@@ -124,6 +232,7 @@ final class GraphOpHistory {
 
     /** Generate the reverse op for an undo entry, or null if not reversible. */
     private io.github.y15173334444.create_schematic_compute.graph.GraphOp reverseOp(UndoEntry e) {
+        if (e.previousSource != null) return e.previousSource;
         var op = e.op;
         var bp = op.graphPos();
         int oid = op.ownerNodeId();
@@ -278,6 +387,10 @@ final class GraphOpHistory {
     void opUndo() {
         var entry = undoStack2.pollLast();
         if (entry == null) return;
+        if (entry.placeholderChange || (entry.isBatch() && entry.batch.stream().anyMatch(child -> child.placeholderChange))) {
+            ed.showActionBarError("gui.create_schematic_compute.missing_node.undo");
+            return;
+        }
         if (entry.isBatch()) {
             // Undo batch in reverse order (newest op first so positions cascade correctly)
             // 逆序撤销批量组中的 op（最新 op 先撤销，使位置级联正确）
@@ -295,6 +408,8 @@ final class GraphOpHistory {
                     applyAndSend(rev);
                 }
             }
+            // 节点和内线都已恢复，才按稳定身份恢复外线。 / All inner wires must precede outer wires.
+            for (var e : redone) if (e.cutOuter != null) e.cutOuter.forEach(this::applyAndSend);
             // Push entire batch as one redo entry
             java.util.Collections.reverse(redone);
             redoStack2.add(new UndoEntry(redone));
@@ -303,8 +418,23 @@ final class GraphOpHistory {
             if (rev != null) {
                 redoStack2.add(entry);
                 applyAndSend(rev);
+                if (entry.cutOuter != null) entry.cutOuter.forEach(this::applyAndSend);
             }
         }
+    }
+
+    /** 每次重做按回执更新后的封装 ID 恢复曲目，并为服务端重新分片。
+     *  Restore the song under its acknowledged owner and upload fresh chunks on every redo. */
+    private void redoCopiedSong(UndoEntry entry) {
+        var op = entry.op;
+        var graph = ed.graphForOwner(op.ownerNodeId());
+        var node = graph == null ? null : graph.findNode(op.targetNodeId());
+        if (node == null || node.type != NodeType.MUSIC) return;
+        node.song = entry.copiedSong.copy();
+        graph.bumpGeneration();
+        if (op.ownerNodeId() >= 0) ed.host.getGraph().invalidateTopo();
+        SongSync.uploadBytes(op.graphPos(), op.ownerNodeId(), node.id, node.song.write(),
+            op.actor(), ed.host::uploadSongChunk, ed::sendOp);
     }
 
     /** Redo last undone entry (single op or batch).
@@ -318,7 +448,8 @@ final class GraphOpHistory {
             var redone = new java.util.ArrayList<UndoEntry>();
             for (var e : batch) {
                 redone.add(e);
-                applyAndSend(e.op);
+                if (e.copiedSong != null) redoCopiedSong(e);
+                else applyAndSend(e.op);
             }
             undoStack2.add(new UndoEntry(redone));
         } else {
@@ -349,6 +480,10 @@ final class GraphOpHistory {
             for (var child : entry.batch) remapEntryOp(child, scope, tid, rid);
         } else {
             entry.op = GraphEditor.remapOpIds(entry.op, tid, rid, scope);
+            if (entry.previousSource != null)
+                entry.previousSource = GraphEditor.remapOpIds(entry.previousSource, tid, rid, scope);
+            if (entry.cutOuter != null)
+                entry.cutOuter.replaceAll(op -> GraphEditor.remapOpIds(op, tid, rid, scope));
         }
     }
 }

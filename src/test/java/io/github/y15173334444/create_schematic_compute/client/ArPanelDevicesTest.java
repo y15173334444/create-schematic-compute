@@ -3,6 +3,7 @@ package io.github.y15173334444.create_schematic_compute.client;
 import io.github.y15173334444.create_schematic_compute.client.editor.GraphEditor;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import io.github.y15173334444.create_schematic_compute.network.AmplifierSettingsPacket;
 import io.github.y15173334444.create_schematic_compute.network.MonitorSettingsPacket;
 import io.github.y15173334444.create_schematic_compute.network.RadarSettingsPacket;
@@ -61,7 +62,7 @@ class ArPanelDevicesTest {
         amp.receive(new AmplifierSettingsPacket(POS, 25), Direction.NORTH);
         preview.restorePreview(amp.capture());
         assertNull(preview.display());
-        assertEquals(25, preview.amplifier().monitoredNode());
+        assertEquals(25, preview.amplifier().monitoredKey());
         assertTrue(sent.isEmpty());
     }
 
@@ -125,15 +126,37 @@ class ArPanelDevicesTest {
         devices.receive(new AmplifierSettingsPacket(POS, -1), Direction.SOUTH);
         var amp = devices.amplifier();
         assertNotNull(amp);
-        assertEquals(two.id, amp.effectiveNodeId());
+        assertEquals(two.id, amp.effectiveKey());
         amp.pick(one.id);
         assertEquals(new AmplifierSettingsPacket(POS, one.id), sent.getFirst());
         devices.receive(sent.getFirst(), Direction.SOUTH);
-        assertEquals(one.id, amp.effectiveNodeId());
+        assertEquals(one.id, amp.effectiveKey());
         graph.removeNode(one.id);
-        assertEquals(two.id, amp.effectiveNodeId());
+        assertEquals(two.id, amp.effectiveKey());
         amp.pickAuto();
         assertEquals(new AmplifierSettingsPacket(POS, -1), sent.getLast());
         assertNull(new ArPanelDevices(host, sent::add).amplifier());
+    }
+
+    @Test
+    void scopedMusicChoiceSurvivesThePanelAndSpectatorRoundTrip() {
+        var rootSong = graph.addNode(NodeType.MUSIC, 0, 0);
+        var owner = graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        owner.subGraph = new NodeGraph();
+        var child = owner.subGraph.addNode(NodeType.MUSIC, 0, 0);
+        rootSong.song.songName = child.song.songName = "Study";
+        devices.receive(new AmplifierSettingsPacket(POS, -1), Direction.SOUTH);
+        var rows = devices.amplifier().candidates();
+        assertEquals(rootSong.id, rows.getFirst().key());
+        assertEquals(ScopedNode.key(owner.id, child.id), rows.getLast().key());
+        assertTrue(rows.getLast().label().contains("#" + owner.id));
+        devices.amplifier().pick(rows.getLast().key());
+        devices.receive(sent.getFirst(), Direction.SOUTH);
+        var viewer = new ArPanelDevices(host, p -> fail("spectator sent a setting"));
+        viewer.restorePreview(devices.capture());
+        assertEquals(rows.getLast().key(), viewer.amplifier().effectiveKey());
+        graph.removeNode(owner.id);
+        assertEquals(rows.getLast().key(), viewer.amplifier().monitoredKey());
+        assertEquals(rootSong.id, viewer.amplifier().effectiveKey());
     }
 }

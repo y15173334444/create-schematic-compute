@@ -327,6 +327,30 @@ public final class EditSessionRegistry {
             new GraphEditOpSyncPacket(GraphEditCorrection.reject(graph, refused, actor.getUUID())));
     }
 
+    /** 换源回显可能晚于本地撤销，重新裁掉已恢复的外线。内外接线与拆线都按服务端顺序回显。
+     *  A late swap can prune a locally restored wire. Echo both sides of the boundary in server order. */
+    static boolean echoBoundaryWire(NodeGraph target, GraphOp op) {
+        return (op.type() == OpType.ADD_CONN || op.type() == OpType.REMOVE_CONN)
+            && NodeGraph.touchesEncap(target.findNode(op.fromId()), target.findNode(op.toId()));
+    }
+
+    /** 本地预览可能挡住对端的定型线或目标口的实际来源。被拒后按稳定身份只重放受影响的线。
+     *  A preview can block a peer's type constraint or winning driver. Replay affected wires by stable ID. */
+    static void replayPortWires(NodeGraph target, GraphOp op, java.util.function.Consumer<GraphOp> send) {
+        if (op.type() != OpType.ADD_CONN || !echoBoundaryWire(target, op)) return;
+        var from = target.findNode(op.fromId());
+        boolean input = from != null && from.type == NodeType.ENCAP_INPUT;
+        var to = target.findNode(op.toId());
+        var pins = GraphOp.parseConnPinIds(op.stringValue());
+        int slot = to == null ? -1 : pins != null && pins[1] != null ? to.inputPinIndex(pins[1]) : op.toPin();
+        for (var wire : target.connections) {
+            if ((input && wire.fromId == op.fromId()) || (wire.toId == op.toId() && wire.toPin == slot)) {
+                send.accept(GraphOp.addConn(op.graphPos(), op.ownerNodeId(), wire.fromId, wire.fromPin,
+                    wire.toId, wire.toPin, wire.fromPinId, wire.toPinId, op.actor()));
+            }
+        }
+    }
+
     /**
      * Validate, apply, broadcast, and ack an edit op received from a client.
      * 验证、应用、广播并确认从客户端收到的编辑操作。
@@ -361,16 +385,15 @@ public final class EditSessionRegistry {
         //     2026-10-31 ruling): the ADD_NODE family is checked before creation against
         //     the host allowlist ∪ the load-time census — a modified client can no longer
         //     push menu-excluded types into any host, and graphs saved under older
-        //     allowance versions keep working (types present at load stay admissible for
-        //     the session, so undo-restore is never refused by admission). REJECT rides
-        //     the existing receipt path; the client rolls back its optimistic state per
+        //     allowance versions keep working. Opaque placeholders can only come from a host save.
+        //     REJECT uses the existing receipt path. The client rolls back its optimistic state per
         //     type (GraphRemoteApplier). Every other non-add op passes the gate straight —
         //     the one exception being customNodeId wire hygiene (public-API wave 1): on any
         //     op the field may only ride the CUSTOM sentinel, smuggled copies are refused.
         // 2b. 准入门（P2-7 准入服务端化 + K10 数量上限服务端化，2026-10-31 拍板）：ADD_NODE
         //     家族在创建前按宿主名单 ∪ 装载普查放行——改包客户端塞不进菜单外类型，旧版本
-        //     名单下保存的图照常工作（装载时已在场的类型本会话内永远可再进来，撤销恢复
-        //     不受损）。REJECT 走既有回执，客户端按类型回滚本地乐观态
+        //     名单下保存的图照常工作。原始占位数据只能从宿主存档加载。
+        //     REJECT 走既有回执，客户端按类型回滚本地乐观态
         //     （GraphRemoteApplier）；其余非加点 op 过门直行——唯一例外是 customNodeId
         //     协议卫生（公开 API 波 1）：任何 op 上该字段只许随 CUSTOM 哨兵同现，走私即拒。
         String admission = NodeAdmission.violation(
@@ -389,18 +412,16 @@ public final class EditSessionRegistry {
         // 服务端验证防止不同步：如果客户端发送的操作引用了已删除的节点或会创建循环，
         // 我们在其破坏权威图状态之前就拒绝它。
         if (op.type() == OpType.ADD_CONN) {
-            // Both endpoints must still exist in the current graph — a concurrent
-            // REMOVE_NODE from another editor may have deleted them.
-            // 两个端点必须仍然存在于当前图中 — 其他编辑者并发的 REMOVE_NODE 可能已将其删除。
-            if (targetGraph.findNode(op.toId()) == null || targetGraph.findNode(op.fromId()) == null) {
+            // 已删除或占位的端点不能新接线。发版本号和广播前拒绝，删线不受此限。
+            // Reject deleted or unavailable endpoints before versioning and broadcast. Allow removal.
+            if (!OpExecutor.canConnectNodes(targetGraph, op.fromId(), op.toId())
+                    || targetGraph.wouldCreateCycle(op.fromId(), op.toId())
+                    || !OpExecutor.encapWireAllowed(targetGraph, op)) {
                 PacketDistributor.sendToPlayer(actor, new GraphEditOpSyncPacket(GraphOp.reject(op, actor.getUUID())));
-                return;
-            }
-            // Prevent introducing directed cycles — the graph must remain a DAG
-            // for correct topological evaluation order.
-            // 防止引入有向环 — 图必须保持为有向无环图（DAG）以保证正确的拓扑求值顺序。
-            if (targetGraph.wouldCreateCycle(op.fromId(), op.toId())) {
-                PacketDistributor.sendToPlayer(actor, new GraphEditOpSyncPacket(GraphOp.reject(op, actor.getUUID())));
+                replayPortWires(targetGraph, op,
+                    wire -> PacketDistributor.sendToPlayer(actor, new GraphEditOpSyncPacket(wire)));
+                // 失效线不能通过普通 ADD_CONN 恢复。 / Inactive wires cannot be replayed as ordinary adds.
+                if (targetGraph.hasInactiveInput(op.toId(), op.toPin())) gbe.requestFullSync();
                 return;
             }
         }
@@ -453,6 +474,7 @@ public final class EditSessionRegistry {
             // addNode 已通知目标图。若改的是子图，父图只需重新定位外部连线（见步骤 9）。
             // addNode already signalled the target graph. Only refresh outer wires for subgraphs (step 9).
             if (targetGraph != graph) graph.invalidateTopo();
+            if (gbe instanceof CoalescedFullSync cfs) cfs.requestFullSync();
             markDirty(gbe);
             return;
         }
@@ -517,8 +539,9 @@ public final class EditSessionRegistry {
         );
         var syncPkt = new GraphEditOpSyncPacket(broadcastOp);
         var editorsOuter = getEditors(level, pos);
+        boolean echoWire = echoBoundaryWire(targetGraph, op);
         for (var editorId : editorsOuter) {
-            if (editorId.equals(actor.getUUID())) continue;
+            if (editorId.equals(actor.getUUID()) && !echoWire) continue;
             var editorPlayer = level.getServer().getPlayerList().getPlayer(editorId);
             if (editorPlayer == null) continue;
             // SET_SONG：先补发曲目分片（同 blobId 供接收端重组），再发引用它的 op
@@ -776,7 +799,7 @@ public final class EditSessionRegistry {
         // Admission (the NodeAdmission.violation shape: the allowlist ∪ census predicate).
         String admission = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
             .validateFragmentAdmission(parsed.fragment(),
-                t -> (allowance != null && allowance.allows(t)) || gbe.loadTimeNodeTypes().contains(t),
+                t -> NodeAdmission.admits(t, allowance, gbe.loadTimeNodeTypes()),
                 allowance != null ? allowance.hostKey() : null,
                 ownerNodeId >= 0, gbe.loadTimeCustomIds());
         if (admission != null) return admission;

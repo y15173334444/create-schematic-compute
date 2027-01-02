@@ -176,7 +176,9 @@ class GraphImportLandingTest {
         var source = target.graph.addNode(NodeType.CONST, 0, 0);
         var owner = target.graph.addNode(NodeType.ENCAPSULATION, 100, 0);
         owner.subGraph = new NodeGraph();
-        owner.subGraph.addNode(NodeType.ENCAP_INPUT, 0, 100);
+        var input = owner.subGraph.addNode(NodeType.ENCAP_INPUT, 0, 100);
+        var output = owner.subGraph.addNode(NodeType.ENCAP_OUTPUT, 100, 100);
+        assertTrue(owner.subGraph.addConnection(input.id, 0, output.id, 0));
         assertTrue(target.graph.addConnection(source.id, 0, owner.id, 0));
         var originalPin = owner.inputPinId(0);
         var fragment = new NodeGraph();

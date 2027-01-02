@@ -112,7 +112,8 @@ final class ArPanelMotion {
         var b = next.getCompound(key);
         var result = b;
         if (kind == Kind.DISPLAY) {
-            if (sameInt(a, b, "drag") && b.getInt("drag") >= 0 && sameInt(a, b, "selected")
+            if (Objects.equals(a.get("owner"), b.get("owner"))
+                    && sameInt(a, b, "drag") && b.getInt("drag") >= 0 && sameInt(a, b, "selected")
                     && b.getInt("selected") == b.getInt("drag"))
                 result = blend(a, b, t, "x", "y");
         } else {

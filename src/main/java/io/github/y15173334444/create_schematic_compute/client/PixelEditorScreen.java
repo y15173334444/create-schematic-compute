@@ -12,6 +12,7 @@ import io.github.y15173334444.create_schematic_compute.client.colorpicker.Recent
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
 import io.github.y15173334444.create_schematic_compute.graph.OpType;
@@ -123,7 +124,9 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     private final Screen returnScreen;     // 关闭后恢复的界面 / screen to restore on close
     /** 占用和面板写回共用的作用域（-1=主图，>0=封装节点 ID）。
      *  Scope for presence and panel writes (-1=main, >0=encapsulation ID). */
-    private final int ownerNodeId;
+    // 临时封装编号可能在绘画期间被回执重映射。 / The owner may be remapped while painting.
+    private final GraphNode owner;
+    private final int initialOwnerId;
     /** presence 保活节流（120ms）。/ keep-alive throttle (120 ms). */
     private long lastPresenceSendMs = 0;
 
@@ -170,7 +173,9 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         this.blockPos = pos;
         this.node = node;
         this.returnScreen = returnScreen;
-        this.ownerNodeId = ownerNodeId;
+        this.initialOwnerId = ownerNodeId;
+        var editor = getEditor();
+        this.owner = editor != null && editor.ownerNodeId() == ownerNodeId ? editor.getEncapsulationParent() : null;
         if (node.type == NodeType.IMAGE_SEQUENCE) {
             if (node.imageSequenceFrames == null || node.imageSequenceFrames.isEmpty()) {
                 node.imageSequenceFrames = new ArrayList<>();
@@ -349,7 +354,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
     }
     @Override public void sendOp(GraphOp op) {
         if (spectator) return;
-        if (returnScreen instanceof ArGraphScreen && editState() == null) return;
+        if (editState() == null) return;
         if (op.type() == OpType.SET_IMAGE_PIXELS || op.type() == OpType.REMOVE_IMAGE_FRAME) frameDirty = false;
         var ed = getEditor();
         if (ed != null) {
@@ -365,9 +370,10 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         if (spectator) return null;
         // 面板只用本次会话的图与回执计数，不回退到同坐标的本地设备。
         // Keep the panel's graph and pending-op ledger even when a local device exists at the same position.
-        if (returnScreen instanceof ArGraphScreen ar) return ar.mediaView(this, ownerNodeId, node);
+        if (returnScreen instanceof ArGraphScreen ar) return ar.mediaView(this, ownerNodeId(), node);
         if (minecraft != null && minecraft.level != null
-            && minecraft.level.getBlockEntity(blockPos) instanceof MonitorBlockEntity be) return be;
+            && minecraft.level.getBlockEntity(blockPos) instanceof MonitorBlockEntity be
+            && ArPanelMedia.stillPresent(be.getNodeGraph(), ownerNodeId(), node)) return be;
         return null;
     }
 
@@ -376,8 +382,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
 
     @Override public int height() { return height; }
     @Override public GraphNode node() { return node; }
-    // 普通屏从主图打开，面板按当前作用域写回。 / Fullscreen opens root nodes, panels write to the active scope.
-    @Override public int ownerNodeId() { return returnScreen instanceof ArGraphScreen ? ownerNodeId : -1; }
+    @Override public int ownerNodeId() { return owner == null ? initialOwnerId : owner.id; }
     @Override public BlockPos blockPos() { return blockPos; }
     @Override public UUID playerUUID() { return getPlayerUUID(); }
 
@@ -420,7 +425,7 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
             net.neoforged.neoforge.network.PacketDistributor.sendToServer(
                 io.github.y15173334444.create_schematic_compute.network.GraphPresencePacket.subEditor(
                     blockPos, mcPlayer.getUUID(), mcPlayer.getGameProfile().getName(),
-                    ownerNodeId, node.id,
+                    ownerNodeId(), node.id,
                     node.x + NodeRenderer.nw(node) * 0.5f, node.y + NodeRenderer.HH * 0.5f));
         }
     }
@@ -654,6 +659,8 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
         int statusMaxW = brushSliderLabelLeft() - 12;   // 状态文本最宽（止于滑块标签前）/ status max width (ends before the slider label)
         var fb = new StringBuilder();
         int[] c = cellAt(mx, my);
+        if (ownerNodeId() >= 0) fb.append(I18n.get("node.create_schematic_compute.encapsulation"))
+            .append(" #").append(ownerNodeId()).append(" › #").append(node.id).append("  ");
         fb.append("§7坐标 (").append(c[0] >= 0 ? c[0] + ", " + c[1] : "—, —").append(")");
         if (isSeq()) fb.append("  F").append(frameStrip.frameIndex() + 1).append("/").append(node.imageSequenceFrames.size());
         fb.append("  ").append(gridGeom()[2]).append("px");
@@ -996,8 +1003,9 @@ public class PixelEditorScreen extends Screen implements GraphEditor.Host, Pixel
      *  Bump the graph generation (after painting / frame ops / undo-redo; the frame-strip Host seam). */
     @Override public void bump() {
         var state = editState();
-        if (state instanceof HostGraphView) getEditor().getGraph().bumpGeneration();
-        else if (state instanceof MonitorBlockEntity be) be.getNodeGraph().bumpGeneration();
+        if (state == null) return;
+        var graph = ScopedNode.graph(getGraph(), ownerNodeId());
+        if (graph != null) graph.bumpGeneration();
     }
 
     @Override public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {

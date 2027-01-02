@@ -137,7 +137,8 @@ public record NoteEventPacket(BlockPos speakerPos, float radius, long dispatchGa
         // Shaping: bake the curve chain into one LUT in application order (float precision,
         // zero quantization); an empty chain means no shaping.
         float[] batchWaveLut = AudioCurve.bakeLut(waveCurves);
-        for (NoteEvent e : events) playAt(e, x, y, z, radius, lateTicks * 0.05f, speakerPos.asLong(), batchWaveLut);
+        for (NoteEvent e : events) playAt(e, x, y, z, radius, lateTicks * 0.05f,
+            speakerPos.asLong(), batchWaveLut, dispatchGameTick);
     }
 
     /**
@@ -154,7 +155,7 @@ public record NoteEventPacket(BlockPos speakerPos, float radius, long dispatchGa
      */
     @OnlyIn(Dist.CLIENT)
     public static void playAt(NoteEvent e, double x, double y, double z, double radius,
-                              float lateSeconds, long speakerTag, float[] waveLut) {
-        CscAudioEngine.play(e, x, y, z, radius, lateSeconds, speakerTag, waveLut);
+                              float lateSeconds, long speakerTag, float[] waveLut, long dispatchGameTick) {
+        CscAudioEngine.play(e, x, y, z, radius, lateSeconds, speakerTag, waveLut, dispatchGameTick);
     }
 }

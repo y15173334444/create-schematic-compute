@@ -448,6 +448,18 @@ final class GraphViewBookmarks {
      *  Close the bookmark panel (called by the sidebar's single-flyout discipline; no toggle flip). */
     void closePanel() {
         showBookmarkPanel = false;
+        cancelDrag();
+    }
+
+    // 切图时保留面板，放弃只属于旧图的草稿和拖动。 / Preserve the panel, discard the previous graph's draft and drag.
+    void cancelScopeInteraction() {
+        cancelNameDialog();
+        cancelDrag();
+    }
+
+    private void cancelDrag() {
+        draggingBookmarkIdx = -1;
+        scrollingBookmark = false;
     }
 
     /** 书签拖拽排序中的鼠标 Y 更新（mouseDragged 早期检查）。返回 true 表示已消费。
@@ -533,6 +545,7 @@ final class GraphViewBookmarks {
      *  Returns true if consumed. */
     boolean handleKey(int key) {
         if (editingBookmarkName) {
+            if (key == 256) return false; // 交给下方 Esc 关闭链。 / Let the router dismiss the dialog.
             if (key == 257) { // Enter: 提交（与 确认 按钮同路径）/ submit (same path as the Confirm button)
                 confirmNameDialog();
                 return true;

@@ -14,21 +14,26 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * S2C：MUSIC 停止/跳转沿的停止标记到达了这台音响——客户端清除该音响预播窗口内
  * 已下发未播的排队声部。没有它，加宽预播窗口（{@code MusicTransport.PREROLL_SECONDS}）
  * 之后，传输停止会让音乐再拖一个窗口长度的尾巴。
+ * 停止刻与音符下发刻都采自音响所在世界，避免两端混音进度不同造成末音分歧。
+ * Stop and dispatch ticks share the speaker world clock so client mixer lag cannot drop a due note.
  * S2C: a stop marker from a MUSIC stop/seek edge reached this speaker - the client cancels
  * the speaker's queued dispatched-but-unplayed voices. Without it, a widened pre-roll
  * ({@code MusicTransport.PREROLL_SECONDS}) leaves a tail up to one window long after a stop.
  */
-public record MusicStopPacket(BlockPos pos) implements CustomPacketPayload {
+public record MusicStopPacket(BlockPos pos, long stopGameTick) implements CustomPacketPayload {
 
     public static final Type<MusicStopPacket> TYPE =
         new Type<>(ResourceLocation.fromNamespaceAndPath(SchematicCompute.MOD_ID, "music_stop"));
 
     public static final StreamCodec<ByteBuf, MusicStopPacket> CODEC = new StreamCodec<>() {
         @Override public MusicStopPacket decode(ByteBuf buf) {
-            return new MusicStopPacket(new FriendlyByteBuf(buf).readBlockPos());
+            var in = new FriendlyByteBuf(buf);
+            return new MusicStopPacket(in.readBlockPos(), in.readVarLong());
         }
         @Override public void encode(ByteBuf buf, MusicStopPacket pkt) {
-            new FriendlyByteBuf(buf).writeBlockPos(pkt.pos);
+            var out = new FriendlyByteBuf(buf);
+            out.writeBlockPos(pkt.pos);
+            out.writeVarLong(pkt.stopGameTick);
         }
     };
 
@@ -40,6 +45,6 @@ public record MusicStopPacket(BlockPos pos) implements CustomPacketPayload {
      *  {@link NoteEventPacket} (see its handle comment) — the cancel only touches the
      *  mixer's synchronized queue, nothing main-thread. */
     public void handle(IPayloadContext ctx) {
-        CscAudioEngine.cancelFutureForSpeaker(pos.asLong());
+        CscAudioEngine.cancelFutureForSpeaker(pos.asLong(), stopGameTick);
     }
 }

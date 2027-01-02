@@ -71,10 +71,6 @@ final class GraphSidebar {
 
     private final GraphEditor ed;
     private Section open = Section.NONE;
-    /** 上一帧是否在子图（进子图自动展开「方块」板块，返回键始终可达）。
-     *  Whether the previous frame was inside a sub-graph (auto-open "Graph" on entry
-     *  so the Back button stays reachable). */
-    private boolean wasInSubGraph = false;
     /** 按压回弹（弹出类点击反馈）：时长与弹出距离。
      *  Press bounce (pop-style click feedback): duration and outward travel. */
     private static final long PRESS_MS = 170;
@@ -197,7 +193,6 @@ final class GraphSidebar {
         railPage = Math.clamp(tag.getInt("page"), 0, COMMON_PAGE_ITEMS.size() - 1);
         int section = tag.getInt("section");
         open = section < 0 || section >= Section.values().length ? Section.NONE : Section.values()[section];
-        wasInSubGraph = ed.isInSubGraph();
         var strings = tag.getList("rows", Tag.TAG_STRING);
         panelRows = strings.stream().limit(96).map(t -> ArGraphPresentation.limit(t.getAsString(), 192)).toList();
         if (monitorSettings != null && open != Section.MONITOR_SETTINGS) monitorSettings.discard();
@@ -271,7 +266,6 @@ final class GraphSidebar {
     void restoreNavigation(Navigation nav) {
         railExpanded = nav.expanded();
         railPage = Math.clamp(nav.page(), 0, COMMON_PAGE_ITEMS.size() - 1);
-        wasInSubGraph = ed.isInSubGraph();
         setSection(switch (nav.section()) {
             case BLOCK_PANEL, MONITOR_SETTINGS, RADAR_SCAN, RADAR_VISUAL, AMPLIFIER_MONITOR -> Section.GRAPH;
             default -> nav.section();
@@ -643,11 +637,6 @@ final class GraphSidebar {
     // ── 渲染 / render ──
 
     void render(GuiGraphics g, int mx, int my) {
-        // 进子图自动展开「方块」板块（返回键一击可达）/ auto-open "Graph" on sub-graph entry
-        boolean sub = ed.isInSubGraph();
-        if (!ed.spectatorView() && sub && !wasInSubGraph && open == Section.NONE) { closeBookmarksFlyout(); setSection(Section.GRAPH); }
-        wasInSubGraph = sub;
-
         int w = ed.host.canvasWidth(), h = ed.host.canvasHeight();
         int rx = railX();
         if (open == Section.GRAPH) renderGraphPanel(g, mx, my);
@@ -1252,7 +1241,7 @@ final class GraphSidebar {
         if (visual) {
             if (radarVisual != null) radarVisual.render(g, mc.font, bx, by, bw, bh, mx, my, 0f);
         } else if (radarScan != null) {
-            radarScan.render(g, mc.font, bx, by, bw, bh, mx, my, 0f);
+            radarScan.render(g, mc.font, bx, by, bw, bh, mx, my, 0f, ed.host);
         }
     }
 
@@ -1648,7 +1637,7 @@ final class GraphSidebar {
     private void renderNewGraphView(GuiGraphics g, int mx, int my) {
         var mc = Minecraft.getInstance();
         int[] p = panelRect();
-        String[] lines = I18n.get("gui.create_schematic_compute.files_new_graph_confirm").split("\n");
+        String[] lines = ed.files.newGraphWarning();
         int y = FILES_Y0 + 4;
         for (String line : lines) {
             g.drawString(mc.font, line, p[0] + 8, y, EditorTheme.get().textMuted(), false);
@@ -1749,7 +1738,7 @@ final class GraphSidebar {
             }
             case NEW_GRAPH -> {
                 int[] p2 = panelRect();
-                String[] lines = I18n.get("gui.create_schematic_compute.files_new_graph_confirm").split("\n");
+                String[] lines = ed.files.newGraphWarning();
                 int half = (PANEL_W - 16 - 4) / 2;
                 int by = FILES_Y0 + 4 + lines.length * 14 + 8;
                 if (mx >= p2[0] + 8 && mx <= p2[0] + 8 + half && my >= by && my <= by + FILES_ROW_H) {

@@ -382,9 +382,8 @@ public class SchematicCompute {
                     if (snap == null || snap == io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY)
                         continue;
                     net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(event.getPlayer(),
-                        new io.github.y15173334444.create_schematic_compute.network.ClientboundGraphEvalPacket(
-                            be.getBlockPos(), snap.outputs(), snap.debugTimes(),
-                            snap.subOutputs(), snap.subDebugTimes(), snap.formulaSpreads()));
+                        io.github.y15173334444.create_schematic_compute.network.ClientboundGraphEvalPacket.of(
+                            be.getBlockPos(), snap));
                 }
             });
 

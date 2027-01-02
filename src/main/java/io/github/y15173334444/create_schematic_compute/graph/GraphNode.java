@@ -36,10 +36,12 @@ public class GraphNode {
     /** 自定义节点 TEXT 参数存储（key → 文本；公开 API 波 1 批 C）。随节点 NBT 持久化
      *  （键 "ctp"）；懒创建。TEXT 控件的编辑经 SET_CUSTOM_TEXT op（执行器按 schema
      *  校验 kind==TEXT），求值回调经 {@code api.CustomNodeContext#textParam} 读取。
+     *  占位节点只提供只读文本，保存时仍以原始 NBT 为准。
      *  Custom-node TEXT param storage (key → text; wave 1 batch C). Persisted with the
      *  node NBT (key "ctp"); created lazily. Edited via the SET_CUSTOM_TEXT op (the
      *  executor validates kind==TEXT against the schema) and read through
-     *  {@code api.CustomNodeContext#textParam}. */
+     *  {@code api.CustomNodeContext#textParam}. On placeholders this map is read-only,
+     *  and saves still use the original NBT. */
     public java.util.Map<String, String> customTextParams;
     public float x, y;
     public float[] params;           // 数值参数（常量值、kp、ki 等）/ numeric parameters (const value, kp, ki, etc.)
@@ -190,25 +192,42 @@ public class GraphNode {
     /** 封装节点的嵌套子图（非该类型则为 null）。/ Encapsulation node's nested sub-graph (null for other types). */
     public NodeGraph subGraph;
 
+    /** 仅封装 I/O 使用。由子图的内线派生，父图读取同一值，不另存声明。
+     *  Derived from internal wires on the child I/O nodes. Parent pins read this same value. */
+    transient PinType encapType = PinType.EMPTY;
+
+    private PinType subPinType(NodeType kind, int index) {
+        var pins = getSubNodes(kind);
+        return index >= 0 && index < pins.size() ? pins.get(index).encapType : PinType.EMPTY;
+    }
+
+    private String encapPinId() {
+        return PinId.format(encapType, String.valueOf(id));
+    }
+
     /** NBT 持久化的展开/折叠状态。
      *  NBT-persisted expand/collapse state. */
     public boolean expanded = false;
 
-    /** F15: 加载期未知类型降级标记（transient，不持久化）——NBT 的节点类型 id 未知
-     *  （坏档 / 未来删枚举），已按 CONST 兜底。仅作可观测性（日志留痕 + 测试断言 +
-     *  诊断面）：
-     *  - 加载时 WARN 一次（节点 id + 未知类型名）；
-     *  - 行为保持 CONST，旧档兼容口径不变（对照 NbtVersions/GraphMigration 的坏档容错）；
-     *  - 不持久化：下次 save 写回 "const"，降级在 NBT 层面事实自愈。
-     *  F15: load-time unknown-type degradation marker (transient, not persisted) — the NBT
-     *  node type id was unknown (corrupt save / a future enum removal) and the node fell
-     *  back to CONST. Observability only (warn log + test assertions + diagnostics):
-     *  - one WARN at load time (node id + unknown type name);
-     *  - behaviour stays CONST, the legacy-save contract is unchanged (aligned with
-     *    NbtVersions/GraphMigration corrupt-save tolerance);
-     *  - not persisted: the next save writes "const" back, so the degradation self-heals
-     *    at the NBT level. */
+    /** F15 诊断标记：未知或损坏的 type 在装载时告警。缺少附属的 CUSTOM 仍是已知类型。
+     *  F15 diagnostic flag for an unknown or malformed type. A missing CUSTOM provider
+     *  still has a known type. */
     public transient boolean unknownTypeFallback = false;
+
+    // 仅为装载的占位节点保存私有副本。原始类型、参数、物品与子图均留在 NBT 中，重载时再解释。
+    // Only loaded placeholders own a private copy. Type, controls, items and subgraphs
+    // stay opaque until the next load.
+    private CompoundTag placeholderTag;
+
+    /** 有原始存档可恢复的占位节点。 / A placeholder with an original record to restore. */
+    public boolean isPlaceholder() { return placeholderTag != null; }
+
+    /** 占位节点显示原 type 或附属 cid。 / Show the original type or custom id on a placeholder. */
+    public String placeholderTypeId() {
+        if (!isPlaceholder()) return type.id;
+        String originalType = placeholderTag.getString("type");
+        return NodeType.CUSTOM.id.equals(originalType) ? placeholderTag.getString("cid") : originalType;
+    }
 
     /** BUS 频段数（仅供评估器和编辑区使用，不在节点体渲染引脚）。
      *  BUS band count (for evaluator and editor use only; pins are not rendered on the node body). */
@@ -224,6 +243,7 @@ public class GraphNode {
         // 自定义节点：引脚数来自 schema（FLOAT 域，标签列表长度）；schema 未解析 = 0
         // Custom nodes: pin count comes from the schema (FLOAT domain, label-list length); 0 while unresolved
         if (type == NodeType.CUSTOM) {
+            if (isPlaceholder()) return 0;
             var spec = CustomNodeRegistry.get(customId);
             return spec != null ? spec.inputs() : 0;
         }
@@ -250,6 +270,7 @@ public class GraphNode {
         if (type == NodeType.CHANNEL) { ensureChannelBands(); return signalBands != null ? signalBands.size() : 0; }
         // 自定义节点：引脚数来自 schema；未解析 = 0 / custom nodes: schema-derived; 0 while unresolved
         if (type == NodeType.CUSTOM) {
+            if (isPlaceholder()) return 0;
             var spec = CustomNodeRegistry.get(customId);
             return spec != null ? spec.outputs() : 0;
         }
@@ -385,22 +406,26 @@ public class GraphNode {
     }
 
     /** 输入引脚 i 的载荷类型（唯一真相源）：BUS_OUT/PRIVATE_OUT 的动态引脚查 {@link #bandTypes}
-     *  声明表，其余委托 {@link NodeType#inputType}。
+     *  声明表，封装查子图 I/O，其余委托 {@link NodeType#inputType}。
      *  Payload type of input pin i (single source of truth): BUS_OUT/PRIVATE_OUT dynamic
-     *  pins consult the {@link #bandTypes} declaration table; the rest delegate to
+     *  pins consult {@link #bandTypes}, encapsulations consult child I/O, others use
      *  {@link NodeType#inputType}. */
     public PinType inputType(int i) {
+        if (type == NodeType.ENCAP_OUTPUT) return encapType;
+        if (type == NodeType.ENCAPSULATION) return subPinType(NodeType.ENCAP_INPUT, i);
         if ((type == NodeType.BUS_OUT || type == NodeType.PRIVATE_OUT) && bandTypes != null
                 && i >= 0 && i < bandTypes.size()) return bandType(i);
         return type.inputType(i);
     }
 
     /** 输出引脚 i 的载荷类型（唯一真相源）：BUS_IN/PRIVATE_IN 的动态引脚查 {@link #bandTypes}
-     *  声明表，其余委托 {@link NodeType#outputType}。
+     *  声明表，封装查子图 I/O，其余委托 {@link NodeType#outputType}。
      *  Payload type of output pin i (single source of truth): BUS_IN/PRIVATE_IN dynamic
-     *  pins consult the {@link #bandTypes} declaration table; the rest delegate to
+     *  pins consult {@link #bandTypes}, encapsulations consult child I/O, others use
      *  {@link NodeType#outputType}. */
     public PinType outputType(int i) {
+        if (type == NodeType.ENCAP_INPUT) return encapType;
+        if (type == NodeType.ENCAPSULATION) return subPinType(NodeType.ENCAP_OUTPUT, i);
         if ((type == NodeType.BUS_IN || type == NodeType.PRIVATE_IN) && bandTypes != null
                 && i >= 0 && i < bandTypes.size()) return bandType(i);
         return type.outputType(i);
@@ -438,7 +463,7 @@ public class GraphNode {
         if (type == NodeType.ENCAPSULATION && subGraph != null) {
             var ins = getSubNodes(NodeType.ENCAP_INPUT);
             for (int i = 0; i < ins.size(); i++)
-                if (pinId.equals(inputPinId(i))) return i;
+                if (pinId.equals(ins.get(i).encapPinId())) return i;
             return -1;
         }
         if ((type == NodeType.BUS_OUT) && signalBands != null) {
@@ -504,7 +529,7 @@ public class GraphNode {
         if (type == NodeType.ENCAPSULATION && subGraph != null) {
             var outs = getSubNodes(NodeType.ENCAP_OUTPUT);
             for (int i = 0; i < outs.size(); i++)
-                if (pinId.equals(outputPinId(i))) return i;
+                if (pinId.equals(outs.get(i).encapPinId())) return i;
             return -1;
         }
         if ((type == NodeType.BUS_IN || type == NodeType.CHANNEL) && signalBands != null) {
@@ -560,7 +585,7 @@ public class GraphNode {
         }
         if (type == NodeType.ENCAPSULATION && subGraph != null) {
             var ins = getSubNodes(NodeType.ENCAP_INPUT);
-            if (index < ins.size()) return PinId.format(inputType(index), String.valueOf(ins.get(index).id));
+            if (index < ins.size()) return ins.get(index).encapPinId();
             return null;
         }
         if ((type == NodeType.BUS_OUT) && signalBands != null) {
@@ -596,7 +621,7 @@ public class GraphNode {
         }
         if (type == NodeType.ENCAPSULATION && subGraph != null) {
             var outs = getSubNodes(NodeType.ENCAP_OUTPUT);
-            if (index < outs.size()) return PinId.format(outputType(index), String.valueOf(outs.get(index).id));
+            if (index < outs.size()) return outs.get(index).encapPinId();
             return null;
         }
         if ((type == NodeType.BUS_IN || type == NodeType.CHANNEL) && signalBands != null) {
@@ -842,9 +867,29 @@ public class GraphNode {
         }
     }
 
+    /** 片段与子图需要独立对象，但必须保留原来的节点编号和图层。
+     *  Fragments and child graphs own independent nodes with their original ids and layers. */
+    GraphNode copyForGraph() {
+        var copy = shallowCopyWithNewId(id);
+        copy.sortB = sortB;
+        copy.layerIndex = layerIndex;
+        return copy;
+    }
+
     /** 深拷贝除 id 外的所有字段（id 由 {@code newId} 指定）。递归复制 {@code subGraph}。
      *  Deep-copy all fields except id (which is assigned from {@code newId}). Recursively copies {@code subGraph}. */
     public GraphNode shallowCopyWithNewId(int newId) {
+        if (isPlaceholder()) {
+            // 拷贝不能因注册表变化提前激活。 / A registry change must not activate a copy.
+            GraphNode n = loadPlaceholder(placeholderTag, customId);
+            n.id = newId;
+            n.x = x;
+            n.y = y;
+            n.sortB = sortB + 1;
+            n.layerIndex = layerIndex;
+            n.expanded = expanded;
+            return n;
+        }
         // customId 随拷贝传递（CUSTOM 节点的 params 尺寸来自 schema，构造期就必须有 id；
         // 内置节点传 null 与旧四参重载等价）。
         // customId rides the copy (a CUSTOM node's params size comes from the schema, so the
@@ -881,7 +926,7 @@ public class GraphNode {
         n.commentBgColor = commentBgColor;
         n.commentBorderColor = commentBorderColor;
         n.commentTextColor = commentTextColor;
-        if (subGraph != null) n.subGraph = subGraph.copy();
+        if (subGraph != null) n.subGraph = subGraph.copyPreservingIds();
         n.expanded = expanded;
         n.busConflict = busConflict;
         n.busConflictTicks = 0; // runtime counter, reset on copy
@@ -969,16 +1014,46 @@ public class GraphNode {
         customTextParams = new java.util.HashMap<>();
         // 仅保留当前声明的文本键。缺少附属时保留原文，等提供方回归后再过滤。
         // Keep declared text keys only. Preserve all keys until a missing provider returns.
-        var spec = CustomNodeRegistry.get(customId);
+        var spec = isPlaceholder() ? null : CustomNodeRegistry.get(customId);
         for (var key : ctp.getAllKeys()) {
             if (spec == null || spec.params().stream().anyMatch(p ->
                     p.kind() == CustomNodeType.CustomParam.ParamKind.TEXT && p.key().equals(key)))
                 customTextParams.put(key, ctp.getString(key));
         }
+        if (isPlaceholder()) customTextParams = java.util.Collections.unmodifiableMap(customTextParams);
+    }
+
+    // 内部借用零引脚的 CUSTOM 哨兵。未知内置类型不向注册表提供任何 cid，即使原数据含此键。
+    // Use the pinless CUSTOM sentinel internally. An unknown built-in never exposes a cid
+    // to the registry, even when the original record happens to contain that key.
+    private static GraphNode loadPlaceholder(CompoundTag tag, String customId) {
+        GraphNode node = new GraphNode(tag.getInt("id"), NodeType.CUSTOM, tag.getFloat("x"), tag.getFloat("y"));
+        node.placeholderTag = tag.copy();
+        node.customId = customId;
+        node.unknownTypeFallback = customId == null;
+        if (customId != null) node.restoreCustomText(node.placeholderTag);
+        node.sortB = tag.getInt("zb");
+        node.layerIndex = tag.getInt("layer");
+        node.expanded = tag.getBoolean("expanded");
+        return node;
+    }
+
+    // 只覆盖已改动的编辑属性，保留未知字段及旧档中缺省键的原貌。
+    // Overlay only changed editor fields, preserving unknown fields and absent legacy keys.
+    private CompoundTag savePlaceholder() {
+        CompoundTag tag = placeholderTag.copy();
+        if (id != tag.getInt("id")) tag.putInt("id", id);
+        if (Float.compare(x, tag.getFloat("x")) != 0) tag.putFloat("x", x);
+        if (Float.compare(y, tag.getFloat("y")) != 0) tag.putFloat("y", y);
+        if (sortB != tag.getInt("zb")) tag.putInt("zb", sortB);
+        if (layerIndex != tag.getInt("layer")) tag.putInt("layer", layerIndex);
+        if (expanded != tag.getBoolean("expanded")) tag.putBoolean("expanded", expanded);
+        return tag;
     }
 
     // 保存到 NBT / Save to NBT
     public CompoundTag save(HolderLookup.Provider registries) {
+        if (isPlaceholder()) return savePlaceholder();
         CompoundTag tag = new CompoundTag();
         tag.putInt("id", id);
         tag.putString("type", type.id);
@@ -1089,37 +1164,26 @@ public class GraphNode {
     }
 
     public static GraphNode load(CompoundTag tag, HolderLookup.Provider registries) {
-        // 非字符串 type（v0 迁移后遗留的非法序号）getString 归空串——诊断信息里补显原始存储形态
-        // A non-string "type" (an invalid v0 ordinal left behind by migration) reads as "" via
-        // getString — surface the raw stored form in diagnostics
-        String typeId = tag.contains("type", Tag.TAG_STRING)
-            ? tag.getString("type") : String.valueOf(tag.get("type"));
-        NodeType type = NodeType.BY_ID.get(tag.getString("type"));
-        if (type == null) {
-            // F15: 未知类型不再静默降级——WARN 留痕（节点 id + 未知类型名），行为保持 CONST
-            // 兜底（旧档兼容口径不变，对照 NbtVersions/GraphMigration 的坏档容错）；
-            // unknownTypeFallback 标记供测试与诊断读取。
-            // F15: unknown types no longer degrade silently — WARN for the record (node id +
-            // unknown type name) while behaviour stays on the CONST fallback (legacy-save
-            // contract unchanged, aligned with NbtVersions/GraphMigration corrupt-save
-            // tolerance); the unknownTypeFallback marker is readable by tests and diagnostics.
-            LOGGER.warn("GraphNode.load: unknown node type '{}' on node id {} — degraded to CONST", typeId, tag.getInt("id"));
-        }
-        // 自定义节点：稳定字符串 id 在 cid 键（save 同款）；id 缺失 = 坏档占位壳。
-        // 构造期传入 —— params 尺寸来自 schema，构造后补已晚。schema 解析失败（提供方
-        // 缺席）时构造器自带降级（params 空、引脚 0），节点保持 CUSTOM 哨兵与原 cid，
-        // 图结构/连线照常装载（探索稿验收⑤：提供方缺席不损图）。
-        // Custom nodes: the stable string id rides the cid key (same as save); a missing id
-        // is a corrupt-save placeholder. The id must reach the constructor — params sizing
-        // comes from the schema, so after-construction is too late. With the schema
-        // unresolved (provider absent) the constructor's own degradation applies (empty
-        // params, zero pins) while the node keeps its CUSTOM sentinel and original cid, and
-        // the graph's structure/wires load untouched (exploration acceptance ⑤).
+        String typeId = tag.getString("type");
+        NodeType type = NodeType.BY_ID.get(typeId);
         String customId = null;
-        if (type == NodeType.CUSTOM) {
-            customId = tag.contains("cid", Tag.TAG_STRING) ? tag.getString("cid") : null;
-            if (customId == null || customId.isEmpty())
-                LOGGER.warn("GraphNode.load: custom node id {} has no 'cid' key — degraded placeholder shell", tag.getInt("id"));
+        if (type == null) {
+            if (!typeId.isBlank()) {
+                LOGGER.warn("GraphNode.load: unknown node type '{}' on node id {} — kept as a placeholder", typeId, tag.getInt("id"));
+                return loadPlaceholder(tag, null);
+            }
+            // 缺失、空白、v0 非法序号没有可恢复身份，沿用旧版 CONST 兜底。
+            // Missing or blank types and invalid v0 ordinals retain the legacy CONST fallback.
+            LOGGER.warn("GraphNode.load: invalid node type '{}' on node id {} — degraded to CONST", tag.get("type"), tag.getInt("id"));
+        } else if (type == NodeType.CUSTOM) {
+            customId = tag.getString("cid");
+            if (!CustomNodeRegistry.isRegistered(customId)) {
+                // 与 CustomNodeType 的 id 约束一致。坏 cid 不得进入装载普查或保存任意载荷。
+                // Match CustomNodeType's id grammar. Malformed ids cannot enter the census or retain opaque payloads.
+                if (customId.matches("[a-z0-9_.-]+:[a-z0-9_/.-]+")) return loadPlaceholder(tag, customId);
+                LOGGER.warn("GraphNode.load: custom node id {} has no valid 'cid' — keeping an empty shell", tag.getInt("id"));
+                customId = null;
+            }
         }
         GraphNode node = new GraphNode(tag.getInt("id"), type == null ? NodeType.CONST : type, customId, tag.getFloat("x"), tag.getFloat("y"));
         node.unknownTypeFallback = (type == null);

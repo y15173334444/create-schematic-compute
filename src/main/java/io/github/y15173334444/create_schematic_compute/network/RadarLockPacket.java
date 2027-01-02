@@ -22,9 +22,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  *   <li>{@code lock} —— {@code true} 表示锁定，{@code false} 表示解锁 / {@code true} to lock, {@code false} to unlock</li>
  * </ul>
  *
- * <p>服务端处理时会做距离校验和编辑会话成员校验，防止恶意修改远程雷达。
- * Server-side handling includes distance and edit-session membership checks to
- * prevent unauthorized modification of remote radars.
+ * <p>服务端校验距离和锁定名额。 / The server checks reach and available lock slots.
  */
 public record RadarLockPacket(BlockPos pos, int entityId, boolean lock) implements CustomPacketPayload {
 
@@ -74,41 +72,15 @@ public record RadarLockPacket(BlockPos pos, int entityId, boolean lock) implemen
             // (16384.0 = 128^2, roughly 8 chunks of squared distance)
             if (!io.github.y15173334444.create_schematic_compute.network.SablePacketHelper.isWithinReachableRange(sp, pkt.pos, 16384.0)) return;
 
-            // 注：此处不做编辑会话成员校验。锁定/解锁是「使用」操作（与右键雷达方块
-            // 本体的 useWithoutItem 一致），不是「编辑」操作——要求编辑会话成员会把
-            // 未打开编辑 UI 的玩家的 blip 锁定全部拒绝（客户端乐观更新被服务器同步覆盖，
-            // 边框闪一下就消失）。距离校验已足够防滥用。
-            // Note: no edit-session membership check here. Lock/unlock is a USE operation
-            // (consistent with right-clicking the radar block itself via useWithoutItem),
-            // not an EDIT operation — requiring edit-session membership would reject all
-            // blip locks from players who haven't opened the edit UI (client optimistic
-            // update gets overwritten by the server sync, the highlight flashes and vanishes).
-            // The distance check is sufficient anti-abuse.
-
-            var level = sp.level();
-            var be = level.getBlockEntity(pkt.pos);
+            // 锁定与右键方块相同，无需打开编辑器。
+            // Like a direct block click, locking works without opening the editor.
+            var be = sl.getBlockEntity(pkt.pos);
             if (be instanceof RadarBlockEntity radar) {
-                // 统计图中 TARGET_OUT 类型节点的数量 —— 这些代表雷达的可用锁定槽位
-                // Count TARGET_OUT nodes in the graph —— these represent the radar's available lock slots
-                int nodeCount = 0;
-                for (var n : radar.getNodeGraph().nodes)
-                    if (n.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.TARGET_OUT) nodeCount++;
-
-                // 计算最大锁定数：精确模式（scanMode == 1）仅允许锁定 1 个目标，
-                // 其他模式允许锁定最多 nodeCount 个目标（至少 1 个）
-                // Calculate max locks: precise mode (scanMode == 1) allows only 1 lock,
-                // other modes allow up to nodeCount locks (minimum 1)
-                int maxLocks = radar.scanMode == 1 ? 1 : Math.max(1, nodeCount);
-
-                // 尝试切换锁定状态，若已达上限则失败
-                // Attempt to toggle lock; fails silently if the limit has been reached
-                boolean ok = radar.toggleLock(pkt.entityId, maxLocks);
-                if (ok) {
-                    // 标记方块已修改并同步到客户端
-                    // Mark block as changed and sync to clients
-                    radar.setChanged();
-                    level.sendBlockUpdated(pkt.pos, radar.getBlockState(), radar.getBlockState(), 3);
-                }
+                // 方块交互和准星操作共用主图与封装的锁定上限。
+                // Block clicks and crosshair actions count the same root and nested slots.
+                if (radar.lockedTargets.contains(pkt.entityId) == pkt.lock()) return;
+                // tick 中的目标同步通道负责回推。 / The radar's tick sync sends the updated lock set.
+                radar.toggleLock(pkt.entityId, radar.getMaxLocks());
             }
         });
     }

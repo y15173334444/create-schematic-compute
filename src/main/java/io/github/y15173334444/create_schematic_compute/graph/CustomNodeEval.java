@@ -53,6 +53,7 @@ public final class CustomNodeEval {
 
     public static void eval(EvalContext ctx) {
         GraphNode node = ctx.node;
+        if (node.isPlaceholder()) return;
         CustomNodeType spec = CustomNodeRegistry.get(node.customId);
         CustomNodeBehavior behavior = CustomNodeRegistry.behavior(node.customId);
         // 降级空转（schema/行为缺席：提供方卸载或未注册）——输出保持，绝不抛。

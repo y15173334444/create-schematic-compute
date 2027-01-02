@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.blocks;
 
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
@@ -355,10 +356,10 @@ public class ProgrammableTransmissionBlockEntity extends KineticBlockEntity
         // Control source and proxy flag are decided HERE, once: the first TX_OUT in node
         // order while the graph runs, else the scroll value. Deciding them at two sites
         // grows the classic dead-guard drift ("box says proxied, wheel still wins").
-        int txNodeId = host.graph.firstNodeIdOfType(NodeType.TX_OUT);
-        if (txNodeId >= 0) {
+        var control = ScopedNode.first(host.graph, NodeType.TX_OUT);
+        if (control != null) {
             float max = AllConfigs.server().kinetics.maxRotationSpeed.get();
-            float raw = host.evaluator.getNodeOutput(txNodeId, 0);
+            float raw = host.evaluator.getNodeOutput(control.ownerNodeId(), control.node().id, 0);
             raw = Float.isFinite(raw) ? raw : 0;
             target = Mth.clamp(Math.round(raw), (int) -max, (int) max);
             proxyControlled = true;

@@ -59,7 +59,7 @@ final class GraphHitTester {
      *  single-source table (topology P2; this used to be a hand-synced verbatim copy of
      *  the drawing condition). */
     private static boolean hasExpandIndicator(GraphNode n) {
-        return NodeRenderer.hasExpandIndicator(n.type);
+        return NodeRenderer.hasExpandIndicator(n);
     }
 
     /** Sort candidates by A-layer first (higher A = visually on top), then B descending within the same A.
@@ -150,7 +150,8 @@ final class GraphHitTester {
      *  @return 命中的连线，无命中返回 null / the hit connection, or null */
     NodeConnection hitConn(double mx, double my) {
         var graph = ed.getGraph();
-        var conns = graph.connections;
+        var conns = graph.storedConnections();
+        var offsets = WireGeometry.fanOffsets(graph, ed.zoom);
         float[] minVis = new float[conns.size()];
         java.util.Arrays.fill(minVis, Float.MAX_VALUE);
         float[] closest = new float[2];
@@ -158,10 +159,14 @@ final class GraphHitTester {
             NodeConnection c = conns.get(ci);
             GraphNode fn = graph.findNode(c.fromId), tn = graph.findNode(c.toId);
             if (fn == null || tn == null) continue;
-            var from = WireGeometry.fromAnchor(fn, c.fromPin, ed.zoom);
-            var to = WireGeometry.toAnchor(tn, c.toPin, ed.zoom);
-            float fx = ed.c2sX(from.x()), fy = ed.c2sY(from.y());
-            float tx = ed.c2sX(to.x()), ty = ed.c2sY(to.y());
+            boolean inactive = graph.isInactiveConnection(c);
+            var from = WireGeometry.fromAnchor(fn, c, inactive, ed.zoom);
+            var to = WireGeometry.toAnchor(tn, c, inactive, ed.zoom);
+            float fx = ScreenTransform.anchorX(ed::c2sX, fn, from, ed.zoom);
+            float fy = ScreenTransform.anchorY(ed::c2sY, fn, from, ed.zoom);
+            float tx = ScreenTransform.anchorX(ed::c2sX, tn, to, ed.zoom);
+            float ty = ScreenTransform.anchorY(ed::c2sY, tn, to, ed.zoom);
+            var offset = inactive ? offsets.get(c) : null;
             float dist = (float)Math.sqrt((tx-fx)*(tx-fx)+(ty-fy)*(ty-fy));
             int steps = Math.max(10, (int)(dist*0.3f));
             float px = fx, py = fy;
@@ -169,6 +174,10 @@ final class GraphHitTester {
                 float t = i/(float)steps;
                 float nx = WireGeometry.bezierX(fx, tx, t);
                 float ny = WireGeometry.bezierY(fy, ty, t);
+                if (offset != null) {
+                    nx += WireGeometry.fan(offset.x(), t);
+                    ny += WireGeometry.fan(offset.y(), t);
+                }
                 float segDist = closestOnSegment((float)mx, (float)my, px, py, nx, ny, closest);
                 // 只有看得见的最近点才参与：被节点体盖住的线段删不到（也删不走）
                 // Only a visible nearest point counts: stretches under a node body are

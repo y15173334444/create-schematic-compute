@@ -14,6 +14,7 @@ import io.github.y15173334444.create_schematic_compute.graph.PinId;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.SpatialIndex;
 import io.github.y15173334444.create_schematic_compute.network.ArPanelCamera;
+import io.github.y15173334444.create_schematic_compute.network.BlobDataPacket;
 import io.github.y15173334444.create_schematic_compute.network.BusBandUploadPacket;
 import io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
@@ -141,6 +142,10 @@ public class GraphEditor {
         default void sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) {}
         /** 主图的频段定义仍由专包上传。 / Root-graph channel definitions retain their dedicated packet. */
         default void uploadBusBands(BusBandUploadPacket packet) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(packet);
+        }
+        /** 复制与重做先上传曲目分片。 / Copy and redo send the song chunks before their edit op. */
+        default void uploadSongChunk(BlobDataPacket packet) {
             net.neoforged.neoforge.network.PacketDistributor.sendToServer(packet);
         }
         /** Apply a remote edit op received from the server. */
@@ -329,10 +334,22 @@ public class GraphEditor {
      *  Node IDs are local to one graph. Only a main-graph node can own a subgraph op. */
     private record PendingAdd(int owner, int localId) {
         boolean referencedBy(GraphOp op) {
-            return (owner == -1 && op.ownerNodeId() == localId)
+            return touchesPort(op, owner, localId)
+                || (owner == -1 && op.ownerNodeId() == localId)
                 || (owner == op.ownerNodeId() && (op.targetNodeId() == localId
                     || op.fromId() == localId || op.toId() == localId));
         }
+    }
+
+    // 外线在主图，但封装端的参段引用子图节点。只有该端依赖子图 ACK。
+    // An outer wire depends on the child ACK through the port param, not its local endpoint IDs.
+    private static boolean touchesPort(GraphOp op, int scope, int id) {
+        if (scope < 0 || op.ownerNodeId() != -1
+                || (op.type() != OpType.ADD_CONN && op.type() != OpType.REMOVE_CONN)) return false;
+        var ids = GraphOp.parseConnPinIds(op.stringValue());
+        String param = Integer.toString(id);
+        return ids != null && ((op.fromId() == scope && param.equals(PinId.paramOf(ids[0])))
+            || (op.toId() == scope && param.equals(PinId.paramOf(ids[1]))));
     }
 
     // ACK 只回显 tempId。不同图同时建点可重号，用独立请求号保留两份本地映射。
@@ -428,13 +445,21 @@ public class GraphEditor {
         int target = sameGraph && op.targetNodeId() == tempId ? realId : op.targetNodeId();
         int from = sameGraph && op.fromId() == tempId ? realId : op.fromId();
         int to = sameGraph && op.toId() == tempId ? realId : op.toId();
+        String value = op.stringValue();
+        if (touchesPort(op, scope, tempId)) {
+            var pins = GraphOp.parseConnPinIds(value);
+            int side = op.fromId() == scope ? 0 : 1;
+            var type = PinId.typeOf(pins[side]);
+            if (type != null) pins[side] = PinId.format(type, Integer.toString(realId));
+            value = GraphOp.packConnPinIds(pins[0], pins[1]);
+        }
         if (owner == op.ownerNodeId() && target == op.targetNodeId()
-            && from == op.fromId() && to == op.toId()) return op;
+            && from == op.fromId() && to == op.toId() && java.util.Objects.equals(value, op.stringValue())) return op;
         return new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
             op.type(), op.graphPos(), owner, target,
             op.tempId(), op.nodeType(), op.x(), op.y(),
             from, op.fromPin(), to, op.toPin(),
-            op.paramIndex(), op.paramValue(), op.stringValue(),
+            op.paramIndex(), op.paramValue(), value,
             op.colorBg(), op.colorBorder(), op.colorText(),
             op.sortB(), op.bands(), op.keyIndex(), op.imageFrameIndex(),
             op.hotbarSlot(), op.itemStack(), op.editVersion(), op.actor(),
@@ -1142,7 +1167,8 @@ public class GraphEditor {
     }
 
     void showActionBarError(String key) {
-        var p = Minecraft.getInstance().player;
+        var mc = Minecraft.getInstance();
+        var p = mc == null ? null : mc.player;
         if (p != null) p.displayClientMessage(net.minecraft.network.chat.Component.literal(
             "§c⚠ " + net.minecraft.client.resources.language.I18n.get(key)), true);
     }
@@ -1198,7 +1224,7 @@ public class GraphEditor {
     // ── 子图编辑栈（封装节点） (Sub-graph edit stack for encapsulation nodes) ──
     /** 快照视图状态（相机位置 + 缩放 + 过滤器），用于进入/退出子图时恢复。
      *  Snapshot of view state (camera position + zoom + filter) for enter/exit sub-graph restore. */
-    private record GraphEditState(GraphNode parentNode, Predicate<NodeType> parentFilter,
+    private record GraphEditState(GraphNode parentNode,
                                    float camX, float camY, float zoom) {}
     /** 子图编辑栈，支持嵌套封装节点 / sub-graph edit stack, supports nested encapsulation nodes */
     private final java.util.List<GraphEditState> graphStack = new java.util.ArrayList<>();
@@ -1272,26 +1298,27 @@ public class GraphEditor {
 
     /** 进入封装节点的子图编辑 (Enter sub-graph editing for an encapsulation node) */
     public void enterSubGraph(GraphNode encapNode) {
-        if (encapNode.type != NodeType.ENCAPSULATION) return;
+        if (isInSubGraph() || encapNode.type != NodeType.ENCAPSULATION) return;
         var parentFilter = mainNodeFilter != null ? mainNodeFilter : nodeFilter;
-        graphStack.add(new GraphEditState(encapNode, nodeFilter, camX, camY, zoom));
+        graphStack.add(new GraphEditState(encapNode, camX, camY, zoom));
         bindEncapsulation(encapNode);
         // 子图顶栏没有名称框：进入时交出焦点，避免隐藏的输入框继续吃键盘。
         // The sub-graph top bar has no name box: release focus on entry so the hidden
-        // EditBox keeps eating keystrokes.
+        // EditBox cannot keep eating keystrokes.
         if (topBarNameEdit != null) topBarNameEdit.setFocused(false);
-        camX = 0; camY = 0; zoom = 1f;
+        viewBookmarks.restoreCamera(0, 0, 1f);
         clearScopeUi();
-        // 子图过滤器：允许 ENCAP_INPUT, ENCAP_OUTPUT 及所有非 I/O 节点 (Sub-graph filter: allow ENCAP_INPUT, ENCAP_OUTPUT and all non-I/O nodes)
-        nodeFilter = nt -> NodeAdmission.isEncapsulationPort(nt)
-            || (nt != NodeType.REDSTONE_IN && nt != NodeType.REDSTONE_OUT
-                && nt != NodeType.PRIVATE_IN && nt != NodeType.PRIVATE_OUT
-                && nt != NodeType.BUS_IN && nt != NodeType.BUS_OUT
-                && nt != NodeType.ENCAPSULATION
-                && nt != NodeType.TEXT && nt != NodeType.DATA
-                && nt != NodeType.IMAGE && nt != NodeType.IMAGE_SEQUENCE
-                && parentFilter != null && parentFilter.test(nt));
-        mainNodeFilter = parentFilter;
+        // 菜单和服务端建点共用子图准入。 / Same subgraph gate as server admission.
+        setNodeFilter(parentFilter);
+    }
+
+    /** 用户主动返回时在原图提交草稿。远端删除、旁观和重绑只切换视图。
+     *  Flush local edits under the old owner only on user navigation. Rebinds and spectator changes stay passive. */
+    void returnToMainGraph() {
+        if (!isInSubGraph() || spectatorView || perfBench.isRunning()) return;
+        commitPendingDragsForClose();
+        commitPendingEditsForClose();
+        exitSubGraph();
     }
 
     /** 退出子图，返回父图 (Exit sub-graph, return to parent graph) */
@@ -1299,10 +1326,9 @@ public class GraphEditor {
         if (graphStack.isEmpty()) return;
         var state = graphStack.removeLast();
         encapsulationParent = graphStack.isEmpty() ? null : graphStack.getLast().parentNode();
-        camX = state.camX(); camY = state.camY(); zoom = state.zoom();
+        viewBookmarks.restoreCamera(state.camX(), state.camY(), state.zoom());
         clearScopeUi();
-        nodeFilter = state.parentFilter();
-        if (graphStack.isEmpty()) mainNodeFilter = nodeFilter;
+        nodeFilter = mainNodeFilter;
     }
 
     /** 仅编辑者在进入或重绑时补建空子图。旁观者通过 userGraph() 读取私有空图。
@@ -1325,7 +1351,7 @@ public class GraphEditor {
                 return;
             }
             if (live != state.parentNode()) {
-                graphStack.set(i, new GraphEditState(live, state.parentFilter(), state.camX(), state.camY(), state.zoom()));
+                graphStack.set(i, new GraphEditState(live, state.camX(), state.camY(), state.zoom()));
             }
             bindEncapsulation(live);
             graph = userGraph();
@@ -1335,6 +1361,12 @@ public class GraphEditor {
     /** 切图时丢弃未完成的交互，防止松手时改到另一张图的同号节点。
      *  Discard gestures on scope changes so releasing cannot edit a namesake in another graph. */
     private void clearScopeUi() {
+        if (!spectatorView) EditorKeys.clearGraphSequences();
+        showMenu = scrollingMenu = panning = panByKey = tabHeld = false;
+        commentOps.scrollingComment = null;
+        popups.hotbarNode = null;
+        if (popups.editingCommentColorNode != null || colorPicker.isVisible()) popups.closeCommentColorPopup();
+        viewBookmarks.cancelScopeInteraction();
         expandedNodeIds.clear(); nodeEditStatesById.clear(); enterActions.clear();
         editStateSignatures.clear();
         lastInitGeneration = -1;
@@ -1573,7 +1605,7 @@ public class GraphEditor {
         return NodeEditStateFactory.create(this, node);
     }
 
-    /** 切换节点展开/折叠（封装节点双击进入子图编辑，其余节点内联展开） (Toggle node expand/collapse; encapsulation nodes enter sub-graph, others inline-expand) */
+    /** 封装的展开按钮进入子图，其他节点原地展开。 / Expand opens the child graph for a box, other nodes expand inline. */
     void toggleExpand(GraphNode node) {
         if (presence.isNodeLockedByOther(node.id, ownerNodeId())) return; // soft lock (same scope only)
         if (node.type == NodeType.ENCAPSULATION) {
@@ -1634,7 +1666,13 @@ public class GraphEditor {
     /** 设置添加节点菜单的节点类型过滤器，同时更新主图过滤器缓存。
      *  Set the node type filter for the add-node menu, also updates the main filter cache.
      *  @param filter 过滤谓词 / filter predicate */
-    public void setNodeFilter(Predicate<NodeType> filter) { this.nodeFilter = filter; this.mainNodeFilter = filter; }
+    public void setNodeFilter(Predicate<NodeType> filter) {
+        // 屏幕缩放也会重设宿主名单，保持当前画布的准入范围。
+        // A resize can reset the host roster while a child canvas is open.
+        mainNodeFilter = filter;
+        nodeFilter = !isInSubGraph() ? filter : nt -> NodeAdmission.isEncapsulationPort(nt)
+            || (NodeAdmission.allowedInSubGraph(nt) && filter != null && filter.test(nt));
+    }
 
     /** D5 名单制宿主键（批 D 客户端面）：添加菜单 CUSTOM 段按宿主名单过滤——与服务端
      *  准入门读同一 roster（单一来源 = 宿主 allowance.hostKey()）。null = 空名单
@@ -1859,7 +1897,8 @@ public class GraphEditor {
     private void sampleDragPreview() {
         if (host.getPresenceMode() == 1) {
             int id = host.getPresenceDraggedNodeId();
-            var node = id < 0 ? null : getGraph().findNode(id);
+            var node = id < 0 ? null : io.github.y15173334444.create_schematic_compute.graph.ScopedNode
+                .find(host.getGraph(), presence.currentOwner(), id);
             dragStream.sample(node == null ? 0 : 1, () -> List.of(
                 GraphDragStreamPacket.Entry.displayLayout(id, node.layoutX, node.layoutY)));
             return;
@@ -1934,24 +1973,7 @@ public class GraphEditor {
                 io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE,
                 gpos, ownerNodeId, sn.id, sn.id, sn.type, sn.x, sn.y, 0, 0, 0, 0, 0, 0f,
                 sn.channelCopySnapshot(), 0, 0, 0, 0, null, 0, 0, 0, null, 0L, uid, 0, null, sn.customId));
-            // 节点数据 / node data
-            GraphSelectionOps.copyParams(sn, gpos, ownerNodeId, sn.id, uid, this::sendCopiedChildOp);
-            if (sn.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.FORMULA && sn.formula != null && !sn.formula.isEmpty())
-                sendCopiedChildOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setFormula(gpos, ownerNodeId, sn.id, sn.formula, uid));
-            if (!sn.isChannelNode() && sn.displayText != null && !sn.displayText.isEmpty()) sendCopiedChildOp(
-                new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                    io.github.y15173334444.create_schematic_compute.graph.OpType.SET_DISPLAY_TEXT, gpos, ownerNodeId, sn.id,
-                    0, null, 0f, 0f, 0, 0, 0, 0, 0, 0f, sn.displayText, 0, 0, 0, 0, null, 0, 0, 0,
-                    null, 0L, uid));
-            if (sn.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.COMMENT) {
-                sendCopiedChildOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(gpos, ownerNodeId, sn.id, sn.commentWidth, sn.commentHeight, uid));
-                sendCopiedChildOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(gpos, ownerNodeId, sn.id, sn.commentBgColor, sn.commentBorderColor, sn.commentTextColor, uid));
-            }
-            // 递归处理嵌套封装 / recurse into nested encapsulations
-            if (sn.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.ENCAPSULATION
-                && sn.subGraph != null && !sn.subGraph.nodes.isEmpty()) {
-                sendSubGraphOps(sn.subGraph, sn.id, gpos, uid);
-            }
+            sel.copyNodeData(sn, gpos, ownerNodeId, sn.id, uid, this::sendCopiedChildOp);
         }
         // 再发所有连线（带稳定 pinId）/ then send all connections (with stable pinIds)
         for (var sc : subGraph.connections) {
@@ -2196,10 +2218,9 @@ public class GraphEditor {
                 // 网格吸附/书签/工具栏位置三键已迁往图标条；封装导入/导出按钮已迁往侧边栏「文件」面板。
                 // Grid snap / bookmarks / toolbar position moved into the rail; the encap
                 // import/export buttons moved into the sidebar Files panel.
+            } else if (isInSubGraph() && !perfBench.isRunning()) {
+                EncapNavigation.forEditor(this).render(g, mx, my, graph.nodes.size() > MAX_NODES);
             }
-            // 封装模式标识住进侧边栏「方块」板块（renderGraphPanelBody 子图分支）。
-            // The encapsulation-mode indicator lives in the sidebar "Block" section
-            // (renderGraphPanelBody's sub-graph branch).
             // 导入/导出反馈文字 (Import/export feedback text)
             popups.renderImportFeedback(g);
             // 书签列表面板 + 命名对话框（已拆至 GraphViewBookmarks，逐字搬迁 / split into GraphViewBookmarks, bodies moved verbatim）
@@ -2433,8 +2454,18 @@ public class GraphEditor {
         // own handling (chrome buttons, hotbar, colour picker, node hits) never runs.
         CanvasInput canvas = host.canvasInput();
         if (canvas != null) return canvas.click(mx, my, btn);
-        if (chart.tryDebugChartClick(mx, my, btn, graph)) return true;
         if (popups.tryCommentColorPopupClick(mx, my, btn)) return true;
+        // 导航盖在图表和节点上，但不能穿过弹窗。 / The navigation is above charts and nodes, below popups.
+        if (isInSubGraph() && !perfBench.isRunning()) {
+            var nav = EncapNavigation.forEditor(this);
+            if (nav.contains(mx, my)) {
+                if (colorPicker.isVisible()) return colorPicker.mouseClicked(mx, my, btn);
+                if (popups.tryHotbarPopupClick(mx, my, btn)) return true;
+                if (btn == 0 && nav.overBack(mx, my)) returnToMainGraph();
+                return true;
+            }
+        }
+        if (chart.tryDebugChartClick(mx, my, btn, graph)) return true;
         commitFocusedEnterActions();
         if (tryChromeClick(mx, my, btn, graph)) return true;
         if (tryAddMenuClick(mx, my, btn, graph)) return true;
@@ -2472,18 +2503,14 @@ public class GraphEditor {
         // the canvas-interaction pipeline too.
         if(btn==0 || panOnlyClick){
             showMenu=false;
-            // 重绑平移键不作用于任何 chrome：工具栏 / 子图 Back / 右下角按钮上按下不平移。
-            // The rebound pan button never acts on chrome: no panning over the toolbar,
-            // the sub-graph Back button or the bottom-right corner buttons.
+            // 重绑平移键不穿过工具栏。 / Rebound pan buttons cannot pan through the toolbar.
             if (panOnlyClick) {
                 int scrW = host.canvasWidth(), scrH = host.canvasHeight();
                 int toolY = NodeRenderer.toolbarBtnY(scrH);
                 boolean overToolbar = !isInSubGraph() && my >= toolY && my <= toolY + 18 && mx >= 4
                     && mx <= host.toolbarWidth();
-                boolean overBack = isInSubGraph() && mx >= scrW - 52 && mx <= scrW - 6
-                    && my >= 3 && my <= 19;
                 boolean overCorner = mx >= scrW - 22 && my >= scrH - 44;
-                if (overToolbar || overBack || overCorner) return true;
+                if (overToolbar || overCorner) return true;
             }
             // 预计算 z-order 排序候选（供每个展开节点做遮挡判断） (Pre-compute z-order sorted candidates for occlusion checks on each expanded node)
             var clickCandidates = spatialIndex.queryPoint(s2cX(mx), s2cY(my)).stream()
@@ -2775,8 +2802,6 @@ public class GraphEditor {
      *  6f extraction: a verbatim inline block of the former mouseClicked. */
     private boolean tryChromeClick(double mx, double my, int btn, NodeGraph graph) {
     if(btn==0){
-        // 子图 Back 点击住进侧边栏「方块」板块（GraphSidebar.backRect，几何与渲染一致）。
-        // Sub-graph Back click lives in the sidebar "Block" section (GraphSidebar.backRect).
         // 工具栏按钮（子图模式下隐藏） (Toolbar buttons, hidden in sub-graph mode)
         if (!isInSubGraph()) {
             int btnY = NodeRenderer.toolbarBtnY(host.canvasHeight());
@@ -2832,8 +2857,8 @@ public class GraphEditor {
     boolean clickGraphPanelBody(double mx, double my, int btn) {
         if (isInSubGraph()) {
             int[] r = sidebar.backRect();
-            if (mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) {
-                exitSubGraph();
+            if (btn == 0 && mx >= r[0] && mx <= r[0] + r[2] && my >= r[1] && my <= r[1] + r[3]) {
+                returnToMainGraph();
             }
             return true;
         }
@@ -2885,6 +2910,7 @@ public class GraphEditor {
 
     /** 子类可重写定义哪些节点左键打开编辑面板 (Override to define which nodes open edit panel on left-click) */
     protected boolean shouldOpenPanel(GraphNode node) {
+        if (node.isPlaceholder()) return false;
         return node.type.paramNames.length > 0 || node.type == NodeType.REDSTONE_IN
             || node.type == NodeType.REDSTONE_OUT || node.type == NodeType.PRIVATE_IN
             || node.type == NodeType.PRIVATE_OUT || node.type == NodeType.BUS_IN || node.type == NodeType.BUS_OUT || node.type == NodeType.PID_POWER
@@ -3079,28 +3105,33 @@ public class GraphEditor {
             // this retires both the "chip-cycle first, then wire" step and the silent
             // refusal on type mismatch); (3) land the wire. The op sequence is
             // REMOVE_CONN → SET_PIN_TYPE → ADD_CONN, converging when applied in order.
-            editArea.replaceOccupiedBandTarget(wireFromNode, wireFromPin, bestNodeId, bestPin);
-            editArea.maybeAutoDeclareBandType(wireFromNode, wireFromPin, bestNodeId, bestPin);
-            graph.addConnection(wireFromNode,wireFromPin,bestNodeId,bestPin);
+            // 失效线由图在接入成功时替换。不要提前剪线或改频道声明。
+            // The graph replaces inactive wires only on success. Never cut or redeclare them up front.
+            boolean replacesInactive = graph.hasInactiveInput(bestNodeId, bestPin);
+            if (replacesInactive && graph.wouldCreateCycle(wireFromNode, bestNodeId)) {
+                draggingWire = false;
+                return;
+            }
+            if (!replacesInactive) {
+                editArea.replaceOccupiedBandTarget(wireFromNode, wireFromPin, bestNodeId, bestPin);
+                editArea.maybeAutoDeclareBandType(wireFromNode, wireFromPin, bestNodeId, bestPin);
+            }
+            var before = history.beforeWireChange(bestNodeId);
+            if (!graph.addConnection(wireFromNode, wireFromPin, bestNodeId, bestPin)) {
+                draggingWire = false;
+                return;
+            }
             // 记下创建时的稳定 pinId，撤销删除/重做接回时按 pinId 解析。
             // Capture the stable pinIds at creation so undo/redo rewire by pinId.
             var fromN = graph.findNode(wireFromNode);
             var toN = graph.findNode(bestNodeId);
             String fPid = fromN != null ? fromN.outputPinId(wireFromPin) : null;
             String tPid = toN != null ? toN.inputPinId(bestPin) : null;
-            // 本地即时建立（与上方 BUS_OUT 目标段同款乐观模式）：op 广播跳过发起者，
-            // 只发 op 不本地加的话，本地图要等重开编辑区拉权威图才有这条连线——引脚
-            // 变色/连线渲染全部延迟到重开。服务端权威回流经 onRemoteOp 的占用判定幂等跳过。
-            // Build locally right away (same optimistic pattern as the BUS_OUT target
-            // branch above): the op broadcast skips the originator, so send-only left the
-            // local graph without the wire until the editor re-pulled the authoritative
-            // graph. The authoritative echo idempotently no-ops via occupancy checks.
-            graph.addConnection(wireFromNode, wireFromPin, bestNodeId, bestPin);
             var connOp = io.github.y15173334444.create_schematic_compute.graph.GraphOp.addConn(
                 host.getBlockPos(), ownerNodeId(), wireFromNode, wireFromPin, bestNodeId, bestPin,
                 fPid, tPid, host.getPlayerUUID());
             sendOp(connOp);
-            recordOp(connOp, 0, 0, 0, null);
+            history.recordWireChange(before, connOp, replacesInactive);
             // 参数引脚连线后刷新编辑区（隐藏对应输入框） (Refresh edit area after param pin connection, hiding the corresponding input box)
             var targetNode = graph.findNode(bestNodeId);
             if (targetNode != null && bestPin >= targetNode.type.inputs) {

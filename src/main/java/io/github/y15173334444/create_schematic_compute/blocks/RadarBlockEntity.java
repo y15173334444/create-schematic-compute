@@ -595,19 +595,17 @@ public class RadarBlockEntity extends SyncedGraphBlockEntity implements GraphHos
         }
 
         // ══ Assign targets / 分配目标 ══
-        var targetOutNodes = new ArrayList<GraphNode>();
-        for (var n : graph().nodes) if (n.type == NodeType.TARGET_OUT) targetOutNodes.add(n);
-        targetOutNodes.sort(Comparator.comparingInt(n -> n.id));
-        if (lockMode == 1) {
-            TargetAssignment.assignLocked(worldPosition, targetOutNodes, targets, lockedTargets, scanMode, lockDistance);
-        } else {
-            TargetAssignment.assign(worldPosition, targetOutNodes, targets, scanMode, lockDistance);
-        }
+        var targetOutNodes = TargetAssignment.outputs(graph());
+        // 删去输出或改为单目标时保留最早的锁定。 / Keep the earliest locks if the graph or mode loses slots.
+        int limit = TargetAssignment.maxLocks(targetOutNodes, scanMode);
+        while (lockedTargets.size() > limit) lockedTargets.removeLast();
+        TargetAssignment.assign(worldPosition, targetOutNodes, targets,
+            lockMode == 1 ? lockedTargets : null, scanMode, lockDistance);
         // Collect currently assigned target entity IDs for the renderer to highlight.
         // 收集当前分配的目标 entityId（渲染器高亮用）。
         activeTargets.clear();
         for (var n : targetOutNodes) {
-            var t = TargetAssignment.getTarget(worldPosition, n.id);
+            var t = TargetAssignment.getTarget(worldPosition, n.key());
             if (t != null) activeTargets.add(t.entityId());
         }
     }
@@ -1149,10 +1147,7 @@ public class RadarBlockEntity extends SyncedGraphBlockEntity implements GraphHos
      * @return maximum number of locks allowed 允许的最大锁定数
      */
     public int getMaxLocks() {
-        if (scanMode == 1) return 1;
-        int count = 0;
-        for (var n : graph().nodes) if (n.type == NodeType.TARGET_OUT) count++;
-        return Math.max(1, count);
+        return TargetAssignment.maxLocks(TargetAssignment.outputs(graph()), scanMode);
     }
 
     // ── 已删除的死代码（审查 P3）：tryAddSubEntity 与其唯一辅助 inScanRange ──

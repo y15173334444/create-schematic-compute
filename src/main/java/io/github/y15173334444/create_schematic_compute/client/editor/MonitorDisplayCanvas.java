@@ -1,7 +1,8 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
-import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
-import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
+import java.util.List;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -41,10 +42,6 @@ final class MonitorDisplayCanvas {
 
     // ── 编辑器共享原语的委托（保持迁入方法体逐字）/ delegates to the editor's shared primitives ──
 
-    private void sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp op) { ed.sendOp(op); }
-    private java.util.Map<Integer, float[]> getEvalOutputs() { return ed.getEvalOutputs(); }
-    private java.util.List<MonitorDisplayEditor.DisplayElement> collectDisplayElements(NodeGraph graph, java.util.Map<Integer, float[]> outputs) { return ed.collectDisplayElements(graph, outputs); }
-    private static MonitorDisplayEditor.DisplayElement findInElements(java.util.List<MonitorDisplayEditor.DisplayElement> elements, int nodeId) { return MonitorDisplayEditor.findInElements(elements, nodeId); }
     private static float[] elemRotAABB(float ex, float ey, float w, float h, float rot) { return MonitorDisplayEditor.elemRotAABB(ex, ey, w, h, rot); }
     private float getEffectiveScreenW() { return ed.getEffectiveScreenW(); }
     private float getEffectiveScreenL() { return ed.getEffectiveScreenL(); }
@@ -57,10 +54,10 @@ final class MonitorDisplayCanvas {
     private float dragOffX, dragOffY;
 
     // ── Phase 2: Display area render cache ──
-    private int lastDisplayGen = -1;
+    private List<ScopedNode> lastOrder;
+    private EvalSnapshot lastSnapshot;
     private float lastDisplaySW = -1, lastDisplaySL = -1;
     private java.util.List<MonitorDisplayEditor.DisplayElement> cachedDisplayElements = null;
-    private MonitorDisplayEditor.DisplayArea cachedDisplayArea = null;
 
     private boolean cachedPreview;
 
@@ -88,28 +85,23 @@ final class MonitorDisplayCanvas {
         }
         g.renderOutline(gi[0], gi[1], gi[2], gi[3], 0xFF5A4D3A);
 
-        // Read server-authoritative evaluation outputs (synced via ClientboundGraphEvalPacket)
-        var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-        var evalOutputs = getEvalOutputs();
-
-        // Collect and render display elements (cached when graph is static — Phase 2)
-        // When running, output values change each tick so we must rebuild.
-        boolean isRunning = host.be() != null && host.be().isRunning();
-        float efsw = getEffectiveScreenW(), efsl = getEffectiveScreenL();
-        int curGen = graph.graphGeneration;
-        boolean displayChanged = curGen != lastDisplayGen || efsw != lastDisplaySW || efsl != lastDisplaySL
-            || isRunning || ed.draggedDisplayNode != null || moving || cachedPreview;
-        // 即使玩家直接离开、没有松手 op，也在预览结束后重建一次。
-        // Rebuild once after a preview ends, even if a peer leaves without a release op.
-        cachedPreview = moving || preview != null || ed.draggedDisplayNode != null;
-        if (preview != null || displayChanged || cachedDisplayElements == null) {
-            lastDisplayGen = curGen; lastDisplaySW = efsw; lastDisplaySL = efsl;
-            cachedDisplayElements = collectDisplayElements(graph, evalOutputs);
+        // 只在图层、服务端快照、几何或预览变化时重新取值。缓存的最后一帧不能保留拖动预览。
+        // Refresh on order, snapshot, geometry or preview changes, including the frame after a drag.
+        var order = ed.drawOrder();
+        var snapshot = ed.snapshot();
+        float sw = getEffectiveScreenW(), sl = getEffectiveScreenL();
+        boolean transientFrame = moving || preview != null || ed.draggedDisplayNode != null;
+        if (order != lastOrder || snapshot != lastSnapshot || sw != lastDisplaySW || sl != lastDisplaySL
+                || transientFrame || cachedPreview || cachedDisplayElements == null) {
+            lastOrder = order;
+            lastSnapshot = snapshot;
+            lastDisplaySW = sw;
+            lastDisplaySL = sl;
+            cachedDisplayElements = ed.collectDisplayElements(ed.root(), order, snapshot);
             if (preview != null) ed.previewLayer(preview, cachedDisplayElements);
-            cachedDisplayArea = da;
         }
+        cachedPreview = transientFrame;
         var elements = cachedDisplayElements;
-        var daCached = cachedDisplayArea != null ? cachedDisplayArea : da;
         // Dynamic guiScale: match world proportions
         // World: 1 font-pixel = 0.015 blocks. GUI: da.w() pixels maps to cw = screenWidth-0.08 blocks.
         // So: guiScale = 0.015 * da.w() / cw  (font-px → screen-px matching world scale)
@@ -117,22 +109,13 @@ final class MonitorDisplayCanvas {
         float guiScale = da.w() * FONT_BLOCK_SCALE / Math.max(cw, 0.01f);
         var ci = getContentArea(da);
         int contentX = ci[0], contentY = ci[1], contentW = ci[2], contentH = ci[3];
-        var mc = Minecraft.getInstance();
         for (var elem : elements) {
             float s = guiScale * elem.scale();
 
-            // Compute element content size in local (unscaled) coords.
-            // In the world: 1 IMAGE pixel = 0.03 blocks = 2 font-pixels (since 1 font-px = 0.015 blocks).
-            // In the GUI: each IMAGE pixel = 2 font-pixels (cellSize=2), total 32 font-pixels.
-            float elemW = (elem.type() == NodeType.IMAGE || elem.type() == NodeType.IMAGE_SEQUENCE) ? elem.imgW() * IMAGE_CELL_FONT
-                : elem.type() == NodeType.HUD_PITCH_LADDER ? 72
-                : Minecraft.getInstance().font.width(elem.text().isEmpty() && elem.type() != NodeType.DATA ? " " :
-                    elem.type() == NodeType.DATA ? ff1(elem.value()) : elem.text());
-            float elemH = (elem.type() == NodeType.IMAGE || elem.type() == NodeType.IMAGE_SEQUENCE) ? elem.imgH() * IMAGE_CELL_FONT
-                : elem.type() == NodeType.HUD_PITCH_LADDER ? 48 : 10;
+            float elemW = elem.width(), elemH = elem.height();
             // Clamp using same rotated-AABB calculation as the yellow selection outline
-            float ex = contentX + elem.x() * contentW;
-            float ey = contentY + elem.y() * contentH;
+            float ex = elem.left(ci, s);
+            float ey = elem.top(ci, s);
             float ew = elemW * s, eh = elemH * s;
             float[] bb = elemRotAABB(ex, ey, ew, eh, elem.rotation());
             // Clamp to content area (matching 3D renderer's cx/cw bounds), not display area
@@ -166,7 +149,8 @@ final class MonitorDisplayCanvas {
                 case HUD_PITCH_LADDER -> {
                     // 固定相机模拟预览：正对面板中心，刻度按 tan(θ) 分布（示意共形俯仰梯）
                     // Fixed-camera mock preview: ticks spread by tan(θ) (conformal ladder sketch)
-                    float halfWpx = elemW * 0.5f, halfHpx = elemH * 0.5f;
+                    float halfHpx = elemH * 0.5f;
+                    pose.translate(0, halfHpx, 0);
                     for (int deg = 5; deg <= 45; deg += 5) {
                         float y = (float)(Math.tan(Math.toRadians(deg)) / Math.tan(Math.toRadians(45))) * halfHpx * 0.85f;
                         g.hLine(0, (int)-y, (int)elemW, 0x55FFFFFF); // 上刻度 / upper ticks
@@ -181,16 +165,11 @@ final class MonitorDisplayCanvas {
         // ── Selection highlight: draw AFTER all elements so it's always on top ──
         if (ed.selectedDisplayNode != null) {
             for (var elem : elements) {
-                if (ed.selectedDisplayNode.id != elem.nodeId()) continue;
+                if (ed.selectedDisplayNode.key() != elem.layer().key()) continue;
                 float s = guiScale * elem.scale();
-                float elemW = (elem.type() == NodeType.IMAGE || elem.type() == NodeType.IMAGE_SEQUENCE) ? elem.imgW() * IMAGE_CELL_FONT
-                    : elem.type() == NodeType.HUD_PITCH_LADDER ? 72
-                    : Minecraft.getInstance().font.width(elem.text().isEmpty() && elem.type() != NodeType.DATA ? " " :
-                        elem.type() == NodeType.DATA ? ff1(elem.value()) : elem.text());
-                float elemH = (elem.type() == NodeType.IMAGE || elem.type() == NodeType.IMAGE_SEQUENCE) ? elem.imgH() * IMAGE_CELL_FONT
-                    : elem.type() == NodeType.HUD_PITCH_LADDER ? 48 : 10;
-                float ex = contentX + elem.x() * contentW;
-                float ey = contentY + elem.y() * contentH;
+                float elemW = elem.width(), elemH = elem.height();
+                float ex = elem.left(ci, s);
+                float ey = elem.top(ci, s);
                 float ew = elemW * s, eh = elemH * s;
                 float[] bb = elemRotAABB(ex, ey, ew, eh, elem.rotation());
                 float dl = contentX, dr = contentX + contentW, dt = contentY, db = contentY + contentH;
@@ -217,32 +196,12 @@ final class MonitorDisplayCanvas {
         // as the click: from the tail (canvas front) towards the head, skipping elements a
         // teammate holds — the hint outlines exactly the element a click would select.
         if (ed.selectedDisplayNode == null) {
-            var font2 = Minecraft.getInstance().font;
             for (int i = elements.size() - 1; i >= 0; i--) {
                 var elem = elements.get(i);
-                if (host.editor().isDisplayNodeLocked(elem.nodeId())) continue; // 软锁：队友拖拽中 / soft lock
-                float s = guiScale * elem.scale();
-                float hitW, hitH;
-                if (elem.type() == NodeType.IMAGE || elem.type() == NodeType.IMAGE_SEQUENCE) {
-                    hitW = elem.imgW() * IMAGE_CELL_FONT; hitH = elem.imgH() * IMAGE_CELL_FONT;
-                } else {
-                    String displayStr = elem.type() == NodeType.DATA
-                        ? ff1(elem.value())
-                        : (elem.text().isEmpty() ? " " : elem.text());
-                    hitW = font2.width(displayStr);
-                    hitH = 10;
-                }
-                float ex = contentX + elem.x() * contentW;
-                float ey = contentY + elem.y() * contentH;
-                float ew = hitW * s, eh = hitH * s;
-                float[] bb = elemRotAABB(ex, ey, ew, eh, elem.rotation());
-                float dl = contentX, dr = contentX + contentW, dt = contentY, db = contentY + contentH;
-                if (bb[2] > dr) ex -= (bb[2] - dr);
-                if (bb[3] > db) ey -= (bb[3] - db);
-                if (bb[0] < dl) ex += (dl - bb[0]);
-                if (bb[1] < dt) ey += (dt - bb[1]);
-                var aabb = elemRotAABB(ex, ey, hitW * s, hitH * s, elem.rotation());
-                if (mx >= aabb[0] && mx <= aabb[2] && my >= aabb[1] && my <= aabb[3]) {
+                if (ed.layerLocked(elem.layer())) continue;
+                var hit = hit(elem, guiScale, ci, mx, my);
+                if (hit != null) {
+                    var aabb = hit.bounds();
                     g.renderOutline((int)aabb[0] - 1, (int)aabb[1] - 1,
                         (int)(aabb[2] - aabb[0]) + 2, (int)(aabb[3] - aabb[1]) + 2, 0xFF88AA44);
                     break;
@@ -252,148 +211,49 @@ final class MonitorDisplayCanvas {
     }
 
     boolean handleDisplayAreaClick(double mx, double my, int btn) {
-        if (btn == 0) {
-            var da = computeDisplayArea();
-
-            // 整图同步替换后 selectedDisplayNode 可能指向旧图的孤儿节点——按 id 重映射到当前图。
-            // 否则随后的"已选元素优先检查"会把拖拽绑定到孤儿节点：本地实时更新落空（渲染冻结、
-            // 松手才同步），而流式 op 仍携带孤儿位置使远端可见移动——"首次拖动正常、之后本地
-            // 视觉不更新"的根因。
-            // After a full-graph sync replacement selectedDisplayNode can point at an orphaned
-            // node from the old graph — remap it by id to the current graph. Otherwise the
-            // elevated hit check binds the next drag to the orphan: local live updates go
-            // nowhere (frozen render, position lands on release) while the streamed ops carry
-            // the orphan's position so remote clients still see movement.
-            {
-                var liveGraph = host.be() != null ? host.be().getNodeGraph() : null;
-                if (ed.selectedDisplayNode != null && liveGraph != null) {
-                    var curSel = liveGraph.findNode(ed.selectedDisplayNode.id);
-                    if (curSel != ed.selectedDisplayNode) ed.selectedDisplayNode = curSel;
-                }
-            }
-
-
-            // Check for display element hits (scaled to rendered size)
-            var graph = host.be() != null ? host.be().getNodeGraph() : new NodeGraph();
-            var evalOutputs4 = getEvalOutputs();
-            var elements = collectDisplayElements(graph, evalOutputs4);
-            float guiScale2 = da.w() * FONT_BLOCK_SCALE / Math.max(getContentWorldW(), 0.01f);
-            var ci = getContentArea(da);
-            int contentX = ci[0], contentY = ci[1], contentW = ci[2], contentH = ci[3];
-
-            // Check selected element first (from layer panel) — elevated hit priority
-            // 队友正在拖拽的组件跳过（软锁） / skip elements a teammate is dragging (soft lock)
-            if (ed.selectedDisplayNode != null) {
-                var selNode = ed.selectedDisplayNode;
-                if (host.editor().isDisplayNodeLocked(selNode.id)) {
-                    ed.selectedDisplayNode = null;
-                } else {
-                var selElem = findInElements(elements, selNode.id);
-                if (selElem != null) {
-                    float s2 = guiScale2 * selElem.scale();
-                    float hw, hh;
-                    var font3 = Minecraft.getInstance().font;
-                    if (selElem.type() == NodeType.IMAGE || selElem.type() == NodeType.IMAGE_SEQUENCE) {
-                        hw = selElem.imgW() * IMAGE_CELL_FONT; hh = selElem.imgH() * IMAGE_CELL_FONT;
-                    } else if (selElem.type() == NodeType.DATA) {
-                        String vs = ff1(selElem.value());
-                        hw = font3.width(vs.isEmpty() ? "0.0" : vs); hh = 10;
-                    } else {
-                        hw = font3.width(selElem.text().isEmpty() ? " " : selElem.text()); hh = 10;
-                    }
-                    float sx = contentX + selElem.x() * contentW;
-                    float sy = contentY + selElem.y() * contentH;
-                    float[] bb2 = elemRotAABB(sx, sy, hw * s2, hh * s2, selElem.rotation());
-                    if (mx >= bb2[0] && mx <= bb2[2] && my >= bb2[1] && my <= bb2[3]) {
-                        ed.draggedDisplayNode = selNode;
-                        dragOffX = (float)(mx - sx);
-                        dragOffY = (float)(my - sy);
-                        return true;
-                    }
-                }
-                }
-            }
-            for (int i = elements.size() - 1; i >= 0; i--) {
-                var elem = elements.get(i);
-                if (host.editor().isDisplayNodeLocked(elem.nodeId())) continue; // 软锁：队友拖拽中 / soft lock
-                float s = guiScale2 * elem.scale();
-                float hitW, hitH;
-                var font2 = Minecraft.getInstance().font;
-                if (elem.type() == NodeType.IMAGE || elem.type() == NodeType.IMAGE_SEQUENCE) {
-                    hitW = elem.imgW() * IMAGE_CELL_FONT; hitH = elem.imgH() * IMAGE_CELL_FONT;
-                } else if (elem.type() == NodeType.DATA) {
-                    String valStr = ff1(elem.value());
-                    hitW = font2.width(valStr.isEmpty() ? "0.0" : valStr);
-                    hitH = 10;
-                } else {
-                    hitW = font2.width(elem.text().isEmpty() ? " " : elem.text());
-                    hitH = 10;
-                }
-                // Clamp so full element stays in display area, then do hit test
-                float ex = contentX + elem.x() * contentW;
-                float ey = contentY + elem.y() * contentH;
-                float ew = hitW * s, eh = hitH * s;
-                float[] bb = elemRotAABB(ex, ey, ew, eh, elem.rotation());
-                float dl = contentX, dr = contentX + contentW, dt = contentY, db = contentY + contentH;
-                if (bb[2] > dr) ex -= (bb[2] - dr);
-                if (bb[3] > db) ey -= (bb[3] - db);
-                if (bb[0] < dl) ex += (dl - bb[0]);
-                if (bb[1] < dt) ey += (dt - bb[1]);
-                // Rotated AABB hit test (center-based)
-                var aabb = elemRotAABB(ex, ey, hitW * s, hitH * s, elem.rotation());
-                if (mx >= aabb[0] && mx <= aabb[2] && my >= aabb[1] && my <= aabb[3]) {
-                    GraphNode hitNode = graph.findNode(elem.nodeId());
-                    if (hitNode != null) {
-                        ed.selectedDisplayNode = hitNode;
-                        ed.draggedDisplayNode = hitNode;
-                        dragOffX = (float)(mx - ex);
-                        dragOffY = (float)(my - ey);
-                        return true;
-                    }
-                }
-            }
-            // No element hit — only drag the selected node if the press point is actually
-            // inside its (clamped) AABB, never grab a stale selection. This fixes the
-            // "select image 1, then drag image 2 → image 1 moves / image 2 doesn't follow" bug.
-            // 未命中任何元素——仅当按下点落在已选节点（裁剪后的）AABB 内时才开拖，
-            // 不再抓取陈旧选择（先点图1再拖图2 → 动的却是图1 的 bug）。
-            if (ed.selectedDisplayNode != null && !host.editor().isDisplayNodeLocked(ed.selectedDisplayNode.id)) {
-                var selNode = ed.selectedDisplayNode;
-                var selElem = findInElements(elements, selNode.id);
-                if (selElem != null) {
-                    float s2 = guiScale2 * selElem.scale();
-                    float hw2, hh2;
-                    var font3 = Minecraft.getInstance().font;
-                    if (selElem.type() == NodeType.IMAGE || selElem.type() == NodeType.IMAGE_SEQUENCE) {
-                        hw2 = selElem.imgW() * IMAGE_CELL_FONT; hh2 = selElem.imgH() * IMAGE_CELL_FONT;
-                    } else if (selElem.type() == NodeType.DATA) {
-                        String vs = ff1(selElem.value());
-                        hw2 = font3.width(vs.isEmpty() ? "0.0" : vs); hh2 = 10;
-                    } else {
-                        hw2 = font3.width(selElem.text().isEmpty() ? " " : selElem.text()); hh2 = 10;
-                    }
-                    float ex = contentX + selElem.x() * contentW;
-                    float ey = contentY + selElem.y() * contentH;
-                    // Apply the same full-AABB clamp as the draw path so the guard region
-                    // matches the element's rendered position at the borders.
-                    // 与绘制路径一致的全 AABB 裁剪，保证守卫区域与边框处实际渲染位置吻合。
-                    float[] bb = elemRotAABB(ex, ey, hw2 * s2, hh2 * s2, selElem.rotation());
-                    if (bb[2] > contentX + contentW) ex -= (bb[2] - (contentX + contentW));
-                    if (bb[3] > contentY + contentH) ey -= (bb[3] - (contentY + contentH));
-                    if (bb[0] < contentX) ex += (contentX - bb[0]);
-                    if (bb[1] < contentY) ey += (contentY - bb[1]);
-                    var aabb = elemRotAABB(ex, ey, hw2 * s2, hh2 * s2, selElem.rotation());
-                    if (mx >= aabb[0] && mx <= aabb[2] && my >= aabb[1] && my <= aabb[3]) {
-                        ed.draggedDisplayNode = selNode;
-                        dragOffX = (float)(mx - ex);
-                        dragOffY = (float)(my - ey);
-                        return true;
-                    }
-                }
-            }
-            ed.selectedDisplayNode = null;
+        if (btn != 0) return false;
+        var da = computeDisplayArea();
+        float scale = da.w() * FONT_BLOCK_SCALE / Math.max(getContentWorldW(), 0.01f);
+        var ci = getContentArea(da);
+        var elements = ed.collectDisplayElements(ed.root(), ed.drawOrder(), ed.snapshot());
+        // 列表选中的图层优先，其余从最前向后。重取活节点，不能拖动整图同步前的旧对象。
+        // Prefer a layer selected in the list, then walk front to back. Rebind after graph sync.
+        var selected = ed.liveSelected();
+        if (selected != null && beginDrag(findInElements(elements, selected.key()), scale, ci, mx, my)) return true;
+        for (int i = elements.size() - 1; i >= 0; i--) {
+            var elem = elements.get(i);
+            if (beginDrag(elem, scale, ci, mx, my)) return true;
         }
+        ed.selectedDisplayNode = null;
         return false;
+    }
+
+    private boolean beginDrag(DisplayElement elem, float scale, int[] ci, double mx, double my) {
+        if (elem == null || ed.layerLocked(elem.layer())) return false;
+        var hit = hit(elem, scale, ci, mx, my);
+        if (hit == null) return false;
+        ed.selectedDisplayNode = elem.layer();
+        ed.draggedDisplayNode = elem.layer();
+        dragOffX = (float)(mx - hit.x());
+        dragOffY = (float)(my - hit.y());
+        return true;
+    }
+
+    private record Hit(float x, float y, float[] bounds) {}
+
+    /** 悬停和点击共用旋转后的实际裁剪区域。 / Hover and clicks share the clamped rotated bounds. */
+    private static Hit hit(DisplayElement elem, float scale, int[] ci, double mx, double my) {
+        float s = scale * elem.scale();
+        float ew = elem.width() * s, eh = elem.height() * s;
+        float ex = elem.left(ci, s), ey = elem.top(ci, s);
+        float[] bb = elemRotAABB(ex, ey, ew, eh, elem.rotation());
+        if (bb[2] > ci[0] + ci[2]) ex -= (bb[2] - ci[0] - ci[2]);
+        if (bb[3] > ci[1] + ci[3]) ey -= (bb[3] - ci[1] - ci[3]);
+        if (bb[0] < ci[0]) ex += (ci[0] - bb[0]);
+        if (bb[1] < ci[1]) ey += (ci[1] - bb[1]);
+        var bounds = elemRotAABB(ex, ey, ew, eh, elem.rotation());
+        return mx >= bounds[0] && mx <= bounds[2] && my >= bounds[1] && my <= bounds[3]
+            ? new Hit(ex, ey, bounds) : null;
     }
 
     /** 更新显示区拖拽位置 + 节流流式发送布局 op。
@@ -407,14 +267,17 @@ final class MonitorDisplayCanvas {
     void updateDisplayDrag(double mx, double my) {
         var da = computeDisplayArea();
         float gsD = da.w() * FONT_BLOCK_SCALE / Math.max(getContentWorldW(), 0.01f);
-        float sD = gsD * ed.draggedDisplayNode.displayScale;
+        var dragged = ed.draggedDisplayNode.node();
+        float sD = gsD * dragged.displayScale;
         float eW, eH;
-        if (ed.draggedDisplayNode.type == NodeType.IMAGE || ed.draggedDisplayNode.type == NodeType.IMAGE_SEQUENCE) {
-            eW = ed.draggedDisplayNode.imageWidth * IMAGE_CELL_FONT; eH = ed.draggedDisplayNode.imageHeight * IMAGE_CELL_FONT;
+        if (dragged.type == NodeType.IMAGE || dragged.type == NodeType.IMAGE_SEQUENCE) {
+            eW = dragged.imageWidth * IMAGE_CELL_FONT; eH = dragged.imageHeight * IMAGE_CELL_FONT;
+        } else if (dragged.type == NodeType.HUD_PITCH_LADDER) {
+            eW = 72; eH = 48;
         } else {
-            String ts = ed.draggedDisplayNode.type == NodeType.DATA
+            String ts = dragged.type == NodeType.DATA
                 ? ff1(0f)
-                : (ed.draggedDisplayNode.displayText.isEmpty() ? " " : ed.draggedDisplayNode.displayText);
+                : (dragged.displayText.isEmpty() ? " " : dragged.displayText);
             eW = Minecraft.getInstance().font.width(ts); eH = 10;
         }
         var ciD = getContentArea(da);
@@ -423,13 +286,17 @@ final class MonitorDisplayCanvas {
         float rawY = (float)(my - cYD - dragOffY) / cHD;
         float exD = cXD + Math.max(0, Math.min(1, rawX)) * cWD;
         float eyD = cYD + Math.max(0, Math.min(1, rawY)) * cHD;
-        float[] bbD = elemRotAABB(exD, eyD, eW * sD, eH * sD, ed.draggedDisplayNode.displayRotation);
+        float[] bbD = elemRotAABB(exD, eyD, eW * sD, eH * sD, dragged.displayRotation);
         int drD = cXD + cWD, dbD = cYD + cHD;
         if (bbD[2] > drD) exD -= (bbD[2] - drD);
         if (bbD[3] > dbD) eyD -= (bbD[3] - dbD);
         if (bbD[0] < cXD) exD += (cXD - bbD[0]);
         if (bbD[1] < cYD) eyD += (cYD - bbD[1]);
-        ed.draggedDisplayNode.layoutX = Math.max(0, Math.min(1, (exD - cXD) / cWD));
-        ed.draggedDisplayNode.layoutY = Math.max(0, Math.min(1, (eyD - cYD) / cHD));
+        if (dragged.type == NodeType.HUD_PITCH_LADDER) {
+            exD += eW * sD / 2;
+            eyD += eH * sD / 2;
+        }
+        dragged.layoutX = Math.max(0, Math.min(1, (exD - cXD) / cWD));
+        dragged.layoutY = Math.max(0, Math.min(1, (eyD - cYD) / cHD));
     }
 }

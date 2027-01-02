@@ -192,4 +192,21 @@ class NbsEditorOutletFunnelTest {
         var nbs = new NbsEditorScreen(host.getBlockPos(), music, new StubWrapperScreen(origin), -1);
         assertSame(ed, nbs.getEditor(), "the wrapper must unwrap one level to the origin editor");
     }
+
+    @Test
+    void openSongFollowsParentAckInItsOriginalEditor() {
+        var host = new StubHost();
+        var ed = new GraphEditor(host, null);
+        var owner = host.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        ed.sendOp(GraphOp.addNodeRequest(host.getBlockPos(), -1, owner.id, owner.type, 0f, 0f, UUID.randomUUID()));
+        ed.enterSubGraph(owner);
+        var child = ed.getGraph().addNode(NodeType.MUSIC, 0, 0);
+        var nbs = new NbsEditorScreen(host.getBlockPos(), child, new StubOriginScreen(ed), owner.id);
+        int temp = owner.id;
+        assertEquals(temp, nbs.ownerNodeId());
+        nbs.handleAck(new GraphEditAckPacket(host.getBlockPos(), temp, 37, 1));
+        assertEquals(37, nbs.ownerNodeId());
+        assertEquals(1, child.id);
+        assertTrue(ArPanelMedia.stillPresent(host.graph, nbs.ownerNodeId(), child));
+    }
 }
