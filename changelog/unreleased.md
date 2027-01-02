@@ -31,6 +31,10 @@
 - 附属可通过 `CreativeTabSections.register` 将自己的物品和悬停动画横幅加入蓝图计算机页。物品仍可在全局搜索中找到，空分区自动隐藏。 / Addons can register items and a hover-animated banner on the CSC tab. Items remain searchable and empty sections are hidden.
 - 修正原版创造栏的可见范围为 9 列 × 5 行。滚动、刷新和切页时，横幅随所属分区移动，在可见范围外停止播放。 / Corrected the viewport to nine columns and five rows. Banners track their sections and pause when hidden.
 
+### 数控齿轮箱反转 / CNC Gearbox reverse travel
+
+- 修复反向移动、转动在最后一刻按正向累计的问题，包括一刻内完成的指令。持续接合时，换向会刷新下游传动，编码器和两套轴动画使用相同方向。完成信号仍在下一拍发出。 / Fixed the last tick of reverse Move and Rotate, including commands that finish in one tick. Direction changes refresh the downstream drive while the clutch stays engaged. The encoder and both shaft renderers use the same direction. The done pulse still arrives on the next tick.
+
 ### 洛星遥的节点教程 / StarryNight’s node tutorials
 
 - 普通编辑器内置 85 课。悬停画布或常驻节点库中的节点，长按 `W` 开始。先猜结果，再看接线演示。可在临时图上练习，按 Esc 返回原图。 / The standard editor includes 85 lessons. Hover over a node on the canvas or in the pinned library and hold `W`. Predict the result, watch the wiring demo and optionally practice on a temporary graph. Press Esc to return.
