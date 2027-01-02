@@ -42,6 +42,8 @@
 
 ### 洛星遥的节点教程 / StarryNight’s node tutorials
 
+- [公式课](../docs/node-tutorial-design.md#世界坐标到姿态换算)演示输入 `@` 和 `ga`，分别按 `Tab` 补出 `@output` 和 `gap`。练习可用方向键或鼠标选择候选，也可手写。按 `Esc` 先收起候选，再按一次退出。 / The [Formula lesson](../docs/node-tutorial-design.md#世界坐标到姿态换算) shows how to press `Tab` after `@` and `ga` to complete `@output` and `gap`. Choose suggestions with the arrow keys or mouse, or type the script in full. `Esc` closes the list first. Press it again to leave.
+
 - [闸门](../docs/node-guide.md#26-闸门--gate)和[私有信号、总线](../docs/node-guide.md#28-私有信号输入--private-signal-input)的中英文指南已与游戏内说明同步。补充了手动切换与控制引脚的优先级、跨维度音频重名时的静音规则，以及数值和向量的传输范围。 / The Chinese and English [Gate](../docs/node-guide.md#26-闸门--gate), [Private Signal and Bus](../docs/node-guide.md#28-私有信号输入--private-signal-input) guides now match the in-game text. They explain how controls affect a manual toggle, why duplicate audio names can cause silence across dimensions, and where numbers and vectors can travel.
 - 普通编辑器内置 111 课。悬停画布或常驻节点库中的节点，长按 `W` 开始。看完演示可在临时图上练习，按 Esc 返回原图。 / The standard editor includes 111 lessons. Hover over a node on the canvas or in the pinned library and hold `W`. Watch the demo and optionally practice on a temporary graph. Press Esc to return.
 - 减法和除法课会指出接反 A、B 后结果的变化。乘法课分两步演示接线，交换两个因数也能通过。除法课还解释了除数为零时节点为何输出 0。 / Subtract and Divide show how swapping A and B changes the result. Multiply demonstrates both wires in sequence and accepts the factors in either order. Divide also explains why the node outputs 0 when the divisor is zero.
