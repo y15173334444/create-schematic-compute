@@ -203,8 +203,8 @@
 |----------------|-------------------|
 | 📊 Built-in Readout / 内置读数 | Speed digits + stress bar (green→yellow→red, overload blink) + percentage, painted on the panel / 转速数字 + 应力条（绿→黄→红，超载闪烁）+ 百分比，直接画在面板上 |
 | 🖥️ Graph Display / 图形接管 | DATA/TEXT nodes in its graph take over the panel (server-authoritative eval snapshot) / 图里的 DATA/TEXT 节点接管面板（服务端求值快照权威） |
-| 📈 STRESS / 应力状态 | 4 outputs — ratio (0-1, >1 overloaded), used (SU), unused (0-1), left (SU) / 四个输出——占比、已用（SU）、未用、剩余（SU） |
-| ⚡ RPM / 转速 | 1 output — signed network speed (0 unpowered/overloaded) / 一个输出——带符号网络转速（无动力/过载为 0） |
+| 📈 STRESS / 应力状态 | Reports the load ratio, stress used in SU, unused fraction and remaining SU. The ratio reaches 1 at full load and exceeds 1 under overload. / 输出占比、已用应力（SU）、未用比例和剩余应力（SU）。满载时占比为 1，过载时大于 1。 |
+| ⚡ RPM / 转速 | Reads signed network speed. [Compare full load and overload over five ticks](docs/node-tutorial-design.md#应力状态与转速). / 读取带符号的网络转速。[用五拍读数对比满载与过载](docs/node-tutorial-design.md#应力状态与转速)。 |
 | 🔄 3-Axis Placement / 三轴放置 | Floor/ceiling placement points the display at the player (all 4 yaws, vertical state placeable directly); wall placement uses the clicked face; auto-aligns to a shaft-bearing face / 贴地贴顶正对玩家（四向可选，竖置可直接放出）；贴墙用点击面；贴轴自动对齐 |
 | 🔧 Wrench / 扳手 | Shaft end: roll 90° through the four same-shaft poses (shaft fixed); top/bottom: yaw 90° keeping the current tilt; other faces: Create's IWrenchable default / 轴端面：同轴四态滚转 90°（轴不动）；点上/下：保持当前俯仰偏航 90°；其余面：Create 官方默认 |
 | ⚙️ Shaft Pass-Through / 贯通传轴 | Passes rotation along its own axis and reads the network it sits in / 自身沿旋转轴贯通传轴，并读取所在动力网络的转速与应力 |
@@ -427,12 +427,14 @@ Global named-channel communication across computers. Like publish-subscribe mess
 </details>
 
 <details>
-<summary><b>📊 Kinetic Readings / 动力读数</b> (Kinetic Gauge / Transmission / CNC Gearbox)</summary>
+<summary><b>📊 Kinetic Readings / 动力读数</b> (Kinetic Gauge + Programmable Transmission / 动力传感器·可编程变速器)</summary>
 
 | Node / 节点 | Description / 说明 |
 |-------------|-------------------|
-| Stress Status / 应力状态 | Kinetic network stress, 4 outputs: ratio (0-1, >1 overloaded), used (SU), unused (0-1), left (SU); all 0 with no network or zero capacity / 动力网络应力，四个输出：占比（0-1，超载 >1）、已用（SU）、未用（0-1）、剩余（SU）；无网络/零容量全 0 |
-| Speed (RPM) / 转速 | Network rotation speed, signed (negative = reversed), 0 when unpowered/overloaded / 网络转速，带符号（负=反转），无动力/过载为 0 |
+| Stress Status / 应力状态 | Divide used stress (SU) by capacity to get the ratio. The unused fraction and remaining SU never drop below 0. All four pins read 0 without a network or at zero capacity. / 已用应力（SU）除以容量得到占比。未用比例和剩余应力（SU）最低为 0。无网络或容量为 0 时四路都输出 0。 |
+| Speed (RPM) / 转速 | Reads actual speed, including the sign. Reverse rotation gives a negative value. No power or overload gives 0. On a transmission, this reads the input network. / 读取实际转速。反转时为负，无动力或过载时为 0。在可编程变速器上读取输入侧网络的转速。 |
+
+[Try both readings with a Signal Probe](docs/node-tutorial-design.md#应力状态与转速) in the main graph or an encapsulation subgraph. Existing nodes in CNC Gearbox graphs still report readings, but you cannot add these nodes or open their lessons there. / 可在主图或封装子图中[把两种读数接到信号探针上练习](docs/node-tutorial-design.md#应力状态与转速)。数控齿轮箱旧图中的节点仍可读数，但不能新建这两种节点或打开对应课程。
 
 </details>
 
@@ -653,7 +655,7 @@ In the regular editor, select nodes and press `C` to draw a comment box around t
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
-| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 90 built-in lessons ([Node Guide entries 4–93](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 90 门内置课程（[节点指南第 4–93 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
+| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 92 built-in lessons ([Node Guide entries 4–95](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 92 门内置课程（[节点指南第 4–95 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |

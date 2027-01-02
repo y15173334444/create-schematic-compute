@@ -1425,11 +1425,11 @@ Double-click the body of a comment to edit it. Press Enter for a new line and do
 
 **说明（中文）**
 
-应力状态：读取本方块所在动力网络的应力，四个输出引脚——占比（已用/容量，0-1，超载时大于 1）、已用（SU）、未用（1-占比，0-1）、剩余（容量-已用，SU）。无网络或容量为 0 时全部输出 0。仅动力宿主图（动力传感器、可编程变速器、数控齿轮箱）；2026-10-24 起数控齿轮箱新建菜单不再列出（拷入的节点仍按齿轮箱侧求值）。
+读取当前动力网络的应力。「已用」以 SU 计，「占比」等于已用除以容量。满载时占比为 1，过载时大于 1。「未用」是 1 减去占比，「剩余」是容量减去已用，单位为 SU。两者最低为 0。未接入动力网络或容量为 0 时，四路都输出 0。动力传感器和可编程变速器的主图与封装子图都支持新建和长按 W 学习。数控齿轮箱旧图中的节点仍可读数，但不能新建或打开本课。
 
 **Description (English)**
 
-Stress Status: reads the kinetic network attached to this block through four pins — ratio (used/capacity, 0-1, >1 while overstressed), used (SU), unused (1-ratio, 0-1) and left (capacity-used, SU). All pins read 0 with no network or zero capacity. Kinetic host graphs only (kinetic gauge, transmission, CNC gearbox).
+Reads stress on this block’s kinetic network. The “used” pin reports stress in SU. The ratio is used stress divided by capacity. It reaches 1 at full load and exceeds 1 under overload. The “unused” pin gives 1 minus the ratio. The “left” pin gives capacity minus used stress in SU. Both have a minimum of 0. All four pins read 0 without a network or when capacity is zero. You can add the node or hold W for the lesson in Kinetic Gauge and Programmable Transmission graphs, including encapsulation subgraphs. Existing nodes still work in CNC Gearbox graphs, but you cannot add new ones or open the lesson there.
 
 ---
 
@@ -1440,11 +1440,11 @@ Stress Status: reads the kinetic network attached to this block through four pin
 
 **说明（中文）**
 
-转速/RPM：输出本方块所在网络的转速（RPM、带符号，反转输出负值），无动力/过载时为 0——与编码器 vel 引脚同语义。仅动力宿主图（动力传感器、可编程变速器、数控齿轮箱）；2026-10-24 起数控齿轮箱新建菜单不再列出（拷入的节点仍按齿轮箱侧求值）。
+读取当前方块的实际转速，单位为 RPM。负值表示反转，无动力或过载时读 0。在可编程变速器上，读数来自输入侧动力网络。「目标转速」设定变速器的输出目标，数控齿轮箱的「编码器」则测量输出轴转速。动力传感器和可编程变速器的主图与封装子图都支持新建和长按 W 学习。数控齿轮箱旧图中的节点仍可读数，但不能新建或打开本课。
 
 **Description (English)**
 
-Speed (RPM): outputs this block's network rotation speed, signed (negative = reversed); 0 when unpowered or overloaded — same semantics as the encoder's vel pin. Kinetic host graphs only (kinetic gauge, transmission, CNC gearbox).
+Reads this block’s actual speed in RPM. Negative values indicate reverse rotation. The reading drops to 0 without power or under overload. On a Programmable Transmission, the reading comes from the input network. Target Speed sets the desired output speed, while the CNC Gearbox’s Encoder reports output shaft speed. You can add the node or hold W for the lesson in Kinetic Gauge and Programmable Transmission graphs, including encapsulation subgraphs. Existing nodes still work in CNC Gearbox graphs, but you cannot add new ones or open the lesson there.
 
 ---
 
