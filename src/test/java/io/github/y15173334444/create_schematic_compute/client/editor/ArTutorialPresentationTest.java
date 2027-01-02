@@ -135,4 +135,93 @@ class ArTutorialPresentationTest {
         assertTrue(watch.adopt(tag, carrier()));
         assertFalse(new ArTutorialPresentation().adopt(bogus, carrier()));
     }
+
+    @Test
+    void entranceAndHistoryScrollRideTheSnapshot() {
+        // 操作者侧：首次登场在场（first=true），时钟以相对毫秒过线。 / Operator side: the entrance
+        // is present (first=true) and crosses as relative milliseconds.
+        var operator = new TutorialOverlay(carrier(), true, ADD);
+        var tag = new CompoundTag();
+        operator.captureRemote(tag);
+        assertTrue(tag.contains("entranceMs"));
+        assertEquals(0, tag.getInt("entranceMs"));   // 龙未加载完时两端都停在 0 / both hold at 0 while the dragon loads
+
+        // 旁观端：seek 进 preview（不自动揭幕），时钟对齐、偏好不写。 / Watcher: seek() enables
+        // preview (no auto-reveal), the clock aligns, preferences stay untouched.
+        boolean intro = TutorialPreferences.introSeen();
+        var watch = new TutorialOverlay(carrier(), false, ADD);
+        watch.applyRemote(tag);
+        var again = new CompoundTag();
+        watch.captureRemote(again);
+        assertTrue(again.contains("entranceMs"));
+        assertTrue(Math.abs(again.getInt("entranceMs") - tag.getInt("entranceMs")) <= 2);
+        assertEquals(intro, TutorialPreferences.introSeen());
+
+        // 回看滚动逐包对齐。 / Transcript scrolling follows packet by packet.
+        var scrolled = tag.copy();
+        scrolled.putBoolean("history", true);
+        scrolled.putInt("historyOffset", 7);
+        watch.applyRemote(scrolled);
+        var state = new CompoundTag();
+        watch.captureRemote(state);
+        assertTrue(state.getBoolean("history"));
+        assertEquals(7, state.getInt("historyOffset"));
+    }
+
+    @Test
+    void replicaEntranceEndsWithTheOperatorAndNeverMarksLocalPrefs() {
+        boolean intro = TutorialPreferences.introSeen();
+        boolean hint = TutorialPreferences.hintSeen();
+        var withEntrance = new CompoundTag();
+        new TutorialOverlay(carrier(), true, ADD).captureRemote(withEntrance);
+        var watch = new TutorialOverlay(carrier(), false, ADD);
+        watch.applyRemote(withEntrance);
+        var state = new CompoundTag();
+        watch.captureRemote(state);
+        assertTrue(state.contains("entranceMs"));
+
+        // 操作者揭幕（快照不再带登场）：副本立刻揭幕，阶段照旧以快照为准，偏好纹丝不动。
+        // The operator revealed (the snapshot drops the entrance): the replica reveals at once,
+        // stages still follow the snapshot, and local preferences stay untouched.
+        withEntrance.remove("entranceMs");
+        watch.applyRemote(withEntrance);
+        state = new CompoundTag();
+        watch.captureRemote(state);
+        assertFalse(state.contains("entranceMs"));
+        assertEquals(intro, TutorialPreferences.introSeen());
+        assertEquals(hint, TutorialPreferences.hintSeen());
+    }
+
+    @Test
+    void unchangedSnapshotsDoNotOverwriteLocalPlayback() {
+        var controller = openController();
+        var lesson = controller.lesson();
+        for (var line : ADD.intro()) lesson.advance();
+        assertEquals(DEMO, lesson.phase());
+        var tag = ArTutorialPresentation.capture(controller);
+        assertNotNull(tag);
+        int synced = tag.getCompound("lesson").getInt("demoMs");
+
+        var watch = new ArTutorialPresentation();
+        assertTrue(watch.adopt(tag, carrier()));
+        watch.overlay().lesson.tick(300);   // 本地平滑推进 / local smoothing between packets
+        var state = new CompoundTag();
+        watch.overlay().captureRemote(state);
+        assertEquals(Math.min(state.getCompound("lesson").getInt("durationMs"), synced + 300),
+            state.getCompound("lesson").getInt("demoMs"));
+
+        // 同一份快照逐帧重放会把本地推进反复覆盖回上一包——按包套用后不得发生。
+        // Replaying the same snapshot frame after frame would keep clobbering the local advance
+        // with the previous packet's value — per-packet application must prevent that.
+        assertTrue(watch.adopt(tag, carrier()));
+        var kept = new CompoundTag();
+        watch.overlay().captureRemote(kept);
+        assertEquals(state.getCompound("lesson").getInt("demoMs"), kept.getCompound("lesson").getInt("demoMs"));
+
+        // 只有新快照（对象不同）才重新拨准。 / Only a new snapshot (a different identity) re-seeks.
+        assertTrue(watch.adopt(tag.copy(), carrier()));
+        var snapped = new CompoundTag();
+        watch.overlay().captureRemote(snapped);
+        assertEquals(synced, snapped.getCompound("lesson").getInt("demoMs"));
+    }
 }
