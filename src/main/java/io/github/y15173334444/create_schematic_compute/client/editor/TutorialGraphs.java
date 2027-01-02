@@ -40,6 +40,8 @@ final class TutorialGraphs {
         GraphNode node = graph.addNode(type, 0, 0);
         if (type == NodeType.CONST) node.params[0] = spec.value();
         if (signal != null) signal.configure(node);
+        if (type == NodeType.VEC3_CONST && VectorTutorials.contains(course))
+            VectorTutorials.configure(node, spec);
         configureExample(course, node);
         if (EncapTutorials.contains(course)) EncapTutorials.configure(graph, node, spec);
         // 解析后再收集动态引脚。单节点演示从默认公式开始，接线图使用示范终稿。
@@ -83,10 +85,10 @@ final class TutorialGraphs {
         else InputTutorials.configure(course, node);
     }
 
-    // 只有常量课的主讲节点开放值引脚。各课和附属的辅助常量仍然只读。
-    // Only the constant lesson's target exposes Value. All helper constants stay read-only.
+    // 常量和向量常数仅在各自主讲课开放参数引脚。辅助常量仍然只读。
+    // Only the target of each constant lesson exposes its parameters. Helpers remain read-only.
     static int visibleInputs(GraphNode node, NodeTutorial course, Node spec) {
-        return course == BasicTutorials.CONSTANT && spec.key().equals(course.target())
+        return (course == BasicTutorials.CONSTANT || course == VectorTutorials.CONSTANT) && spec.key().equals(course.target())
             ? node.inputs() : visibleInputs(node);
     }
 
@@ -143,6 +145,7 @@ final class TutorialGraphs {
             var node = add(graph, spec, course);
             boolean clock = TimingTutorials.contains(course) && spec.equals(TimingTutorials.CLOCK);
             if (signal == null && !clock && !spec.key().equals(course.target()) && !helper(node.type)
+                    && !(VectorTutorials.contains(course) && node.type == NodeType.VEC3_CONST)
                     && !InputTutorials.helper(course, spec) && !(usesAudioBus(course) && AUDIO_BUS.equals(spec))
                     && !(course == ChannelSplitTutorial.COURSE && ChannelSplitTutorial.SHAPER.equals(spec))
                     && !EncapTutorials.contains(course))

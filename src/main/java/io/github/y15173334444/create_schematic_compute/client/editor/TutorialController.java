@@ -112,6 +112,7 @@ final class TutorialController {
         if ((type == NodeType.CONST || type == NodeType.REDSTONE_OUT
                 || type == NodeType.SPEED_CTRL || type == NodeType.TX_OUT || type == NodeType.POSITION
                 || NodeCategory.of(type) == NodeCategory.AUDIO
+                || NodeCategory.of(type) == NodeCategory.VECTOR
                 || InputTutorials.course(type) != null || DisplayTutorials.course(type) != null
                 || type == NodeType.ENCAPSULATION || NodeAdmission.isEncapsulationPort(type)
                 || type == NodeType.AND || type == NodeType.RELAY_A || type == NodeType.RELAY_B || type == NodeType.COMMENT

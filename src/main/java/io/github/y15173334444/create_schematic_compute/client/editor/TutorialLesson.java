@@ -55,12 +55,13 @@ final class TutorialLesson {
         var part = SignalTutorials.example(course);
         fixedWireHint = part != null ? "line.signal.fixed" : timing != null ? "line.timing.fixed"
             : course == InputTutorials.course(NodeType.SPLIT) ? "line.split.fixed"
+            : course == InputTutorials.course(NodeType.VEC3_SPLIT) ? "line.vec3_split.fixed"
             : course == ChannelSplitTutorial.COURSE ? "line.channel.fixed"
             : course == SpatialTutorials.POSE_CONVERT ? "line.pose_convert.fixed"
             : course == SwitchTutorials.RELAY_A || course == SwitchTutorials.RELAY_B ? "line.relay.fixed" : null;
         scriptedPaths = fixedWireHint != null || course == AngleTutorials.DIRECTION
             || course == SpatialTutorials.POSITION || InputTutorials.contains(course) || DisplayTutorials.contains(course)
-            || EncapTutorials.contains(course) || TutorialGraphs.usesAudioBus(course);
+            || EncapTutorials.contains(course) || TutorialGraphs.usesAudioBus(course) || VectorTutorials.contains(course);
         exercise = course == FormulaTutorial.COURSE
             ? new Setup(FormulaTutorial.SETUP, FormulaTutorial.INVITE, FormulaTutorial.TASK, FormulaTutorial.SUCCESS)
             : BasicTutorials.frequency(course) ? BasicTutorials.FREQUENCY

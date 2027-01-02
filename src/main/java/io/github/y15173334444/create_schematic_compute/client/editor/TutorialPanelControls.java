@@ -49,7 +49,7 @@ final class TutorialPanelControls {
         contentHeight = spec == null ? viewHeight : SpatialIndex.customEditContentHeight(spec);
         if (spec == null) {
             switch (node.type) {
-                case CONST, PID, PID_POWER, CLAMP, MAP, DELAY, PULSE_EXTEND, LOOP, FUSE, ROUND, DIRECTION,
+                case CONST, VEC3_CONST, PID, PID_POWER, CLAMP, MAP, DELAY, PULSE_EXTEND, LOOP, FUSE, ROUND, DIRECTION,
                         POSITION, ACCUMULATOR, INTEGRATOR, WAIT, CLUTCH, DEBUG_PROBE, AMP -> {
                     for (int i = 0; i < node.type.editableParamCount(); i++)
                         controls.put(node.type.paramNames[i], new Control(i, i, null, null, true));

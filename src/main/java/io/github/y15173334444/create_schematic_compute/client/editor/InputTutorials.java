@@ -52,6 +52,8 @@ final class InputTutorials {
         registerDebugSignals();
         registerKineticReadings();
         registerMusic();
+        register(VEC3_SPLIT, 1, new Trace("X", 3, 3, 3, 3, 3),
+            new Trace("Y", 4, 4, 4, 4, 4), new Trace("Z", 12, 12, 12, 12, 12));
     }
 
     private static void registerViews(Trace pitchDelta, Trace yawDelta) {
@@ -227,11 +229,15 @@ final class InputTutorials {
         boolean degrees = type == VIEW_ANGLE || type == WORLD_VIEW || type == ATTITUDE || type == FORWARD;
         var nodes = switch (type) {
             case SPLIT -> List.of(GENERATOR, new Node(type.id, type.id, 1), new Node(PROBE.key(), PROBE.typeId(), 2));
+            case VEC3_SPLIT -> List.of(VectorTutorials.FULL, new Node(type.id, type.id, 1), new Node(PROBE.key(), PROBE.typeId(), 2));
             case DEBUG_PROBE -> List.of(GENERATOR, CONSTANT, new Node(type.id, type.id, 1));
             default -> List.of(new Node(type.id, type.id, 0), PROBE);
         };
-        List<Wire> initial = type == SPLIT
-            ? List.of(new Wire(GENERATOR.key(), "float:0", type.id, "float:0")) : List.of();
+        List<Wire> initial = switch (type) {
+            case SPLIT -> List.of(new Wire(GENERATOR.key(), "float:0", type.id, "float:0"));
+            case VEC3_SPLIT -> List.of(s.wire(VectorTutorials.FULL, 0));
+            default -> List.of();
+        };
         var scenes = new ArrayList<Scene>();
         for (int i = 0; i < outputs.length; i++) {
             // 探针课比较两个不同来源的同号输出，其他课比较同一个节点的不同引脚。
@@ -247,7 +253,7 @@ final class InputTutorials {
                 i == goal ? Feedback.CORRECT : Feedback.RETRY, prefix + "pin_" + pin));
         }
         var demo = new Demo(scenes.get(goal).wires().getLast(), s.line("wire"));
-        var invalid = type == SPLIT ? prefix + "invalid" : LINE + "input.invalid";
+        var invalid = type == SPLIT || type == VEC3_SPLIT ? prefix + "invalid" : LINE + "input.invalid";
         var practice = new Practice(s.line("invite"), s.line("task"), invalid, LINE + "input.occupied");
         course = new NodeTutorial(type.id, nodes, initial,
             List.of(s.line("intro"), s.line("predict")), List.of(demo), s.line("result"), practice, scenes, panel);

@@ -112,7 +112,17 @@ public final class TutorialRegistry {
             case CHANNEL -> ChannelSplitTutorial.COURSE;
             case SPEAKER_PLAY -> SpeakerPlayTutorial.COURSE;
             case AND -> SwitchTutorials.AND;
-            default -> null;
+            case VEC3_CONST -> VectorTutorials.CONSTANT;
+            case VEC3_JOIN -> VectorTutorials.JOIN;
+            case VEC3_SPLIT -> InputTutorials.course(type);
+            case VEC3_ADD -> VectorTutorials.ADD;
+            case VEC3_SUB -> VectorTutorials.SUB;
+            case VEC3_SCALE -> VectorTutorials.SCALE;
+            case VEC3_DOT -> VectorTutorials.DOT;
+            case VEC3_CROSS -> VectorTutorials.CROSS;
+            case VEC3_LENGTH -> VectorTutorials.LENGTH;
+            case VEC3_NORMALIZE -> VectorTutorials.NORMALIZE;
+            case CUSTOM -> null;
         };
     }
 
