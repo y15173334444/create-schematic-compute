@@ -1530,10 +1530,10 @@ Speaker Play is available only on a Speaker. It has one audio input and no outpu
 
 **说明（中文）**
 
-与门：A 与 B **都**大于 0.5 时输出 1，否则 0。与或门（27）完全镜像：BOOL/比较节点的 1/0 输出可直接级联，NaN 判假；多输入用级联（与门→与门）或公式节点。
+只有 A 和 B 都大于 0.5 时，与门才输出 1，否则输出 0。空着的输入按 0 算，恰好等于 0.5 或为 NaN 都判假。例如 A 接 1、B 接 0.5，与门输出 0，或门输出 1。可以直接接入布尔或比较节点的输出。要检查更多条件，可以串联与门或使用公式节点。长按 W 进入练习，从同一个常量 1 分别拉线到 A 和 B。
 
 **Description (English)**
 
-AND gate: outputs 1 only when A **and** B are both greater than 0.5, otherwise 0. A strict mirror of the OR gate (27): BOOL/comparator 1/0 outputs chain straight in, NaN counts as false; for more than two inputs chain AND gates or use FORMULA.
+AND outputs 1 only when A and B are both greater than 0.5. Otherwise it outputs 0. An unwired input reads 0. Exactly 0.5 and NaN both count as false. With A at 1 and B at 0.5, AND outputs 0 while OR outputs 1. You can feed in the outputs of Bool or comparison nodes. For more conditions, chain AND gates or use Formula. Hold W to practice wiring the same constant 1 to both A and B.
 
 ---
