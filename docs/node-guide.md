@@ -1200,11 +1200,11 @@ Pitch ladder: an AR-HUD attitude instrument for the Monitor's HUD mode — the h
 
 **说明（中文）**
 
-双击封装进入子图。所有可编辑宿主默认支持一层封装。先接内线，父图引脚会自动显示浮点、向量或音频类型。灰色引脚暂时不能从外部接线。子图通过封装输入和输出通信，频道和红石节点留在主图。导出 .nbt 时会剔除调试节点。
+点击封装节点上的 ▶ 进入子图。点击工具栏的「← 主图」或按 Esc 返回主图。所有可编辑宿主默认支持一层封装。先接内线，父图引脚会自动显示浮点、向量或音频类型。灰色引脚暂时不能从外部接线。子图通过封装输入和输出通信，频道和红石节点留在主图。导出 .nbt 时会剔除调试节点。
 
 **Description (English)**
 
-Double-click to edit the subgraph. Editable hosts support one level of encapsulation by default. Wire the inside first to set each pin to float, vector or audio. Grey pins cannot accept outside wires. Use encapsulation ports to communicate and keep channels and redstone in the main graph. Exporting to .nbt strips debug nodes.
+Click ▶ on the encapsulation node to enter the subgraph. Click the toolbar’s back arrow or press Esc to return to the main graph. Editable hosts support one level of encapsulation by default. Wire the inside first to set each pin to float, vector or audio. Grey pins cannot accept outside wires. Use encapsulation ports to communicate and keep channels and redstone in the main graph. Exporting to .nbt strips debug nodes.
 
 ---
 

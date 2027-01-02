@@ -16,6 +16,7 @@
 
 ### 封装 I/O 与宿主支持 / Encapsulation I/O and host support
 
+- 点击工具栏的「← 主图」或按 Esc 即可退出封装。进入子图时侧栏保持原状，长按 Esc 也不会连带关闭编辑器。 / Click the toolbar’s back arrow or press Esc to return to the main graph. Entering a subgraph preserves the sidebar layout. Holding Esc in a subgraph won’t close the editor.
 - 在子图内接线即可自动切换浮点、向量和音频引脚。纯直通默认浮点，孤立口回灰。旧档中仅连在孤立口外面的线会被剪除。 / Internal wires set float, vector and audio pin types automatically. Direct pass-throughs default to float. Loading an old graph removes outside wires on internally disconnected ports.
 - 所有可编辑宿主默认支持一层封装。子图可使用所属宿主的运算、控制、音频、显示和雷达节点，频道和红石留在主图。详见[封装 I/O 规则](../docs/encapsulation-io-pin-types.md)。 / Editable hosts now support one level of encapsulation by default, including control, audio, display and radar nodes. Channels and redstone stay in the main graph.
 - 新图使用 v10 存档。功放监听和子图快照更新了网络格式，多人游戏需同步更新客户端与服务端。 / Graphs now use save format v10. Update both clients and servers for the new monitor and snapshot packets.
