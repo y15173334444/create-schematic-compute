@@ -73,6 +73,8 @@ final class TutorialPanelControls {
                 }
                 case BOOL, SPEED_CTRL, TX_OUT, ANGLE_UNWRAP, MOUSE_JOYSTICK, KEYBOARD, GAMEPAD_BUTTON ->
                     controls.put(node.type.paramNames[0], new Control(0, 0, null, null));
+                // 曲目首行选择激活方式，参数槽 0 留给循环。 / Activation uses row 0 and slot 1. Slot 0 is Loop.
+                case MUSIC -> controls.put("level", new Control(0, 1, null, null));
                 // 闸门、锁存器和 T 触发器的首行切换当前态，旧 default 槽不参与操作。
                 // The gate, latch and T flip-flop toggle the current state, leaving the legacy default slot alone.
                 case GATE, LATCH, T_FLIPFLOP -> controls.put("current", new Control(0, 1, null, null));
@@ -151,8 +153,10 @@ final class TutorialPanelControls {
         return control == null ? null : bounds(control);
     }
 
-    // 俯仰梯只指向朝目标走的一侧，抵达后让玩家看整行读数。角度比对直接选区间。
-    // Point at the ladder arrow leading to the goal, then show the whole value. Angle Compare selects a range.
+    boolean segmented() { return node.type == NodeType.ANGLE_UNWRAP || node.type == NodeType.MUSIC; }
+
+    // 俯仰梯只指向朝目标走的一侧，抵达后让玩家看整行读数。
+    // Point at the ladder arrow leading to the goal, then show the whole value.
     Box targetBounds(String key, float value) {
         Box row = bounds(key);
         if (row == null) return null;
@@ -161,9 +165,11 @@ final class TutorialPanelControls {
             if (dir == 0) return row;
             return new Box(EditAreaGeometry.ladderArrowX(width, dir), row.y(), EditAreaGeometry.LADDER_ARROW_W, row.h());
         }
-        if (node.type != NodeType.ANGLE_UNWRAP) return row;
-        int left = EditAreaGeometry.angleModeX(width, value > .5f ? 1 : 0);
-        return new Box(left, row.y(), EditAreaGeometry.angleModeWidth(width), row.h());
+        if (!segmented()) return row;
+        // 曲目左键为 1，角度比对右键为 1。 / Music puts 1 on the left, Angle Compare on the right.
+        int column = value > .5f ? 1 : 0;
+        if (node.type == NodeType.MUSIC) column = 1 - column;
+        return new Box(EditAreaGeometry.segmentX(width, column), row.y(), EditAreaGeometry.segmentWidth(width), row.h());
     }
 
     private Box bounds(Control control) {
@@ -250,7 +256,7 @@ final class TutorialPanelControls {
             node.params[slot] = EditAreaGeometry.clampLadder(slot, next);
             return true;
         }
-        if (node.type == NodeType.ANGLE_UNWRAP) {
+        if (segmented()) {
             for (int mode = 0; mode < 2; mode++) {
                 Box button = targetBounds(key, mode);
                 if (x < button.x() || x > button.right()) continue;

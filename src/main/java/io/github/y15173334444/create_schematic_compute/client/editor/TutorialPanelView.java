@@ -146,7 +146,7 @@ final class TutorialPanelView extends TutorialPanelStage {
         }
         // 分段按钮与步进器看向要点的一侧，滑杆与摇杆继续跟随当前位置。
         // Look at the requested segment or arrow, and follow current slider and pad positions.
-        boolean directional = node.type == NodeType.ANGLE_UNWRAP || node.type == NodeType.HUD_PITCH_LADDER;
+        boolean directional = controls.segmented() || node.type == NodeType.HUD_PITCH_LADDER;
         return focus == null ? null : target(focus, directional ? goal : node.params[param(focus)]);
     }
 

@@ -361,12 +361,12 @@ final class GraphEditAreaClicks {
             // Playback edit-panel click segments (geometry matches EditPanel.renderAt):
             // row 0 activation [high](p1=1)/[edge](p1=0), row 1 playback
             // [from head](p2=1)/[continue](p2=0), row 2 the loop toggle (flips p0).
-            int segGap = 4, segW = (NodeRenderer.NW - 12 - segGap) / 2;
+            int segW = EditAreaGeometry.segmentWidth(NodeRenderer.NW);
             for (int r = 0; r < 2; r++) {
                 int segY = EditAreaGeometry.rowY(editLocalY, (numRows + r));
                 if (lmy < segY || lmy > segY + 16) continue;
                 for (int i = 0; i < 2; i++) {
-                    int bx = 4 + i * (segW + segGap);
+                    int bx = EditAreaGeometry.segmentX(NodeRenderer.NW, i);
                     if (lmx < bx || lmx > bx + segW) continue;
                     int pIdx = r == 0 ? 1 : 2;
                     float target = i == 0 ? 1f : 0f; // 左 = 高电平/从头 / left = high/from head
@@ -477,9 +477,9 @@ final class GraphEditAreaClicks {
         if (en.type == NodeType.ANGLE_UNWRAP && en.params.length > 0) {
             int modeLocalY = EditAreaGeometry.rowY(editLocalY, 0);
             int modeW = NodeRenderer.nw(en);
-            int btnW = EditAreaGeometry.angleModeWidth(modeW);
+            int btnW = EditAreaGeometry.segmentWidth(modeW);
             for (int i = 0; i < 2; i++) {
-                int bx = EditAreaGeometry.angleModeX(modeW, i);
+                int bx = EditAreaGeometry.segmentX(modeW, i);
                 if (lmy >= modeLocalY && lmy <= modeLocalY + 16 && lmx >= bx && lmx <= bx + btnW) {
                     int target = i; // 0 = -180~+180 折返，1 = 0~360 折返 / fold range pick
                     if ((en.params[0] > 0.5f ? 1 : 0) != target) {

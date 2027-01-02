@@ -674,14 +674,14 @@ public class EditPanel {
         // clicks go through the SET_PARAM op.
         if (node.type == NodeType.ANGLE_UNWRAP && node.params.length > 0) {
             int rowY = EditAreaGeometry.rowY(py, row);
-            int btnW = EditAreaGeometry.angleModeWidth(pw);
+            int btnW = EditAreaGeometry.segmentWidth(pw);
             boolean fwd = node.params[0] > 0.5f;
             String[] labels = {
                 I18n.get("gui.create_schematic_compute.edit.mode_180"),
                 I18n.get("gui.create_schematic_compute.edit.mode_360")
             };
             for (int i = 0; i < 2; i++) {
-                int bx = px + EditAreaGeometry.angleModeX(pw, i);
+                int bx = px + EditAreaGeometry.segmentX(pw, i);
                 boolean isActive = fwd == (i == 1);
                 g.fill(bx, rowY, bx + btnW, rowY + 16, isActive ? 0xFF2A4A2A : 0xFF2A2A2A);
                 g.renderOutline(bx, rowY, btnW, 16, isActive ? 0xFF88FF88 : 0xFF666666);
@@ -778,7 +778,7 @@ public class EditPanel {
             // [continue](fromHead=0); row 2 the loop toggle (full-width button).
             boolean level = node.params.length > 1 && node.params[1] > 0.5f;
             boolean fromHead = node.params.length > 2 && node.params[2] > 0.5f;
-            int segGap = 4, segW = (pw - 12 - segGap) / 2;
+            int segW = EditAreaGeometry.segmentWidth(pw);
             String[][] segLabels = {
                 {I18n.get("gui.create_schematic_compute.edit.play_level"),
                  I18n.get("gui.create_schematic_compute.edit.play_edge")},
@@ -789,13 +789,14 @@ public class EditPanel {
             for (int r = 0; r < 2; r++) {
                 int by = EditAreaGeometry.rowY(py, (row + r));
                 for (int i = 0; i < 2; i++) {
-                    int bx = px + 4 + i * (segW + segGap);
+                    int bx = px + EditAreaGeometry.segmentX(pw, i);
                     boolean active = segOn[r] == (i == 0); // 左按钮 = 该设置开 / left = on
                     g.fill(bx, by, bx + segW, by + 16, active ? 0xFF2A4A2A : 0xFF2A2A2A);
                     g.renderOutline(bx, by, segW, 16, active ? 0xFF88FF88 : 0xFF666666);
                     String lbl = segLabels[r][i];
-                    g.drawString(font, lbl, bx + (segW - font.width(lbl)) / 2, by + 3,
-                        active ? 0xFFAAFFAA : NodeRenderer.CMN(), false);
+                    // 中文模式名可能宽于半行。 / Long mode labels must stay inside their own button.
+                    int labelX = bx + Math.max(2, (segW - font.width(lbl)) / 2);
+                    drawCustomText(g, lbl, labelX, by + 3, segW - 4, active ? 0xFFAAFFAA : NodeRenderer.CMN());
                 }
             }
             row += 2;

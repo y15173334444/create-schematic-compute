@@ -26,10 +26,10 @@ final class EditAreaGeometry {
     // Local pin centers for parameters and bands. Wires still end at the node boundary.
     static int paramPinX() { return 6 + NodeRenderer.PR; }
 
-    // 角度比对的绘制、点击和教程共用两段按钮的位置。
-    // Angle Compare uses the same segments for rendering, native clicks and tutorials.
-    static int angleModeWidth(int width) { return (width - 16) / 2; }
-    static int angleModeX(int width, int mode) { return 4 + mode * (angleModeWidth(width) + 4); }
+    // 角度比对和曲目的绘制、点击和教程共用左右两段按钮的位置。
+    // Angle Compare and Music share left/right button geometry for rendering, clicks and tutorials.
+    static int segmentWidth(int width) { return (width - 16) / 2; }
+    static int segmentX(int width, int column) { return 4 + column * (segmentWidth(width) + 4); }
 
     // 显示组件的原生编辑区与教程共用按钮尺寸、有效点击区和步进范围。
     // Monitor lessons and the native panel share button sizes, hit regions and step limits.

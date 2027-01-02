@@ -356,7 +356,10 @@ final class TutorialLesson {
         if (phase != Phase.PRACTICE || from == null || to == null) return;
         // 保护上游，坐标课只接受指定的行。附属课程仍可声明稀疏的部分解。
         // Protect upstream routes and limit coordinate exercises to the named rows. Addons can use sparse scenes.
-        if (from.node().equals(to.node()) || scriptedPaths && !scriptedWire(from, to)) {
+        if (course == InputTutorials.course(NodeType.MUSIC) && InputTutorials.MUSIC_AUDIO.equals(from)
+                && InputTutorials.IN.equals(to)) {
+            speak(phase, TutorialUi.PREFIX + "line.music.audio", RETRY);
+        } else if (from.node().equals(to.node()) || scriptedPaths && !scriptedWire(from, to)) {
             invalidWire();
         } else if (fixedInput(to)) {
             speak(phase, TutorialUi.PREFIX + fixedWireHint, RETRY);

@@ -103,6 +103,7 @@ public final class TutorialRegistry {
             case RELAY_B -> SwitchTutorials.RELAY_B;
             case COMMENT -> CommentTutorial.COURSE;
             case STRESS, RPM -> InputTutorials.course(type);
+            case MUSIC -> InputTutorials.course(type);
             default -> null;
         };
     }

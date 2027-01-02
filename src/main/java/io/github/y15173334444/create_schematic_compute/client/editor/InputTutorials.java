@@ -16,11 +16,12 @@ import java.util.StringJoiner;
 
 import static io.github.y15173334444.create_schematic_compute.graph.NodeType.*;
 
-/** 用信号探针观察输入、分割、雷达目标、调试波形和动力读数。每路输出各有一段预设波形，接错也能查看。
- *  Probe lessons for inputs, Split, radar, debug and kinetic readings. Every output has a scripted trace. */
+/** 用信号探针观察五拍读数。每路数值输出各有一段预设波形，接错也能查看。
+ *  Probe lessons display five samples. Each numeric output has a scripted trace, including retry paths. */
 final class InputTutorials {
     static final Node PROBE = new Node("probe", DEBUG_PROBE.id, 1);
     static final Port IN = new Port(PROBE.key(), "float:0");
+    static final Port MUSIC_AUDIO = new Port(MUSIC.id, "audio:0");
     private static final Node GENERATOR = new Node("generator", DEBUG_SIGNAL_GEN.id, 0);
     private static final Node CONSTANT = Node.constant("constant", 0, 2);
     private static final Port PROBE_TARGET = new Port(DEBUG_PROBE.id, "float:0");
@@ -49,6 +50,7 @@ final class InputTutorials {
         registerTargetOutput();
         registerDebugSignals();
         registerKineticReadings();
+        registerMusic();
     }
 
     private static void registerViews(Trace pitchDelta, Trace yawDelta) {
@@ -150,6 +152,20 @@ final class InputTutorials {
         register(RPM, 0, rpm).compare(0, "tick", 1, load, rpm.row("rpm"));
     }
 
+    private static void registerMusic() {
+        // 非循环，曲长 3 刻，每秒 20 个 NBS 刻。第 2 拍暂停保留位置，第 4 拍自然结束。
+        // Three NBS ticks at 20 ticks/s, no loop. Pause on step 2, resume on 3 and finish on 4.
+        var play = new Trace("", 1, 0, 1, 1, 1);
+        var playing = new Trace("", 1, 0, 1, 0, 0);
+        var head = new Trace("NBS", 1, 1, 2, 3, 3);
+        var seconds = new Trace("s", .05f, .05f, .1f, .15f, .15f);
+        var done = new Trace("", 0, 0, 0, 1, 0);
+        var music = register(MUSIC, 3, playing, head, seconds, done);
+        var rows = new Row[]{play.row("play"), playing.row("playing"), head.row("head"),
+            seconds.row("seconds"), done.row("done")};
+        for (int route = 0; route < rows.length - 1; route++) music.compare(route, "step", route + 1, rows);
+    }
+
     record Row(String name, List<String> cells) {}
     record Comparison(String heading, List<Row> rows, int selected) {}
 
@@ -204,6 +220,7 @@ final class InputTutorials {
             case MOUSE_JOYSTICK -> s.panelWithRetry(prefix + "retry", s.adjust("abs", 1));
             case DEBUG_SIGNAL_GEN -> s.panel(s.adjust("speed", .25f), s.adjust("amplitude", 2));
             case DEBUG_PROBE -> s.panel(s.adjust("windowSize", 5));
+            case MUSIC -> s.panelWithRetry(prefix + "retry", s.adjust("level", 1));
             default -> null;
         };
         boolean degrees = type == VIEW_ANGLE || type == WORLD_VIEW || type == ATTITUDE || type == FORWARD;
@@ -218,12 +235,15 @@ final class InputTutorials {
         for (int i = 0; i < outputs.length; i++) {
             // 探针课比较两个不同来源的同号输出，其他课比较同一个节点的不同引脚。
             // The probe lesson compares pin zero on two sources. Other lessons compare pins on one source.
-            var from = type == DEBUG_PROBE ? new Port(nodes.get(i).key(), "float:0") : new Port(type.id, "float:" + i);
+            // 曲目第一个输出是音频，四个数值引脚的编号从 1 开始。
+            // Music starts with an audio output. Its four numeric pin IDs start at 1.
+            int pin = type == MUSIC ? i + 1 : i;
+            var from = type == DEBUG_PROBE ? new Port(nodes.get(i).key(), "float:0") : new Port(type.id, "float:" + pin);
             traces.put(from, outputs[i]);
             var wires = new ArrayList<>(initial);
             wires.add(new Wire(from, type == DEBUG_PROBE ? PROBE_TARGET : IN));
             scenes.add(new Scene(wires, outputs[i].readout(degrees),
-                i == goal ? Feedback.CORRECT : Feedback.RETRY, prefix + "pin_" + i));
+                i == goal ? Feedback.CORRECT : Feedback.RETRY, prefix + "pin_" + pin));
         }
         var demo = new Demo(scenes.get(goal).wires().getLast(), s.line("wire"));
         var invalid = type == SPLIT ? prefix + "invalid" : LINE + "input.invalid";
