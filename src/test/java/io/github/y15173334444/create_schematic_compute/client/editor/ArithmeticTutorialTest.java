@@ -138,6 +138,7 @@ class ArithmeticTutorialTest {
             var course = TutorialRegistry.find(type, null);
             if (course == null) continue;
             keys.add(type.displayName);
+            keys.add("gui.create_schematic_compute.guide." + type.name());
             var setup = DisplayTutorials.setup(course);
             if (setup != null) {
                 var panel = new ArrayList<>(setup.lines());

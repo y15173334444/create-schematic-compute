@@ -520,20 +520,26 @@ class GraphEvaluatorTest {
     }
 
     @Test
-    @DisplayName("AND: 1 AND 0 → 0（阈值 0.5，NaN 判假）/ AND needs both high")
-    void testAndZero() {
+    @DisplayName("与门两端都须严格大于 0.5，NaN 判假 / AND requires both inputs above 0.5 and rejects NaN")
+    void andRequiresBothInputsAboveHalf() {
         var a = graph.addNode(NodeType.CONST, 0, 0);
         var b = graph.addNode(NodeType.CONST, 50, 0);
         var and = graph.addNode(NodeType.AND, 100, 0);
-        a.params[0] = 1f; b.params[0] = 0f;
-        graph.addConnection(a.id, 0, and.id, 0);
-        graph.addConnection(b.id, 0, and.id, 1);
+        assertTrue(graph.addConnectionWithPinIds(a.id, "float:0", and.id, "float:0"));
+        assertTrue(graph.addConnectionWithPinIds(b.id, "float:0", and.id, "float:1"));
         evaluator = new GraphEvaluator(graph);
 
-        evaluator.evaluate(List.of(), Map.of(), 0.05f,
-            new GraphEvaluator.SeatInputState(0, 0, 0, 0, 0));
-
-        assertEquals(0f, evaluator.getNodeOutput(and.id, 0), 0.0001f);
+        for (var input : List.of(a, b)) {
+            a.params[0] = b.params[0] = 1;
+            for (float low : new float[]{0, .5f, Float.NaN}) {
+                input.params[0] = low;
+                evaluator.evaluate(List.of(), Map.of(), .05f);
+                assertEquals(0f, evaluator.getNodeOutput(and.id, 0));
+            }
+            input.params[0] = Math.nextUp(.5f);
+            evaluator.evaluate(List.of(), Map.of(), .05f);
+            assertEquals(1f, evaluator.getNodeOutput(and.id, 0));
+        }
     }
 
     // ══════════════════ SPLIT / RELAY / POSE ══════════════════

@@ -25,7 +25,7 @@ import static io.github.y15173334444.create_schematic_compute.client.editor.Tuto
 import static io.github.y15173334444.create_schematic_compute.graph.NodeType.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 节点指南第 20–27 项。仅测试中对临时图求值。 / Guide entries 20–27. Evaluate previews only in tests. */
+/** 节点指南第 20–27、101 项。仅测试中对临时图求值。 / Guide entries 20–27 and 101. Evaluate previews only in tests. */
 class ControlTutorialTest {
     private record Example(NodeType type, int goal, List<Float> constants, float... params) {}
 
@@ -37,7 +37,8 @@ class ControlTutorialTest {
         new Example(SPEED_CTRL, 64, List.of(1f, 64f), 1),
         new Example(BOOL, 0, List.of(-1f, .25f), 1),
         new Example(GATE, 1, List.of(1f), 0, 1),
-        new Example(OR, 1, List.of(.5f, 1f))
+        new Example(OR, 1, List.of(.5f, 1f)),
+        new Example(AND, 1, List.of(.5f, 1f))
     );
 
     private static TutorialCanvas canvas(NodeTutorial course) {
@@ -62,7 +63,7 @@ class ControlTutorialTest {
             TutorialGraphs.validate(course, type.id);
             var lesson = new TutorialLesson(course);
             var canvas = canvas(course);
-            if (type == OR) {
+            if (type == OR || type == AND) {
                 assertNull(course.panel());
                 assertEquals(INTRO, lesson.phase());
                 continue;
@@ -217,6 +218,54 @@ class ControlTutorialTest {
             assertEquals(PASSED, lesson.phase());
             assertEquals(CORRECT, lesson.motion());
             assertEquals(Integer.toString(ex.goal), lesson.readout());
+        }
+    }
+
+    @Test
+    void andNeedsBothInputsHighAndPointsOutTheWireToReplace() {
+        var course = TutorialRegistry.builtIn(AND);
+        var one = new Port("one", "float:0");
+        var half = new Port("half", "float:0");
+        var a = new Port(course.target(), "float:0");
+        var b = new Port(course.target(), "float:1");
+        assertEquals("pin.create_schematic_compute.a", AND.inputLabel(0));
+        assertEquals("pin.create_schematic_compute.b", AND.inputLabel(1));
+        assertEquals("pin.create_schematic_compute.bool", AND.outputLabel(0));
+
+        for (boolean halfOnA : List.of(true, false)) {
+            var lesson = new TutorialLesson(course);
+            var canvas = canvas(course);
+            for (var line : course.intro()) lesson.advance();
+            lesson.tick(TutorialLesson.DEMO_MS);
+            assertEquals(Map.of(a, one), lesson.connections());
+            assertEquals("0", lesson.readout());
+            lesson.tick(TutorialLesson.DEMO_MS);
+            assertEquals(RESULT, lesson.phase());
+            assertEquals(Map.of(a, one, b, one), lesson.connections());
+            assertEquals("1", lesson.readout());
+            lesson.replay();
+            assertTrue(lesson.connections().isEmpty());
+            assertEquals("0", lesson.readout());
+            lesson.skipDemo();
+            assertEquals(Map.of(a, one, b, one), lesson.connections());
+
+            lesson.advance();
+            lesson.practice();
+            var wrong = halfOnA ? a : b;
+            var other = halfOnA ? b : a;
+            drag(canvas, lesson, half, wrong);
+            drag(canvas, lesson, one, other);
+            assertEquals("0", lesson.readout());
+            assertEquals(RETRY, lesson.motion());
+            assertEquals(TutorialUi.PREFIX + "line.and." + (halfOnA ? "half_a" : "half_b"), lesson.lineKey());
+            assertEquals(2, canvas.preview(lesson).connections.size());
+            var p = canvas.input(wrong);
+            assertTrue(canvas.deleteHovered(p.x(), p.y(), lesson));
+            assertEquals(Map.of(other, one), lesson.connections());
+            assertEquals(other.pinId(), canvas.preview(lesson).connections.getFirst().toPinId);
+            drag(canvas, lesson, one, wrong);
+            assertEquals(PASSED, lesson.phase());
+            assertEquals("1", lesson.readout());
         }
     }
 

@@ -110,8 +110,9 @@ class TutorialRegistryTest {
     }
 
     @Test
-    void relayLessonsFollowTheCurrentHostOnBothCanvasAndLibrary() {
-        for (var type : List.of(NodeType.RELAY_A, NodeType.RELAY_B)) {
+    void andGateAndRelayLessonsFollowTheCurrentHostOnBothCanvasAndLibrary() {
+        assertSame(SwitchTutorials.AND, TutorialRegistry.builtIn(NodeType.AND));
+        for (var type : List.of(NodeType.RELAY_A, NodeType.RELAY_B, NodeType.AND)) {
             var course = TutorialRegistry.builtIn(type);
             assertNotNull(course);
             assertEquals(type.id, course.target());
@@ -219,7 +220,7 @@ class TutorialRegistryTest {
         var wire = new Wire("diff", "float:1", "router", "float:0");
         reject(narration(List.of(new Node("router", "interp", 0)), List.of()));
         for (var type : List.of(NodeType.PID, NodeType.PID_POWER, NodeType.CLAMP, NodeType.MAP,
-                NodeType.SPEED_CTRL, NodeType.BOOL, NodeType.GATE, NodeType.OR,
+                NodeType.SPEED_CTRL, NodeType.BOOL, NodeType.GATE, NodeType.AND, NodeType.OR,
                 NodeType.PRIVATE_IN, NodeType.PRIVATE_OUT, NodeType.BUS_IN, NodeType.BUS_OUT,
                 NodeType.DELAY, NodeType.LATCH, NodeType.T_FLIPFLOP, NodeType.PULSE_EXTEND, NodeType.LOOP, NodeType.FUSE,
                 NodeType.ROUND, NodeType.SIN, NodeType.COS, NodeType.TAN, NodeType.ASIN, NodeType.ACOS, NodeType.ATAN2,

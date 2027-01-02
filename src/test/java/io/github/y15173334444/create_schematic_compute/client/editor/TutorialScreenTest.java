@@ -567,6 +567,13 @@ class TutorialScreenTest {
     }
 
     @Test
+    void andGatePracticePreservesTheLiveWireOnAllFiveHostsAndBothGraphLevels() {
+        for (var host : List.of(BlockNodeAllowances.BLUEPRINT, BlockNodeAllowances.PROGRAM_COMPUTER,
+                BlockNodeAllowances.CNC_GEARBOX, BlockNodeAllowances.KINETIC_GAUGE, BlockNodeAllowances.AMPLIFIER))
+            assertWiringIsolated(NodeType.AND, host);
+    }
+
+    @Test
     void theTutorialCannotCaptureReleaseDuringAnEditorChartDrag() {
         var s = new EditorScreen();
         var chart = s.editor.chart;
