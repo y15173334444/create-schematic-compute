@@ -247,7 +247,7 @@ class NativeTutorialPanelControlsTest {
 
     @Test
     void nativeTogglesFollowTheDrawnStateSlotAndCheckOnRelease() {
-        for (var type : List.of(NodeType.SPEED_CTRL, NodeType.BOOL, NodeType.MOUSE_JOYSTICK,
+        for (var type : List.of(NodeType.SPEED_CTRL, NodeType.TX_OUT, NodeType.BOOL, NodeType.MOUSE_JOYSTICK,
                 NodeType.GATE, NodeType.LATCH, NodeType.T_FLIPFLOP)) {
             boolean current = type == NodeType.GATE || type == NodeType.LATCH || type == NodeType.T_FLIPFLOP;
             String key = current ? "current" : type.paramNames[0];

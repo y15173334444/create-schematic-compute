@@ -187,7 +187,7 @@ class TutorialScreenTest {
 
     @Test
     void simulatedBindingsAndModeChangesStayInsideTheTutorial() {
-        for (var type : List.of(NodeType.KEYBOARD, NodeType.GAMEPAD_BUTTON, NodeType.MOUSE_JOYSTICK)) {
+        for (var type : List.of(NodeType.KEYBOARD, NodeType.GAMEPAD_BUTTON, NodeType.MOUSE_JOYSTICK, NodeType.TX_OUT)) {
             var s = new EditorScreen();
             var original = s.graph.addNode(type, 20, 40);
             s.editor.selectedNode = original;
@@ -199,8 +199,8 @@ class TutorialScreenTest {
             lesson.advance();
             lesson.practice();
             var layout = new TutorialUi.Layout(s.width, s.height);
-            TutorialPanelStage view = type == NodeType.MOUSE_JOYSTICK
-                ? new TutorialPanelView(null, course) : new TutorialBindingPanel(null, course);
+            TutorialPanelStage view = InputTutorials.binding(type)
+                ? new TutorialBindingPanel(null, course) : new TutorialPanelView(null, course);
             view.layout(layout.canvas());
             view.sync(lesson);
             click(s, view.arrow());
@@ -320,7 +320,7 @@ class TutorialScreenTest {
         probe.probeHistory[0] = 42;
         probe.probeCount = 1;
         s.editor.selectedNode = probe;
-        completeProbePractice(s, TutorialRegistry.builtIn(NodeType.SPLIT));
+        completeWiringPractice(s, TutorialRegistry.builtIn(NodeType.SPLIT));
         assertEquals(List.of(source, probe), s.graph.nodes);
         assertEquals(7, source.params[3]);
         assertEquals(1, probe.probeCount);
@@ -351,7 +351,7 @@ class TutorialScreenTest {
             // The live probe reads Entity ID. Practicing Distance must leave its wire and samples intact.
             var target = TutorialController.resolve(false, source.id, source.type, null, ed.nodeFilter);
             assertNotNull(target);
-            completeProbePractice(s, target.course());
+            completeWiringPractice(s, target.course());
             assertSame(graph, ed.getGraph());
             assertEquals(child, ed.isInSubGraph());
             assertSame(source, ed.selectedNode);
@@ -365,9 +365,34 @@ class TutorialScreenTest {
         }
     }
 
-    private static void completeProbePractice(EditorScreen s, NodeTutorial course) {
+    @Test
+    void targetSpeedPracticeLeavesTheLiveTransmissionAndItsSubgraphsAlone() {
+        for (boolean child : List.of(false, true)) {
+            var s = new EditorScreen();
+            var ed = s.editor;
+            ed.setNodeFilter(BlockNodeAllowances.TRANSMISSION::allows);
+            if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
+            var graph = ed.getGraph();
+            var source = graph.addNode(NodeType.CONST, 0, 0);
+            source.params[0] = 25;
+            var speed = graph.addNode(NodeType.TX_OUT, 160, 0);
+            assertTrue(graph.addConnectionWithPinIds(source.id, "float:0", speed.id, "float:0"));
+            ed.selectedNode = speed;
+            var before = s.graph.save(null);
+            var target = TutorialController.resolve(false, speed.id, speed.type, null, ed.nodeFilter);
+            assertNotNull(target);
+            completeWiringPractice(s, target.course());
+            assertSame(graph, ed.getGraph());
+            assertSame(speed, ed.selectedNode);
+            assertEquals(0, speed.params[0]);
+            assertEquals(before, s.graph.save(null));
+        }
+    }
+
+    private static void completeWiringPractice(EditorScreen s, NodeTutorial course) {
         s.tutorial.open(false, course);
         var lesson = s.tutorial.lesson();
+        lesson.skipPanel();
         for (var line : course.intro()) lesson.advance();
         lesson.skipDemo();
         lesson.advance();
@@ -377,6 +402,7 @@ class TutorialScreenTest {
         var layout = new TutorialUi.Layout(s.width, s.height);
         var area = layout.canvas();
         canvas.layout(area.x(), area.y(), area.w(), area.h());
+        canvas.preview(lesson);
         var wire = course.demo().getFirst().wire();
         var start = canvas.output(wire.from());
         var end = canvas.input(wire.to());
