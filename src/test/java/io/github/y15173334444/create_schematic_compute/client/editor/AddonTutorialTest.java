@@ -53,7 +53,7 @@ class AddonTutorialTest {
         assertTrue(CustomNodeRoster.forHost(CustomNodes.HOST_BLUEPRINT).contains(ID));
         assertNull(TutorialController.resolve(true, 0, NodeType.CUSTOM, null));
         assertNull(TutorialController.resolve(false, 7, NodeType.CUSTOM, "other:average"));
-        assertNull(TutorialController.resolve(false, 7, NodeType.VEC3_CONST, null));
+        assertSame(VectorTutorials.CONSTANT, TutorialController.resolve(false, 7, NodeType.VEC3_CONST, ID).course());
         var tile = TutorialController.resolve(true, 0, NodeType.CUSTOM, ID);
         var placed = TutorialController.resolve(false, 7, NodeType.CUSTOM, ID);
         assertSame(course, tile.course());

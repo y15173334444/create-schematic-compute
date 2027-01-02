@@ -141,8 +141,9 @@ class ArithmeticTutorialTest {
         for (var line : tuning) keys.addAll(List.of(line.dialogue(), line.caption()));
         keys.add(TutorialUi.PREFIX + "frequency.hotbar");
         for (var type : NodeType.values()) {
+            if (type == NodeType.CUSTOM) continue;
             var course = TutorialRegistry.find(type, null);
-            if (course == null) continue;
+            assertNotNull(course, type.id);
             keys.add(type.displayName);
             keys.add("gui.create_schematic_compute.guide." + type.name());
             var setup = DisplayTutorials.setup(course);
@@ -215,6 +216,7 @@ class ArithmeticTutorialTest {
         keys.add(TutorialUi.PREFIX + "panel.preview");
         keys.add(TutorialUi.PREFIX + "line.display.single");
         keys.add(TutorialUi.PREFIX + "line.split.fixed");
+        keys.add(TutorialUi.PREFIX + "line.vec3_split.fixed");
         keys.add(TutorialUi.PREFIX + "line.music.audio");
         keys.add(TutorialUi.PREFIX + "line.amp.first");
         keys.add(TutorialUi.PREFIX + "line.channel.fixed");

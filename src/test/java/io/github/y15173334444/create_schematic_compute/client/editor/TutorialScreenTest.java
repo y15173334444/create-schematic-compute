@@ -5,9 +5,11 @@ import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances
 import io.github.y15173334444.create_schematic_compute.graph.ChannelLayout;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
+import io.github.y15173334444.create_schematic_compute.graph.NodeCategory;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.OpType;
+import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.network.GraphEditAckPacket;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -673,6 +675,14 @@ class TutorialScreenTest {
         assertTrue(TutorialController.eligible(s.editor));
     }
 
+    @Test
+    void allVectorLessonsLeaveTheOriginalGraphAndSubgraphIntact() {
+        for (var type : NodeCategory.VECTOR.types) {
+            for (var host : List.of(BlockNodeAllowances.BLUEPRINT, BlockNodeAllowances.PROGRAM_COMPUTER,
+                    BlockNodeAllowances.CNC_GEARBOX)) assertWiringIsolated(type, host);
+        }
+    }
+
     private static void assertWiringIsolated(NodeType type, NodeAllowance host) {
         for (boolean child : List.of(false, true)) {
             var s = new EditorScreen();
@@ -681,7 +691,8 @@ class TutorialScreenTest {
             if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
             var graph = ed.getGraph();
             boolean audio = type == NodeType.WSHAPE || type == NodeType.CHANNEL || type == NodeType.SPEAKER_PLAY;
-            var source = graph.addNode(audio ? NodeType.AMP : NodeType.CONST, 0, 0);
+            var source = graph.addNode(audio ? NodeType.AMP :
+                type.inputType(0) == PinType.VEC3 ? NodeType.VEC3_CONST : NodeType.CONST, 0, 0);
             source.params[0] = 25;
             var subject = graph.addNode(type, 160, 0);
             if (type == NodeType.AMP) subject.params[0] = 1.5f;

@@ -11,6 +11,7 @@ import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
+import io.github.y15173334444.create_schematic_compute.graph.NodeCategory;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.AfterEach;
@@ -110,6 +111,28 @@ class TutorialRegistryTest {
         reject(narration(List.of(TARGET, new Node("meter", "lesson:missing", 2)), List.of()));
         reject(narration(List.of(TARGET, TARGET), List.of()));
         reject(narration(List.of(new Node("other", ROUTER.id(), 0)), List.of()));
+    }
+
+    @Test
+    void vectorLessonsFollowTheHostInBothGraphsWithoutAddingAddonHelpers() {
+        for (var type : NodeCategory.VECTOR.types) {
+            var course = TutorialRegistry.builtIn(type);
+            assertEquals(type.id, course.target());
+            assertTrue(NodeAdmission.allowedInSubGraph(type));
+            reject(narration(List.of(new Node("op", type.id, 0), TARGET), List.of()));
+            for (boolean library : List.of(false, true)) {
+                int id = library ? 0 : 7;
+                assertNull(TutorialController.resolve(library, id, type, null, null));
+                for (var host : List.of(BLUEPRINT, PROGRAM_COMPUTER, CNC_GEARBOX, KINETIC_GAUGE, CONTROL_SEAT,
+                        SENSOR, MONITOR, RADAR, SPEED_PROXY, TRANSMISSION, AMPLIFIER, SPEAKER)) {
+                    boolean allowed = host == BLUEPRINT || host == PROGRAM_COMPUTER || host == CNC_GEARBOX;
+                    var expected = allowed ? new TutorialHold.Target(library, id, course) : null;
+                    assertEquals(expected, TutorialController.resolve(library, id, type, null, host::allows), host.hostKey());
+                    assertEquals(expected, TutorialController.resolve(library, id, type, null,
+                        t -> NodeAdmission.allowedInSubGraph(t) && host.allows(t)), host.hostKey());
+                }
+            }
+        }
     }
 
     @Test
@@ -289,7 +312,7 @@ class TutorialRegistryTest {
                 NodeType.TEXT, NodeType.DATA, NodeType.IMAGE, NodeType.IMAGE_SEQUENCE, NodeType.HUD_PITCH_LADDER,
                 NodeType.ENCAPSULATION, NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT, NodeType.TARGET_OUT, NodeType.TX_OUT,
                 NodeType.MOVE, NodeType.ROTATE, NodeType.WAIT, NodeType.CLUTCH, NodeType.ENCODER,
-                NodeType.VEC3_CONST, NodeType.VEC3_LENGTH, NodeType.MUSIC, NodeType.AMP, NodeType.WSHAPE,
+                NodeType.MUSIC, NodeType.AMP, NodeType.WSHAPE,
                 NodeType.CHANNEL, NodeType.SPEAKER_PLAY)) {
             reject(narration(List.of(new Node("op", type.id, 0), TARGET), List.of()));
         }
