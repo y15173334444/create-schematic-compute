@@ -402,15 +402,15 @@ Boolean: quantises any float to 1/0 — truth is strictly > 0, so negative value
 ## 26. 闸门 / Gate
 
 - **枚举名 / Type**: `GATE` · 稳定 id: `gate`
-- **接口 / Interface**: 4 入 in → 1 出 out · 参数 params: `default`
+- **接口 / Interface**: 4 入 in → 1 出 out · 「当前状态」按钮 / Current button · `default` 仅用于兼容旧存档 / `default` is a legacy save field
 
 **说明（中文）**
 
-可控信号闸门：开启时把 val 原样放行（任意浮点），关闭时输出 0。open / close 是电平控制（持续高恒开 / 恒关，open 优先），tog 为上升沿翻转，同时有效时 open/close 胜出。「当前状态」行是行内按钮：点击手动切换当前开/关——运行中即时生效（后续 open/close/tog 仍按优先级覆盖它），停机时改的是持久化的当前态，下次运行从它续算。状态跨编译与编辑保留，删除节点后撤销会恢复删除时刻的状态。适合按条件放行一路信号。
+闸门默认关闭，输出 0。开启时原样传递值（val）。点击「当前状态」立即切换，停机时也能修改。重新运行或编译后保留开关状态，撤销删除会恢复节点快照中的状态。每拍按「开启」「关闭」「切换」的顺序检查，只执行第一个有效的控制，否则保持原状态。大于 0.5 才算高。「开启」和「关闭」在高电平时生效。「切换」只在由低变高时翻转，首拍就高或持续为高都不会触发。动力传感器主图不记录上一拍电平，请用「开启」和「关闭」。
 
 **Description (English)**
 
-Controlled signal gate: while open it passes val through unchanged (any float); while closed it outputs 0. open/close are level controls (sustained high keeps it open/closed; open wins), tog flips it on a rising edge, and open/close beat tog when simultaneous. The current-state row is a row switch: clicking it manually toggles the gate — effective immediately while running (open/close/tog still override per their priority) and persisting as the current state while stopped, which is where the next run picks up. State survives recompiles and edits; undoing a deletion restores the state as of the removal. Conditionally let a signal through.
+A new gate is closed and outputs 0. When open, it passes val through unchanged. Click Current to switch it immediately, even while stopped. The state survives restarts and recompiles. Undoing a deletion restores the state in the node snapshot. Each tick checks Open, Close and Tog in order. The first active control wins. Otherwise the state holds. Open and Close act while high (above 0.5). Tog flips the gate only on a low-to-high transition. An initial or sustained high on Tog has no effect. Use Open and Close in the Kinetic Gauge’s main graph, which does not remember the previous Tog level.
 
 ---
 
@@ -436,11 +436,11 @@ OR: outputs 1 when either A or B exceeds 0.5, else 0. The 1/0 outputs of BOOL an
 
 **说明（中文）**
 
-从同一维度内的同名私有信号输出读取一路信号。展开节点，填入频道名（1–32 个字符），从右侧引脚接到下游。多个输入可以一起读同一频道。引脚随发送端接线显示类型，默认配色为数值金色、向量品红、音频青色。灰色表示尚未声明类型。
+展开节点，填入同一维度内「私有信号输出」的频道名（1–32 个字符），从右侧引脚接到下游。多个输入可以一起读同一频道。默认配色下，数值为金色，向量为品红色，音频为青色。灰色表示类型未定，需先在发送端接线。引脚类型、数值和向量只在本维度同步。音频按频道名跨维度共享，同名音源冲突时会静音。
 
 **Description (English)**
 
-Read one signal from a Private Signal Output in the same dimension. Expand the node, enter the matching channel name (1–32 characters) and wire the right pin to the next node. Multiple inputs can listen to the same channel. The default pin colors are gold for numbers, magenta for vectors, teal for audio and gray for an undeclared type.
+Expand the node and enter the channel name (1–32 characters) of a Private Signal Output in this dimension. Wire the right pin to the next node. Several inputs can share a channel. By default, numbers are gold, vectors magenta and audio teal. If the pin is gray, wire the sender first to set the type. Pin types, numbers and vectors stay within one dimension. Audio uses the channel name across dimensions, so conflicting audio sources mute the channel.
 
 ---
 
@@ -451,11 +451,11 @@ Read one signal from a Private Signal Output in the same dimension. Expand the n
 
 **说明（中文）**
 
-展开节点，为频道取名（1–32 个字符），再把数值、向量或音频源接到左侧引脚。一个私有频道只传一路信号。同一维度内同名的私有信号输出会冲突，标有冲突的节点不会写入。收发端靠频道名配对，中间无需连线。两台设备的读写顺序取决于各自的求值时机。
+展开节点，填写频道名（1–32 个字符），留空不发送。把数值、向量或音频接到左侧引脚，接线决定类型。每个私有频道只传一路信号。同一维度内，只有先注册的同名私有信号输出能指定类型、写入数值或向量。音频按频道名跨维度共享。多个音源同时发往同名私有频道可能使这一路静音，请给每个音源取不同的频道名。
 
 **Description (English)**
 
-Expand the node, name the channel (1–32 characters) and connect a number, vector or audio source to the left pin. Each private channel carries one signal. Duplicate private publishers in the same dimension cause a conflict. A node marked as conflicting cannot write. The matching input needs no wire to the publisher. Each device reads or writes when its graph runs.
+Expand the node and name the channel (1–32 characters). A blank name sends nothing. Connect a number, vector or audio source to the left pin. The wire sets the type. Each private channel carries one signal. Within a dimension, only the first Private Signal Output to register a name can set the type and write numbers or vectors. Audio uses the same channel names across dimensions. Two audio sources sending on the same private channel can mute it. Give each source a distinct channel name.
 
 ---
 
@@ -466,11 +466,11 @@ Expand the node, name the channel (1–32 characters) and connect a number, vect
 
 **说明（中文）**
 
-展开节点，填写同一维度内总线输出的频道名。频段列表由总线输出定义，在这里只读。每行右侧有一个独立的输出引脚。例如在 `drive` 频道里，从 `rpm` 行取转速，从 `temp` 行取温度，向量和音频也各用一行。
+展开节点，填写同一维度内「总线输出」的频道名（1–32 个字符）。频段表由发送端定义，这里只读。从每行右侧引脚拉线，灰色行要等发送端接线后才能用。例如在 drive 频道，rpm 传转速，temp 传温度，axis 传向量，sound 传音频。频段表、数值和向量只在本维度同步。缺值时，数值读作 0，向量读作零向量。音频按频道名和频段名跨维度共享，冲突时只有对应频段静音。
 
 **Description (English)**
 
-Expand the node and enter the name of a Bus Output in the same dimension. The publisher defines the read-only list of bands. Each row has its own output pin on the right. On the `drive` channel, for example, read speed from `rpm` and temperature from `temp`. Vector and audio signals each use their own row too.
+Expand the node and enter the channel name (1–32 characters) of a Bus Output in this dimension. The sender defines the read-only band list. Wire from the right pin of each row. A gray row needs a wire at the sender first. On drive, for example, use rpm for speed, temp for temperature, axis for a vector and sound for audio. Band lists, numbers and vectors stay within one dimension. Missing numbers read as 0 and missing vectors as (0, 0, 0). Audio uses both channel and band names across dimensions. A conflict mutes only the affected audio band.
 
 ---
 
@@ -481,11 +481,11 @@ Expand the node and enter the name of a Bus Output in the same dimension. The pu
 
 **说明（中文）**
 
-展开节点，填写频道名（1–32 个字符）。点 `+` 新增频段，给各行起不同的名字（每个最多 16 个字符，最多 64 行）。把信号源接到对应行左侧的引脚。同一条总线可以同时传数值、向量和音频。同一维度内同名的总线输出会冲突，标有冲突的节点不会写入。
+展开节点，填写频道名（1–32 个字符）。点 + 添加频段，每行起一个不同的名字（最多 16 个字符），每个频道最多 64 行。把信号源接到各行左侧，接线决定类型。同一条总线可以同时传数值、向量和音频。点 − 会删除末行及其连线。同一维度内，只有先注册的同名总线输出能定义频段和发送信号。两个音源若同时使用相同的频道名和频段名，即使分处不同维度，也可能使该频段静音。
 
 **Description (English)**
 
-Expand the node and name the channel (1–32 characters). Click `+` to add bands and give each a distinct name of up to 16 characters. A channel supports up to 64 bands. Connect each source to the left pin of its row. One bus can carry numbers, vectors and audio together. Duplicate bus publishers in the same dimension cause a conflict. A node marked as conflicting cannot write.
+Expand the node and name the channel (1–32 characters). Click + to add up to 64 bands. Give each a distinct name of up to 16 characters. Wire each source to the left pin of its row to set the type. One bus can carry numbers, vectors and audio together. Click − to remove the last row and its wires. In each dimension, only the first Bus Output to register a name can define its bands and transmit. If two audio sources use the same channel and band names, that band can fall silent even across dimensions.
 
 ---
 

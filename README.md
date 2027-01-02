@@ -398,16 +398,16 @@ result = (PI) + sin(PI)
 <a id="bus-system--bus-总线系统"></a>
 ## 🚌 BUS System / BUS 总线系统
 
-Global named-channel communication across computers. Like publish-subscribe message bus.
-全局命名通道跨计算机通信系统，类似发布-订阅消息总线。
+Use a [private channel](docs/node-guide.md#28-私有信号输入--private-signal-input) for one signal or a [bus](docs/node-guide.md#30-总线输入bus_in--bus-input) for several. Match the channel name in the same dimension. Pin types, band lists, numbers and vectors stay in that dimension.<br>
+用[私有频道](docs/node-guide.md#28-私有信号输入--private-signal-input)传一路信号，或用[总线](docs/node-guide.md#30-总线输入bus_in--bus-input)同时传多路。在同一维度内给收发两端填入相同的频道名。引脚类型、频段表、数值和向量只在本维度同步。
 
 | Feature / 功能 | Description / 说明 |
 |----------------|-------------------|
-| 🚌 BUS_OUT / 总线输出 | Write values to named channel with bands / 写入命名通道+频段 |
-| 🚌 BUS_IN / 总线输入 | Read band values from channel / 从通道读取频段值 |
-| 📋 Band System / 频段 | Named sub-fields per channel / 每通道命名字段 |
+| 🚌 BUS_OUT / 总线输出 | Add up to 64 bands. Wire the left pin of each row to set its type. / 最多添加 64 个频段。给每行左侧引脚接线，确定该行的类型。 |
+| 🚌 BUS_IN / 总线输入 | Read the sender’s band list and wire each row on the right. / 频段表由发送端定义，从每行右侧引脚拉线。 |
 | 🔢 Ref Counting / 引用计数 | Auto-cleanup when no BUS_OUT references / 无引用时自动清理 |
-| ⚠️ Conflict Detection / 冲突检测 | Reject duplicate channel names / 拒绝重名通道 |
+| ⚠️ Channel names / 频道名 | The first Bus Output to register a name in a dimension owns that bus. Use another name for the next Bus Output. / 同一维度内，先注册频道名的总线输出持有这条总线。请为其他总线输出另取频道名。 |
+| 🎵 Audio / 音频 | Audio names span dimensions. A conflict mutes the affected private channel or bus band. Give each source a unique private channel or a unique combination of bus and band names. / 音频名称跨维度共享，冲突时对应的私有频道或总线频段会静音。请为每个音源单独取私有频道名，或让总线频道名和频段名的组合各不相同。 |
 
 ---
 
@@ -425,7 +425,7 @@ The [node guide](docs/node-guide.md) covers [all 111 built-in types](docs/code-a
 | Constant / 常量 | Outputs constant value / 输出常量值 |
 | Redstone Input / 红石输入 | Reads from Redstone Link / 从红石链接网络读取 |
 | Private Signal Input / 私有信号输入 | Reads a number, vector or audio signal from a named channel / 从命名频道读取数值、向量或音频信号 |
-| Bus Input / 总线输入 | Reads bus channel bands / 从总线通道读取频段值 |
+| Bus Input / 总线输入 | One output per band, with types set by Bus Output / 每个频段一路输出，类型由总线输出端的接线决定 |
 
 </details>
 
@@ -507,7 +507,7 @@ The [node guide](docs/node-guide.md) covers [all 111 built-in types](docs/code-a
 | AND Gate / 与门 | Outputs 1 only when both inputs exceed 0.5. [Try wiring both inputs](docs/node-tutorial-design.md#与门) / A、B 都大于 0.5 才输出 1。[接线练习](docs/node-tutorial-design.md#与门) |
 | OR Gate / 或门 | A > 0.5 or B > 0.5 |
 | Bool / 布尔 | Boolean with invert toggle / 布尔（可反转） |
-| Gate / 闸门 | Signal gate with Set/Reset/Toggle / 信号门 |
+| [Gate / 闸门](docs/node-guide.md#26-闸门--gate) | Passes val when open and outputs 0 when closed. Open takes priority over Close, then the rising edge of Tog. / 开启时原样传递值，关闭时输出 0。开启优先于关闭，关闭优先于切换的上升沿。 |
 | Relay A / 继电器A | Two outputs. The selected input passes through to its matching output. The other reads 0. / 两路输出。选中的输入从对应引脚原样输出，另一路输出 0。 |
 | Relay B / 继电器B | One output carries the selected input unchanged. / 单路输出，原样传递选中的输入。 |
 
@@ -535,8 +535,8 @@ You can use either relay in the Blueprint Computer, Program Computer, CNC Gearbo
 | Node / 节点 | Description / 说明 |
 |-------------|-------------------|
 | Redstone Output / 红石输出 | Write to Redstone Link (0~15) / 写入红石链接 |
-| Private Signal Output / 私有信号输出 | Write to named channel / 写入命名通道 |
-| Bus Output / 总线输出 | Writes to bus channel / 写入总线通道 |
+| Private Signal Output / 私有信号输出 | Sends one number, vector or audio signal. Use a distinct private channel for each sender. / 发送一路数值、向量或音频。每个发送端使用不同的私有频道名。 |
+| Bus Output / 总线输出 | Sends numbers, vectors and audio on separate bands of one channel / 用同一频道的不同频段传数值、向量和音频 |
 | Speed Control / 转速控制 | Speed Controller RPM (-256~256) / 转速控制 |
 
 </details>
@@ -785,7 +785,7 @@ Uses Create's `IMergeableBE` + `SafeNbtWriter` / 采用 Create 官方接口
 | ⚡ Server-Authoritative Eval / 服务端权威评估 | Client receives `EvalSnapshot` — no local evaluator / 客户端接收快照，无本地评估器 |
 | ⚡ Topological Sort Eval / 拓扑排序求值 | O(1) input query cache / O(1) 输入查询缓存 |
 | 🚀 GC-Friendly / GC友好 | Reused evaluator instances / 重用求值器 |
-| 🔄 Signal Bus / 信号总线 | Global named-channel communication / 全局命名通道通信 |
+| 🔄 Signal Bus / 信号总线 | Named channels with typed bands / 按名称匹配频道，每个频段有独立的信号类型 |
 | 🧹 PID Anti-Windup / PID抗饱和 | Integral capping / 积分上限钳制 |
 | 🛡️ Cycle Detection / 环检测 | Compile-time circular dependency check / 编译时循环引用检测 |
 | 🎮 GLFW Raw Input / GLFW原始输入 | Bypass Minecraft keybinding system / 绕过MC键位系统 |
