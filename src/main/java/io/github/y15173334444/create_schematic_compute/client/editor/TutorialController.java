@@ -106,7 +106,7 @@ final class TutorialController {
                 || NodeCategory.of(type) == NodeCategory.AUDIO
                 || InputTutorials.course(type) != null || DisplayTutorials.course(type) != null
                 || type == NodeType.ENCAPSULATION || NodeAdmission.isEncapsulationPort(type)
-                || type == NodeType.RELAY_A || type == NodeType.RELAY_B || type == NodeType.COMMENT
+                || type == NodeType.AND || type == NodeType.RELAY_A || type == NodeType.RELAY_B || type == NodeType.COMMENT
                 || NodeCategory.of(type) == NodeCategory.GEARBOX)
                 && (filter == null || !filter.test(type))) return null;
         return resolve(library, id, type, customId);

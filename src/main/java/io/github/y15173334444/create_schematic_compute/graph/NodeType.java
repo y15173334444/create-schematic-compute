@@ -326,7 +326,7 @@ public enum NodeType {
         if (this == FORMULA) return "" + (char)('A' + i);
         return switch(this){
         case ADD,SUB,MUL,DIV,MOD,POW,ROOT -> i==0?pk("a"):pk("b");
-        case GT,LT,EQ,GE,LE,OR -> i==0?pk("a"):pk("b");
+        case GT,LT,EQ,GE,LE,AND,OR -> i==0?pk("a"):pk("b");
         case PID -> i==0?pk("sp"):pk("pv");
         case PID_POWER -> i==0?pk("sp"):i==1?pk("pv"):pk("base");
         case CLAMP -> i==0?pk("in"):i==1?pk("min"):pk("max");

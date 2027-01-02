@@ -108,6 +108,7 @@ public final class TutorialRegistry {
             case WSHAPE -> WaveShaperTutorial.COURSE;
             case CHANNEL -> ChannelSplitTutorial.COURSE;
             case SPEAKER_PLAY -> SpeakerPlayTutorial.COURSE;
+            case AND -> SwitchTutorials.AND;
             default -> null;
         };
     }

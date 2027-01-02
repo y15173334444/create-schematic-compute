@@ -18,6 +18,7 @@ final class SwitchTutorials {
     static final NodeTutorial BOOL = bool();
     static final NodeTutorial GATE = gate();
     static final NodeTutorial OR = or();
+    static final NodeTutorial AND = and();
     static final NodeTutorial TX_OUT = targetSpeed();
     static final NodeTutorial RELAY_A = relay(NodeType.RELAY_A);
     static final NodeTutorial RELAY_B = relay(NodeType.RELAY_B);
@@ -100,6 +101,23 @@ final class SwitchTutorials {
             s.scene(1, CORRECT, "correct", half, ONE),
             s.scene(1, ALTERNATE, "swapped", ONE, half),
             s.scene(1, ALTERNATE, "both_one", ONE, ONE));
+    }
+
+    // 沿用「或门」的两个常量。只有从 1 拉出两根线，两个输入才都超过 0.5。
+    // Use the same constants as OR. Only wiring 1 to both inputs puts each above 0.5.
+    private static NodeTutorial and() {
+        var half = Node.constant("half", 0, 0.5f);
+        var s = new ControlTutorialScript(NodeType.AND, half, ONE);
+        return s.course(null, List.of(s.demo(ONE, 0), s.demo(ONE, 1)),
+            s.scene(0, HINT, "empty"),
+            s.scene(0, HINT, "only_half_a", half),
+            s.scene(0, HINT, "only_half_b", null, half),
+            s.scene(0, HINT, "one_a", ONE),
+            s.scene(0, HINT, "one_b", null, ONE),
+            s.scene(0, RETRY, "both_half", half, half),
+            s.scene(0, RETRY, "half_a", half, ONE),
+            s.scene(0, RETRY, "half_b", ONE, half),
+            s.scene(1, CORRECT, "correct", ONE, ONE));
     }
 
     // 两课固定同一对信号。触点空接和接 0.5 都选 A，练习仍要接上指定的常量。
