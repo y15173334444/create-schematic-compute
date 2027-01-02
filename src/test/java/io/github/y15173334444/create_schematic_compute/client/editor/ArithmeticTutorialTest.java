@@ -172,6 +172,8 @@ class ArithmeticTutorialTest {
                 }
             }
         }
+        keys.add(TutorialUi.PREFIX + "encapsulation.child");
+        for (var line : TutorialEncapSetup.lines()) keys.addAll(List.of(line.dialogue(), line.caption()));
         var formula = new ArrayList<>(FormulaTutorial.SETUP);
         formula.addAll(List.of(FormulaTutorial.INVITE, FormulaTutorial.TASK, FormulaTutorial.SUCCESS));
         for (var line : formula) keys.addAll(List.of(line.dialogue(), line.caption()));

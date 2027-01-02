@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -50,7 +51,7 @@ class TutorialScreenTest {
 
         @Override protected boolean handleKeyPressed(int key, int sc, int mod) {
             inputs++;
-            if (key == GLFW_KEY_ESCAPE) onClose();
+            if (key == GLFW_KEY_ESCAPE) return super.handleKeyPressed(key, sc, mod);
             return true;
         }
         @Override protected boolean handleKeyReleased(int key, int sc, int mod) { inputs++; return true; }
@@ -102,6 +103,85 @@ class TutorialScreenTest {
         s.keyReleased(GLFW_KEY_ESCAPE, 0, 0);
         s.keyPressed(GLFW_KEY_ESCAPE, 0, 0);
         assertEquals(1, s.closes);
+    }
+
+    @Test
+    void escapeDuringPortPracticeKeepsTheLiveChildUntilTheNextPress() {
+        for (var type : List.of(NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT)) {
+            var s = new EditorScreen();
+            var ed = s.editor;
+            ed.setNodeFilter(BlockNodeAllowances.BLUEPRINT::allows);
+            ed.camX = 35;
+            ed.zoom = 1.25f;
+            var box = s.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+            ed.enterSubGraph(box);
+            var child = box.subGraph;
+            var in = child.addNode(NodeType.ENCAP_INPUT, 20, 40);
+            var out = child.addNode(NodeType.ENCAP_OUTPUT, 220, 40);
+            assertTrue(child.addConnectionWithPinIds(in.id, "empty:0", out.id, "empty:0"));
+            var number = s.graph.addNode(NodeType.CONST, -180, 0);
+            assertTrue(s.graph.addConnectionWithPinIds(number.id, "float:0", box.id, box.inputPinId(0)));
+            var port = type == NodeType.ENCAP_INPUT ? in : out;
+            port.displayText = "Existing";
+            ed.selectedNode = port;
+            ed.selectedNodes.add(port);
+            ed.camX = -71;
+            ed.camY = 45;
+            ed.zoom = 0.75f;
+            var before = s.graph.save(null);
+
+            var target = TutorialController.resolve(false, port.id, type, null, ed.nodeFilter);
+            assertNotNull(target, type.id);
+            var course = target.course();
+            assertSame(TutorialRegistry.builtIn(type), course);
+            s.tutorial.open(false, course);
+            var lesson = s.tutorial.lesson();
+            assertEquals(INTRO, lesson.phase());
+            for (var line : course.intro()) lesson.advance();
+            lesson.skipDemo();
+            lesson.advance();
+            lesson.practice();
+            assertEquals(PRACTICE, lesson.phase());
+
+            // 拖线中退出，按键连发和迟到的鼠标松开都不能交给原子图。
+            // Close mid-drag. Neither key repeat nor a late mouse release may reach the live child.
+            var canvas = new TutorialCanvas(s, course);
+            var area = new TutorialUi.Layout(s.width, s.height).canvas();
+            canvas.layout(area.x(), area.y(), area.w(), area.h());
+            assertTrue(canvas.preview(lesson).isIsolatedPreview());
+            var wire = course.demo().getFirst().wire();
+            var from = canvas.pinCenter(wire.from(), false);
+            var to = canvas.pinCenter(wire.to(), true);
+            assertTrue(s.mouseClicked(from.x(), from.y(), 0));
+            assertTrue(s.mouseDragged(to.x(), to.y(), 0, to.x() - from.x(), to.y() - from.y()));
+            assertTrue(s.keyPressed(GLFW_KEY_ESCAPE, 0, 0));
+            assertFalse(s.tutorial.active());
+            assertTrue(s.keyPressed(GLFW_KEY_ESCAPE, 0, 0));
+            assertTrue(s.mouseReleased(to.x(), to.y(), 0));
+            assertTrue(s.keyReleased(GLFW_KEY_ESCAPE, 0, 0));
+            assertEquals(0, s.inputs);
+            assertEquals(0, s.closes);
+            assertSame(box, ed.getEncapsulationParent());
+            assertSame(child, ed.getGraph());
+            assertSame(port, ed.selectedNode);
+            assertEquals(Set.of(port), ed.selectedNodes);
+            assertEquals(-71, ed.camX);
+            assertEquals(45, ed.camY);
+            assertEquals(0.75f, ed.zoom);
+            assertFalse(ed.draggingWire);
+            assertEquals(before, s.graph.save(null));
+
+            assertTrue(s.keyPressed(GLFW_KEY_ESCAPE, 0, 0));
+            assertFalse(ed.isInSubGraph());
+            assertSame(s.graph, ed.getGraph());
+            assertEquals(35, ed.camX);
+            assertEquals(1.25f, ed.zoom);
+            assertEquals(0, s.closes);
+            assertTrue(s.sent.isEmpty());
+            assertEquals(0, ed.history.undoDepth());
+            assertFalse(ed.hasUnsentEdits());
+            assertEquals(before, s.graph.save(null));
+        }
     }
 
     @Test

@@ -126,6 +126,7 @@ class TutorialRegistryTest {
                 NodeType.WORLD_VIEW, NodeType.ATTITUDE, NodeType.FORWARD, NodeType.ACCELERATION, NodeType.VELOCITY,
                 NodeType.SPLIT, NodeType.DEBUG_SIGNAL_GEN,
                 NodeType.TEXT, NodeType.DATA, NodeType.IMAGE, NodeType.IMAGE_SEQUENCE, NodeType.HUD_PITCH_LADDER,
+                NodeType.ENCAPSULATION, NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT,
                 NodeType.VEC3_CONST, NodeType.VEC3_LENGTH, NodeType.MUSIC, NodeType.SPEAKER_PLAY)) {
             reject(narration(List.of(new Node("op", type.id, 0), TARGET), List.of()));
         }
