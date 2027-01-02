@@ -278,7 +278,7 @@ final class TutorialCanvas {
     Pt pinCenter(Port port, boolean input) {
         var pin = (input ? inputs : outputs).get(port);
         Pt edge = input ? input(port) : output(port);
-        if (input && TutorialGraphs.coordinateInputs(pin.node)) {
+        if (input && TutorialGraphs.panelInputs(pin.node)) {
             int top = EditAreaGeometry.editAreaTop(pin.node, zoom);
             return new Pt(ScreenTransform.nodeX(this::screenX, pin.node) + ScreenTransform.px(EditAreaGeometry.paramPinX() * zoom),
                 ScreenTransform.nodeY(this::screenY, pin.node) + ScreenTransform.px((EditAreaGeometry.rowY(top, pin.row) + 8) * zoom));
@@ -549,7 +549,7 @@ final class TutorialCanvas {
             // Paint guidance behind the nodes so it cannot overlap pin labels at small zoom levels.
             boolean busSource = focus != null && outputs.get(focus).node.type == NodeType.BUS_IN;
             boolean panelTarget = target != null && (inputs.get(target).node.type == NodeType.BUS_OUT
-                || TutorialGraphs.coordinateInputs(inputs.get(target).node));
+                || TutorialGraphs.panelInputs(inputs.get(target).node));
             int tint = dragging() && target != null && lesson.source(target) != null
                 && !lesson.canReplace(pending, target) ? NodeRenderer.ERR() : NodeRenderer.CWD();
             if (focus != null && !busSource) highlight(g, output(focus), NodeRenderer.CWD());

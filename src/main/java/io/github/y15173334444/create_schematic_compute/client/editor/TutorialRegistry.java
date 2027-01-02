@@ -95,6 +95,9 @@ public final class TutorialRegistry {
             case ENCAP_OUTPUT -> EncapTutorials.OUTPUT;
             case TARGET_OUT -> InputTutorials.course(type);
             case TX_OUT -> SwitchTutorials.TX_OUT;
+            case MOVE, ROTATE, WAIT -> TimingTutorials.course(type);
+            case CLUTCH -> GearboxTutorials.CLUTCH;
+            case ENCODER -> GearboxTutorials.ENCODER;
             default -> null;
         };
     }

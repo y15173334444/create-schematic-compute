@@ -30,7 +30,8 @@ final class TimingTutorials {
     private static final Map<NodeType, TimingTutorials> LESSONS = new EnumMap<>(NodeType.class);
 
     static {
-        for (var type : List.of(DELAY, LATCH, T_FLIPFLOP, PULSE_EXTEND, LOOP, FUSE, ACCUMULATOR, INTEGRATOR))
+        for (var type : List.of(DELAY, LATCH, T_FLIPFLOP, PULSE_EXTEND, LOOP, FUSE, ACCUMULATOR, INTEGRATOR,
+                MOVE, ROTATE, WAIT))
             LESSONS.put(type, new TimingTutorials(type));
     }
 
@@ -67,7 +68,10 @@ final class TimingTutorials {
         script = new ControlTutorialScript(type);
         clock = type == INTEGRATOR ? RESET : PAIR;
         Panel panel = switch (type) {
-            case DELAY, PULSE_EXTEND -> script.panel(script.adjust("ticks", 3));
+            case DELAY, PULSE_EXTEND, WAIT -> script.panel(script.adjust("ticks", 3));
+            case MOVE -> script.panel(script.adjust("meters", 1));
+            case ROTATE -> script.panelWithRetry(script.line("retry").dialogue(),
+                script.adjust("degrees", 90), script.adjust("rev", 1));
             case LATCH, T_FLIPFLOP -> script.panel(script.adjust("current", 1));
             case LOOP -> script.panel(script.adjust("count", 2), script.adjust("interval", 3));
             case FUSE -> script.panel(script.adjust("cooldown", 3));
@@ -110,6 +114,10 @@ final class TimingTutorials {
             case INTEGRATOR -> integrator(scenes);
             // 左侧常量恒为 1，中间循环的时钟在第 2、4 拍为 1。每种接法均从新图起算。
             // The left source stays high. The middle clock fires on ticks 2 and 4. Start each route fresh.
+            // 空队起步。移动耗两拍，转动与等待各三拍。完成信号在下一次求值出现。
+            // Start empty. Move takes two ticks, Rotate and Wait take three. Done appears one evaluation later.
+            case MOVE -> pair(scenes, "00010100", "00100000");
+            case ROTATE, WAIT -> pair(scenes, "00001001", "00010000");
             case DELAY -> pair(scenes, "00001010", "01111111");
             case T_FLIPFLOP -> pair(scenes, "10011111", "11111111");
             case PULSE_EXTEND -> pair(scenes, "01111100", "11111111");

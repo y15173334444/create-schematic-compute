@@ -54,15 +54,15 @@ final class TutorialGraphs {
         };
     }
 
-    // 两门坐标课都在编辑区接参数引脚。校验、命中和高亮使用同一规则。
-    // Both coordinate lessons wire panel parameters. Validation, hit testing and highlighting agree.
-    static boolean coordinateInputs(GraphNode node) {
-        return node.type == NodeType.DIRECTION || node.type == NodeType.POSITION;
+    // 两门坐标课和离合课的输入全部位于编辑区。运动指令课只接节点体的触发口。
+    // Coordinates and Clutch use only panel pins. Motion lessons wire only the body trigger.
+    static boolean panelInputs(GraphNode node) {
+        return node.type == NodeType.DIRECTION || node.type == NodeType.POSITION || node.type == NodeType.CLUTCH;
     }
 
     static int visibleInputs(GraphNode node) {
         if (node.type == NodeType.BUS_OUT) return node.bandCount();
-        return coordinateInputs(node) ? node.inputs() : node.functionalInputs();
+        return panelInputs(node) ? node.inputs() : node.functionalInputs();
     }
 
     static int visibleOutputs(GraphNode node) {

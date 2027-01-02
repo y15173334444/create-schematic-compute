@@ -3,6 +3,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
+import io.github.y15173334444.create_schematic_compute.graph.NodeCategory;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -102,7 +103,8 @@ final class TutorialController {
     static TutorialHold.Target resolve(boolean library, int id, NodeType type, String customId, Predicate<NodeType> filter) {
         if ((type == NodeType.SPEED_CTRL || type == NodeType.TX_OUT || type == NodeType.POSITION
                 || InputTutorials.course(type) != null || DisplayTutorials.course(type) != null
-                || type == NodeType.ENCAPSULATION || NodeAdmission.isEncapsulationPort(type))
+                || type == NodeType.ENCAPSULATION || NodeAdmission.isEncapsulationPort(type)
+                || NodeCategory.of(type) == NodeCategory.GEARBOX)
                 && (filter == null || !filter.test(type))) return null;
         return resolve(library, id, type, customId);
     }

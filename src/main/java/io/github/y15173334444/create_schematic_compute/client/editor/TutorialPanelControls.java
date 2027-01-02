@@ -49,9 +49,15 @@ final class TutorialPanelControls {
         if (spec == null) {
             switch (node.type) {
                 case PID, PID_POWER, CLAMP, MAP, DELAY, PULSE_EXTEND, LOOP, FUSE, ROUND, DIRECTION,
-                        POSITION, ACCUMULATOR, INTEGRATOR -> {
+                        POSITION, ACCUMULATOR, INTEGRATOR, WAIT, CLUTCH -> {
                     for (int i = 0; i < node.type.editableParamCount(); i++)
                         controls.put(node.type.paramNames[i], new Control(i, i, null, null, true));
+                }
+                // 行程是数值框，反转是独立按钮，不占第二个参数引脚。
+                // Travel is numeric. Reverse is a separate button with no parameter pin.
+                case MOVE, ROTATE -> {
+                    controls.put(node.type.paramNames[0], new Control(0, 0, null, null, true));
+                    controls.put("rev", new Control(1, 1, null, null));
                 }
                 // 图像三行数字框不带参数引脚，后两行切换方向。俯仰梯只有两行步进器。
                 // The three image fields have no pins and precede two toggles. Both ladder rows are steppers.

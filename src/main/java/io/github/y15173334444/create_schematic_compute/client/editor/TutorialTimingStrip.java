@@ -59,13 +59,15 @@ final class TutorialTimingStrip {
         g.fill(table.x(), table.y(), table.right(), table.y() + rowHeight, opaque(t.panelHeader()));
         cell(g, font, labels, 0, text("timing.tick"), t.textMuted());
         if (active) {
+            boolean command = type == NodeType.MOVE || type == NodeType.ROTATE || type == NodeType.WAIT;
             for (int i = 0; i < type.inputs; i++) {
                 // 清零引脚的双语全名比行标题宽。 / Use a short reset label in the narrow gutter.
-                String label = type.inputs == 1 ? text("timing.input")
+                String label = type.inputs == 1 && !command ? text("timing.input")
                     : i == 2 ? text("timing.clear") : I18n.get(type.inputLabel(i));
                 cell(g, font, labels, i + 1, label, t.text());
             }
-            cell(g, font, labels, rows, text("timing.output"), t.accentBright());
+            String output = command ? I18n.get(type.outputLabel(0)) : text("timing.output");
+            cell(g, font, labels, rows, output, t.accentBright());
         } else {
             cell(g, font, labels, 1, text("timing.constant"), t.text());
             cell(g, font, labels, 2, "clk", t.accentBright());
