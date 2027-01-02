@@ -7,7 +7,8 @@
 > ✅ 2026-12-31 [v31 控制骨架](starry-night-control-rig.md)已接入。17 条控制通道复用 v30 美术定稿，支持离线采样和模拟面捕。<br>
 > ✅ 2026-12-31 定稿已更新至 v30。新增跟线、点头和纠错动作，精修倾听与好奇，保留六条对话转场。[实机验收](#练习动作与实机验收)已通过。<br>
 > ✅ [游戏内交互设计](node-tutorial-design.md)已定稿，涵盖首次登场、右侧教程栏、临时示例图和练习反馈。<br>
-> ✅ 开发版本内置 92 课，覆盖[节点指南第 4–95 项](node-guide.md#4-加法--add)，支持[附属为自有节点注册教程](addon-node-kit-plan.md#14-附属节点教程)。在普通节点图编辑器中悬停画布节点或常驻库磁贴，长按 `W` 进入。<br>
+> ✅ 开发版本内置 93 课，覆盖[节点指南第 4–96 项](node-guide.md#4-加法--add)，支持[附属为自有节点注册教程](addon-node-kit-plan.md#14-附属节点教程)。在普通节点图编辑器中悬停画布节点或常驻库磁贴，长按 `W` 进入。<br>
+> 🔶 2027-01-02 [曲目课](#曲目自动化验证)已通过自动化测试，待客户端验收。[循环设置差异](#曲目循环设置差异)单独跟进。<br>
 > 🔶 2027-01-02 [应力状态与转速两课](#应力状态与转速自动化验证)已通过自动化测试，待客户端验收。<br>
 > 🔶 2027-01-02 [注释课](#注释自动化验证)已通过自动化测试，待客户端验收。<br>
 > 🔶 2027-01-02 [继电器 A 与继电器 B 两课](#继电器-a-与继电器-b-自动化验证)已通过自动化测试，待客户端验收。<br>
@@ -47,6 +48,20 @@
 游戏中的 `entrance.full` 播到第 156 帧（6.5 秒）收翼，随后由当前课程接管动作。工程中最后 5 秒的旧倾听仅用于原始登场预览。
 
 对话切换时，洛星遥从上一帧实际显示的姿势开始，用 0.25 秒过渡到正在播放的新片段。混合占用片段开头的 6 帧时间，六条转场仍保持原时长。例如在好奇的偏头动作中途切换到讲解时，头颈会从当前角度逐渐转回。打开对话记录会暂停动作，返回后从原进度继续。
+
+### 曲目自动化验证
+
+2027-01-02，[指南第 96 项](node-guide.md#96-曲目--music)加入双语讲解、静音演示和可选练习。先选「高电平持续播放」，保留「继续播放」，再把「完成」接到信号探针。[五拍样本](node-tutorial-design.md#曲目)对照第 2 拍暂停和第 4 拍自然结束。
+
+- ✅ [逐拍求值](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/MusicTutorialTest.java)用 `GraphEvaluator` 逐拍核对主图和封装子图副本的四路输出、对照表与探针历史。测试副本用静音层标记曲长，两张图的音频事件列表始终为空。
+- ✅ [操作练习](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/MusicTutorialInteractionTest.java)在 320×240 和 854×480 下检查模式选择、四路试接、删线重试、音频误接提示和重播。[对照表](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialProbeTableTest.java)检查五拍布局和落线前后的引脚位置。
+- ✅ [课程入口](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialRegistryTest.java)核对 12 种设备的画布和常驻库入口，只有功放电脑能进入，附属课仍不能用曲目作为辅助节点。[屏幕输入](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialScreenTest.java)确认手调不会改动原节点，主图和封装子图的接线练习保留原曲目、连线、探针历史、冻结状态和视角。
+- ✅ 610 项教程测试全部通过。全量共 3,029 项，3,004 项通过，0 项失败。本机缺少 Cargo，25 项原生公式测试跳过。运行包、源码包和 Javadoc 构建完成。中英文各新增 36 个教程译键，各有 2,378 个。93 课的注册顺序与指南第 4–96 项一致。
+- 🔶 未启动客户端。待在中英文小窗口下复核按钮位置、探针接线、读数和提示，确认全程静音，退出后原图与曲目保持不变。
+
+### 曲目循环设置差异
+
+🔶 **独立待办。** 普通编辑区的「循环」按钮由 [EditPanel](../src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/EditPanel.java) 读取 `params[0]`。[GraphEditAreaClicks](../src/main/java/io/github/y15173334444/create_schematic_compute/client/editor/GraphEditAreaClicks.java) 点击后发送 `SET_PARAM`，[OpExecutor](../src/main/java/io/github/y15173334444/create_schematic_compute/graph/OpExecutor.java) 只改该参数。实际播放到曲尾时，[MusicTransport.advance](../src/main/java/io/github/y15173334444/create_schematic_compute/graph/MusicTransport.java) 依据 NBS 曲目的 `song.loop` 决定是否回绕。两者可能不一致。本课只使用非循环样本，不改动实际播放逻辑。
 
 ### 应力状态与转速自动化验证
 

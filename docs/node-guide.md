@@ -1455,11 +1455,11 @@ Reads this block’s actual speed in RPM. Negative values indicate reverse rotat
 
 **说明（中文）**
 
-曲目宿主：NBS 曲目数据住节点上；输出音频（类型化音源）、playing/tick/seconds 状态与非循环播到尾的 done 脉冲。播放编辑区三个设置：输入激活——「高电平持续播放」（上升沿激活、拉低即停且播放头保留）或「上升沿开始播放」（默认，沿触发、拉低不停）；播放——「从头播放」（每次激活回曲首）或「继续播放」（默认，从播放头续播、曲尾回绕照旧）；循环开关。seek 值变化即当帧快照跳转；stop 上升沿即停。双击节点打开 NBS 钢琴卷帘编辑器。
+双击功放电脑中的「曲目」打开 NBS 钢琴卷帘。默认使用「上升沿开始播放」，拉低「播放」输入不会中断播放。选「高电平持续播放」后，拉低即停并保留位置。再次拉高时，默认「继续播放」从当前位置续播，已到曲尾则回到曲首。「从头播放」每次都从曲首开始。「停止」上升沿即停。「跳转」按 NBS 刻四舍五入，取整结果变化时才跳转。除音频外，还输出「播放中」、当前位置的「刻」和「秒」。非循环播放到曲尾时，「完成」只输出一拍 1。长按 W 可静音练习。
 
 **Description (English)**
 
-Song host: NBS track data lives on the node; outputs audio (typed source), playing / tick / seconds status and a done pulse at the end of a non-looping play-through. The playback edit panel has three settings: input activation — Level Play (a rising edge activates, falling stops and keeps the head) or Edge Start (default; falling is ignored); playback — From Start (every activation rewinds) or Resume (default; continues from the head, end-wrap as before); and the loop toggle. seek jumps whenever its value changes; the stop rising edge halts. Double-click opens the NBS piano-roll editor.
+Double-click Music on an Amplifier Computer to open the NBS piano roll. With Edge Start (default), playback starts when play rises and continues when it falls. Level Play stops on a falling edge and keeps the position. When play rises again, Resume (default) continues from there or starts over if the track has ended. From Start always rewinds. A rising edge on stop halts playback. The node rounds “seek” to the nearest NBS tick and jumps only when the rounded value changes. Outputs include audio, playback status (“playing”) and position (“tick” and “seconds”). When a non-looping track ends, “done” reads 1 for one game tick. Hold W for a silent lesson.
 
 ---
 

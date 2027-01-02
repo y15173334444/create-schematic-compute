@@ -594,7 +594,7 @@ You can use either relay in the Blueprint Computer, Program Computer, CNC Gearbo
 
 | Node / 节点 | Description / 说明 |
 |-------------|-------------------|
-| Music / 曲目 | Song host + transport: NBS playback, loop, play/stop, activation & start policy / 曲目宿主+传输：NBS 播放、循环、起停、输入激活×起播策略 |
+| Music / 曲目 | On an Amplifier Computer, double-click Music to edit an NBS track. [Try the silent lesson](docs/node-tutorial-design.md#曲目) to see when “done” pulses. / 在功放电脑上双击「曲目」可编辑 NBS 曲目。在[静音练习](docs/node-tutorial-design.md#曲目)中观察「完成」何时发出脉冲。 |
 | Amplifier / 功放 | Gain 0-4 plus a dynamics curve (note loudness → output level) / 增益 0-4 + 力度曲线（音符力度→输出力度） |
 | Wave Shaper / 波形整形 | Per-sample shaping curve; identity curve = true bypass / 逐采样整形曲线；恒等曲线 = 真旁路 |
 | Audio Output / 音频输出 | Publish audio to a named band / 发布音频到命名频段 |
@@ -655,7 +655,7 @@ In the regular editor, select nodes and press `C` to draw a comment box around t
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
-| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 92 built-in lessons ([Node Guide entries 4–95](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 92 门内置课程（[节点指南第 4–95 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
+| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 93 built-in lessons ([Node Guide entries 4–96](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 93 门内置课程（[节点指南第 4–96 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |
