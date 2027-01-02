@@ -966,7 +966,8 @@ public class NodeRenderer {
         // The MLE stores anchorX/Y (MLE-relative caret bottom) during renderWidget.
         // C=5.5: 自动补全候选框 — 屏幕空间渲染，支持缩放感知。
         // MLE 在 renderWidget 中存储 anchorX/Y（MLE 相对光标底部位置）。
-        if (editing) {
+        // 教程在自己的裁剪区内绘制候选框。 / The tutorial positions suggestions within its own viewport.
+        if (editing && (graph == null || !graph.isIsolatedPreview())) {
             // editSt / editLocalY 已在框体段同源算出 / computed at the frame section
             if (editSt != null) {
                 for (var f : editSt.fields) {

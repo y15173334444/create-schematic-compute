@@ -8,6 +8,7 @@ import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
@@ -561,7 +562,8 @@ public class MultiLineEditBox extends EditBox {
         char atCursor = text.charAt(cursor - 1);
         if (atCursor == '@') {
             var cand = java.util.List.of(
-                new FormulaSuggestPopup.Candidate("@output", "declare output", "@output "));
+                new FormulaSuggestPopup.Candidate("@output",
+                    I18n.get("gui.create_schematic_compute.formula.suggest.output"), "@output "));
             int cl = getCursorLine();
             int ls = getLineStart(cl);
             int x = Math.round(2 + TextRuler.width(font, getValue().substring(ls, getCursorPosition())));

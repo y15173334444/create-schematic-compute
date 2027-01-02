@@ -166,7 +166,7 @@ final class TutorialController {
         if (keys.contains(key) || key == GLFW.GLFW_KEY_W && hold.held()) return true;
         if (!active()) return false;
         keys.add(key);
-        if (key == GLFW.GLFW_KEY_ESCAPE || overlay.key(key, mods)) close();
+        if (overlay.key(key, mods)) close();
         return true;
     }
 

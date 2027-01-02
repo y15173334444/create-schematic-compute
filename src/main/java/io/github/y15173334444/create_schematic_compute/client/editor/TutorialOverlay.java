@@ -307,6 +307,10 @@ final class TutorialOverlay {
     }
 
     boolean key(int key, int mods) {
+        // 公式练习优先收起候选框。其他阶段仍由 Esc 直接退出。
+        // Give formula suggestions first refusal on Escape. Elsewhere it exits immediately.
+        if (key == GLFW.GLFW_KEY_ESCAPE)
+            return entrance != null || history || !lesson.writingFormula() || !canvas.panelKey(key, mods, lesson);
         if (entrance != null || history) return false;
         if (lesson.phase() == PANEL_PRACTICE && canvas.panelKey(key, mods, lesson)) {
             syncLine();

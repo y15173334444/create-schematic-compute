@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute.client;
 
 import io.github.y15173334444.create_schematic_compute.graph.FormulaParser;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import net.minecraft.client.resources.language.I18n;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -37,8 +38,8 @@ public class FormulaCompletion {
         result.add(new FormulaSuggestPopup.Candidate("while", "(cond) { … }", "while () {"));
         result.add(new FormulaSuggestPopup.Candidate("if", "(cond) { … }", "if () {"));
         result.add(new FormulaSuggestPopup.Candidate("else", "{ … }", "else {"));
-        result.add(new FormulaSuggestPopup.Candidate("break", "退出循环", "break"));
-        result.add(new FormulaSuggestPopup.Candidate("continue", "跳到下一轮", "continue"));
+        result.add(new FormulaSuggestPopup.Candidate("break", I18n.get("gui.create_schematic_compute.formula.suggest.break"), "break"));
+        result.add(new FormulaSuggestPopup.Candidate("continue", I18n.get("gui.create_schematic_compute.formula.suggest.continue"), "continue"));
 
         // 3) Known identifiers from the current text (via tokenize).
         //    Only suggest variables that actually appear right now.
@@ -58,7 +59,7 @@ public class FormulaCompletion {
                     if (seen.add(n) && FormulaParser.isValidIdentifier(n)) {
                         // Mark as "input" only if the parsed script recognizes it as an external variable /
                         // 仅在解析脚本将其识别为外部变量时标记 "input"
-                        String hint = inputVarSet.contains(n) ? "input" : null;
+                        String hint = inputVarSet.contains(n) ? I18n.get("gui.create_schematic_compute.formula.suggest.input") : null;
                         result.add(new FormulaSuggestPopup.Candidate(n, hint, n));
                     }
                 }

@@ -16,10 +16,11 @@ import static io.github.y15173334444.create_schematic_compute.api.client.NodeTut
  *  Check script structure and named pins without executing the learner's code. */
 final class FormulaTutorial {
     private static final String LINE = TutorialUi.PREFIX + "line.formula.";
-    private static final String ASSIGN = "gap = goal - now";
+    static final String ASSIGN = "gap = goal - now";
     static final String SCRIPT = ASSIGN + "\n@output gap";
     static final Node TARGET = new Node(NodeType.FORMULA.id, NodeType.FORMULA.id, 0);
-    static final List<Line> SETUP = List.of(line("open"), line("default"), line("assign"), line("declare"), line("ready"));
+    static final List<Line> SETUP = List.of(line("open"), line("default"), line("assign"),
+        line("declare"), line("complete"), line("ready"));
     static final Line INVITE = line("write_invite"), TASK = line("write"), SUCCESS = line("written");
     static final NodeTutorial COURSE = course();
 
@@ -29,11 +30,17 @@ final class FormulaTutorial {
         return new Line(LINE + key, TutorialUi.PREFIX + "formula." + key);
     }
 
-    // 每次只显示完整的语句，避免输入半个名字时引脚与诊断反复跳动。
-    // Reveal whole statements so partial identifiers never cause pin or diagnostic flicker.
-    static String demo(int step, double progress, String original) {
-        int completed = step + (progress >= .35 ? 1 : 0);
-        return completed < 2 ? original : completed == 2 ? ASSIGN : SCRIPT;
+    enum Frame { DEFAULT, ASSIGNMENT, AT, DECLARATION, PREFIX, FINISHED }
+
+    // 每次先留出读候选的时间，再按 Tab。跳帧或重播时也能还原到同一状态。
+    // Let the learner read each suggestion before Tab. Seeking and replay use the same frames.
+    static Frame demo(int step, double progress) {
+        return switch (step) {
+            case 0 -> Frame.DEFAULT;
+            case 1 -> progress < .35 ? Frame.DEFAULT : Frame.ASSIGNMENT;
+            case 2 -> progress < .7 ? Frame.AT : Frame.DECLARATION;
+            default -> progress < .7 ? Frame.PREFIX : Frame.FINISHED;
+        };
     }
 
     static void update(GraphNode node, String source) {

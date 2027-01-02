@@ -2,22 +2,20 @@ package io.github.y15173334444.create_schematic_compute.client;
 
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.util.Mth;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Predicate;
 
 /**
  * A lightweight suggestion dropdown rendered as an overlay near the caret
  * in {@link MultiLineEditBox}.  Owned by the edit box, rendered by the
- * parent {@code NodeRenderer} at z-layer C=5.5 (after all pins).
+ * parent {@code NodeRenderer} or the tutorial canvas after all pins.
  *
  * <p>Each candidate carries a display name, an optional grey signature hint,
  * and the text that should be inserted upon acceptance.</p>
  *
  * 轻量级建议下拉框，作为覆盖层渲染在 {@link MultiLineEditBox} 的光标附近。
- * 由编辑框持有，由父级 {@code NodeRenderer} 在 z 层 C=5.5（所有引脚之后）渲染。
+ * 编辑框持有候选框，由 {@code NodeRenderer} 或教程画布在所有引脚之后绘制。
  *
  * <p>每个候选项携带显示名称、可选灰色签名提示以及接受后应插入的文本。</p>
  */
@@ -28,6 +26,7 @@ public class FormulaSuggestPopup {
 
     private final List<Candidate> candidates = new ArrayList<>();
     private int selected = 0;
+    private int firstVisible;
     private boolean visible = false;
 
     /** Anchor position (in the edit box's local coordinate space).
@@ -54,6 +53,7 @@ public class FormulaSuggestPopup {
         this.candidates.clear();
         if (list != null) this.candidates.addAll(list);
         this.selected = 0;
+        firstVisible = renderedW = renderedH = 0;
         this.visible = !this.candidates.isEmpty();
     }
 
@@ -78,6 +78,12 @@ public class FormulaSuggestPopup {
 
     // ── Mouse click / 鼠标点击 ──
 
+    /** Hit test in GUI coordinates. / 用界面坐标判断是否指向候选框。 */
+    public boolean contains(double x, double y) {
+        return isVisible() && x >= renderedX && x < renderedX + renderedW
+            && y >= renderedY && y < renderedY + renderedH;
+    }
+
     /**
      * Handle a mouse click.  If the click falls on a popup item, select it,
      * accept it, and return the insert text.  Returns null if the click is
@@ -87,11 +93,10 @@ public class FormulaSuggestPopup {
      * 如果点击在弹出框外或弹出框不可见，返回 null。
      */
     public String mouseClicked(int mx, int my) {
-        if (!isVisible()) return null;
-        int x = renderedX, y = renderedY;
-        if (mx < x || mx > x + renderedW || my < y || my > y + renderedH) return null;
-        int relY = my - y - PAD_Y;
-        int idx = relY / ITEM_H;
+        if (!contains(mx, my)) return null;
+        int relY = my - renderedY - PAD_Y;
+        if (relY < 0 || relY >= renderedH - 2 * PAD_Y) return null;
+        int idx = firstVisible + relY / ITEM_H;
         if (idx >= 0 && idx < candidates.size()) {
             selected = idx;
             return acceptSelected();
@@ -143,6 +148,29 @@ public class FormulaSuggestPopup {
     private static final int PAD_X = 6;     // horizontal padding / 水平内边距
     private static final int PAD_Y = 2;     // vertical padding / 垂直内边距
 
+    /** 在受限画布内用屏幕像素绘制，折行、缩放后仍按同一组行坐标命中。
+     *  Use screen pixels in a bounded canvas so drawing and clicks agree at any zoom. */
+    public void renderNearCaret(GuiGraphics g, Font font, int caretX, int caretTop, int caretBottom,
+                                int left, int top, int right, int bottom) {
+        renderedW = renderedH = 0;
+        if (!isVisible() || right <= left || caretBottom < top || caretTop >= bottom) return;
+        int below = bottom - caretBottom, above = caretTop - top;
+        int rows = Math.min(candidates.size(), (Math.max(above, below) - 2 * PAD_Y) / ITEM_H);
+        if (rows <= 0) return;
+        int h = rows * ITEM_H + 2 * PAD_Y;
+        int w = Math.min(right - left, maxItemWidth(font, candidates));
+        int x = Math.clamp(caretX, left, right - w);
+        int y = below >= h ? caretBottom : caretTop - h;
+        firstVisible = Math.clamp(firstVisible, Math.max(0, selected - rows + 1),
+            Math.min(selected, candidates.size() - rows));
+        g.enableScissor(x, y, x + w, y + h);
+        try {
+            drawRows(g, font, x, y, w, rows);
+        } finally {
+            g.disableScissor();
+        }
+    }
+
     /**
      * Render the dropdown at the given screen-space position.
      * The caller is responsible for any pose transforms (translate + scale).
@@ -152,11 +180,13 @@ public class FormulaSuggestPopup {
      */
     public void render(GuiGraphics g, Font font, int clampedX, int clampedY, int maxWidth) {
         if (!isVisible()) return;
-        int n = candidates.size();
+        firstVisible = 0;
         int w = Math.min(maxItemWidth(font, candidates), maxWidth > 0 ? maxWidth : 200);
+        drawRows(g, font, clampedX, clampedY, w, candidates.size());
+    }
+
+    private void drawRows(GuiGraphics g, Font font, int x, int y, int w, int n) {
         int h = n * ITEM_H + PAD_Y * 2;
-        int x = clampedX;
-        int y = clampedY;
 
         // Store bounds for click detection / 存储边界用于点击检测
         renderedX = x; renderedY = y; renderedW = w; renderedH = h;
@@ -168,8 +198,8 @@ public class FormulaSuggestPopup {
         // Items / 条目
         for (int i = 0; i < n; i++) {
             int iy = y + PAD_Y + i * ITEM_H;
-            Candidate c = candidates.get(i);
-            boolean sel = (i == selected);
+            Candidate c = candidates.get(firstVisible + i);
+            boolean sel = (firstVisible + i == selected);
 
             // Selection background / 选中背景
             if (sel) g.fill(x + 1, iy, x + w - 1, iy + ITEM_H, SEL_BG);

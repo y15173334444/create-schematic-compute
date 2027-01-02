@@ -1,9 +1,12 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.client.FormulaCompletion;
 import io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox;
+import io.github.y15173334444.create_schematic_compute.client.editor.FormulaTutorial.Frame;
 import io.github.y15173334444.create_schematic_compute.client.editor.TutorialUi.Box;
 import io.github.y15173334444.create_schematic_compute.client.editor.WireGeometry.Pt;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 
@@ -17,6 +20,7 @@ import static org.lwjgl.glfw.GLFW.*;
 final class TutorialFormulaPanel extends TutorialPanelStage {
     private final String original = node.formula;
     private TutorialLesson.Phase phase;
+    private Frame frame;
     private GraphEditor.EditState state;
     private MultiLineEditBox field;
     private boolean selecting;
@@ -33,8 +37,9 @@ final class TutorialFormulaPanel extends TutorialPanelStage {
         boolean refit = phase == null || opening != expanded || next == PANEL_DEMO && phase == PANEL_RESULT;
         phase = next;
         expanded = opening;
+        if (next != PANEL_DEMO) frame = null;
         if (!expanded) replace(original);
-        else if (next == PANEL_DEMO) replace(FormulaTutorial.demo(lesson.panelStep(), lesson.demoProgress(), original));
+        else if (next == PANEL_DEMO) demonstrate(FormulaTutorial.demo(lesson.panelStep(), lesson.demoProgress()));
         else if (next == PANEL_RESULT || next == PANEL_INVITE) replace(FormulaTutorial.SCRIPT);
         else if (next == PANEL_PRACTICE) replace("");
         else if (field != null) {
@@ -44,6 +49,33 @@ final class TutorialFormulaPanel extends TutorialPanelStage {
         }
         if (refit) fit();
         return graph;
+    }
+
+    private void demonstrate(Frame next) {
+        if (frame == next) return;
+        frame = next;
+        replace(next == Frame.DEFAULT ? original : FormulaTutorial.ASSIGN);
+        if (next == Frame.DEFAULT || next == Frame.ASSIGNMENT) return;
+
+        // 用真实输入框重建第二行。半句只在框内显示，完整声明才更新引脚和诊断。
+        // Replay native completion in the field. Only commit a complete declaration to the preview pins.
+        editState();
+        field.setEditable(true);
+        field.setFocused(true);
+        field.setValue(FormulaTutorial.ASSIGN + "\n");
+        field.charTyped('@', 0);
+        if (next != Frame.AT) field.keyPressed(GLFW_KEY_TAB, 0, 0);
+        if (next == Frame.PREFIX || next == Frame.FINISHED) {
+            field.charTyped('g', 0);
+            field.charTyped('a', 0);
+        }
+        if (next == Frame.FINISHED) {
+            field.keyPressed(GLFW_KEY_TAB, 0, 0);
+            FormulaTutorial.update(node, field.getValue());
+            field.setFocused(false);
+        }
+        field.setEditable(false);
+        revealCaret();
     }
 
     private void replace(String text) {
@@ -85,6 +117,7 @@ final class TutorialFormulaPanel extends TutorialPanelStage {
         if (state == null) {
             state = NodeEditStateFactory.createIdlePreview(graph, node);
             field = (MultiLineEditBox) state.fields.getFirst();
+            field.setCompletionProvider(FormulaCompletion::candidates, node);
             if (phase == PANEL_PRACTICE) {
                 field.setEditable(true);
                 field.setFocused(true);
@@ -105,6 +138,14 @@ final class TutorialFormulaPanel extends TutorialPanelStage {
         if (phase != PANEL_DEMO && phase != PANEL_PRACTICE) return;
         var b = scriptBox();
         g.renderOutline(b.x() - 2, b.y() - 2, b.w() + 4, b.h() + 4, NodeRenderer.CWD());
+        var popup = field.getSuggestPopup();
+        if (!popup.isVisible()) return;
+        var font = Minecraft.getInstance().font;
+        int[] caret = field.getCaretLocalXY();
+        int left = px(x) + px((SCRIPT_X + caret[0]) * zoom);
+        int bottom = px(y) + px((scriptTop() + caret[1]) * zoom);
+        popup.renderNearCaret(g, font, left, bottom - px((font.lineHeight + 2) * zoom), bottom,
+            view.x(), view.y(), view.right(), view.bottom());
     }
 
     // 输入名增减会改变节点高度。换行、粘贴、缩放后仍然能看到光标。
@@ -120,9 +161,25 @@ final class TutorialFormulaPanel extends TutorialPanelStage {
     }
 
     @Override
+    void zoom(double mx, double my, double amount, boolean pinch) {
+        if (!pinch && phase == PANEL_PRACTICE && field != null && field.getSuggestPopup().contains(mx, my)) {
+            if (amount > 0) field.getSuggestPopup().moveUp();
+            else field.getSuggestPopup().moveDown();
+            return;
+        }
+        super.zoom(mx, my, amount, pinch);
+    }
+
+    @Override
     boolean pressControl(double mx, double my, TutorialLesson lesson) {
         if (phase != PANEL_PRACTICE) return false;
         editState();
+        String insert = field.getSuggestPopup().mouseClicked((int) mx, (int) my);
+        if (insert != null) {
+            field.replaceCurrentWordForPopup(insert);
+            revealCaret();
+            return true;
+        }
         // 进入练习或缩放后，鼠标事件可能先于第一次绘制。 / A click can precede drawing after a resize.
         field.setX(SCRIPT_X);
         field.setY(scriptTop());
@@ -157,6 +214,7 @@ final class TutorialFormulaPanel extends TutorialPanelStage {
     void submit(TutorialLesson lesson) {
         sync(lesson);
         if (phase != PANEL_PRACTICE) return;
+        if (field != null) field.getSuggestPopup().close();
         lesson.checkFormula(node);
         sync(lesson);
     }
@@ -171,6 +229,7 @@ final class TutorialFormulaPanel extends TutorialPanelStage {
             return true;
         }
         if (!field.isFocused()) return false;
+        if (key == GLFW_KEY_ESCAPE && !field.getSuggestPopup().isVisible()) return false;
         field.keyPressed(key, 0, mods);
         revealCaret();
         return true;
