@@ -16,8 +16,8 @@ import java.util.StringJoiner;
 
 import static io.github.y15173334444.create_schematic_compute.graph.NodeType.*;
 
-/** 用信号探针观察输入、分割、雷达目标与调试波形。每路输出各有一段预设波形，接错也能查看。
- *  Probe lessons for inputs, Split, radar targets and debug waveforms. Every output, including distractors, has a scripted trace. */
+/** 用信号探针观察输入、分割、雷达目标、调试波形和动力读数。每路输出各有一段预设波形，接错也能查看。
+ *  Probe lessons for inputs, Split, radar, debug and kinetic readings. Every output has a scripted trace. */
 final class InputTutorials {
     static final Node PROBE = new Node("probe", DEBUG_PROBE.id, 1);
     static final Port IN = new Port(PROBE.key(), "float:0");
@@ -48,6 +48,7 @@ final class InputTutorials {
         registerSplit();
         registerTargetOutput();
         registerDebugSignals();
+        registerKineticReadings();
     }
 
     private static void registerViews(Trace pitchDelta, Trace yawDelta) {
@@ -130,6 +131,25 @@ final class InputTutorials {
         for (int i = 0; i < rows.length; i++) probe.compare(i, "tick", i, rows);
     }
 
+    private static void registerKineticReadings() {
+        // 同一组宿主采样。第 1 拍无网络，第 3 拍满载仍转，第 4 拍过载停转，第 5 拍恢复后反转。
+        // Shared host samples. Offline at tick 1, turning at capacity on 3, stalled on 4, reversed on 5.
+        var capacity = new Trace("SU", 0, 256, 256, 256, 256);
+        var ratio = new Trace("", 0, .25f, 1, 1.25f, .5f);
+        var used = new Trace("SU", 0, 64, 256, 320, 128);
+        var unused = new Trace("", 0, .75f, 0, 0, .5f);
+        var left = new Trace("SU", 0, 192, 0, 0, 128);
+        var rpm = new Trace("RPM", 0, 64, 64, 0, -64);
+
+        // 容量只提供对照，后四行才对应应力引脚。 / Capacity is context. Only the last four rows are pins.
+        var stress = register(STRESS, 3, ratio, used, unused, left);
+        var load = ratio.row("ratio");
+        var rows = new Row[]{capacity.row("capacity"), load, used.row("used"),
+            unused.row("unused"), left.row("left")};
+        for (int pin = 0; pin < rows.length - 1; pin++) stress.compare(pin, "tick", pin + 1, rows);
+        register(RPM, 0, rpm).compare(0, "tick", 1, load, rpm.row("rpm"));
+    }
+
     record Row(String name, List<String> cells) {}
     record Comparison(String heading, List<Row> rows, int selected) {}
 
@@ -146,7 +166,7 @@ final class InputTutorials {
 
         // 读数压缩连续相同值，探针保留全部采样。 / Collapse repeated values in the caption only.
         String readout(boolean degrees) {
-            var text = new StringJoiner(" → ", label + "  ", "");
+            var text = new StringJoiner(" → ", label.isEmpty() ? "" : label + "  ", "");
             float previous = Float.NaN;
             for (float value : values) {
                 if (value == previous) continue;

@@ -102,6 +102,7 @@ public final class TutorialRegistry {
             case RELAY_A -> SwitchTutorials.RELAY_A;
             case RELAY_B -> SwitchTutorials.RELAY_B;
             case COMMENT -> CommentTutorial.COURSE;
+            case STRESS, RPM -> InputTutorials.course(type);
             default -> null;
         };
     }
