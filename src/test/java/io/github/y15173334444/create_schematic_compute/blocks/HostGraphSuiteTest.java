@@ -263,11 +263,13 @@ class HostGraphSuiteTest {
         HostGraphs.bind(owner,
             HostGraphType.of("mod_a:calc",
                 HostAdmission.ofExcluding(HostAdmission.of(HostCategory.CUSTOM, HostCategory.VALUES).categories(),
-                    "add"),
+                    "add", "audio_out"),
                 HostGraphType.EvalVariant.BASIC),
             behavior);
         var resolved = GraphBlockEntities.resolve(owner);
         var allowance = resolved.nodeAllowance();
+        assertEquals(java.util.Set.of(NodeType.ADD), allowance.exclusions(),
+            "obsolete exclusions in an addon declaration are harmless");
         assertTrue(allowance.allows(NodeType.CONST), "VALUES admits CONST");
         assertFalse(allowance.allows(NodeType.ADD), "the excluded add node refuses");
         assertTrue(allowance.allows(NodeType.CUSTOM),

@@ -69,12 +69,44 @@ class ArSettingsGuideKeysTest {
         guide.click(25, 60, 10, 840, 152);
         guide.wheel(830, 80, -1, 10, 840);
         var detail = guide.capturePanel();
-        assertEquals(NodeType.CONST.ordinal(), detail.getInt("target"));
+        assertEquals(NodeType.CONST.legacyOrdinal(), detail.getInt("target"));
         assertEquals(12, detail.getInt("detail"));
         detail.putBoolean("sample", true);
         viewer.applyPanel(detail);
         viewer.wheel(830, 80, -1, 10, 840);
         assertEquals(detail, viewer.capturePanel());
+    }
+
+    @Test
+    void guideKeepsExistingNumbersAndIgnoresTheRetiredRowAndDetail() {
+        assertEquals(98, NodeType.WSHAPE.legacyOrdinal());
+        assertNull(NodeType.byOrdinalSafe(99));
+        assertEquals(NodeType.CHANNEL, NodeType.byOrdinalSafe(100));
+        assertEquals(NodeType.SPEAKER_PLAY, NodeType.byOrdinalSafe(101));
+        assertEquals(NodeType.VEC3_NORMALIZE, NodeType.byOrdinalSafe(112));
+        for (var type : NodeType.values()) assertSame(type, NodeType.byOrdinalSafe(type.legacyOrdinal()));
+
+        var viewer = new EditorSettingsGuideTab(new Host(), () -> fail("unexpected replay"));
+        var page = new CompoundTag();
+        var rows = new ListTag();
+        for (int id : new int[]{99, 100, 112}) {
+            var row = new CompoundTag();
+            row.putInt("item", id);
+            rows.add(row);
+        }
+        page.put("rows", rows);
+        page.putInt("total", rows.size());
+        page.putInt("target", 101);
+        viewer.applyPanel(page);
+        var visible = viewer.capturePanel();
+        assertEquals(101, visible.getInt("target"));
+        var items = visible.getList("rows", Tag.TAG_COMPOUND);
+        assertEquals(2, items.size());
+        assertEquals(100, items.getCompound(0).getInt("item"));
+        assertEquals(112, items.getCompound(1).getInt("item"));
+        page.putInt("target", 99);
+        viewer.applyPanel(page);
+        assertFalse(viewer.capturePanel().contains("target"));
     }
 
     @Test

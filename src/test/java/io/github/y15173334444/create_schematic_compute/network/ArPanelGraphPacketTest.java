@@ -5,9 +5,15 @@ import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Random;
@@ -39,6 +45,25 @@ class ArPanelGraphPacketTest {
         assertEquals(snapshot.flipflops(), copy.flipflops());
         assertEquals(snapshot.subFlipflops(), copy.subFlipflops());
         assertTrue(copy.running());
+    }
+
+    @Test
+    void oldSpeakerAndAmplifierSnapshotsSkipOnlyTheRetiredExclusion() throws IOException {
+        for (var allowance : java.util.List.of(BlockNodeAllowances.AMPLIFIER, BlockNodeAllowances.SPEAKER)) {
+            var snapshot = new ArPanelGraphSnapshot(new NodeGraph(), false, "test:host", allowance, Map.of(), Map.of());
+            var root = NbtIo.readCompressed(new ByteArrayInputStream(snapshot.encode(null)),
+                    NbtAccounter.create(ArPanelGraphSnapshot.NBT_BUDGET));
+            var exclusions = root.getList("exclusions", Tag.TAG_STRING);
+            exclusions.add(StringTag.valueOf("AUDIO_OUT"));
+            var bytes = new ByteArrayOutputStream();
+            NbtIo.writeCompressed(root, bytes);
+            assertEquals(allowance, ArPanelGraphSnapshot.decode(bytes.toByteArray(), null).allowance());
+
+            exclusions.add(StringTag.valueOf("NO_SUCH_NODE"));
+            bytes.reset();
+            NbtIo.writeCompressed(root, bytes);
+            assertThrows(IllegalArgumentException.class, () -> ArPanelGraphSnapshot.decode(bytes.toByteArray(), null));
+        }
     }
 
     @Test
