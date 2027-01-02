@@ -25,7 +25,7 @@ final class TutorialProbeTable {
     }
 
     Comparison current(TutorialLesson lesson) {
-        Port from = lesson.source(InputTutorials.IN);
+        Port from = lesson.source(InputTutorials.probeInput(lesson.course()));
         return from == null ? null : comparisons.get(from);
     }
 

@@ -27,6 +27,7 @@ final class TutorialPanelView extends TutorialPanelStage {
 
     TutorialPanelView(Screen screen, NodeTutorial course) {
         super(screen, course.nodes().stream().filter(n -> n.key().equals(course.target())).findFirst().orElseThrow());
+        InputTutorials.configure(course, node);
         panel = course.panel();
         defaults = node.params.clone();
         controls = new TutorialPanelControls(node);

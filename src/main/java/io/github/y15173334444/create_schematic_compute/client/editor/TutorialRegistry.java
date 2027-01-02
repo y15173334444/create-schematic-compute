@@ -98,6 +98,7 @@ public final class TutorialRegistry {
             case MOVE, ROTATE, WAIT -> TimingTutorials.course(type);
             case CLUTCH -> GearboxTutorials.CLUTCH;
             case ENCODER -> GearboxTutorials.ENCODER;
+            case DEBUG_SIGNAL_GEN, DEBUG_PROBE -> InputTutorials.course(type);
             default -> null;
         };
     }

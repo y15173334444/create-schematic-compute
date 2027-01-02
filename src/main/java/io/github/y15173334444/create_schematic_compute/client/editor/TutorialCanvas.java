@@ -87,7 +87,7 @@ final class TutorialCanvas {
         outputLink = course == EncapTutorials.OUTPUT ? new TutorialEncapLink(graph) : null;
         // 输入节点在左，读数和结果高亮跟随右侧探针。 / Input sources sit on the left, results at the right-hand probe.
         readoutNode = InputTutorials.contains(course) || course == EncapTutorials.BOX
-            ? nodes.get(InputTutorials.PROBE.key()) : subject;
+            ? nodes.get(InputTutorials.probeInput(course).node()) : subject;
         probeTable = InputTutorials.table(course);
         TutorialGraphs.preset(subject, course.panel());
         if (monitor != null) {
@@ -181,7 +181,7 @@ final class TutorialCanvas {
                 graph.addConnectionWithPinIds(outputs.get(from).node.id, from.pinId(), inputs.get(to).node.id, to.pinId());
         });
         if (lesson.course() == EncapTutorials.BOX) EncapTutorials.mirrorProbe(readoutNode, lesson);
-        else if (readoutNode != subject) InputTutorials.mirrorProbe(subject, readoutNode, lesson);
+        else if (InputTutorials.contains(lesson.course())) InputTutorials.mirrorProbe(readoutNode, lesson);
         mirrored = Map.copyOf(next);
         monitorInputs = null;
     }
@@ -510,7 +510,7 @@ final class TutorialCanvas {
                 for (var node : graph.nodes) {
                     if (!expanded(node)) continue;
                     boolean readOnly = node.isChannelNode() || NodeAdmission.isEncapsulationPort(node.type)
-                        || node == subject && monitor != null;
+                        || node.type == NodeType.DEBUG_SIGNAL_GEN || node == subject && monitor != null;
                     var state = readOnly ? new SpectatorEditState(graph, node) : NodeEditStateFactory.createIdlePreview(graph, node);
                     if (node.type == NodeType.TEXT) {
                         int available = NodeRenderer.nw(node) - TutorialDisplayPanel.controlLeft(font, node.type) - 12;

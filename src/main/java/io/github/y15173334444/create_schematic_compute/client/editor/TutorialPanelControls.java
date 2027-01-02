@@ -49,9 +49,15 @@ final class TutorialPanelControls {
         if (spec == null) {
             switch (node.type) {
                 case PID, PID_POWER, CLAMP, MAP, DELAY, PULSE_EXTEND, LOOP, FUSE, ROUND, DIRECTION,
-                        POSITION, ACCUMULATOR, INTEGRATOR, WAIT, CLUTCH -> {
+                        POSITION, ACCUMULATOR, INTEGRATOR, WAIT, CLUTCH, DEBUG_PROBE -> {
                     for (int i = 0; i < node.type.editableParamCount(); i++)
                         controls.put(node.type.paramNames[i], new Control(i, i, null, null, true));
+                }
+                // 手动曲线、频率发生。前两行是模式按钮，后两行才有数字框。
+                // Manual curve in frequency mode. Two mode rows precede the two text fields.
+                case DEBUG_SIGNAL_GEN -> {
+                    controls.put("speed", new Control(2, 2, null, null, true));
+                    controls.put("amplitude", new Control(3, 3, null, null, true));
                 }
                 // 行程是数值框，反转是独立按钮，不占第二个参数引脚。
                 // Travel is numeric. Reverse is a separate button with no parameter pin.
@@ -101,7 +107,7 @@ final class TutorialPanelControls {
         if (editing != null) {
             // 保留旁观框的只读属性，只镜像教程草稿与光标，不绑定真实编辑器。
             // Mirror the local draft and caret in the read-only preview without attaching an editor.
-            var field = preview.fields.get(editing.row);
+            var field = preview.fields.get(fieldIndex(editing));
             if (!field.getValue().equals(draft)) field.setValue(draft);
             field.setFocused(true);
             field.setCursorPosition(caret);
@@ -110,6 +116,10 @@ final class TutorialPanelControls {
     }
 
     Control control(String key) { return controls.get(key); }
+    int fieldIndex(Control control) {
+        return node.type == NodeType.DEBUG_SIGNAL_GEN ? control.row - 2 : control.row;
+    }
+
     int scroll() { return scroll; }
 
     private boolean image() { return node.type == NodeType.IMAGE || node.type == NodeType.IMAGE_SEQUENCE; }
@@ -162,7 +172,7 @@ final class TutorialPanelControls {
             // EditPanel 绘制时按译名宽度摆放数字框。首帧前仅以引脚和右边距划出可用区。
             // EditPanel lays out each box after its translated label. Before first draw reserve pin and margin.
             if (preview != null) {
-                var field = preview.fields.get(control.row);
+                var field = preview.fields.get(fieldIndex(control));
                 if (field.getX() > 0) return new Box(field.getX(), top, field.getWidth(), 16);
             }
             return new Box(22, top, width - 28, 16);

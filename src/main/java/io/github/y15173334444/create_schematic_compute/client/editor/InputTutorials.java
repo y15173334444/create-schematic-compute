@@ -16,12 +16,14 @@ import java.util.StringJoiner;
 
 import static io.github.y15173334444.create_schematic_compute.graph.NodeType.*;
 
-/** 用信号探针观察输入、分割和雷达目标。每路输出各有一段预设波形，接错也能查看。
- *  Probe lessons for inputs, Split and radar targets. Every output, including distractors, has a scripted trace. */
+/** 用信号探针观察输入、分割、雷达目标与调试波形。每路输出各有一段预设波形，接错也能查看。
+ *  Probe lessons for inputs, Split, radar targets and debug waveforms. Every output, including distractors, has a scripted trace. */
 final class InputTutorials {
     static final Node PROBE = new Node("probe", DEBUG_PROBE.id, 1);
     static final Port IN = new Port(PROBE.key(), "float:0");
     private static final Node GENERATOR = new Node("generator", DEBUG_SIGNAL_GEN.id, 0);
+    private static final Node CONSTANT = Node.constant("constant", 0, 2);
+    private static final Port PROBE_TARGET = new Port(DEBUG_PROBE.id, "float:0");
     private static final String LINE = TutorialUi.PREFIX + "line.";
     private static final Map<NodeType, InputTutorials> LESSONS = new EnumMap<>(NodeType.class);
 
@@ -45,6 +47,7 @@ final class InputTutorials {
         registerMotion();
         registerSplit();
         registerTargetOutput();
+        registerDebugSignals();
     }
 
     private static void registerViews(Trace pitchDelta, Trace yawDelta) {
@@ -113,6 +116,20 @@ final class InputTutorials {
         for (int pin = 0; pin < rows.length; pin++) radar.compare(pin, "tick", pin, rows);
     }
 
+    private static void registerDebugSignals() {
+        // 每拍先前进四分之一周期。两种接线的末值都是 2，只有三角波在第 3 拍为负。
+        // Advance a quarter cycle before sampling. Both traces end at 2, only the wave dips below zero.
+        var phase = new Trace("x", .25f, .5f, .75f, 0, .25f);
+        var curve = new Trace("f(x)", 1, 0, -1, 0, 1);
+        var wave = new Trace("y", 2, 0, -2, 0, 2);
+        var steady = new Trace("y", 2, 2, 2, 2, 2);
+        var generator = register(DEBUG_SIGNAL_GEN, 0, wave);
+        generator.compare(0, "tick", 2, phase.row("x"), curve.row("curve"), wave.row("output"));
+        var probe = register(DEBUG_PROBE, 0, wave, steady);
+        var rows = new Row[]{wave.row("wave"), steady.row("constant")};
+        for (int i = 0; i < rows.length; i++) probe.compare(i, "tick", i, rows);
+    }
+
     record Row(String name, List<String> cells) {}
     record Comparison(String heading, List<Row> rows, int selected) {}
 
@@ -153,8 +170,8 @@ final class InputTutorials {
 
     // 按引脚指定高亮行。两路数值即便相同（如水平座椅的俯仰），也不能按值猜来源。
     // Pick a row by pin, since a level seat can have identical world and relative pitch samples.
-    private void compare(int pin, String heading, int selected, Row... rows) {
-        var source = new Port(course.target(), "float:" + pin);
+    private void compare(int route, String heading, int selected, Row... rows) {
+        var source = course.scenes().get(route).wires().getLast().from();
         comparisons.put(source, new Comparison(heading, List.of(rows), selected));
     }
 
@@ -165,20 +182,26 @@ final class InputTutorials {
             case KEYBOARD -> s.panelWithRetry(prefix + "retry", s.adjust("key", EditPanel.K_F));
             case GAMEPAD_BUTTON -> s.panelWithRetry(prefix + "retry", s.adjust("button", GLFW.GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER));
             case MOUSE_JOYSTICK -> s.panelWithRetry(prefix + "retry", s.adjust("abs", 1));
+            case DEBUG_SIGNAL_GEN -> s.panel(s.adjust("speed", .25f), s.adjust("amplitude", 2));
+            case DEBUG_PROBE -> s.panel(s.adjust("windowSize", 5));
             default -> null;
         };
         boolean degrees = type == VIEW_ANGLE || type == WORLD_VIEW || type == ATTITUDE || type == FORWARD;
-        var nodes = type == SPLIT
-            ? List.of(GENERATOR, new Node(type.id, type.id, 1), new Node(PROBE.key(), PROBE.typeId(), 2))
-            : List.of(new Node(type.id, type.id, 0), PROBE);
+        var nodes = switch (type) {
+            case SPLIT -> List.of(GENERATOR, new Node(type.id, type.id, 1), new Node(PROBE.key(), PROBE.typeId(), 2));
+            case DEBUG_PROBE -> List.of(GENERATOR, CONSTANT, new Node(type.id, type.id, 1));
+            default -> List.of(new Node(type.id, type.id, 0), PROBE);
+        };
         List<Wire> initial = type == SPLIT
             ? List.of(new Wire(GENERATOR.key(), "float:0", type.id, "float:0")) : List.of();
         var scenes = new ArrayList<Scene>();
         for (int i = 0; i < outputs.length; i++) {
-            var from = new Port(type.id, "float:" + i);
+            // 探针课比较两个不同来源的同号输出，其他课比较同一个节点的不同引脚。
+            // The probe lesson compares pin zero on two sources. Other lessons compare pins on one source.
+            var from = type == DEBUG_PROBE ? new Port(nodes.get(i).key(), "float:0") : new Port(type.id, "float:" + i);
             traces.put(from, outputs[i]);
             var wires = new ArrayList<>(initial);
-            wires.add(new Wire(from, IN));
+            wires.add(new Wire(from, type == DEBUG_PROBE ? PROBE_TARGET : IN));
             scenes.add(new Scene(wires, outputs[i].readout(degrees),
                 i == goal ? Feedback.CORRECT : Feedback.RETRY, prefix + "pin_" + i));
         }
@@ -205,7 +228,16 @@ final class InputTutorials {
     }
 
     static void configure(NodeTutorial course, GraphNode node) {
-        if (node.type != DEBUG_SIGNAL_GEN || course != course(SPLIT)) return;
+        if (node.type != DEBUG_SIGNAL_GEN) return;
+        if (course == course(DEBUG_SIGNAL_GEN) || course == course(DEBUG_PROBE)) {
+            // 手调从默认速度和幅值起步。探针课沿用发生器课的示范终值。
+            // Start practice at the default speed and amplitude. The probe uses the finished settings.
+            node.curveX = new float[]{0, .25f, .75f, 1};
+            node.curveY = new float[]{0, 1, -1, 0};
+            if (course == course(DEBUG_PROBE)) TutorialGraphs.preset(node, course(DEBUG_SIGNAL_GEN).panel());
+            return;
+        }
+        if (course != course(SPLIT)) return;
         // 发生器先推进再采样。第 3 拍在两平台中点，归一值为 0，前后各两拍为 ±1。
         // The generator advances before sampling. Tick 3 is midway between the +1 and -1 plateaus.
         node.params[0] = DebugSignals.SET_MANUAL;
@@ -214,6 +246,10 @@ final class InputTutorials {
         node.params[3] = 3;
         node.curveX = new float[]{0, .25f, .5f, 1};
         node.curveY = new float[]{1, 1, -1, -1};
+    }
+
+    static Port probeInput(NodeTutorial course) {
+        return course == course(DEBUG_PROBE) ? PROBE_TARGET : IN;
     }
 
     static TutorialProbeTable table(NodeTutorial course) {
@@ -226,8 +262,9 @@ final class InputTutorials {
         return type == KEYBOARD || type == GAMEPAD_BUTTON;
     }
 
-    static void mirrorProbe(GraphNode source, GraphNode probe, TutorialLesson lesson) {
-        var trace = LESSONS.get(source.type).traces.get(lesson.source(IN));
+    static void mirrorProbe(GraphNode probe, TutorialLesson lesson) {
+        var script = LESSONS.get(NodeType.BY_ID.get(lesson.course().target()));
+        var trace = script.traces.get(lesson.source(probeInput(lesson.course())));
         probe.probeCount = trace == null ? 0 : trace.values.length;
         probe.probeHead = probe.probeCount % probe.probeHistory.length;
         if (trace != null) System.arraycopy(trace.values, 0, probe.probeHistory, 0, probe.probeCount);
