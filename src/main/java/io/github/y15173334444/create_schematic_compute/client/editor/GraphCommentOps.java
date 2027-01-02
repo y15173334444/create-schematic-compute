@@ -16,6 +16,8 @@ import io.github.y15173334444.create_schematic_compute.client.colorpicker.ColorP
  *  too. **New comment behaviour lands here.**
  */
 final class GraphCommentOps {
+    static final int DOUBLE_CLICK_MS = 400;
+    static final int RESIZE_HIT = 22;
 
     final GraphEditor ed;
 
@@ -44,7 +46,7 @@ final class GraphCommentOps {
         if (mx < sx2 || mx > sx2 + sw2 || my < sy2 || my > sy2 + sh2) continue;
         float locX = (float)(mx - sx2) / ed.zoom;
         float locY = (float)(my - sy2) / ed.zoom;
-        boolean onResize = locX > n2.commentWidth - 22 && locY > n2.commentHeight - 22;
+        boolean onResize = locX > n2.commentWidth - RESIZE_HIT && locY > n2.commentHeight - RESIZE_HIT;
         boolean onColorDot = locX < 18 && locY < 18;
         // Scrollbar thumb drag — check before resize for better UX
         if (tryCommentScrollbarThumbPress(n2, mx, my, panOnlyClick, sx2, sy2, sw2, sh2)) return true;
@@ -54,7 +56,7 @@ final class GraphCommentOps {
         if (openCommentColorEditor(n2, onColorDot, panOnlyClick)) return true;
         // Body double-click → toggle expand (works regardless of expand state)
         long now2 = System.currentTimeMillis();
-        if (!panOnlyClick && n2.id == lastClickNodeId && (now2 - lastClickTimeMs) < 400) {
+        if (!panOnlyClick && n2.id == lastClickNodeId && (now2 - lastClickTimeMs) < DOUBLE_CLICK_MS) {
             ed.toggleExpand(n2);
             lastClickNodeId = -1;
             return true;

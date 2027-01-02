@@ -4,6 +4,7 @@ import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.client.editor.TutorialUi.Box;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 
@@ -53,7 +54,7 @@ abstract class TutorialPanelStage {
 
     void click(double mx, double my, int button, TutorialLesson lesson) {
         if (dragging() || pan >= 0 || !view.has(mx, my)) return;
-        if (button == 0 && !expanded && arrow().has(mx, my)) {
+        if (button == 0 && node.type != NodeType.COMMENT && !expanded && arrow().has(mx, my)) {
             lesson.expandPanel();
             sync(lesson);
             return;
@@ -83,7 +84,8 @@ abstract class TutorialPanelStage {
     }
 
     private void limit() {
-        int h = editTop() + (expanded ? EditPanel.expandedEditHeight(node, null) : 0);
+        float h = node.type == NodeType.COMMENT ? NodeRenderer.nh(node)
+            : editTop() + (expanded ? EditPanel.expandedEditHeight(node, null) : 0);
         x = Math.clamp(x, view.x() + 12 - width() * zoom, view.right() - 12f);
         y = Math.clamp(y, view.y() + 12 - h * zoom, view.bottom() - 12f);
     }
@@ -92,6 +94,14 @@ abstract class TutorialPanelStage {
         sync(lesson);
         renderer.renderGrid(g, 0, 0, zoom, view.right(), view.bottom());
         Map<Integer, GraphEditor.EditState> states = expanded ? Map.of(node.id, editState()) : Map.of();
+        // 注释在连线下方单独绘制，展开时在框内编辑。
+        // Comments use a separate pass behind the wires, with the editor inside the note.
+        if (node.type == NodeType.COMMENT) {
+            renderer.renderCommentNodes(g, graph.nodes, Set.of(), null, states.keySet(), states,
+                0, 0, zoom, mx, my, null, Map.of());
+            highlight(g);
+            return;
+        }
         renderer.renderNodes(g, graph, graph.nodes, Set.of(), null, states.keySet(), states,
             0, 0, zoom, mx, my, null, Map.of());
         if (!expanded) {

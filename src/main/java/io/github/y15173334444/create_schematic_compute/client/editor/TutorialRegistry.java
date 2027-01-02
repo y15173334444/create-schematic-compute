@@ -101,6 +101,7 @@ public final class TutorialRegistry {
             case DEBUG_SIGNAL_GEN, DEBUG_PROBE -> InputTutorials.course(type);
             case RELAY_A -> SwitchTutorials.RELAY_A;
             case RELAY_B -> SwitchTutorials.RELAY_B;
+            case COMMENT -> CommentTutorial.COURSE;
             default -> null;
         };
     }

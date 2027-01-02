@@ -26,7 +26,18 @@ import java.util.Set;
  * renderer fields used only inside the render path — they moved with the implementation.</p>
  */
 final class NodeCommentRenderer {
+    static final int LINE_HEIGHT = 12;
     boolean spectator;
+
+    private static int headerHeight(float zoom) {
+        return Math.max(6, (int) (12 * zoom));
+    }
+
+    // 编辑框的局部起点也供首次绘制前的教程点击使用。
+    // Share the local editor origin with tutorial hits before the first draw.
+    static int editTop(float zoom, int scroll) {
+        return (int) (headerHeight(zoom) / zoom) + 4 - scroll * LINE_HEIGHT;
+    }
 
     private final NodeRenderer.CoordMapper c2sX, c2sY;
     private final net.minecraft.client.gui.screens.Screen screen;
@@ -83,7 +94,7 @@ final class NodeCommentRenderer {
         float sh = n.commentHeight * zoom;
         int iw = ScreenTransform.px(sw), ih = ScreenTransform.px(sh);
         int isw = isx + iw, ish = isy + ih;
-        int headerH = Math.max(6, (int)(12 * zoom)); // drag header bar
+        int headerH = headerHeight(zoom); // drag header bar
 
         // Background — skip when already rendered at A=1
         if (!skipBackground) g.fill(isx, isy, isw, ish, n.commentBgColor);
@@ -196,7 +207,7 @@ final class NodeCommentRenderer {
         float textY = sy + headerH + 4 * zoom;
         float maxTextW = sw - 26 * zoom;
         int availW = Math.max(1, (int) (maxTextW / zoom));
-        int lineH = 12;
+        int lineH = LINE_HEIGHT;
         float visibleH = (sh - headerH - 8 * zoom) / zoom;
         int maxVis = Math.max(1, (int)(visibleH / lineH));
         String renderText = editing ? (nodeEditStatesById.containsKey(n.id)
@@ -242,7 +253,7 @@ final class NodeCommentRenderer {
                 int scX2 = (int) sx, scY2 = (int) (sy + headerH);
                 int scW2 = (int) sw, scH2 = (int) (sh - headerH);
                 g.enableScissor(scX2, scY2, scX2 + scW2, scY2 + scH2);
-                int commentEditY = (int)(headerH / zoom) + 4 - scrollOff * lineH;
+                int commentEditY = editTop(zoom, scrollOff);
                 var pose = g.pose();
                 pose.pushPose();
                 pose.translate(sx, sy, 0);

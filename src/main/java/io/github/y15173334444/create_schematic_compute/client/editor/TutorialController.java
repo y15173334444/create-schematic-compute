@@ -104,7 +104,7 @@ final class TutorialController {
         if ((type == NodeType.SPEED_CTRL || type == NodeType.TX_OUT || type == NodeType.POSITION
                 || InputTutorials.course(type) != null || DisplayTutorials.course(type) != null
                 || type == NodeType.ENCAPSULATION || NodeAdmission.isEncapsulationPort(type)
-                || type == NodeType.RELAY_A || type == NodeType.RELAY_B
+                || type == NodeType.RELAY_A || type == NodeType.RELAY_B || type == NodeType.COMMENT
                 || NodeCategory.of(type) == NodeCategory.GEARBOX)
                 && (filter == null || !filter.test(type))) return null;
         return resolve(library, id, type, customId);

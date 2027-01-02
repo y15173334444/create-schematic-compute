@@ -24,7 +24,7 @@ final class TutorialLesson {
     static final long DEMO_MS = 2400;
 
     private final NodeTutorial course;
-    // 公式、标签和颜色练习不依赖浮点参数。 / Script, label and color exercises need no float slots.
+    // 这些手调练习不依赖浮点参数。 / These exercises need no float slots.
     record Setup(List<Line> lines, Line invite, Line task, Line success) {}
     private final Setup exercise;
     private final List<Line> setup;
@@ -61,7 +61,7 @@ final class TutorialLesson {
             || EncapTutorials.contains(course);
         exercise = course == FormulaTutorial.COURSE
             ? new Setup(FormulaTutorial.SETUP, FormulaTutorial.INVITE, FormulaTutorial.TASK, FormulaTutorial.SUCCESS)
-            : DisplayTutorials.setup(course);
+            : course == CommentTutorial.COURSE ? CommentTutorial.SETUP : DisplayTutorials.setup(course);
         setup = course == EncapTutorials.BOX ? TutorialEncapSetup.lines()
             : exercise != null ? exercise.lines()
             : part != null && part.hasSetup() ? TutorialSignalSetup.lines(part.type()) : List.of();
@@ -115,7 +115,8 @@ final class TutorialLesson {
     boolean writingFormula() { return course == FormulaTutorial.COURSE && phase == Phase.PANEL_PRACTICE; }
 
     int panelSteps() {
-        if (exercise != null && phase == Phase.PANEL_PRACTICE) return 1;
+        if (exercise != null && phase == Phase.PANEL_PRACTICE)
+            return course == CommentTutorial.COURSE ? 2 : 1;
         if (!setup.isEmpty()) return setup.size() - 2;
         return phase == Phase.PANEL_PRACTICE ? course.panel().goals().size() : course.panel().demo().size();
     }
@@ -221,6 +222,22 @@ final class TutorialLesson {
                 ? exercise.task() : course.panel().goals().getFirst().task(), LISTEN);
     }
 
+    // 双击收起时只数实际换行，松开手柄时才核对宽高。
+    // Count logical lines on double-click. Check both dimensions only on handle release.
+    void checkComment(GraphNode note) {
+        if (course != CommentTutorial.COURSE || phase != Phase.PANEL_PRACTICE) return;
+        if (step == 0) {
+            if (note.displayText.lines().filter(s -> !s.isBlank()).limit(2).count() < 2) {
+                show(Phase.PANEL_START, CommentTutorial.SHORT, RETRY);
+            } else {
+                step++;
+                show(phase, CommentTutorial.RESIZE, CORRECT);
+            }
+        } else if (note.commentWidth >= CommentTutorial.WIDTH && note.commentHeight >= CommentTutorial.HEIGHT) {
+            show(Phase.PANEL_PASSED, exercise.success(), CORRECT);
+        } else show(phase, CommentTutorial.RETRY_SIZE, RETRY);
+    }
+
     void checkFormula(GraphNode draft) {
         if (!writingFormula()) return;
         String error = FormulaTutorial.problem(draft);
@@ -312,8 +329,9 @@ final class TutorialLesson {
     void practice() {
         if (phase == Phase.PANEL_INVITE) {
             step = 0;
-            show(Phase.PANEL_START, new Line(TutorialUi.PREFIX + "panel.expand",
-                TutorialUi.PREFIX + "panel.expand.caption"), LISTEN);
+            var start = course == CommentTutorial.COURSE ? CommentTutorial.START
+                : new Line(TutorialUi.PREFIX + "panel.expand", TutorialUi.PREFIX + "panel.expand.caption");
+            show(Phase.PANEL_START, start, LISTEN);
             return;
         }
         if (phase != Phase.INVITE) return;

@@ -62,6 +62,7 @@ final class TutorialCanvas {
         monitor = DisplayTutorials.contains(course) ? new TutorialMonitorPreview() : null;
         if (course == EncapTutorials.BOX) panel = new TutorialEncapSetup(screen);
         else if (signal != null && signal.hasSetup()) panel = new TutorialSignalSetup(screen, signal.type());
+        else if (course == CommentTutorial.COURSE) panel = new TutorialCommentPanel(screen);
         else if (course == FormulaTutorial.COURSE) panel = new TutorialFormulaPanel(screen);
         else if (DisplayTutorials.hasFields(course))
             panel = new TutorialDisplayPanel(screen, NodeType.BY_ID.get(course.target()));
@@ -135,7 +136,8 @@ final class TutorialCanvas {
     private boolean expanded(GraphNode node) {
         return node == clock || node.type == NodeType.CONST || node.type == NodeType.VEC3_CONST || node.isChannelNode()
             || NodeAdmission.isEncapsulationPort(node.type)
-            || node == subject && panel != null && node.type != NodeType.CUSTOM && node.type != NodeType.ENCAPSULATION;
+            || node == subject && panel != null && node.type != NodeType.CUSTOM
+                && node.type != NodeType.ENCAPSULATION && node.type != NodeType.COMMENT;
     }
 
     private float nodeHeight(GraphNode node) {
@@ -144,10 +146,16 @@ final class TutorialCanvas {
 
     String title() { return NodeRenderer.nodeTitle(subject); }
 
+    // 注释课没有接线图，最后几句仍展示刚写完的便签。
+    // Comments have no wiring stage. Keep the finished note visible throughout the recap.
+    private boolean usePanel(TutorialLesson lesson) {
+        return lesson.showingPanel() || panel instanceof TutorialCommentPanel;
+    }
+
     // 只把变化的接线映射到示例图。重播和进入练习时同样由课程决定接线。
     // Mirror only changed connections. The lesson also owns the wiring on replay and practice reset.
     NodeGraph preview(TutorialLesson lesson) {
-        if (lesson.showingPanel()) return panel.sync(lesson);
+        if (usePanel(lesson)) return panel.sync(lesson);
         if (inPanel) {
             panel.cancel();
             inPanel = false;
@@ -323,7 +331,7 @@ final class TutorialCanvas {
     }
 
     boolean click(double x, double y, int button, TutorialLesson lesson) {
-        if (lesson.showingPanel()) {
+        if (usePanel(lesson)) {
             if (!panel.view.has(x, y)) return false;
             panel.sync(lesson);
             panel.click(x, y, button, lesson);
@@ -361,7 +369,7 @@ final class TutorialCanvas {
     }
 
     void release(double x, double y, int button, TutorialLesson lesson) {
-        if (lesson.showingPanel()) {
+        if (usePanel(lesson)) {
             panel.release(x, y, button, lesson);
             return;
         }
@@ -459,7 +467,7 @@ final class TutorialCanvas {
     }
 
     Pt attention(TutorialLesson lesson, int mx, int my, boolean responding) {
-        if (lesson.showingPanel()) return panel.attention();
+        if (usePanel(lesson)) return panel.attention();
         if (dragging()) return dragTip(contains(mx, my) ? portAt(mx, my, true) : null, mx, my);
         Wire demo = lesson.demoWire();
         if (demo != null) return demoTip(demo, demoT(lesson));
@@ -495,12 +503,12 @@ final class TutorialCanvas {
     }
 
     private void renderGraph(GuiGraphics g, Font font, TutorialLesson lesson, int mx, int my) {
-        int bottom = lesson.showingPanel() ? panel.view.bottom() : top + height;
+        int bottom = usePanel(lesson) ? panel.view.bottom() : top + height;
         g.enableScissor(left, top, left + width, bottom);
         try {
             // 与待机演示共用编辑器的完整绘制流程。只读字段需要客户端字体，仅首次绘制时创建。
             // Use the idle demo's native editor passes. Preview fields need the client font, so build them on first draw.
-            if (lesson.showingPanel()) {
+            if (usePanel(lesson)) {
                 panel.render(g, lesson, mx, my);
                 return;
             }

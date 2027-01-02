@@ -18,6 +18,15 @@ import java.util.Map;
  */
 public class EditPanel {
 
+    // 注释在正文区域内编辑，点击和绘制使用同一组边距。
+    // Keep in-note field margins identical for rendering and hit testing.
+    static void layoutCommentField(EditBox field, int x, int y, int width, GraphNode node) {
+        field.setX(x + 6);
+        field.setY(y + 4);
+        field.setWidth(Math.max(40, width - 16));
+        field.setHeight(Math.max(18, Math.round(node.commentHeight) - 12));
+    }
+
     /** 手柄按键名 (i18n keys) */
     private static final String[] GPAD_BTN_KEYS = {"a","b","x","y","lb","rb","back","start","guide","l3","r3","up","down","left","right"};
     public static String gamepadButtonLabel(int idx) {
@@ -248,9 +257,7 @@ public class EditPanel {
         }
         } else if (node.type == NodeType.COMMENT) {
             if (!st.fields.isEmpty() && st.fields.get(0) instanceof io.github.y15173334444.create_schematic_compute.client.MultiLineEditBox mle) {
-                mle.setX(px + 6); mle.setY(py + 4);
-                mle.setWidth(Math.max(40, pw - 16)); // 6px left + 10px scrollbar right
-                mle.setHeight(Math.max(18, Math.round(node.commentHeight) - 12));
+                layoutCommentField(mle, px, py, pw, node);
                 mle.render(g, mx, my, 0);
             }
         } else if (node.type == NodeType.FORMULA) {
