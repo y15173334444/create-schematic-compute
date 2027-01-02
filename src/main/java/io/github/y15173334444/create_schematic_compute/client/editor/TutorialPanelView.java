@@ -4,6 +4,7 @@ import io.github.y15173334444.create_schematic_compute.api.CustomWidget;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.client.editor.TutorialUi.Box;
 import io.github.y15173334444.create_schematic_compute.client.editor.WireGeometry.Pt;
+import io.github.y15173334444.create_schematic_compute.graph.ChannelLayout;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import net.minecraft.client.gui.GuiGraphics;
@@ -38,15 +39,19 @@ final class TutorialPanelView extends TutorialPanelStage {
     @Override
     void fit() {
         float h = NodeRenderer.nh(node);
+        // 为 7.1 的全部输出预留上方空间，切换布局时两排按钮留在原位。
+        // Reserve room above the buttons for every 7.1 pin so neither row moves on a layout change.
+        int spare = expanded && node.type == NodeType.CHANNEL
+            ? (ChannelLayout.pins(ChannelLayout.SURROUND_7_1).length - node.outputs()) * NodeRenderer.PH : 0;
         int edit = expanded ? EditPanel.expandedEditHeight(node, null) : 0;
         float available = Math.max(1, view.h() - 12);
-        float scale = (available - 4) / (h + edit);
+        float scale = (available - 4) / (h + spare + edit);
         // 短节点连标题一起展示。长节点保留至少 1 倍的控件，逐行跟随。
         // Keep short nodes intact. Follow tall panels row by row at a readable scale.
         if (expanded && scale < .8f) scale = 1;
         zoom = Math.clamp(Math.min(scale, (view.w() - 14f) / width()), .4f, 1.65f);
         x = view.x() + (view.w() - width() * zoom) / 2;
-        y = view.y() + (view.h() - (editTop() + edit) * zoom) / 2;
+        y = view.y() + (view.h() - (editTop() + edit - spare) * zoom) / 2;
         if (expanded && (editTop() + edit) * zoom > available + 1)
             y = view.y() - editTop() * zoom + Math.max(4, view.h() - edit * zoom - 6);
         reveal();
@@ -65,6 +70,12 @@ final class TutorialPanelView extends TutorialPanelStage {
     }
 
     private int param(String key) { return controls.control(key).slot(); }
+
+    // 演示和点击都只移动节点顶部，保留玩家缩放、平移后的面板锚点。
+    // Compensate at the node origin on both demo and click, retaining the user's zoom and pan.
+    private int channelOffset() {
+        return node.type == NodeType.CHANNEL ? px(editTop() * zoom) : 0;
+    }
 
     private void restore() {
         System.arraycopy(defaults, 0, node.params, 0, defaults.length);
@@ -94,6 +105,7 @@ final class TutorialPanelView extends TutorialPanelStage {
     @Override
     NodeGraph sync(TutorialLesson lesson) {
         var phase = lesson.phase();
+        int offset = channelOffset();
         if (last != phase || index != lesson.panelStep()) {
             controls.blur();
             boolean showControls = phase != PANEL_OPEN && phase != PANEL_START;
@@ -111,8 +123,10 @@ final class TutorialPanelView extends TutorialPanelStage {
                 focus = task.key();
                 goal = task.value();
             }
-            if (refit) fit();
-            else reveal();
+            if (refit) {
+                fit();
+                offset = channelOffset();
+            } else reveal();
         }
         if (phase == PANEL_DEMO) {
             float t = Math.clamp(((float) lesson.demoProgress() - .18f) / .52f, 0, 1);
@@ -127,6 +141,7 @@ final class TutorialPanelView extends TutorialPanelStage {
                 node.params[param(focus)] = t == 1 ? goal : t == 0 ? start : controls.snap(focus, start + (goal - start) * t);
             }
         }
+        y += offset - channelOffset();
         return graph;
     }
 
@@ -159,7 +174,11 @@ final class TutorialPanelView extends TutorialPanelStage {
     boolean pressControl(double mx, double my, TutorialLesson lesson) {
         if (lesson.phase() == PANEL_PRACTICE) {
             if (node.type == NodeType.HUD_PITCH_LADDER) start = node.params[param(focus)];
-            if (controls.press(localX(mx), localY(my), focus)) return true;
+            int offset = channelOffset();
+            if (controls.press(localX(mx), localY(my), focus)) {
+                y += offset - channelOffset();
+                return true;
+            }
         }
         controls.blur();
         return false;

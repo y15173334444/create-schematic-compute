@@ -31,6 +31,19 @@ final class EditAreaGeometry {
     static int segmentWidth(int width) { return (width - 16) / 2; }
     static int segmentX(int width, int column) { return 4 + column * (segmentWidth(width) + 4); }
 
+    // 声道布局按 3 + 2 排列，保留编辑器原有的右、下边界命中规则。
+    // Channel presets use a 3 + 2 grid. Keep the editor's inclusive right and bottom edges.
+    record LayoutButton(int x, int y, int w, int h) {
+        boolean contains(int mx, int my) {
+            return mx >= x && mx <= x + w && my >= y && my <= y + h;
+        }
+    }
+
+    static LayoutButton layoutButton(int width, int firstRowY, int index) {
+        int w = (width - 20) / 3;
+        return new LayoutButton(4 + index % 3 * (w + 4), firstRowY + index / 3 * ROW_H, w, 16);
+    }
+
     // 显示组件的原生编辑区与教程共用按钮尺寸、有效点击区和步进范围。
     // Monitor lessons and the native panel share button sizes, hit regions and step limits.
     static final int IMAGE_TOGGLE_H = 14;

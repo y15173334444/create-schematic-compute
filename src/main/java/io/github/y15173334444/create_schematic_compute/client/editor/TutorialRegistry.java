@@ -106,6 +106,7 @@ public final class TutorialRegistry {
             case MUSIC -> InputTutorials.course(type);
             case AMP -> AmplifierTutorial.COURSE;
             case WSHAPE -> WaveShaperTutorial.COURSE;
+            case CHANNEL -> ChannelSplitTutorial.COURSE;
             default -> null;
         };
     }

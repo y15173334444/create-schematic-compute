@@ -77,6 +77,9 @@ final class TutorialCanvas {
         var columns = new TreeMap<Integer, List<GraphNode>>();
         for (var spec : course.nodes()) {
             var node = TutorialGraphs.add(graph, spec, course);
+            // 在缓存动态声道的行号前应用演示终值。手调仍使用独立的默认节点。
+            // Apply the final layout before caching channel rows. The separate panel keeps its defaults.
+            if (spec.key().equals(course.target())) TutorialGraphs.preset(node, course.panel());
             nodes.put(spec.key(), node);
             columns.computeIfAbsent(spec.column(), ignored -> new ArrayList<>()).add(node);
             for (int i = 0; i < TutorialGraphs.visibleInputs(node); i++)
@@ -93,7 +96,6 @@ final class TutorialCanvas {
         readoutNode = InputTutorials.contains(course) || course == EncapTutorials.BOX
             ? nodes.get(InputTutorials.probeInput(course).node()) : subject;
         probeTable = InputTutorials.table(course);
-        TutorialGraphs.preset(subject, course.panel());
         if (monitor != null) {
             if (panel != null) TutorialMonitorPreview.seedPixels(panel.node);
             TutorialMonitorPreview.seedPixels(subject);

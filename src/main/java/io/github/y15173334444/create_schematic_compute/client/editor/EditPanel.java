@@ -810,20 +810,17 @@ public class EditPanel {
             row++;
         }
         if (node.type == NodeType.CHANNEL && node.params.length > 0) {
-            // 布局预设两行（3+2）：mix/stereo/quad + 5.1/7.1（R3，几何与 GraphEditor 点击段一致）
             int layout = (int) node.params[0];
-            int gap = 4;
-            int btnW = (pw - 12 - 2 * gap) / 3;
+            int firstRowY = EditAreaGeometry.rowY(py, row);
             String[] keys = {"layout_mix", "layout_stereo", "layout_quad", "layout_5_1", "layout_7_1"};
             for (int idx = 0; idx < keys.length; idx++) {
-                int r = idx / 3, col = idx % 3;
-                int bx = px + 4 + col * (btnW + gap);
-                int by = EditAreaGeometry.rowY(py, (row + r));
+                var button = EditAreaGeometry.layoutButton(pw, firstRowY, idx);
+                int bx = px + button.x(), by = button.y();
                 boolean active = layout == idx;
-                g.fill(bx, by, bx + btnW, by + 16, active ? 0xFF2A4A2A : 0xFF2A2A2A);
-                g.renderOutline(bx, by, btnW, 16, active ? 0xFF88FF88 : 0xFF666666);
+                g.fill(bx, by, bx + button.w(), by + button.h(), active ? 0xFF2A4A2A : 0xFF2A2A2A);
+                g.renderOutline(bx, by, button.w(), button.h(), active ? 0xFF88FF88 : 0xFF666666);
                 String lbl = I18n.get("gui.create_schematic_compute." + keys[idx]);
-                g.drawString(font, lbl, bx + (btnW - font.width(lbl)) / 2, by + 3, active ? 0xFFAAFFAA : NodeRenderer.CMN(), false);
+                g.drawString(font, lbl, bx + (button.w() - font.width(lbl)) / 2, by + 3, active ? 0xFFAAFFAA : NodeRenderer.CMN(), false);
             }
             row += 2;
         }

@@ -3,6 +3,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 import io.github.y15173334444.create_schematic_compute.api.CustomWidget;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
+import io.github.y15173334444.create_schematic_compute.graph.ChannelLayout;
 import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -59,7 +60,8 @@ final class TutorialGraphs {
     }
 
     static boolean usesAudioBus(NodeTutorial course) {
-        return course == AmplifierTutorial.COURSE || course == WaveShaperTutorial.COURSE;
+        return course == AmplifierTutorial.COURSE || course == WaveShaperTutorial.COURSE
+            || course == ChannelSplitTutorial.COURSE;
     }
 
     // 示例音频只声明在临时图中。整形课的手调从默认直线开始，接线图用演示终稿。
@@ -129,12 +131,17 @@ final class TutorialGraphs {
             boolean clock = TimingTutorials.contains(course) && spec.equals(TimingTutorials.CLOCK);
             if (signal == null && !clock && !spec.key().equals(course.target()) && !helper(node.type)
                     && !InputTutorials.helper(course, spec) && !(usesAudioBus(course) && AUDIO_BUS.equals(spec))
+                    && !(course == ChannelSplitTutorial.COURSE && ChannelSplitTutorial.SHAPER.equals(spec))
                     && !EncapTutorials.contains(course))
                 throw new IllegalArgumentException("Unsupported tutorial helper " + spec.typeId());
             if (node.type == NodeType.CUSTOM && !spec.typeId().startsWith(namespace))
                 throw new IllegalArgumentException("Foreign tutorial node " + spec.typeId());
-            if (course.panel() != null && spec.key().equals(course.target()))
+            if (course.panel() != null && spec.key().equals(course.target())) {
                 validatePanel(course.panel(), node);
+                // 布局决定接线图的输出集合。先验证默认面板，再按演示终值枚举引脚。
+                // Validate the default panel, then collect ports for the demonstrated layout.
+                preset(node, course.panel());
+            }
             // 只认当前定义的精确 ID，排除只读参数及旧存档的宽松引脚匹配。
             // Accept canonical pin IDs only, excluding read-only parameters and save migration aliases.
             for (int i = 0; i < visibleInputs(node); i++) inputs.add(new Port(spec.key(), node.inputPinId(i)));
@@ -187,6 +194,8 @@ final class TutorialGraphs {
         var control = controls.control(key);
         if (control == null) return false;
         if (control.numeric()) return Float.isFinite(value);
+        if (node.type == NodeType.CHANNEL)
+            return value >= 0 && value < ChannelLayout.layoutCount() && value == Math.rint(value);
         if (node.type == NodeType.HUD_PITCH_LADDER) return TutorialPanelControls.validLadder(control.slot(), value);
         if (InputTutorials.binding(node.type)) return TutorialBindingPanel.offers(node.type, value);
         var pad = control.pad();

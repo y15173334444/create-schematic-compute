@@ -54,6 +54,7 @@ final class TutorialLesson {
         var part = SignalTutorials.example(course);
         fixedWireHint = part != null ? "line.signal.fixed" : timing != null ? "line.timing.fixed"
             : course == InputTutorials.course(NodeType.SPLIT) ? "line.split.fixed"
+            : course == ChannelSplitTutorial.COURSE ? "line.channel.fixed"
             : course == SpatialTutorials.POSE_CONVERT ? "line.pose_convert.fixed"
             : course == SwitchTutorials.RELAY_A || course == SwitchTutorials.RELAY_B ? "line.relay.fixed" : null;
         scriptedPaths = fixedWireHint != null || course == AngleTutorials.DIRECTION
@@ -286,7 +287,8 @@ final class TutorialLesson {
         var goals = course.panel().goals();
         Goal goal = goals.get(step);
         if (!goal.accepts(value)) {
-            speak(phase, goal.retry(), RETRY);
+            speak(phase, course == ChannelSplitTutorial.COURSE
+                ? ChannelSplitTutorial.retry((int) value) : goal.retry(), RETRY);
         } else if (++step < goals.size()) {
             show(phase, goals.get(step).task(), CORRECT);
         } else {

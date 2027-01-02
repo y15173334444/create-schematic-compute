@@ -103,7 +103,7 @@ final class TutorialController {
     // Enforce host-specific admission even for nodes left in legacy graphs.
     static TutorialHold.Target resolve(boolean library, int id, NodeType type, String customId, Predicate<NodeType> filter) {
         if ((type == NodeType.SPEED_CTRL || type == NodeType.TX_OUT || type == NodeType.POSITION
-                || type == NodeType.AMP || type == NodeType.WSHAPE
+                || type == NodeType.AMP || type == NodeType.WSHAPE || type == NodeType.CHANNEL
                 || InputTutorials.course(type) != null || DisplayTutorials.course(type) != null
                 || type == NodeType.ENCAPSULATION || NodeAdmission.isEncapsulationPort(type)
                 || type == NodeType.RELAY_A || type == NodeType.RELAY_B || type == NodeType.COMMENT

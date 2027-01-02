@@ -268,10 +268,10 @@ public enum NodeType {
         return PinType.FLOAT;
     }
 
-    /** 声道稳定 pinId（有序）：聚合/左/右/中置/低音/左后环绕/右后环绕/左侧环绕/右侧环绕。
-     *  顺序即 CHANNEL 布局引脚表的成员序（布局表是它的裁剪前缀视图）。
-     *  Stable per-channel pin ids (ordered): mix/left/right/center/sub/rear-L/rear-R/side-L/side-R.
-     *  The order is the CHANNEL layout tables' member order (each layout trims it from the tail). */
+    /** 声道的稳定名称。各布局的引脚顺序由 {@link ChannelLayout#pins(int)} 决定，
+     *  例如左环绕在四声道排第三，在 5.1 排第五，连线始终绑定 {@code audio:ls}。
+     *  Stable channel names. {@link ChannelLayout#pins(int)} defines the rows for each layout.
+     *  Left surround moves from the third row in quad to the fifth in 5.1 while keeping {@code audio:ls}. */
     public static final String[] CHANNEL_PIN_IDS = {"mix", "l", "r", "c", "sub", "ls", "rs", "sl", "sr"};
 
     /** 声道 pinId → 显示 i18n 键（pin.create_schematic_compute.ch_*）。

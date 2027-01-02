@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.graph.ChannelLayout;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -392,13 +393,9 @@ final class GraphEditAreaClicks {
             }
         }
         if (en.type == NodeType.CHANNEL && en.params.length > 0) {
-            // 布局预设两行（3+2）点击段，几何与 EditPanel 一致 / layout presets, two rows
-            int gap = 4;
-            int btnW = (NodeRenderer.NW - 12 - 2 * gap) / 3;
-            for (int idx = 0; idx < io.github.y15173334444.create_schematic_compute.graph.ChannelLayout.layoutCount(); idx++) {
-                int bx = 4 + (idx % 3) * (btnW + gap);
-                int rowY = EditAreaGeometry.rowY(editLocalY, (numRows + idx / 3));
-                if (lmy >= rowY && lmy <= rowY + 16 && lmx >= bx && lmx <= bx + btnW) {
+            int firstRowY = EditAreaGeometry.rowY(editLocalY, numRows);
+            for (int idx = 0; idx < ChannelLayout.layoutCount(); idx++) {
+                if (EditAreaGeometry.layoutButton(NodeRenderer.NW, firstRowY, idx).contains(lmx, lmy)) {
                     if ((int) en.params[0] != idx) {
                         float oldV = en.params[0];
                         en.params[0] = idx;

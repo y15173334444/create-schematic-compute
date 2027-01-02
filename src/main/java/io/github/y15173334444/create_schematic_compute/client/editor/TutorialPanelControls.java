@@ -5,6 +5,7 @@ import io.github.y15173334444.create_schematic_compute.api.CustomPad;
 import io.github.y15173334444.create_schematic_compute.api.CustomWidget;
 import io.github.y15173334444.create_schematic_compute.client.editor.TutorialUi.Box;
 import io.github.y15173334444.create_schematic_compute.client.editor.WireGeometry.Pt;
+import io.github.y15173334444.create_schematic_compute.graph.ChannelLayout;
 import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -71,7 +72,7 @@ final class TutorialPanelControls {
                     for (int i = 0; i < node.type.paramNames.length; i++)
                         controls.put(node.type.paramNames[i], new Control(i, i, null, null, image() && i < 3));
                 }
-                case BOOL, SPEED_CTRL, TX_OUT, ANGLE_UNWRAP, MOUSE_JOYSTICK, KEYBOARD, GAMEPAD_BUTTON ->
+                case BOOL, SPEED_CTRL, TX_OUT, ANGLE_UNWRAP, CHANNEL, MOUSE_JOYSTICK, KEYBOARD, GAMEPAD_BUTTON ->
                     controls.put(node.type.paramNames[0], new Control(0, 0, null, null));
                 // 曲目首行选择激活方式，参数槽 0 留给循环。 / Activation uses row 0 and slot 1. Slot 0 is Loop.
                 case MUSIC -> controls.put("level", new Control(0, 1, null, null));
@@ -153,7 +154,9 @@ final class TutorialPanelControls {
         return control == null ? null : bounds(control);
     }
 
-    boolean segmented() { return node.type == NodeType.ANGLE_UNWRAP || node.type == NodeType.MUSIC; }
+    boolean segmented() {
+        return node.type == NodeType.ANGLE_UNWRAP || node.type == NodeType.MUSIC || node.type == NodeType.CHANNEL;
+    }
 
     // 俯仰梯只指向朝目标走的一侧，抵达后让玩家看整行读数。
     // Point at the ladder arrow leading to the goal, then show the whole value.
@@ -166,6 +169,10 @@ final class TutorialPanelControls {
             return new Box(EditAreaGeometry.ladderArrowX(width, dir), row.y(), EditAreaGeometry.LADDER_ARROW_W, row.h());
         }
         if (!segmented()) return row;
+        if (node.type == NodeType.CHANNEL) {
+            var button = EditAreaGeometry.layoutButton(width, row.y(), (int) value);
+            return new Box(button.x(), button.y(), button.w(), button.h());
+        }
         // 曲目左键为 1，角度比对右键为 1。 / Music puts 1 on the left, Angle Compare on the right.
         int column = value > .5f ? 1 : 0;
         if (node.type == NodeType.MUSIC) column = 1 - column;
@@ -184,6 +191,7 @@ final class TutorialPanelControls {
             return new Box(22, top, width - 28, 16);
         }
         int height = image() ? EditAreaGeometry.IMAGE_TOGGLE_H : control.pad == null ? 16 : padBlockH();
+        if (node.type == NodeType.CHANNEL) height += EditAreaGeometry.ROW_H;
         return new Box(4, top, rowWidth(contentRight(spec, width)), height);
     }
 
@@ -255,6 +263,16 @@ final class TutorialPanelControls {
             int next = (int) node.params[slot] + dir * EditAreaGeometry.ladderStep(slot);
             node.params[slot] = EditAreaGeometry.clampLadder(slot, next);
             return true;
+        }
+        if (node.type == NodeType.CHANNEL) {
+            for (int layout = 0; layout < ChannelLayout.layoutCount(); layout++) {
+                if (!EditAreaGeometry.layoutButton(width, box.y(), layout).contains(x, y)) continue;
+                active = control;
+                node.params[control.slot] = layout;
+                node.ensureChannelBands();
+                return true;
+            }
+            return false;
         }
         if (segmented()) {
             for (int mode = 0; mode < 2; mode++) {
