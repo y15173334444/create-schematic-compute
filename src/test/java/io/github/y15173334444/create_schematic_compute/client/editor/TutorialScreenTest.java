@@ -574,6 +574,90 @@ class TutorialScreenTest {
     }
 
     @Test
+    void constantPracticeKeepsTheOriginalValueAndOverrideInBothScopes() {
+        assertWiringIsolated(NodeType.CONST, BlockNodeAllowances.BLUEPRINT);
+    }
+
+    @Test
+    void aSecondClickOnTryDoesNotSkipTheNewExercise() {
+        RedstoneTutorialTest.bootstrap();
+        for (var type : List.of(NodeType.CONST, NodeType.REDSTONE_IN, NodeType.REDSTONE_OUT)) {
+            var s = new EditorScreen();
+            s.tutorial.open(false, TutorialRegistry.builtIn(type));
+            var lesson = s.tutorial.lesson();
+            var layout = new TutorialUi.Layout(s.width, s.height);
+            lesson.advance();
+            lesson.skipDemo();
+            lesson.advance();
+            assertEquals(PANEL_INVITE, lesson.phase());
+            click(s, layout.last());
+            click(s, layout.last());
+            assertEquals(PANEL_START, lesson.phase());
+            click(s, layout.first());
+            assertEquals(INTRO, lesson.phase());
+            assertTrue(s.sent.isEmpty());
+        }
+    }
+
+    @Test
+    void resizingBeforeReleaseCancelsThePendingHotbarPickEvenBeforeRendering() {
+        RedstoneTutorialTest.bootstrap();
+        var s = new EditorScreen();
+        var course = BasicTutorials.REDSTONE_OUTPUT;
+        s.tutorial.open(false, course);
+        var lesson = s.tutorial.lesson();
+        var panel = new TutorialFrequencyPanel(s, course);
+        panel.layout(new TutorialUi.Layout(s.width, s.height).canvas());
+        lesson.advance();
+        lesson.skipDemo();
+        lesson.advance();
+        lesson.practice();
+        panel.sync(lesson);
+        click(s, panel.arrow());
+        panel.sync(lesson);
+        click(s, panel.slot(0));
+        var iron = panel.choice(0);
+        assertTrue(s.mouseClicked(iron.x() + 9, iron.y() + 9, 0));
+        int cue = lesson.cue();
+        s.width = 320;
+        s.height = 240;
+        assertTrue(s.mouseReleased(iron.x() + 9, iron.y() + 9, 0));
+        assertEquals(cue, lesson.cue());
+        assertEquals(0, lesson.panelStep());
+        panel.layout(new TutorialUi.Layout(s.width, s.height).canvas());
+        click(s, panel.slot(0));
+        click(s, panel.choice(0));
+        assertEquals(1, lesson.panelStep());
+        click(s, new TutorialUi.Layout(s.width, s.height).first());
+        assertEquals(INTRO, lesson.phase());
+        assertTrue(s.sent.isEmpty());
+    }
+
+    @Test
+    void frequencyClicksAndWiringStayLocalOnBothRedstoneLessons() {
+        RedstoneTutorialTest.bootstrap();
+        for (var type : List.of(NodeType.REDSTONE_IN, NodeType.REDSTONE_OUT)) {
+            var s = new EditorScreen();
+            s.width = 320;
+            s.height = 240;
+            s.editor.setNodeFilter(BlockNodeAllowances.BLUEPRINT::allows);
+            var live = s.graph.addNode(type, 50, 50);
+            var pair = BasicTutorials.frequencyPair();
+            live.itemParams[0] = pair[1];
+            live.itemParams[1] = pair[0];
+            s.editor.selectedNode = live;
+            var target = TutorialController.resolve(false, live.id, type, null, s.editor.nodeFilter);
+            assertNotNull(target);
+            completeWiringPractice(s, target.course());
+            assertSame(live, s.editor.selectedNode);
+            assertSame(pair[1], live.itemParams[0]);
+            assertSame(pair[0], live.itemParams[1]);
+            assertNull(s.editor.popups.hotbarNode);
+            assertTrue(s.graph.connections.isEmpty());
+        }
+    }
+
+    @Test
     void theTutorialCannotCaptureReleaseDuringAnEditorChartDrag() {
         var s = new EditorScreen();
         var chart = s.editor.chart;
@@ -642,7 +726,23 @@ class TutorialScreenTest {
         var canvas = new TutorialCanvas(s, course);
         var area = layout.canvas();
         canvas.layout(area.x(), area.y(), area.w(), area.h());
-        if (course == WaveShaperTutorial.COURSE || course == ChannelSplitTutorial.COURSE) {
+        if (BasicTutorials.frequency(course)) {
+            var panel = new TutorialFrequencyPanel(s, course);
+            panel.layout(area);
+            lesson.advance();
+            lesson.skipDemo();
+            lesson.advance();
+            lesson.practice();
+            panel.sync(lesson);
+            click(s, panel.arrow());
+            panel.sync(lesson);
+            for (int index : List.of(1, 0)) {
+                click(s, panel.slot(index));
+                click(s, panel.choice(index));
+            }
+            assertEquals(PANEL_PASSED, lesson.phase());
+            lesson.advance();
+        } else if (course == WaveShaperTutorial.COURSE || course == ChannelSplitTutorial.COURSE) {
             lesson.advance();
             lesson.skipDemo();
             lesson.advance();

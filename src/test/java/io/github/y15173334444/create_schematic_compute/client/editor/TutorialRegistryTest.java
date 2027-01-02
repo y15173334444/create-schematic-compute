@@ -8,8 +8,11 @@ import io.github.y15173334444.create_schematic_compute.api.client.CustomNodeTuto
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
 import io.github.y15173334444.create_schematic_compute.graph.CustomNodeRegistry;
+import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -107,6 +110,57 @@ class TutorialRegistryTest {
         reject(narration(List.of(TARGET, new Node("meter", "lesson:missing", 2)), List.of()));
         reject(narration(List.of(TARGET, TARGET), List.of()));
         reject(narration(List.of(new Node("other", ROUTER.id(), 0)), List.of()));
+    }
+
+    @Test
+    void constantAndRedstoneLessonsRespectTheHostAndActiveGraph() {
+        var values = List.of(BLUEPRINT, PROGRAM_COMPUTER, CNC_GEARBOX, KINETIC_GAUGE, MONITOR,
+            SPEED_PROXY, TRANSMISSION, AMPLIFIER, SPEAKER);
+        var outputs = List.of(BLUEPRINT, PROGRAM_COMPUTER, CNC_GEARBOX, KINETIC_GAUGE,
+            CONTROL_SEAT, SENSOR, RADAR, AMPLIFIER);
+        for (var type : List.of(NodeType.CONST, NodeType.REDSTONE_IN, NodeType.REDSTONE_OUT)) {
+            var course = TutorialRegistry.builtIn(type);
+            assertEquals(type.id, course.target());
+            var allowed = type == NodeType.REDSTONE_OUT ? outputs : values;
+            for (boolean library : List.of(false, true)) {
+                int id = library ? 0 : 7;
+                assertNull(TutorialController.resolve(library, id, type, null, null));
+                for (var host : List.of(BLUEPRINT, PROGRAM_COMPUTER, CNC_GEARBOX, KINETIC_GAUGE, CONTROL_SEAT,
+                        SENSOR, MONITOR, RADAR, SPEED_PROXY, TRANSMISSION, AMPLIFIER, SPEAKER)) {
+                    var target = allowed.contains(host) ? new TutorialHold.Target(library, id, course) : null;
+                    assertEquals(target, TutorialController.resolve(library, id, type, null, host::allows), host.hostKey());
+                    assertEquals(type == NodeType.CONST ? target : null, TutorialController.resolve(library, id,
+                        type, null, t -> NodeAdmission.allowedInSubGraph(t) && host.allows(t)), host.hostKey());
+                }
+            }
+        }
+    }
+
+    @Test
+    void oldPlaceholderAndMissingTypeCannotOpenTheConstantLesson() {
+        var tag = new CompoundTag();
+        tag.putInt("id", 7);
+        var fallback = GraphNode.load(tag, null);
+        assertEquals(NodeType.CONST, fallback.type);
+        assertTrue(fallback.unknownTypeFallback);
+        assertNull(TutorialController.resolve(fallback, BLUEPRINT::allows));
+
+        tag.putString("type", "audio_out");
+        var retired = GraphNode.load(tag, null);
+        assertTrue(retired.isPlaceholder());
+        assertNull(TutorialController.resolve(retired, BLUEPRINT::allows));
+
+        tag.putString("type", NodeType.CONST.id);
+        var genuine = GraphNode.load(tag, null);
+        assertEquals(new TutorialHold.Target(false, 7, BasicTutorials.CONSTANT),
+            TutorialController.resolve(genuine, BLUEPRINT::allows));
+    }
+
+    @Test
+    void redstoneLessonsKeepFrequencyNodesOutOfAddonHelpers() {
+        RedstoneTutorialTest.bootstrap();
+        for (var type : List.of(NodeType.REDSTONE_IN, NodeType.REDSTONE_OUT))
+            reject(narration(List.of(new Node("op", type.id, 0), TARGET), List.of()));
     }
 
     @Test

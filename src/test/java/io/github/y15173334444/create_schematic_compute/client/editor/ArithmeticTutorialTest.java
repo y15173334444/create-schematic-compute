@@ -134,6 +134,12 @@ class ArithmeticTutorialTest {
     @Test
     void bothLanguagesCoverEveryBuiltInCaptionAndReaction() throws IOException {
         var keys = new HashSet<String>();
+        var frequency = BasicTutorials.FREQUENCY;
+        var tuning = new ArrayList<>(frequency.lines());
+        tuning.addAll(List.of(frequency.invite(), frequency.task(), frequency.success(),
+            BasicTutorials.NEED_IRON, BasicTutorials.NEED_GOLD, BasicTutorials.REVERSED));
+        for (var line : tuning) keys.addAll(List.of(line.dialogue(), line.caption()));
+        keys.add(TutorialUi.PREFIX + "frequency.hotbar");
         for (var type : NodeType.values()) {
             var course = TutorialRegistry.find(type, null);
             if (course == null) continue;
