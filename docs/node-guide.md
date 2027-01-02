@@ -7,7 +7,7 @@
 
 - 求值仅发生在服务端，每个游戏 tick（20 Hz）一次；所有数值为 32 位浮点，未连线输入按 0。 / Evaluation runs only on the server, once per game tick (20 Hz); all values are 32-bit floats and unwired inputs read 0.
 - 布尔真值约定：除 BOOL（阈值 >0）外，一律 `> 0.5` 判高。 / Boolean truth: every node judges high at `> 0.5`, except BOOL which uses `> 0`.
-- 参数引脚：数值参数可展开节点后编辑；多数类型还自动附带一个可连线输入引脚，接线后以连线值覆盖编辑值（断开后需重新编辑）。 / Param pins: numeric parameters are edited after expanding the node; most types also attach a wireable pin per parameter, and a wire overrides the edited value (re-edit after unplugging).
+- 展开节点可编辑数值参数。多数数值参数还带有输入引脚，接线时以线上的值为准。 / Expand a node to edit its numeric parameters. Most have an input pin where a wire can override the manual value.
 - 角度单位：全模组统一为「度」。 / Angles: degrees throughout.
 - 引脚的 i18n 标签与节点名分别来自 `pin.*` / `node.*` lang 键；`guide.*` 键只承载本说明。 / Pin labels and node names come from the `pin.*` / `node.*` lang keys; `guide.*` keys carry only this copy.
 
@@ -1470,11 +1470,11 @@ Double-click Music on an Amplifier Computer to open the NBS piano roll. With Edg
 
 **说明（中文）**
 
-增益级：把输入音源按 0..4 缩放（参数引脚，可接图信号做音量自动化）。音频引脚只连音频引脚。
+在功放电脑或音响中，把音频接到功放主体的「音频」口。力度曲线先映射每个音符的力度，再乘以沿途各级增益。新节点的曲线保持原力度，增益默认为 1。展开节点，在图表下方手填「增益」或接入数值信号。接线会覆盖手填值，删线后恢复。本级增益限于 0 到 4。长按 W 可静音练习。示例中上游增益为 1，曲线把力度 0.5 映射到 0.25。手填 0.5 时，0.25 × 0.5 = 0.125。接入 2 时，0.25 × 2 = 0.5。接入 6 时按 4 计算，0.25 × 4 = 1。算式只说明力度与增益的关系，不能用来判断听起来有多响。输出仍是音频。
 
 **Description (English)**
 
-Gain stage: scales the incoming audio source by 0..4 (param pin, can be wired for volume automation). Audio pins only connect to audio pins.
+On an Amplifier Computer or Speaker, connect audio to the audio input on the node body. The dynamics curve maps each note’s level before the gains along the chain multiply it. A new node preserves the original level and defaults to a gain of 1. Expand the node to enter Gain below the chart or wire in a number. Removing the wire restores the manual value. This stage limits gain to 0–4. Hold W for a silent lesson. With upstream gain at 1, the example curve maps 0.5 to 0.25. A manual gain of 0.5 gives 0.25 × 0.5 = 0.125. Wiring in 2 gives 0.25 × 2 = 0.5. Wiring in 6 hits the limit, so 0.25 × 4 = 1. These examples illustrate gain and do not measure perceived loudness. The output is audio.
 
 ---
 
