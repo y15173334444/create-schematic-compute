@@ -32,7 +32,9 @@ final class TutorialCanvas {
 
     // 行号只用于固定示例图的几何定位。输入、输出可以共享同一个 pinId。
     // Cache rows only for geometry in this fixed diagram. Input and output IDs can coincide.
-    private record Pin(GraphNode node, int row) {}
+    private record Pin(GraphNode node, int row) {
+        boolean panelInput() { return node.type == NodeType.BUS_OUT || row >= node.functionalInputs(); }
+    }
     private final Map<Port, Pin> inputs = new LinkedHashMap<>(), outputs = new LinkedHashMap<>();
     private Map<Port, Port> mirrored = Map.of();
     private final NodeGraph graph = NodeGraph.isolatedPreview();
@@ -80,9 +82,9 @@ final class TutorialCanvas {
                 inputs.put(new Port(spec.key(), node.inputPinId(i)), new Pin(node, i));
             for (int i = 0; i < TutorialGraphs.visibleOutputs(node); i++)
                 outputs.put(new Port(spec.key(), node.outputPinId(i)), new Pin(node, i));
-            // 上面保存的是课程引脚 ID。空槽先显示灰色，落线后由临时图声明并镜像给读端。
-            // Save canonical lesson IDs first. Unwired slots stay grey until landing declares and mirrors a type.
-            if (node.isChannelNode()) node.bandTypes.replaceAll(ignored -> PinType.EMPTY);
+            // 信号课要从空槽演示定型。功放课的音频频段已声明，仅缺接线。
+            // Signal lessons teach type inference. The amplifier lesson starts with a declared audio band.
+            if (signal != null && node.isChannelNode()) node.bandTypes.replaceAll(ignored -> PinType.EMPTY);
         }
         subject = nodes.get(course.target());
         outputLink = course == EncapTutorials.OUTPUT ? new TutorialEncapLink(graph) : null;
@@ -286,10 +288,11 @@ final class TutorialCanvas {
     Pt pinCenter(Port port, boolean input) {
         var pin = (input ? inputs : outputs).get(port);
         Pt edge = input ? input(port) : output(port);
-        if (input && TutorialGraphs.panelInputs(pin.node)) {
-            int top = EditAreaGeometry.editAreaTop(pin.node, zoom);
+        if (input && pin.node.type != NodeType.BUS_OUT && pin.panelInput()) {
+            int top = EditAreaGeometry.editAreaTopWithChart(pin.node, zoom);
+            int row = pin.row - pin.node.functionalInputs();
             return new Pt(ScreenTransform.nodeX(this::screenX, pin.node) + ScreenTransform.px(EditAreaGeometry.paramPinX() * zoom),
-                ScreenTransform.nodeY(this::screenY, pin.node) + ScreenTransform.px((EditAreaGeometry.rowY(top, pin.row) + 8) * zoom));
+                ScreenTransform.nodeY(this::screenY, pin.node) + ScreenTransform.px((EditAreaGeometry.rowY(top, row) + 8) * zoom));
         }
         if (pin.node.type != NodeType.BUS_IN && pin.node.type != NodeType.BUS_OUT) return edge;
         return new Pt(ScreenTransform.nodeX(this::screenX, pin.node)
@@ -556,8 +559,7 @@ final class TutorialCanvas {
             // 先画引导框，再画节点，避免小倍率下外框盖住引脚标签。
             // Paint guidance behind the nodes so it cannot overlap pin labels at small zoom levels.
             boolean busSource = focus != null && outputs.get(focus).node.type == NodeType.BUS_IN;
-            boolean panelTarget = target != null && (inputs.get(target).node.type == NodeType.BUS_OUT
-                || TutorialGraphs.panelInputs(inputs.get(target).node));
+            boolean panelTarget = target != null && inputs.get(target).panelInput();
             int tint = dragging() && target != null && lesson.source(target) != null
                 && !lesson.canReplace(pending, target) ? NodeRenderer.ERR() : NodeRenderer.CWD();
             if (focus != null && !busSource) highlight(g, output(focus), NodeRenderer.CWD());

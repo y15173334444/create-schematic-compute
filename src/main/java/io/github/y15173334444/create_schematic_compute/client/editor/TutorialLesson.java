@@ -58,7 +58,7 @@ final class TutorialLesson {
             : course == SwitchTutorials.RELAY_A || course == SwitchTutorials.RELAY_B ? "line.relay.fixed" : null;
         scriptedPaths = fixedWireHint != null || course == AngleTutorials.DIRECTION
             || course == SpatialTutorials.POSITION || InputTutorials.contains(course) || DisplayTutorials.contains(course)
-            || EncapTutorials.contains(course);
+            || EncapTutorials.contains(course) || course == AmplifierTutorial.COURSE;
         exercise = course == FormulaTutorial.COURSE
             ? new Setup(FormulaTutorial.SETUP, FormulaTutorial.INVITE, FormulaTutorial.TASK, FormulaTutorial.SUCCESS)
             : course == CommentTutorial.COURSE ? CommentTutorial.SETUP : DisplayTutorials.setup(course);
@@ -135,6 +135,8 @@ final class TutorialLesson {
             return course.demo().getFirst().wire().to();
         if (phase != Phase.PRACTICE) return null;
         if (course == EncapTutorials.OUTPUT) return course.demo().getLast().wire().to();
+        if (course == AmplifierTutorial.COURSE && source(AmplifierTutorial.AUDIO) == null)
+            return AmplifierTutorial.AUDIO;
         // 多个示例输入仍未连接时，让玩家自行选择顺序。 / Leave the order open when several inputs are free.
         Port free = null;
         for (Wire wire : example) {
@@ -361,6 +363,9 @@ final class TutorialLesson {
             speak(phase, TutorialUi.PREFIX + "line.music.audio", RETRY);
         } else if (from.node().equals(to.node()) || scriptedPaths && !scriptedWire(from, to)) {
             invalidWire();
+        } else if (course == AmplifierTutorial.COURSE && AmplifierTutorial.GAIN.equals(to)
+                && source(AmplifierTutorial.AUDIO) == null) {
+            speak(phase, TutorialUi.PREFIX + "line.amp.first", RETRY);
         } else if (fixedInput(to)) {
             speak(phase, TutorialUi.PREFIX + fixedWireHint, RETRY);
         } else if (wires.containsKey(to) && !canReplace(from, to)) {

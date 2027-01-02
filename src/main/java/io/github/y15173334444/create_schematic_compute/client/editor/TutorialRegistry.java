@@ -104,6 +104,7 @@ public final class TutorialRegistry {
             case COMMENT -> CommentTutorial.COURSE;
             case STRESS, RPM -> InputTutorials.course(type);
             case MUSIC -> InputTutorials.course(type);
+            case AMP -> AmplifierTutorial.COURSE;
             default -> null;
         };
     }

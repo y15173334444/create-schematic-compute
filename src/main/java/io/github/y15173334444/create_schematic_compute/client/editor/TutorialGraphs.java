@@ -35,7 +35,7 @@ final class TutorialGraphs {
         GraphNode node = graph.addNode(type, 0, 0);
         if (type == NodeType.CONST) node.params[0] = spec.value();
         if (signal != null) signal.configure(node);
-        InputTutorials.configure(course, node);
+        configureExample(course, node);
         if (EncapTutorials.contains(course)) EncapTutorials.configure(graph, node, spec);
         // 解析后再收集动态引脚。单节点演示从默认公式开始，接线图使用示范终稿。
         // Resolve dynamic pins before indexing. The panel starts at the default, wiring at the finished example.
@@ -54,15 +54,20 @@ final class TutorialGraphs {
         };
     }
 
-    // 两门坐标课和离合课的输入全部位于编辑区。运动指令课只接节点体的触发口。
-    // Coordinates and Clutch use only panel pins. Motion lessons wire only the body trigger.
-    static boolean panelInputs(GraphNode node) {
-        return node.type == NodeType.DIRECTION || node.type == NodeType.POSITION || node.type == NodeType.CLUTCH;
+    // 手调与接线分属两个临时图，使用相同的预设曲线。 / Both isolated stages start with the same preset curves.
+    static void configureExample(NodeTutorial course, GraphNode node) {
+        if (course == AmplifierTutorial.COURSE) AmplifierTutorial.configure(node);
+        else InputTutorials.configure(course, node);
     }
 
+    // 只开放本课要接线的参数。功放同时有主体音频口和编辑区增益口。
+    // Expose parameter pins only where taught. Amplifier has a body input and a panel input.
     static int visibleInputs(GraphNode node) {
-        if (node.type == NodeType.BUS_OUT) return node.bandCount();
-        return panelInputs(node) ? node.inputs() : node.functionalInputs();
+        return switch (node.type) {
+            case BUS_OUT -> node.bandCount();
+            case DIRECTION, POSITION, CLUTCH, AMP -> node.inputs();
+            default -> node.functionalInputs();
+        };
     }
 
     static int visibleOutputs(GraphNode node) {
@@ -108,7 +113,8 @@ final class TutorialGraphs {
             var node = add(graph, spec, course);
             boolean clock = TimingTutorials.contains(course) && spec.equals(TimingTutorials.CLOCK);
             if (signal == null && !clock && !spec.key().equals(course.target()) && !helper(node.type)
-                    && !InputTutorials.helper(course, spec) && !EncapTutorials.contains(course))
+                    && !InputTutorials.helper(course, spec) && !AmplifierTutorial.helper(course, spec)
+                    && !EncapTutorials.contains(course))
                 throw new IllegalArgumentException("Unsupported tutorial helper " + spec.typeId());
             if (node.type == NodeType.CUSTOM && !spec.typeId().startsWith(namespace))
                 throw new IllegalArgumentException("Foreign tutorial node " + spec.typeId());
