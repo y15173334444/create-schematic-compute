@@ -100,9 +100,9 @@ final class TutorialController {
     // 设备专用课遵守当前图的过滤器，包括旧图中残留的节点。
     // Enforce host-specific admission even for nodes left in legacy graphs.
     static TutorialHold.Target resolve(boolean library, int id, NodeType type, String customId, Predicate<NodeType> filter) {
-        if ((type == NodeType.SPEED_CTRL || type == NodeType.POSITION || InputTutorials.course(type) != null
-                || DisplayTutorials.course(type) != null || type == NodeType.ENCAPSULATION
-                || NodeAdmission.isEncapsulationPort(type))
+        if ((type == NodeType.SPEED_CTRL || type == NodeType.TX_OUT || type == NodeType.POSITION
+                || InputTutorials.course(type) != null || DisplayTutorials.course(type) != null
+                || type == NodeType.ENCAPSULATION || NodeAdmission.isEncapsulationPort(type))
                 && (filter == null || !filter.test(type))) return null;
         return resolve(library, id, type, customId);
     }

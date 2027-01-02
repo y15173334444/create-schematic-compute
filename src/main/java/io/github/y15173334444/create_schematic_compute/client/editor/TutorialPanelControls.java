@@ -59,7 +59,7 @@ final class TutorialPanelControls {
                     for (int i = 0; i < node.type.paramNames.length; i++)
                         controls.put(node.type.paramNames[i], new Control(i, i, null, null, image() && i < 3));
                 }
-                case BOOL, SPEED_CTRL, ANGLE_UNWRAP, MOUSE_JOYSTICK, KEYBOARD, GAMEPAD_BUTTON ->
+                case BOOL, SPEED_CTRL, TX_OUT, ANGLE_UNWRAP, MOUSE_JOYSTICK, KEYBOARD, GAMEPAD_BUTTON ->
                     controls.put(node.type.paramNames[0], new Control(0, 0, null, null));
                 // 闸门、锁存器和 T 触发器的首行切换当前态，旧 default 槽不参与操作。
                 // The gate, latch and T flip-flop toggle the current state, leaving the legacy default slot alone.

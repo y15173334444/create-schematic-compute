@@ -94,6 +94,7 @@ public final class TutorialRegistry {
             case ENCAP_INPUT -> EncapTutorials.INPUT;
             case ENCAP_OUTPUT -> EncapTutorials.OUTPUT;
             case TARGET_OUT -> InputTutorials.course(type);
+            case TX_OUT -> SwitchTutorials.TX_OUT;
             default -> null;
         };
     }

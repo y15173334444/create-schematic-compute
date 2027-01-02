@@ -17,6 +17,7 @@ final class SwitchTutorials {
     static final NodeTutorial BOOL = bool();
     static final NodeTutorial GATE = gate();
     static final NodeTutorial OR = or();
+    static final NodeTutorial TX_OUT = targetSpeed();
 
     private SwitchTutorials() {}
 
@@ -35,6 +36,19 @@ final class SwitchTutorials {
             s.scene(64, ALTERNATE, "shared", rpm, rpm),
             s.scene(1, RETRY, "swapped", ONE, rpm),
             s.scene(1, RETRY, "too_slow", ONE, ONE));
+    }
+
+    // 右口保留反转后的浮点值。变速器另行取整和限幅，目标只在对白与字幕中说明。
+    // Show signed float RPM on the pin. Dialogue and captions explain the separate integer target.
+    private static NodeTutorial targetSpeed() {
+        var rpm = Node.constant("rpm", 0, 64.75f);
+        var fast = Node.constant("fast", 0, 300);
+        var s = new ControlTutorialScript(NodeType.TX_OUT, rpm, fast);
+        var panel = s.panelWithRetry(TutorialUi.PREFIX + "line.tx_out.retry", s.adjust("rev", 1));
+        return s.course(panel, List.of(s.demo(rpm, 0)),
+            s.scene(0, HINT, "empty"),
+            s.scene("-64.75", CORRECT, "correct", rpm),
+            s.scene(-300, RETRY, "limited", fast));
     }
 
     private static NodeTutorial bool() {
