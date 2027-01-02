@@ -420,6 +420,12 @@ class TutorialScreenTest {
             assertWiringIsolated(type, BlockNodeAllowances.CNC_GEARBOX);
     }
 
+    @Test
+    void relayPracticeLeavesTheMainGraphAndItsSubgraphsAlone() {
+        for (var type : List.of(NodeType.RELAY_A, NodeType.RELAY_B))
+            assertWiringIsolated(type, BlockNodeAllowances.BLUEPRINT);
+    }
+
     private static void assertWiringIsolated(NodeType type, NodeAllowance host) {
         for (boolean child : List.of(false, true)) {
             var s = new EditorScreen();
