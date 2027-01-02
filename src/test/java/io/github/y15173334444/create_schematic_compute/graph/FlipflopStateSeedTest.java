@@ -125,6 +125,67 @@ class FlipflopStateSeedTest {
             "mirror open → gate passes val through");
     }
 
+    private GraphNode gateInput(GraphNode gate, int pin, float value) {
+        var source = graph.addNode(NodeType.CONST, 0, pin * 50);
+        source.params[0] = value;
+        assertTrue(graph.addConnectionWithPinIds(source.id, source.outputPinId(0), gate.id, gate.inputPinId(pin)));
+        return source;
+    }
+
+    @Test
+    @DisplayName("闸门只响应未被开启或关闭覆盖的切换上升沿 / Gate consumes overridden toggle edges")
+    void gatePrioritizesOpenThenCloseThenRisingEdge() {
+        setUpGraph();
+        var gate = graph.addNode(NodeType.GATE, 100, 0);
+        gateInput(gate, 0, -3.25f);
+        var open = gateInput(gate, 1, .5f);
+        var close = gateInput(gate, 2, .5f);
+        var toggle = gateInput(gate, 3, 1);
+        tick();
+        assertEquals(0f, evaluator.getNodeOutput(gate.id, 0), "initial high is not an edge");
+        toggle.params[0] = .5f;
+        tick();
+        toggle.params[0] = 1;
+        tick();
+        assertEquals(-3.25f, evaluator.getNodeOutput(gate.id, 0), "0.5 is low on all controls");
+
+        toggle.params[0] = .5f;
+        tick();
+        open.params[0] = close.params[0] = toggle.params[0] = 1;
+        tick();
+        assertEquals(-3.25f, evaluator.getNodeOutput(gate.id, 0), "Open wins over Close and Tog");
+        open.params[0] = close.params[0] = .5f;
+        tick();
+        assertEquals(-3.25f, evaluator.getNodeOutput(gate.id, 0), "no deferred toggle");
+
+        close.params[0] = 1;
+        toggle.params[0] = .5f;
+        tick();
+        assertEquals(0f, evaluator.getNodeOutput(gate.id, 0));
+        toggle.params[0] = 1;
+        tick();
+        assertEquals(0f, evaluator.getNodeOutput(gate.id, 0), "Close wins over Tog");
+        close.params[0] = .5f;
+        tick();
+        assertEquals(0f, evaluator.getNodeOutput(gate.id, 0), "holding Tog cannot replay an edge");
+    }
+
+    @Test
+    @DisplayName("动力传感器主图保留开关值但没有切换沿历史 / BASIC retains the gate but has no toggle history")
+    void basicEvaluationKeepsTheGateStateButNotThePreviousLevel() {
+        setUpGraph();
+        var gate = graph.addNode(NodeType.GATE, 100, 0);
+        gateInput(gate, 0, 7);
+        var open = gateInput(gate, 1, 1);
+        var toggle = gateInput(gate, 3, 0);
+        evaluator.evaluate(List.of(), pid, .05f);
+        assertEquals(7f, evaluator.getNodeOutput(gate.id, 0));
+        open.params[0] = 0;
+        toggle.params[0] = 1;
+        evaluator.evaluate(List.of(), pid, .05f);
+        assertEquals(7f, evaluator.getNodeOutput(gate.id, 0));
+    }
+
     // ── 退役锁（源码锚）：applyCompileReset 与「初始状态」行禁重现 ──
     // Retirement locks (source anchors): the compile reset and the initial-state row
     // must never come back.

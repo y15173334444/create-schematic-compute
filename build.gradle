@@ -176,6 +176,8 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // 只改节点指南时也要校对两种语言。 / Recheck both locales on guide-only edits.
+    inputs.file('docs/node-guide.md')
 }
 
 apply from: 'gradle/tutorial-dragon.gradle'

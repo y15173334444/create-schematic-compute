@@ -514,7 +514,67 @@ class AudioNodesEvalTest {
     }
 
     @Test
-    @DisplayName("冲突门控：冲突的 PRIVATE_OUT 不写值、不算定义 / a conflicted PRIVATE_OUT writes nothing and defines nothing")
+    @DisplayName("频道定义按维度隔离，私有和总线音频可跨维度冲突 / Audio conflicts span dimensions, declarations do not")
+    void audioConflictsAcrossDimensionsUseThePrivateNameOrTheFullBandKey() {
+        var first = build(song(45), 1f);
+        var second = build(song(50), 1f);
+        second.ev().setAudioHostPos(new BlockPos(1, 0, 0));
+        // 两台设备只在 mix 上重名。 / Only mix is shared by both buses.
+        first.graph().reconcileBands(first.busOut(), List.of("mix", "solo"), List.of(PinType.AUDIO, PinType.AUDIO));
+        assertTrue(first.graph().addConnectionWithPinIds(first.amp().id, first.amp().outputPinId(0),
+            first.busOut().id, first.busOut().inputPinId(1)));
+        var privateOut = addPrivateOutput(first);
+        var otherPrivate = addPrivateOutput(second);
+
+        SignalBus.runInDimension("test:a", () -> {
+            first.ev().evaluate(List.of(), Map.of(), DT);
+            assertEquals(PinType.AUDIO, SignalBus.privateType("B"));
+            assertEquals(List.of("mix", "solo"), SignalBus.getBands("B"));
+            assertFalse(privateOut.audioConflict);
+            assertFalse(first.busOut().audioConflict);
+        });
+        SignalBus.runInDimension("test:b", () -> {
+            assertEquals(PinType.EMPTY, SignalBus.privateType("B"));
+            assertNull(SignalBus.getBands("B"));
+            assertEquals(45, AudioBands.get("B", 0L).events().getFirst().key());
+            assertEquals(45, AudioBands.get(MIX_KEY, 0L).events().getFirst().key());
+            second.ev().evaluate(List.of(), Map.of(), DT);
+            assertTrue(otherPrivate.audioConflict);
+            assertTrue(second.busOut().audioConflict);
+            assertSame(AudioRef.EMPTY, AudioBands.get("B", 0L));
+            assertSame(AudioRef.EMPTY, AudioBands.get(MIX_KEY, 0L));
+            assertEquals(45, AudioBands.get(AudioBands.bandKey("B", "solo"), 0L).events().getFirst().key());
+        });
+    }
+
+    private GraphNode addPrivateOutput(Fixture fixture) {
+        var out = fixture.graph().addNode(NodeType.PRIVATE_OUT, 300, 100);
+        out.signalName = "B";
+        var amp = fixture.amp();
+        assertTrue(fixture.graph().addConnectionWithPinIds(amp.id, amp.outputPinId(0), out.id, out.inputPinId(0)));
+        assertEquals(PinType.AUDIO, out.inputType(0));
+        return out;
+    }
+
+    @Test
+    @DisplayName("同维度重名时总线停写，私有音频仍参与冲突判定 / Only private audio still enters arbitration")
+    void localDuplicateBlocksTheBusButPrivateAudioCanStillConflict() {
+        var owner = build(song(45), 1f);
+        addPrivateOutput(owner);
+        var duplicate = build(song(50), 1f);
+        duplicate.ev().setAudioHostPos(new BlockPos(1, 0, 0));
+        var out = addPrivateOutput(duplicate);
+        out.busConflict = true;
+        duplicate.busOut().busConflict = true;
+        owner.ev().evaluate(List.of(), Map.of(), DT);
+        duplicate.ev().evaluate(List.of(), Map.of(), DT);
+        assertTrue(out.audioConflict);
+        assertSame(AudioRef.EMPTY, AudioBands.get("B", 0L));
+        assertEquals(45, AudioBands.get(MIX_KEY, 0L).events().getFirst().key());
+    }
+
+    @Test
+    @DisplayName("冲突的数值型私有输出不写值和定义 / A conflicted numeric PRIVATE_OUT writes no value or type")
     void conflictedPrivateOutIsInert() {
         NodeGraph g = new NodeGraph();
         GraphNode c = g.addNode(NodeType.CONST, 0, 0);
