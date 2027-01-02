@@ -67,27 +67,38 @@ Use a 162×18 GUI sprite. For animation, stack frames vertically and set the fra
 ## 1. `graph/` — 节点图核心引擎 / Node Graph Core Engine
 
 ### NodeType (enum)
-节点类型枚举，对外可见 102 种（2026-10-24 发布体检三方核对：`NodeType` / README 节点参考 / 节点指南；随新节点增长），定义每种节点的 `id`（稳定 NBT 字符串）、输入/输出引脚数、参数名列表。
-/ Node type enum — 102 user-facing types as of 2026-10-24 (verified three-way against `NodeType`, the README node reference and the node guide during the release audit; grows as nodes are added) — defining the stable NBT `id`, input/output pin counts, and parameter names for each type.
+`NodeType` 定义稳定的 NBT 字符串 ID、输入输出引脚数和参数名。下表按 `NodeCategory` 列出 **111 种内置节点**，其中包含 10 种向量节点。附属节点共用的 `CUSTOM` 另计。[节点指南](node-guide.md)目前有 **101 个条目**，尚未单列向量节点。
+/ `NodeType` defines each type’s stable NBT string ID, pin counts and parameter names. The table groups **111 built-in types** by `NodeCategory`, including 10 vector types. Addons share a separate `CUSTOM` entry. The [node guide](node-guide.md) has **101 entries** and does not yet cover the vector types.
 
 | 分类 / Category | 节点 / Nodes |
 |------|------|
 | 数值 / Values | CONST, REDSTONE_IN, PRIVATE_IN, BUS_IN |
-| 数学 / Math | ADD, SUB, MUL, DIV, MOD, POW, ROOT, ABS, CEIL, FLOOR, ROUND, INTERP, SPLIT, FORMULA, POSE_CONVERT |
-| 三角 / Trig | SIN, COS, TAN, ASIN, ACOS, ATAN2, SINH, COSH, SQRT, LN, LOG, EXP, SEC, CSC, COT, ANGLE_UNWRAP, DIRECTION |
-| 逻辑 / Logic | GT, LT, GE, LE, EQ, OR, BOOL, GATE, RELAY_A, RELAY_B |
+| 基础运算 / Basic Math | ADD, SUB, MUL, DIV, MOD, POW, ROOT, ABS, CEIL, FLOOR, ROUND, SQRT, LN, LOG, EXP |
+| 高级运算 / Advanced Math | FORMULA, INTERP, DIRECTION |
+| 三角函数 / Trigonometry | SIN, COS, TAN, ASIN, ACOS, ATAN2, SINH, COSH, SEC, CSC, COT, ANGLE_UNWRAP |
+| 逻辑 / Logic | GT, LT, GE, LE, EQ, BOOL, GATE, AND, OR, RELAY_A, RELAY_B |
 | 控制 / Control | PID, PID_POWER, CLAMP, MAP |
-| 输出 / Output | REDSTONE_OUT, PRIVATE_OUT, BUS_OUT, SPEED_CTRL |
-| 时序 / Sequential | DELAY, LATCH, T_FLIPFLOP, PULSE_EXTEND, LOOP, FUSE, ACCUMULATOR, INTEGRATOR |
-| 输入 / Input | KEYBOARD, MOUSE_JOYSTICK, VIEW_ANGLE, MOUSE_BUTTON, GAMEPAD_JOYSTICK, GAMEPAD_BUTTON, GAMEPAD_TRIGGER, WORLD_VIEW, ATTITUDE, FORWARD, ACCELERATION, VELOCITY, POSITION, TARGET_OUT |
-| 显示 / Display | TEXT, DATA, IMAGE, IMAGE_SEQUENCE |
-| 音频 / Audio | MUSIC, AMP, AUDIO_OUT, CHANNEL, SPEAKER_PLAY |
+| 累计 / Accumulators | ACCUMULATOR, INTEGRATOR |
+| 时序状态 / Sequential State | DELAY, LATCH, T_FLIPFLOP, PULSE_EXTEND, LOOP, FUSE |
+| 键鼠手柄 / Controls | KEYBOARD, MOUSE_BUTTON, MOUSE_JOYSTICK, GAMEPAD_JOYSTICK, GAMEPAD_BUTTON, GAMEPAD_TRIGGER |
+| 视角 / View | VIEW_ANGLE, WORLD_VIEW |
+| 姿态运动 / Motion | ATTITUDE, FORWARD, ACCELERATION, VELOCITY, POSITION |
+| 姿态转换 / Pose Convert | POSE_CONVERT, SPLIT |
+| 齿轮箱运动 / Gearbox Motion | MOVE, ROTATE, WAIT, CLUTCH, ENCODER |
+| 变速 / Transmission | TX_OUT |
+| 转速 / Speed | SPEED_CTRL |
+| 动力读数 / Kinetic Readings | STRESS, RPM |
+| 输出 / Output | REDSTONE_OUT, PRIVATE_OUT, BUS_OUT |
+| 音频 / Audio | MUSIC, AMP, WSHAPE, CHANNEL, SPEAKER_PLAY |
+| 雷达 / Radar | TARGET_OUT |
+| 显示 / Display | TEXT, DATA, IMAGE, IMAGE_SEQUENCE, HUD_PITCH_LADDER |
 | 结构 / Structure | ENCAPSULATION, ENCAP_INPUT, ENCAP_OUTPUT |
 | 调试 / Debug | DEBUG_SIGNAL_GEN, DEBUG_PROBE, COMMENT |
+| 向量 / Vector | VEC3_CONST, VEC3_JOIN, VEC3_SPLIT, VEC3_ADD, VEC3_SUB, VEC3_SCALE, VEC3_DOT, VEC3_CROSS, VEC3_LENGTH, VEC3_NORMALIZE |
 
 ### GraphNode
-节点数据类。所有节点类型共用同一个类（无继承），通过 `type` 字段区分——对外可见 102 种（2026-10-24 核对，随 `NodeType` 枚举增长）。
-/ Node data class. All types share a single flat class (no inheritance), distinguished by the `type` field — 102 user-facing types as of 2026-10-24 (verified; grows with the `NodeType` enum).
+所有节点共用扁平的 `GraphNode` 数据类，用 `type` 字段区分类型。
+/ All nodes share the flat `GraphNode` data class. The `type` field identifies the node type.
 
 [占位节点](missing-node-recovery.md)保留原节点 NBT。缺席的附属保留 `cid`，无法识别的内建类型保留原 `type`。
 两者在运行时共用零引脚的 `CUSTOM`，`GraphEvaluator.evalExt` 跳过占位节点，封装子图沿用同一规则。
@@ -105,10 +116,10 @@ Both use a pinless `CUSTOM` at runtime. The shared `GraphEvaluator.evalExt` entr
 - `customRun` — 自定义节点求值运行态（transient 不持久化：处置梯子记账，见 CustomNodeRunState）/ Custom-node eval run-state (transient: the escalation ladder's accounting, see CustomNodeRunState)
 - `formula` — FORMULA 节点的公式文本 / Formula expression for FORMULA nodes
 - `signalName` — BUS/PRIVATE/REDSTONE 的信号名 / Signal name for I/O nodes
-- `signalBands` — BUS 频段名列表 / BUS band name list
+- `signalBands` — 总线频段名或 `CHANNEL` 布局中的声道名 / Bus band names or channel names in the selected `CHANNEL` layout
 - `busInternalMap` — BUS_OUT 求值输出映射（与 SignalBus CHANNELS 共享引用）/ Shared map with SignalBus
 - `busConflict` / `busConflictTicks` / `bandsDirty` — BUS 冲突标记与脏检查 / BUS conflict flags
-- `audioConflict` — 音频发布冲突标记（transient，不进 NBT；求值器每 tick 按发布返回值重算）/ Audio publish conflict flag (transient, recomputed per eval tick from the publish result)
+- `audioConflict` — `BusEval` 根据音频发布结果设置的临时标记。`BUS_OUT` 任一音频频段冲突时置位。 / `BusEval` sets this transient flag from audio publish results. A conflict on any audio band sets it for the whole `BUS_OUT` node.
 - `outputValues[]` — 运行时计算值（由 GraphEvaluator 填充）/ Runtime values filled by evaluator
 - `displayText, textColor, imagePixels[]` — 显示节点数据 / Display node data
 - `song` — MUSIC 节点曲目（NBS 原始字节，NBT 键 `song`；坏数据降级空曲不炸节点）/ Song bytes for MUSIC nodes (NBT key `song`; malformed data degrades to an empty song)
@@ -185,7 +196,7 @@ change methods), O(1) lookup caches, and topological sort.
 
 **求值流程 / Evaluation Flow**：
 1. `graph.getTopoOrder()` 获取拓扑排序 / Get cached topological order
-2. 对每个节点调用 `eval()` switch 分发 / Switch-dispatch `eval()` per node
+2. `evalExt()` 跳过占位节点，直接处理时序状态，其余节点交给 `eval()` 按分类分派。 / `evalExt()` skips placeholders and handles sequential state. It passes other nodes to `eval()` for dispatch by category.
 3. 生成 `OutputResult` 列表（REDSTONE_OUT 节点）/ Collect OutputResult list
 4. `captureSnapshot()` 创建 `EvalSnapshot` 广播客户端 / Capture and broadcast to clients
 
@@ -199,28 +210,11 @@ change methods), O(1) lookup caches, and topological sort.
 - `radarPos` — 雷达扫描位置上下文 / Radar scan position context
 - `payloadRefs`（EvalContext）— 类型化载荷旁路表（`EvalContext.payloadKey(节点 id, 引脚)` → `PinPayload`，现载 `AudioRef`/`Vec3f`，沿拓扑序传递，与浮点输出数组隔离）/ typed payload side channel (`EvalContext.payloadKey(node id, pin)` → `PinPayload`, currently AudioRef/Vec3f, passed along the topo order, isolated from the float outputs)
 
-> 音频五节点（MUSIC / AMP / AUDIO_OUT / CHANNEL / SPEAKER_PLAY）在 `eval()` switch 内求值；频段读取无
-> 专属节点——`BUS_IN`/`BUS_OUT` 的音频分支由**声明类型**分派（该频段声明 AUDIO 才走音频载体，
-> 2026-10-03 移除 AUDIO_IN；v1.3.0 起拓扑推断退役，判据全换声明）。**私有频段同权（R1-2 完整落地）**：
-> `PRIVATE_IN`（声明 AUDIO → 按消费者游标读 `AudioBands`）/ `PRIVATE_OUT`（声明 AUDIO → 发布，
-> owner 冲突纪律同 AUDIO_OUT）有同款音频分支；连线校验为**声明类型严格相等**（`pinDomainsMatch`，
-> 任意域豁免已删），四个频段节点同权。私有与总线共用同一张 `AudioBands` 表（键 = 频段名）；
-> 向量载荷走 `Vec3f` 的 `PinPayload` 旁路 + `SignalBus` 向量值表；着色侧 `isBandPinAudio` 留名
-> 但收窄为频段节点的声明查询。
-> / The five audio nodes evaluate inside the `eval()` switch; BUS_IN/BUS_OUT audio branches are dispatched
-> by **declared type** (AUDIO-declared bands ride the audio carrier; AUDIO_IN removed 2026-10-03; topology
-> inference retired in v1.3.0 — all criteria now read the declaration). PRIVATE_IN/PRIVATE_OUT carry the
-> same branches (R1-2 completed); wire validation is **strict declared-type equality** (`pinDomainsMatch`,
-> the any-domain exemption is gone) across all four band nodes. Private and bus share one AudioBands table
-> keyed by band name; vector payloads ride the `Vec3f` PinPayload side channel plus the `SignalBus` vector
-> table; `isBandPinAudio` keeps its name but is narrowed to a band-node declaration query.
+**音频处理和传输 / Audio processing and routing**
 
-> CHANNEL 布局预设（R3，`ChannelLayout` 纯类）：`params[0]` = 布局序号（mix / 2.0 / 4.0 / 5.1 / 7.1），
-> 引脚集合由布局表整体决定（`CHANNEL_PIN_IDS` 九值：mix,l,r,c,sub,ls,rs,sl,sr，顺序兼作 SPEAKER_PLAY
-> 声道序号）；拆分口径——mix 恒等、l/r 等功率对（含 c 布局改 LCR 能量守恒三角）、c=中心分量、
-> sub=低音乐器或 key<24、ls/rs=极左/极右溢出带、sl/sr 同 ls/rs；布局切换经图变更信号（内含输入缓存重建）剪除失效连线。
-> / CHANNEL layout presets (R3, the `ChannelLayout` pure class): params[0] is the layout ordinal; the pin
-> set comes from the layout table wholesale; split laws as above; layout changes prune stale wires via the graph-change signal (the input-cache rebuild rides inside it).
+- `AudioEval.eval(ctx)` 处理五种音频节点。`MUSIC` 通过 `MusicTransport` 生成带播放时间的音符和停止标志。`AMP` 映射力度并累乘增益，`WSHAPE` 把非恒等曲线追加到 `AudioRef.waveCurves`，由客户端处理采样。`CHANNEL` 拆分声道，`SPEAKER_PLAY` 把接入的音频交给音响的 `SpeakerSink`。 / `AudioEval.eval(ctx)` handles five audio nodes. `MUSIC` uses `MusicTransport` to produce timed notes and stop markers. `AMP` maps note levels and multiplies gain. `WSHAPE` appends nonidentity curves to `AudioRef.waveCurves` for client-side sample processing. `CHANNEL` splits the audio, and `SPEAKER_PLAY` passes its input to the speaker’s `SpeakerSink`.
+- `ChannelLayout.pins(layout)` 按 `CHANNEL.params[0]` 选择聚合、2.0、4.0、5.1 或 7.1 布局。聚合原样传递。左右声道按声像等功率分配，有中置时在左、中、右之间分配。低音声道收低音乐器和键位低于 24 的音符，侧环绕和后环绕按两端的声像取音。切换布局会移除已消失的声道接线。 / `ChannelLayout.pins(layout)` uses `CHANNEL.params[0]` to select mix, 2.0, 4.0, 5.1 or 7.1. Mix passes the input through. Equal-power panning distributes notes between left and right, with a center channel when present. The subwoofer receives bass instruments and keys below 24. Side and rear channels take notes panned near either extreme. A layout change removes wires to channels that disappear.
+- `BusEval.eval(ctx)` 按引脚声明类型选择传输方式。声明为 `AUDIO` 时，`BUS_OUT` 和 `PRIVATE_OUT` 向 [AudioBands](#audiobands) 发布，`BUS_IN` 和 `PRIVATE_IN` 按同一套键读取。向量通过 `SignalBus` 的向量表传递。`NodeGraph.pinDomainsMatch` 要求两端类型相同且非空。 / `BusEval.eval(ctx)` selects the transport by declared pin type. For `AUDIO`, `BUS_OUT` and `PRIVATE_OUT` publish to [AudioBands](#audiobands). `BUS_IN` and `PRIVATE_IN` read with the corresponding keys. Vectors use the `SignalBus` vector table. `NodeGraph.pinDomainsMatch` requires equal, nonempty types at both ends.
 
 > 主图时序状态（`pidState`/`delayQueues`/`flipflopStates`/`pulseTimers`）**不是**求值器字段——由 `RuntimeState` 持有，作为 `evaluate()` 参数传入并回写。
 > / Main-graph sequential state is NOT a field — it lives in `RuntimeState` and is passed into `evaluate()`.
@@ -239,7 +233,7 @@ change methods), O(1) lookup caches, and topological sort.
 graph 包对平台/宿主包**零出边**——求值期需要的平台能力经构造注入：宿主在每次求值器构建后接线，ENCAP 子求值器逐层携带；未接线即走「缺席语义」（频道不存在、频段为空源、无目标、数据拒绝）。
 / The graph package has zero outbound edges to platform/host packages — platform capabilities needed during evaluation are injected at construction: the host wires them after every evaluator build and ENCAP sub-evaluators carry them down; an unwired evaluator runs the absence semantics (channels absent, bands empty sources, no target, data rejected).
 
-- `SignalBusPort` / `AudioBandsPort` — 浮点面与音频面各一个端口：前者供 BUS/PRIVATE 信号 get/put 与频道活动映射，后者供频段注册、消费者游标读与 owner 冲突纪律发布。`network.SignalBus.PORT` / `network.AudioBands.PORT` 适配器把调用委托给静态表——求值器只见活动映射，不再接触 `ChannelEntry` / one port per plane: the float plane (BUS/PRIVATE signal get/put + the live channel map) and the audio plane (band registration, consumer-cursor reads, owner-disciplined publishes); the `network.SignalBus.PORT` / `network.AudioBands.PORT` adapters delegate to the statics — the evaluator sees only the live map, never `ChannelEntry`
+- `GraphHost.recompileEvaluatorFull()` 注入 `SignalBus.PORT` 和 `AudioBands.PORT`。`SignalBusPort` 管理频道与频段声明，读写浮点和向量。`AudioBandsPort` 构造总线频段键，按发布者写入音频，按消费者读取。 / `GraphHost.recompileEvaluatorFull()` injects `SignalBus.PORT` and `AudioBands.PORT`. `SignalBusPort` handles channel and band declarations, floats and vectors. `AudioBandsPort` builds bus band keys and provides audio writes by publisher and reads by consumer.
 - `TargetLookup` — TARGET_OUT 的目标查询（radar 侧接线 `TargetAssignment::getTarget`，与 `setRadarPos` 同点）；目标值类型 `TargetRecord`（纯数据）随之沉入 graph / TARGET_OUT's target lookup (radar wires `TargetAssignment::getTarget` alongside `setRadarPos`); the target value type `TargetRecord` (pure data) sank into graph with it
 - `BlobStore` — OpExecutor 的 SET_SONG 分片字节源（根包接 `BlobRegistry::poll`）；未接线返回 null → op 拒收数据保原曲（既有坏数据策略）/ SET_SONG's blob-byte source for OpExecutor (the root wires `BlobRegistry::poll`); unwired yields null → the op rejects the data and keeps the old song (the existing bad-data policy)
 - `FormulaCompute.setBudgetMsSource(DoubleSupplier)` — 预算毫秒来源（根包接 `Config.FORMULA_BUDGET_MS`，读取保持实时、配置重载即时生效）；未接线或配置未加载窗口回退 3.0ms / the budget-ms source (the root wires `Config.FORMULA_BUDGET_MS`; reads stay live so config reloads apply immediately); falls back to 3.0ms when unwired or before config load
@@ -322,11 +316,12 @@ DEBUG_SIGNAL_GEN 信号计算（无状态静态方法）。
 
 ### GraphMigration / NbtVersions
 - `NbtVersions.DATA_VERSION = 10`（`VERSION_KEY = "data_version"`）/ Data format version 10
-- `GraphMigration.migrate(rawTag, registries)` — 顺序执行 V1→V2→V3→**V4**→**V5**→**V6**→V7→V8→V9→V10 迁移
+- `GraphMigration.migrate(rawTag, registries)` 从存档版本逐级迁移至 V10。V0→V1 由 `NodeType.byOrdinalSafe` 把旧序号转换为字符串 ID。AR 面板的 `EditorSettingsGuideTab` 用 `legacyOrdinal()` 编码，按同一映射解码。两条路径都保留旧序号 99 的空位，声道拆分仍用 100。[节点指南](node-guide.md)按条目连续编号，声道拆分为第 99 项。 / `GraphMigration.migrate(rawTag, registries)` upgrades each save one version at a time to V10. V0→V1 uses `NodeType.byOrdinalSafe` to convert old ordinals to string IDs. The AR panel’s `EditorSettingsGuideTab` encodes with `legacyOrdinal()` and decodes with the same mapping. Both paths leave ordinal 99 vacant and keep Channel Split at 100. The [written guide](node-guide.md) numbers entries consecutively, with Channel Split at 99.
 - **V3→V4（v1.2.4）**：为每条连线派生稳定 `fPinId`/`tPinId`（FORMULA=变量名、ENCAP=子节点 ID、BUS=频段名）；pinId 无法映射的连线丢弃 / Derive stable pinIds; drop unmappable connections
 - **V4→V5（v1.2.5）**：ENCAPSULATION 子图递归迁移。（早期草稿曾盖章 AR HUD 锚定 `am`/`ay`/`ap`——该功能从未落地，已移除；未实现字段与渲染消费前不要加回）/ Recurse into ENCAPSULATION sub-graphs. (An earlier draft stamped AR-HUD anchors `am`/`ay`/`ap` — never landed, removed again; do not re-add without implementing the fields + renderer.)
 - **V5→V6（v1.2.5.2）**：① ENCODER 清零从编辑区参数改为节点体 0 号输入——旧连线 `tPinId="0"` 显式钉死，清掉过期 `reset` 参数；② PID / PID_POWER 追加 `deadband` 参数（|err|≤deadband 时积分保持，不增长也不清除；默认 0.001）——旧节点补默认值，用户已设值不覆盖 / ① ENCODER reset moves to body input 0 — pin old `tPinId="0"` wires explicitly and drop the stale `reset` param; ② PID / PID_POWER gain a trailing `deadband` param (integral holds when |err| ≤ deadband — neither grows nor clears; default 0.001); legacy nodes get the default, user-set values survive
-- **V6→V9** 依次补齐 ANGLE_UNWRAP 的模式、MUSIC 的播放参数和 pinId 类型段。 / Add angle-unwrapping mode, music playback controls and pin type segments.
+- **V6→V9** 依次补齐 `ANGLE_UNWRAP` 模式、`MUSIC` 播放参数和引脚类型段。V8→V9 仍识别旧 `audio_out` 的唯一输入，按旧引脚 ID 或明确的 0 号索引恢复 `audio:0`，并为上游 `BUS_IN` 或 `PRIVATE_IN` 回填音频类型。 / V6→V9 adds the `ANGLE_UNWRAP` mode, `MUSIC` playback controls and typed pin IDs. V8→V9 recognizes the sole input of the retired `audio_out` type. Its old pin ID or an explicit index of zero identifies `audio:0` and supplies the audio type for an upstream `BUS_IN` or `PRIVATE_IN`.
+- 主图和封装子图中的旧 `audio_out` 都载入为占位节点，保留原始 NBT 和信号名 `sig`。`storedConnections()` 保留可解析的旧线，这些线不再传输音频。占位节点不求值、不发布音频，也不能新建。 / In root graphs and subgraphs, old `audio_out` nodes load as placeholders with their original NBT, including the signal name `sig`. Valid old wires remain inactive in `storedConnections()`. The retired nodes cannot be created and perform no evaluation or audio publishing.
 - **V9→V10** 递归升级子图，在装载内线后推导封装引脚类型。旧直通保留浮点，仅有外线的口回灰并剪线。旧运动指令缺少所属封装时归主图。 / Upgrade child graphs and derive types from loaded internal wires. Float pass-throughs survive. Empty ports lose dangling outer wires. Old motion commands belong to the root.
 
 ### GraphFileFormat（2026-11-28 文件系统线 / the file-system line）
@@ -435,8 +430,8 @@ joiners have no pending ops and always load the authoritative graph.
 | `SensorBlockEntity` | 姿态传感器 / Attitude Sensor | Sable 子世界姿态读取 / Sable sub-level pose reading |
 | `SpeedProxyBlockEntity` | 转速代理 / Speed Proxy | Create SpeedController 直控 / Direct speed controller access |
 | `ProgramComputerBlockEntity` | 编程计算机 / Program Computer | 时序逻辑专用 / Sequential logic only |
-| `AmplifierComputerBlockEntity` | 功放电脑 / Amplifier Computer | 音频图宿主：MUSIC/AMP/AUDIO_OUT 求值 + 频段发布 + 传输表持久化（每 tick 剪除死节点条目）；双击 MUSIC 节点开 NBS 编辑器 / Audio graph host: evaluates MUSIC/AMP/AUDIO_OUT, publishes bands, persists transport state (pruned per tick); double-click a MUSIC node for the NBS editor |
-| `SpeakerBlockEntity` | 音响 / Speaker | 音频专用图宿主（图由玩家在编辑器里摆放，典型链路 `BUS_IN(band) --音频线--> SPEAKER_PLAY`，频段读取走 BUS_IN 音频分支；BE 不播种节点）：SPEAKER_PLAY 经 `SpeakerSink` 交付本 tick 音符事件，`NoteEventPacket` 发追踪玩家；gain/radius/mute/红石静音（运行时门控不写回）/ Audio-only graph host (player-authored graph, the usual chain being `BUS_IN(band) --audio wire--> SPEAKER_PLAY`; band reads via the BUS_IN audio branch; the BE seeds no nodes): SPEAKER_PLAY hands note events to the BE via `SpeakerSink`, shipped as `NoteEventPacket` to tracking players; gain/radius/mute settings with redstone as a runtime gate (never written back) |
+| `AmplifierComputerBlockEntity` | 功放电脑 / Amplifier Computer | `afterRecover()` 注入宿主坐标、游戏刻和曲目播放状态。按所属图和节点 ID 持久化播放状态，清理已删除曲目。通过 `BUS_OUT` 或 `PRIVATE_OUT` 发送音频。 / `afterRecover()` supplies the host position, game tick and music transports. The host persists playback state by graph and node ID, prunes deleted tracks and sends audio via `BUS_OUT` or `PRIVATE_OUT`. |
+| `SpeakerBlockEntity` | 音响 / Speaker | 图由玩家搭建。`beforeInputs()` 注入坐标、游戏刻和 `SpeakerSink`。`play()` 应用音响增益并向追踪区块的玩家发送音符、范围和整形曲线。手动或红石静音会拦截音符，停止包仍可发送。 / Players build the graph. `beforeInputs()` supplies position, game tick and the `SpeakerSink`. `play()` applies speaker gain and sends notes, radius and shaping curves to players tracking the chunk. Manual and redstone mute block notes while allowing stop packets. |
 
 ### 动力组合线 BE / Kinetic composition-line BEs（v1.2.5+）
 
@@ -610,14 +605,13 @@ joiners have no pending ops and always load the authoritative graph.
 - `PORT` — `graph.SignalBusPort` 适配器：信号 get/put 与频道活动映射委托给静态表，供 graph 依赖下沉后注入求值器 / adapter for `graph.SignalBusPort`: delegates signal get/put and the live channel map to the statics for injection into the evaluator
 
 ### AudioBands
-音频频段表（全局静态，与 SignalBus 同款跨维度共享性质；发布 = 覆盖写）。
-/ Audio band table (global static, same cross-dimensional sharing as SignalBus; publish = overwrite).
+服务端的音频频段表跨维度共享，求值器通过 `AudioBandsPort` 的以下接口访问。`HostChannelCensus` 为声明了音频的总线和私有引脚记录读写关系，供全局拓扑排序使用。
+/ The server shares its audio band table across dimensions. The evaluator accesses it through the following `AudioBandsPort` methods. `HostChannelCensus` records reads and writes on audio-typed bus and private pins for global topological ordering.
 
-- `publish(band, ref, gameTick)` — AUDIO_OUT 每 tick 重写（含空引用 = 自然表达「停了」）/ per-tick rewrite (an empty ref naturally expresses "stopped")
-- **新鲜度门控 / Freshness gate**：引用带发布 game-time 戳，读取只认 `戳 ≥ 当前刻 − 1`（跨 BE tick 顺序容忍 1 刻）——发布方停机/卸载后陈旧引用自愈失效，消费端无需清理配合 / reads accept this- or previous-tick stamps only; stale refs self-heal when the publisher stops or unloads
-- **消费者游标 / Consumer cursors**：`(consumer, band)` 记已读戳，读取 exactly-once——BE tick 顺序翻转不再同批重播 / per (consumer, band) cursors make reads exactly-once across BE tick-order flips
-- **owner 与冲突（R1-2）/ Ownership & conflict**：带 owner 发布（宿主坐标+节点 id）；同名不同 owner 在新鲜窗内相撞 → 后到者拒写、双方 `GraphNode.audioConflict` 旗标同亮、频道静默；新鲜窗自愈，原所有者消失越窗后后到者接管 / owned publishes; a same-name collision inside the freshness window rejects the newcomer, lights both node flags and silences the band; freshness-window self-healing with newcomer takeover
-- `PORT` — `graph.AudioBandsPort` 适配器：频段注册、游标读与冲突纪律发布委托给静态表，供 graph 依赖下沉后注入求值器 / adapter for `graph.AudioBandsPort`: delegates band registration, cursor reads and disciplined publishes to the statics for injection into the evaluator
+- `String bandKey(String channel, String band)` 用空字符分隔总线频道名和频段名，得到 `channel\0band`。私有信号直接使用 `signalName`。 / Bus keys join the channel and band names with a null character, producing `channel\0band`. Private signals use `signalName` directly.
+- `boolean publish(String bandKey, AudioRef ref, long gameTick, String owner)` 写入当前刻的音频引用和时间戳。不同发布者在本刻或上一刻占用同一键时，后到的写入被拒绝，冲突期间读取静音。冲突证据过期后恢复。 / The publisher writes an audio reference and a tick stamp. If another owner has published to the same key this tick or last, the new write is rejected. Reads return silence until the conflict expires.
+- `AudioRef get(String consumer, String bandKey, long nowTick)` 只接受本刻和上一刻的数据。同一消费者对同一键不会重复接收同一批音符。已读过有效数据的消费者在发布过期时收到一次停止标志，撤销排队中的音符。 / Reads accept the current or previous tick. Each consumer receives a batch at most once per key. When a previously fresh publication expires, the consumer receives a single stop marker to cancel queued notes.
+- `EvalContext.consumerKey(node)` 为读写两端生成身份，包含宿主坐标、所属图和节点 ID。 / Both publishers and readers use `EvalContext.consumerKey(node)`, which combines the host position, graph scope and local node ID.
 
 ### BusChannelHelper
 BUS 频道生命周期管理器 / BUS channel lifecycle manager.
@@ -907,17 +901,28 @@ ServerLevel.tick()
 
 ### 音频链（每 tick / Audio Chain, per tick）
 
+功放电脑在主图发布音频，音响在主图读取对应的总线频段或私有信号。封装子图通过封装输入和输出传递音频。下图中的功放、整形和声道拆分均可省略。
+/ The amplifier publishes audio from its root graph. The speaker reads the matching bus band or private signal in its root graph. Subgraphs pass audio through encapsulation ports. Gain, shaping and channel splitting are optional.
+
 ```
-功放 BE tick（服务端 / server）
-  → GraphEvaluator：MUSIC 展开（MusicTransport 推进 + delaySeconds 目标时刻）→ AMP → AUDIO_OUT
-  → AudioBands.publish(band, AudioRef, gameTick)
-音响 BE tick（服务端 / server）
-  → BUS_IN 音频分支 读频段（新鲜度门控 + 消费者游标 exactly-once）→ SPEAKER_PLAY
-  → SpeakerSink 交付 → NoteEventPacket（坐标 + 事件 + radius + dispatchGameTick）→ 追踪玩家 / tracking players
-客户端 / client
-  → CscAudioEngine：绝对帧落点调度（预播 2 s）→ AudioMixer（混音/密度增益分级/限幅）
-  → CscAudioStream（80 ms × 4 direct buffer）→ OpenAL STREAMING 声部
+服务端功放电脑 / Server-side Amplifier Computer
+  MUSIC → [AMP] → [WSHAPE] → [CHANNEL]
+    ├─ BUS_OUT     → key = bandKey(channel, band)
+    └─ PRIVATE_OUT → key = signalName
+  → AudioBands.PORT.publish(key, ref, gameTick, owner)
+
+服务端音响 / Server-side Speaker
+  BUS_IN / PRIVATE_IN → AudioBands.PORT.get(consumer, key, nowTick)
+    → SPEAKER_PLAY → SpeakerSink
+      ① 停止标志 / Stop marker → stopPlayback() → MusicStopPacket
+      ② 有音符时 / With notes → play(events, gain, waveCurves) → NoteEventPacket
+
+客户端 / Client
+  CscAudioEngine → AudioMixer → CscAudioStream → OpenAL
 ```
+
+`MusicTransport` 提前 2 秒展开音符。停止标志和新音符同刻到达时，音响先发停止包，再发音符包。客户端用发送刻和音符延迟安排起音，按音响位置和停止刻取消尚未混出的旧声部。`CscAudioStream` 每次最多回填 80 毫秒的立体声采样。
+/ `MusicTransport` schedules notes two seconds ahead. When a stop marker and new notes arrive together, the speaker sends the stop packet first. The client uses the dispatch tick and note delay to schedule each note. It cancels unrendered voices by speaker position and stop tick. Each `CscAudioStream` refill provides up to 80 ms of stereo samples.
 
 ### 编辑操作流程 / Edit Operation Flow
 

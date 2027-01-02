@@ -35,6 +35,11 @@
 
 - 修复反向移动、转动在最后一刻按正向累计的问题，包括一刻内完成的指令。持续接合时，换向会刷新下游传动，编码器和两套轴动画使用相同方向。完成信号仍在下一拍发出。 / Fixed the last tick of reverse Move and Rotate, including commands that finish in one tick. Direction changes refresh the downstream drive while the clutch stays engaged. The encoder and both shaft renderers use the same direction. The done pulse still arrives on the next tick.
 
+### 移除旧「音频输出」节点 / Removed the old Audio Out node
+
+- 旧「音频输出」只传输音频，不负责播放。它和独立发布逻辑已移除。跨方块传输可用总线频段或私有信号，再把音响上的对应输入接到「播放」。 / Audio Out only transmitted audio. Its standalone publisher has been removed. To send audio between blocks, use a bus band or private signal and wire the matching input to Speaker Play on the speaker.
+- 旧存档中的 `audio_out` 保留为缺失节点。原始数据和停用的连线会随图保存，不会自动创建总线或发布音频。删除占位节点、剪断或替换虚线后无法撤销。 / Saved `audio_out` nodes appear as missing nodes. The graph retains their data and inactive wires without creating a bus or publishing audio. Deleting a placeholder or cutting or replacing a dashed wire cannot be undone.
+
 ### 洛星遥的节点教程 / StarryNight’s node tutorials
 
 - 普通编辑器内置 95 课。悬停画布或常驻节点库中的节点，长按 `W` 开始。看完演示可在临时图上练习，按 Esc 返回原图。 / The standard editor includes 95 lessons. Hover over a node on the canvas or in the pinned library and hold `W`. Watch the demo and optionally practice on a temporary graph. Press Esc to return.

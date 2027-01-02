@@ -1,8 +1,8 @@
 # Create: Schematic Compute
 
 <p align="center">
-  <b>🎮 12 Programmable Blocks · 102 Node Types · Formula Syntax Highlighting & Autocomplete · Multiplayer Collaboration</b><br>
-  <b>十二种可编程方块 · 102种节点 · 公式语法高亮与自动补全 · 多人实时协作</b><br>
+  <b>🎮 12 Programmable Blocks · 111 Built-in Node Types · Formula Syntax Highlighting & Autocomplete · Multiplayer Collaboration</b><br>
+  <b>十二种可编程方块 · 111 种内置节点 · 公式语法高亮与自动补全 · 多人实时协作</b><br>
   <i>Drag, connect, and build logic — just like Unreal Engine Blueprints!</i><br>
   <i>拖拽连接，构建逻辑 — 像虚幻引擎蓝图一样直观！</i><br>
   <i>Created by <b>StarryNight_Luo</b> (y15173334444)</i>
@@ -29,7 +29,7 @@
 - [Multiplayer Collaboration / 多人协作](#multiplayer-collaboration--多人协作v124)
 - [Formula Script Node / 公式脚本节点](#formula-script-node--公式脚本节点)
 - [BUS System / BUS 总线系统](#bus-system--bus-总线系统)
-- [Node Reference / 节点参考](#node-reference--节点参考102-)
+- [Node Reference / 节点参考](#node-reference--节点参考)
 - [Controls / 操作指南](#controls--操作指南)
 - [Sable Physics Integration / Sable 物理集成](#sable-physics-integration--sable-物理集成)
 - [Schematic Support / 蓝图兼容](#schematic-support--蓝图兼容)
@@ -218,10 +218,10 @@
 
 | Feature / 功能 | Description / 说明 |
 |----------------|-------------------|
-| 🎵 Audio Nodes / 音频节点 | MUSIC · AMP · WSHAPE · AUDIO_OUT · CHANNEL · SPEAKER_PLAY / 曲目 · 功放 · 波形整形 · 频段发布 · 声道拆分 · 播放 |
+| 🎵 Audio Nodes / 音频节点 | MUSIC · AMP · WSHAPE · CHANNEL · SPEAKER_PLAY / 曲目 · 功放 · 波形整形 · 声道拆分 · 播放 |
 | 🎚️ Dynamics Curve / 力度曲线 | XY curve on the AMP node: note loudness → output level, chain gain applies after / AMP 节点 XY 曲线：音符力度→输出力度，链上增益随后叠加 |
 | 🌊 Wave Shaper / 波形整形 | Per-sample shaping curve, identity curve = true bypass / 逐采样整形曲线，恒等曲线 = 真旁路 |
-| 📡 Band Publish / 频段发布 | Publish audio to bus / private bands for speaker graphs to subscribe / 发布音频到总线/私有频段，供电音图订阅 |
+| 📡 Band Publish / 频段发布 | Send audio over a bus band or private signal. Connect the matching input to Speaker Play on the speaker. / 用总线频段或私有信号传输音频，在音响上把对应的输入接到「播放」。 |
 | ⏱️ Timing / 时序 | Program-computer capability for play/stop triggers and delay staging / 编程计算机能力，供起停触发与延时编排 |
 | 📻 Spectrum Monitor / 频谱监听 | Lid spectrum plays one monitored source: the graph's topmost MUSIC node by default (encapsulation-IO ordering), pinnable to any MUSIC node in the editor's monitor panel / 盖子频谱单源监听：默认图最上方 MUSIC 节点（封装 IO 同款排序），编辑器监听面板可指定任一 MUSIC 节点 |
 
@@ -411,8 +411,11 @@ Global named-channel communication across computers. Like publish-subscribe mess
 
 ---
 
-<a id="node-reference--节点参考102-"></a>
-## 🧩 Node Reference / 节点参考（102 种）
+<a id="node-reference--节点参考"></a>
+## 🧩 Node Reference / 节点参考
+
+The [node guide](docs/node-guide.md) covers 101 nodes. The [full list of built-in types](docs/code-architecture.md#nodetype-enum) also includes 10 vector nodes.<br>
+[节点指南](docs/node-guide.md)收录 101 项。[内置节点完整列表](docs/code-architecture.md#nodetype-enum)还包括 10 种向量节点。
 
 <details>
 <summary><b>📦 Values / 数值</b></summary>
@@ -597,7 +600,6 @@ You can use either relay in the Blueprint Computer, Program Computer, CNC Gearbo
 | Music / 曲目 | On an Amplifier Computer, double-click Music to edit an NBS track. [Try the silent lesson](docs/node-tutorial-design.md#曲目) to see when “done” pulses. / 在功放电脑上双击「曲目」可编辑 NBS 曲目。在[静音练习](docs/node-tutorial-design.md#曲目)中观察「完成」何时发出脉冲。 |
 | Amplifier / 功放 | Shape each note with the dynamics curve, then apply gain (0–4). [Try the silent lesson](docs/node-tutorial-design.md#功放) on an Amplifier Computer or Speaker. / 先用力度曲线调整每个音符的力度，再应用增益（0–4）。可在功放电脑或音响上[静音练习](docs/node-tutorial-design.md#功放)。 |
 | Wave Shaper / 波形整形 | Shape each audio sample while keeping its sign. [Try the silent lesson](docs/node-tutorial-design.md#波形整形) to see how one control point affects both positive and negative samples. / 逐个调整音频采样的幅度，保留正负号。在[静音练习](docs/node-tutorial-design.md#波形整形)中拖动一个控制点，看看正负采样值如何变化。 |
-| Audio Output / 音频输出 | Publish audio to a named band / 发布音频到命名频段 |
 | Channel Split / 声道拆分 | Split multi-channel audio to standard layouts (stereo/quad/5.1/7.1) / 多声道音频按标准布局拆分（立体声/四声道/5.1/7.1） |
 | Speaker Play / 播放 | Playback sink: hands the source to the host speaker / 播放下沉：把音源交给宿主音响发声 |
 

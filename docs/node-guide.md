@@ -1493,22 +1493,7 @@ On an Amplifier Computer or Speaker, connect audio to Wave Shaper’s left pin. 
 
 ---
 
-## 99. 音频输出 / Audio Out
-
-- **枚举名 / Type**: `AUDIO_OUT` · 稳定 id: `audio_out`
-- **接口 / Interface**: 1 入 in → 0 出 out
-
-**说明（中文）**
-
-频段发布：把本 tick 音源交给指定名称的音频频段（频段名 = 信号名）跨方块路由。每 tick 覆盖写；消费端按名读取。
-
-**Description (English)**
-
-Band publish: hands this tick's audio source to the named audio band (band = signal name) for cross-block routing. Publish is overwrite-per-tick; consumers read by name.
-
----
-
-## 100. 声道拆分 / Channel Split
+## 99. 声道拆分 / Channel Split
 
 - **枚举名 / Type**: `CHANNEL` · 稳定 id: `channel`
 - **接口 / Interface**: 1 入 in → 0 出 out · 参数 params: `layout`
@@ -1523,7 +1508,7 @@ Channel split: splits the incoming multi-channel source into per-channel outputs
 
 ---
 
-## 101. 播放 / Speaker Play
+## 100. 播放 / Speaker Play
 
 - **枚举名 / Type**: `SPEAKER_PLAY` · 稳定 id: `speaker_play`
 - **接口 / Interface**: 1 入 in → 0 出 out
@@ -1538,7 +1523,7 @@ Playback sink: plays the selected channel (mix / left / right) of the incoming s
 
 ---
 
-## 102. 与门 / AND Gate
+## 101. 与门 / AND Gate
 
 - **枚举名 / Type**: `AND` · 稳定 id: `and`
 - **接口 / Interface**: 2 入 in → 1 出 out
