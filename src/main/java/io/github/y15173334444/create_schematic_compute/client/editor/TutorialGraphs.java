@@ -61,7 +61,7 @@ final class TutorialGraphs {
 
     static boolean usesAudioBus(NodeTutorial course) {
         return course == AmplifierTutorial.COURSE || course == WaveShaperTutorial.COURSE
-            || course == ChannelSplitTutorial.COURSE;
+            || course == ChannelSplitTutorial.COURSE || course == SpeakerPlayTutorial.COURSE;
     }
 
     // 示例音频只声明在临时图中。整形课的手调从默认直线开始，接线图用演示终稿。
@@ -71,6 +71,10 @@ final class TutorialGraphs {
             node.signalName = "drive";
             node.signalBands.add("sound");
             node.bandTypes.add(PinType.AUDIO);
+            if (course == SpeakerPlayTutorial.COURSE) {
+                node.signalBands.addAll(List.of("left", "rpm"));
+                node.bandTypes.addAll(List.of(PinType.AUDIO, PinType.FLOAT));
+            }
         } else if (course == AmplifierTutorial.COURSE) AmplifierTutorial.configure(node);
         else if (course == WaveShaperTutorial.COURSE && node.type == NodeType.WSHAPE)
             WaveShaperTutorial.setPoint(node, WaveShaperTutorial.GOAL);
