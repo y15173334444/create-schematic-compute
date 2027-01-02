@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
+import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -319,7 +320,52 @@ class TutorialScreenTest {
         probe.probeHistory[0] = 42;
         probe.probeCount = 1;
         s.editor.selectedNode = probe;
-        var course = TutorialRegistry.builtIn(NodeType.SPLIT);
+        completeProbePractice(s, TutorialRegistry.builtIn(NodeType.SPLIT));
+        assertEquals(List.of(source, probe), s.graph.nodes);
+        assertEquals(7, source.params[3]);
+        assertEquals(1, probe.probeCount);
+        assertEquals(42, probe.probeHistory[0]);
+        assertSame(probe, s.editor.selectedNode);
+    }
+
+    @Test
+    void radarPracticeLeavesTheLiveIdWireProbeAndCameraAlone() {
+        for (boolean child : List.of(false, true)) {
+            var s = new EditorScreen();
+            var ed = s.editor;
+            ed.setNodeFilter(BlockNodeAllowances.RADAR::allows);
+            if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
+            var graph = ed.getGraph();
+            var source = graph.addNode(NodeType.TARGET_OUT, 15, 40);
+            var probe = graph.addNode(NodeType.DEBUG_PROBE, 250, 40);
+            assertTrue(graph.addConnectionWithPinIds(source.id, "float:3", probe.id, "float:0"));
+            probe.probeHistory[0] = 91;
+            probe.probeCount = probe.probeHead = 1;
+            ed.selectedNode = source;
+            ed.camX = -47;
+            ed.camY = 32;
+            ed.zoom = 1.25f;
+            var before = s.graph.save(null);
+
+            // 原图接的是实体 ID。屏幕上的距离练习不能覆盖这条线或其采样。
+            // The live probe reads Entity ID. Practicing Distance must leave its wire and samples intact.
+            var target = TutorialController.resolve(false, source.id, source.type, null, ed.nodeFilter);
+            assertNotNull(target);
+            completeProbePractice(s, target.course());
+            assertSame(graph, ed.getGraph());
+            assertEquals(child, ed.isInSubGraph());
+            assertSame(source, ed.selectedNode);
+            assertEquals(-47, ed.camX);
+            assertEquals(32, ed.camY);
+            assertEquals(1.25f, ed.zoom);
+            assertEquals(before, s.graph.save(null));
+            assertEquals(1, probe.probeCount);
+            assertEquals(1, probe.probeHead);
+            assertEquals(91, probe.probeHistory[0]);
+        }
+    }
+
+    private static void completeProbePractice(EditorScreen s, NodeTutorial course) {
         s.tutorial.open(false, course);
         var lesson = s.tutorial.lesson();
         for (var line : course.intro()) lesson.advance();
@@ -327,8 +373,6 @@ class TutorialScreenTest {
         lesson.advance();
         lesson.practice();
 
-        // 从屏幕入口接入负部。原图的发生器、探针和当前选区保持原样。
-        // Route the negative part through the screen. Keep the live generator, probe and selection intact.
         var canvas = new TutorialCanvas(s, course);
         var layout = new TutorialUi.Layout(s.width, s.height);
         var area = layout.canvas();
@@ -346,11 +390,6 @@ class TutorialScreenTest {
         assertTrue(s.sent.isEmpty());
         assertEquals(0, s.editor.history.undoDepth());
         assertFalse(s.editor.hasUnsentEdits());
-        assertEquals(List.of(source, probe), s.graph.nodes);
-        assertEquals(7, source.params[3]);
-        assertEquals(1, probe.probeCount);
-        assertEquals(42, probe.probeHistory[0]);
-        assertSame(probe, s.editor.selectedNode);
     }
 
     @Test
