@@ -19,20 +19,11 @@ import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * 数控齿轮箱 Flywheel 视觉：两端轴头独立运动——输入面（INPUT_NEGATIVE 决定哪端）
- * **恒随网络转速**；输出面仅在离合接合（ENGAGED）时随网络速度，**分离时静止**
- * （官方 SplitShaftVisual 分离侧转速修饰符归零的同款语义，已按需求恢复）。
- * 离合状态的另一视觉指示是运行灯贴图（cnc0/1/2）。
- * 角度演化由 Flywheel 引擎按 rotationalSpeed 积分，相位由 RotatingInstance.setup
- * 的官方 rotationOffset 提供——与官方轴完全同步。
- * CNC gearbox Flywheel visual: the two shaft stubs move INDEPENDENTLY — the input
- * face (which end is decided by INPUT_NEGATIVE) always spins at the network speed;
- * the output face spins at the network speed only while ENGAGED and is STATIC when
- * disengaged (same semantics as the official SplitShaftVisual zeroing the
- * disengaged side's speed modifier — restored per request). The clutch state is
- * also indicated by the run-state lamp textures (cnc0/1/2). The engine integrates
- * the angle from rotationalSpeed; the official rotationOffset phase comes from
- * RotatingInstance.setup — fully in sync with official shafts.
+ * 数控齿轮箱的两端轴头独立运动。输入轴跟随网络，输出轴读取编码器的带符号转速，
+ * 反转时反向、分离时静止。Flywheel 使用 RotatingInstance.setup 提供的 Create 轴相位。
+ * The CNC gearbox shafts move independently. The input follows the network and
+ * the output uses the signed encoder speed, reversing for negative travel and
+ * stopping when disengaged. RotatingInstance.setup supplies Create's shaft phase.
  */
 public class CncGearboxVisual extends KineticBlockEntityVisual<CncGearboxBlockEntity> {
 
@@ -65,19 +56,9 @@ public class CncGearboxVisual extends KineticBlockEntityVisual<CncGearboxBlockEn
         rear.setup(blockEntity, shaftSpeed(blockEntity, false)).setChanged();
     }
 
-    /**
-     * 每端轴头转速：输入面（INPUT_NEGATIVE 决定哪端）恒为网络速度；输出面仅在
-     * 接合（ENGAGED）时随网络速度，分离时静止（0）。
-     * Per-end stub speed: the input face (which end per INPUT_NEGATIVE) always runs
-     * at the network speed; the output face spins at the network speed only while
-     * ENGAGED and is static (0) while disengaged.
-     */
     private static float shaftSpeed(CncGearboxBlockEntity be, boolean front) {
-        float networkSpeed = be.getSpeed();
         boolean isInput = front == be.getBlockState().getValue(CncGearboxBlock.INPUT_NEGATIVE);
-        if (isInput)
-            return networkSpeed;
-        return be.getBlockState().getValue(CncGearboxBlock.ENGAGED) ? networkSpeed : 0f;
+        return isInput ? be.getSpeed() : be.encoderVelocity();
     }
 
     @Override

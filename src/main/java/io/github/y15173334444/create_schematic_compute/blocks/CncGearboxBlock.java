@@ -28,22 +28,17 @@ import net.minecraft.world.phys.BlockHitResult;
 import java.util.List;
 
 /**
- * 数控齿轮箱（运动块）：串在轴线上的**从动件 + 离合器**——输入面始终直通上游，
- * 输出面仅在接合（ENGAGED）时对外传轴；转速完全由上游变速器/网络决定，本方块
- * **不改变任何转速**，只做"接合/分离 + 行程记账（配额完成）+ 完成脉冲"。
- * CNC gearbox (motion block): a DRIVEN in-line member + clutch — the input face
- * always passes the upstream through; the output face carries a shaft only while
- * ENGAGED. Speed is entirely the upstream transmission's/network's business — this
- * block changes NO speed; it only engages/disengages, books travel (quota
- * completion) and fires done pulses.
+ * 数控齿轮箱的输入轴始终跟随上游。离合接合时，输出轴与输入轴等速，
+ * 负行程指令使两轴反向。齿轮箱按行程扣减配额，在完成后的下一次求值发出脉冲。
+ * The CNC gearbox input follows the upstream network. While engaged, the output
+ * matches the input speed in magnitude and reverses for negative travel commands.
+ * The gearbox tracks travel against a quota and pulses on the next evaluation after completion.
  *
- * <p><b>离合语义</b>：分离 = 官方失源路径（下游失去本方块这个源 → 归零停转）；
- * 接合 = 官方合并路径（下游并入本网络，按网络转速运转）。空闲（无指令且无
- * CLUTCH 意图）自动分离。</p>
- * <p><b>Clutch semantics</b>: disengage = the official missing-source path (the
- * downstream loses this block as its source → stops); engage = the official merge
- * path (the downstream joins our network at network speed). Idle (no command, no
- * CLUTCH intent) auto-disengages.</p>
+ * <p>离合器通过 Create 的失源和合并机制断开或接入下游。没有指令且
+ * CLUTCH 未请求接合时自动分离。</p>
+ * <p>The clutch disconnects and reconnects the downstream shafts through Create's
+ * source removal and network merge paths. It disengages automatically when idle
+ * unless CLUTCH requests engagement.</p>
  */
 public class CncGearboxBlock extends RotatedPillarKineticBlock implements IWrenchable, IBE<CncGearboxBlockEntity> {
 
@@ -52,6 +47,9 @@ public class CncGearboxBlock extends RotatedPillarKineticBlock implements IWrenc
     /** 离合接合：true 时输出面传速（轴面恒在，见 {@link #hasShaftTowards}）。
      *  Clutch engaged: the output face transmits speed (shaft face always present). */
     public static final BooleanProperty ENGAGED = BooleanProperty.create("engaged");
+    /** 输出轴相对输入轴反转，持续到负行程指令的最后一个 tick。
+     *  The output turns opposite the input through the final tick of a reverse command. */
+    public static final BooleanProperty REVERSED = BooleanProperty.create("reversed");
     /** 运行状态灯（材质切换）：IDLE=cnc0 / RUN=cnc1 / COMMAND=cnc2。
      *  Run-state lamp (texture switch): IDLE=cnc0 / RUN=cnc1 / COMMAND=cnc2. */
     public static final EnumProperty<RunState> RUN_STATE = EnumProperty.create("run_state", RunState.class);
@@ -79,11 +77,12 @@ public class CncGearboxBlock extends RotatedPillarKineticBlock implements IWrenc
 
     public CncGearboxBlock(Properties properties) {
         super(properties);
+        registerDefaultState(defaultBlockState().setValue(REVERSED, false));
     }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(INPUT_NEGATIVE, ENGAGED, RUN_STATE);
+        builder.add(INPUT_NEGATIVE, ENGAGED, REVERSED, RUN_STATE);
         super.createBlockStateDefinition(builder);
     }
 
@@ -109,7 +108,7 @@ public class CncGearboxBlock extends RotatedPillarKineticBlock implements IWrenc
                     Math.abs(neighbourSpeed(level, pos.relative(neg))) >= Math.abs(neighbourSpeed(level, pos.relative(pos2))));
         else
             state = state.setValue(INPUT_NEGATIVE, true);   // 默认负端 / default negative
-        return state.setValue(ENGAGED, false).setValue(RUN_STATE, RunState.IDLE);   // 空闲断开 / idle disengaged
+        return state.setValue(ENGAGED, false).setValue(REVERSED, false).setValue(RUN_STATE, RunState.IDLE);
     }
 
     /** 轴负方向（X=西 / Z=北 / Y=下）。The axis-negative direction (X=west / Z=north / Y=down). */

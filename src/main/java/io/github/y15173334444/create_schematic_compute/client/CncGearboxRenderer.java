@@ -19,20 +19,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.joml.Quaternionf;
 
 /**
- * 数控齿轮箱渲染器（vanilla fallback）：仅在 Flywheel 不可用时渲染两端轴头——
- * 输入面（INPUT_NEGATIVE 决定哪端）恒随网络转速，输出面仅在接合（ENGAGED）时
- * 随网络速度、分离时静止（官方 SplitShaftVisual 分离侧归零同款，已按需求恢复）。
- * 角度用**官方的 AnimationTickHolder 渲染时钟** + 官方相位公式（renderTime *
- * speed * 3/10 + rotationOffset，mod 360），与官方轴在任意时刻的相位完全一致。
- * Flywheel 可用时由 {@link CncGearboxVisual} 接管。
- * CNC gearbox renderer (vanilla fallback): only renders when Flywheel is
- * unavailable — the two stubs move independently: the input face (per
- * INPUT_NEGATIVE) always at the network speed; the output face at the network
- * speed only while ENGAGED, static when disengaged (official SplitShaftVisual
- * semantics, restored per request). Uses the OFFICIAL AnimationTickHolder render
- * clock and the official phase formula (renderTime * speed * 3/10 +
- * rotationOffset, mod 360), so the phase matches official shafts exactly. When
- * Flywheel is available, {@link CncGearboxVisual} takes over.
+ * Flywheel 不可用时，按 Create 的渲染时钟和相位公式绘制两端轴头。
+ * 输入轴跟随网络，输出轴读取编码器的带符号转速，反转时反向、分离时静止。
+ * When Flywheel is unavailable, render both shafts using Create's clock and
+ * phase formula. As in {@link CncGearboxVisual}, the input follows the network
+ * and the output uses the signed encoder speed, including reverse and disengagement.
  */
 public class CncGearboxRenderer implements BlockEntityRenderer<CncGearboxBlockEntity> {
 
@@ -58,13 +49,9 @@ public class CncGearboxRenderer implements BlockEntityRenderer<CncGearboxBlockEn
             return;
 
         Direction.Axis axis = state.getValue(CncGearboxBlock.AXIS);
-        // 输入面（负端按 INPUT_NEGATIVE）恒随网络；输出面仅接合时随网络，分离静止。
-        // The input face (negative end per INPUT_NEGATIVE) always follows the network;
-        // the output face follows it only while engaged, static when disengaged.
         boolean inputAtNegative = state.getValue(CncGearboxBlock.INPUT_NEGATIVE);
-        boolean engaged = state.getValue(CncGearboxBlock.ENGAGED);
         float inputSpeed = be.getSpeed();
-        float outputSpeed = engaged ? inputSpeed : 0f;
+        float outputSpeed = be.encoderVelocity();
         float frontAngle = getAngleForBe(be, axis, inputAtNegative ? inputSpeed : outputSpeed);
         float rearAngle = getAngleForBe(be, axis, inputAtNegative ? outputSpeed : inputSpeed);
         renderShaft(ms, buffer, state, front, axis, frontAngle, light);
