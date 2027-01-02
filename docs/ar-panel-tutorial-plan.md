@@ -23,7 +23,7 @@
 ### A. 操作者侧：AR 启用长按 W
 
 - `AbstractGraphScreen.render` 提示分支去掉 AR 排除；失焦 / 性能测试 / 待机等既有守卫不动。
-- 新增输入坐标钩子 `tutorialPointer(mx, my)`（默认恒等）：最终输入方法把坐标折算后再喂 `tutorial.*`。`ArGraphScreen` 覆盖为面板命中投影（出界给 OFF_PANEL 哨兵，不进教程）。拖拽与松手另有折算：`tutorialDrag` 把**位置与增量**都归到面板内容画布（增量 = 相邻投影差，见 `TutorialDragFold`），面板倾斜或缩放时跟手；出界冻结在最后转发点（零增量），重入零增量重锚不跳变；`tutorialReleasePoint` 让松手落在最后转发点（安全松手），哨兵只留给「从未上过画布」。教程手势期间悬停由折算层锁定（`tutorialPressing`），逐帧重算不写哨兵——线头与提示冻结而非消失。普通编辑器走恒等折算，行为不变。
+- 新增输入坐标钩子 `tutorialPointer(mx, my)`（默认恒等）：最终输入方法把坐标折算后再喂 `tutorial.*`。`ArGraphScreen` 覆盖为面板命中投影（出界给 OFF_PANEL 哨兵，不进教程）。按下走 `tutorialPress`（滚轮仍走 `tutorialPointer`，不得重新锚定）：画布内按下以当次投影 `tutorialFold.anchor` 并更新悬停，屏外按下 `reset`——残点不泄漏。拖拽 `tutorialDrag`：**位置 = 当次投影**（绝对坐标随鼠标重对齐，接线点得到点得到），增量 = 相邻投影差（倾斜/缩放跟手）、首次与出界重入后归零（平移不跳、偏移不积累）；出界冻结在最后有效点。松手 `tutorialReleasePoint` = 当次有效命中，出界取最后有效点，折算器随松手复位（撤屏亦复位）。教程手势期间悬停由折算层锁定（`tutorialPressing`），逐帧重算不写哨兵——线头冻结而非消失。普通编辑器走恒等折算，行为不变。
 - 新增宿主窄钩子 `GraphEditor.Host#tutorialBlocked()`（默认 false）：`ArGraphScreen` 在**搬动面板 / Alt 转视角 / 子界面打开 / 未就绪 / 等待关闭 / 画布按住未松**时返回 true，`TutorialController.eligible()` 一并拒绝——这就是「不全局放开其他自定义画布」的落点。
 - W 移动保留：搬动面板时按键由 `ArPanelCarry` 先于 `super.handleKeyPressed` 消费，`beginHold` 根本看不到 W；Alt 转视角、文本输入（聚焦输入框优先于 `beginHold`）、快捷键序列同理不动。
 - 教程激活后照旧整体接管输入（含 Esc 退出回原 AR），与普通编辑器同语义。
@@ -52,7 +52,7 @@
 - `ArPanelViewState` 详情变更去重（教程状态变化才升版）。
 - 长按资格：`tutorialBlocked()` / 输入框聚焦 / W 已被图动作占用时不触发；W 按住期间字符与重复键被吞。
 - 隔离：练习操作不发 `GraphOp`、不写 `TutorialPreferences`、不动宿主图。
-- 拖拽折算（`TutorialDragFoldTest` / `TutorialDragRoutingTest`）：增量 = 相邻投影差、出界冻结零增量、重入零增量重锚不跳变、松手落最后转发点；折算值进画布、冻结不转发但吞手势、普通编辑器保持窗口增量原样。
+- 拖拽折算（`TutorialDragFoldTest` / `TutorialDragRoutingTest` / `ArTutorialWiringTest`）：按下锚定、增量 = 相邻投影差、出界冻结、重入重对齐且增量归零、松手取有效点并复位；**真实入口链**（mouseClicked→tutorialPress→mouseDragged→mouseReleased）非零起点拖线落实际目标、连拖两次与重入不偏移、滚轮不重新锚定、屏外按下作残点；源码接线断言钉住 AR 的 anchor/reset/release 真实调用；折算值进画布、冻结不转发但吞手势、普通编辑器保持窗口增量原样。
 - 登场与回看同步：`entranceMs`/`historyOffset` 随快照往返、揭幕/跳过随快照走、副本不写旁观者偏好；同一快照逐帧重放不覆盖本地平滑推进（按包套用）。
 
 ## 双客户端验收（实机）
