@@ -78,18 +78,21 @@ final class EditAreaGeometry {
         return (int)(NodeRenderer.HH + NodeRenderer.PH * (n.functionalInputs() + n.outputs()) + 4 / zoom);
     }
 
-    /** 未截断 float 版——WireGeometry 参数引脚锚点先加行偏移、须保持连续坐标。
-     *  Untruncated float form — WireGeometry parameter-pin anchors add row offsets
-     *  afterwards and must keep continuous coordinates. */
+    /** 参数引脚从图表下方起算。连线保留浮点坐标，面板绘制时才取整。
+     *  Parameter pins start below the chart. Keep wire coordinates continuous until panel layout. */
     static float editAreaTopF(GraphNode n, float zoom) {
-        return NodeRenderer.HH + NodeRenderer.PH * (n.functionalInputs() + n.outputs()) + 4 / zoom;
+        return NodeRenderer.nh(n) + 4 / zoom;
+    }
+
+    static float paramPinY(GraphNode n, int row, float zoom) {
+        return editAreaTopF(n, zoom) + rowY(0, row) + 8;
     }
 
     /** 点击管线的编辑区顶部（含调试图表区，节点本地 Y）：nh()+4/zoom。
      *  Click-pipeline edit-area top (debug chart area included, node-local Y):
      *  nh()+4/zoom. */
     static int editAreaTopWithChart(GraphNode n, float zoom) {
-        return (int)(NodeRenderer.nh(n) + 4 / zoom);
+        return (int)editAreaTopF(n, zoom);
     }
 
     /** 计算 BUS 编辑面板中第 pinIndex 个 band pin 的本地 Y 偏移（从节点顶部算起） (Calculate local Y offset from node top for band pin at index pinIndex in BUS edit panel) */

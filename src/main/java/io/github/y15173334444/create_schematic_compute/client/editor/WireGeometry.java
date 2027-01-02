@@ -109,7 +109,7 @@ final class WireGeometry {
             y = tn.y + NodeRenderer.HH + NodeRenderer.PH * toPin + NodeRenderer.PH / 2f;
         } else {
             int pi = toPin - tn.functionalInputs();
-            y = tn.y + EditAreaGeometry.editAreaTopF(tn, zoom) + pi * EditAreaGeometry.ROW_H + 12;
+            y = tn.y + EditAreaGeometry.paramPinY(tn, pi, zoom);
         }
         return new Pt(x, y);
     }

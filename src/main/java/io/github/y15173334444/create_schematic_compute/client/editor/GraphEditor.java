@@ -3076,13 +3076,12 @@ public class GraphEditor {
             if (n == null || n.type.editableParamCount() == 0) continue;
             var st = nodeEditStatesById.get(nid);
             if (st == null) continue;
-            float sx = c2sX(n.x), sy = c2sY(n.y);
-            float editBaseY = sy + (HH + PH*(n.functionalInputs() + n.outputs()))*zoom + 4;
+            float sx = ScreenTransform.nodeX(this::c2sX, n), sy = ScreenTransform.nodeY(this::c2sY, n);
             for (int fi = 0; fi < st.fields.size() && fi < st.fieldParamIndices.size(); fi++) {
-                int pinIdx = n.functionalInputs() + st.fieldParamIndices.get(fi);
+                int pinIdx = n.paramPinIndex(st.fieldParamIndices.get(fi));
                 if (getGraph().hasInputConnection(nid, pinIdx)) continue;
-                float py = editBaseY + (12 + fi * 18)*zoom;
-                float px = sx + 10*zoom;
+                float py = sy + EditAreaGeometry.paramPinY(n, fi, zoom) * zoom;
+                float px = sx + EditAreaGeometry.paramPinX() * zoom;
                 float dx = (float)Math.abs(mx - px), dy = (float)Math.abs(my - py);
                 if (dx < 16*zoom && dy < 10*zoom && wireFromNode != nid) {
                     float dist = dx + dy;
