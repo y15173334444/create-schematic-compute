@@ -503,8 +503,12 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | OR Gate / 或门 | A > 0.5 or B > 0.5 |
 | Bool / 布尔 | Boolean with invert toggle / 布尔（可反转） |
 | Gate / 闸门 | Signal gate with Set/Reset/Toggle / 信号门 |
-| Relay A / 继电器A | SPDT relay — contact false→A, contact true→B / 双掷继电器 |
-| Relay B / 继电器B | SPST relay — out = contact ? B : A / 单掷合并继电器 |
+| Relay A / 继电器A | Two outputs. The selected input passes through to its matching output. The other reads 0. / 两路输出。选中的输入从对应引脚原样输出，另一路输出 0。 |
+| Relay B / 继电器B | One output carries the selected input unchanged. / 单路输出，原样传递选中的输入。 |
+
+[Both relays](docs/node-tutorial-design.md#继电器-a-与继电器-b) select B only when Contact is above 0.5. An unwired Contact reads 0, so it selects A, just like 0.5. Neither relay remembers the previous selection. / [两种继电器](docs/node-tutorial-design.md#继电器-a-与继电器-b)都只在触点值大于 0.5 时选 B，否则选 A。触点留空按 0 算，和接 0.5 一样选 A。两者都不会记住上次的选择。
+
+You can use either relay in the Blueprint Computer, Program Computer, CNC Gearbox, Kinetic Gauge and Amplifier Computer, and inside encapsulations. / 两种继电器都可用于蓝图计算机、编程计算机、数控齿轮箱、动力传感器和功放电脑，也可放进封装。
 
 </details>
 
@@ -645,7 +649,7 @@ Global named-channel communication across computers. Like publish-subscribe mess
 | Action / 操作 | Input / 按键 |
 |---------------|-------------|
 | Add node menu / 添加节点 | Right-click empty / 右键空白 |
-| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 87 built-in lessons ([Node Guide entries 4–90](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 87 门内置课程（[节点指南第 4–90 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
+| [Node tutorials / 节点教程](docs/node-tutorial-design.md) | In the standard editor, hover over a node on the canvas or in the pinned library and hold `W`. Choose from 89 built-in lessons ([Node Guide entries 4–92](docs/node-guide.md#4-加法--add)) or lessons supplied by addons. Click the dialogue or press Space to advance. Control Seat and Sensor lessons use simulated inputs. Wire a Signal Probe to compare five ticks without a gamepad or a moving structure. In Monitor lessons, a preview shows how labels, colors, image frames and HUD settings change. Start [Encapsulation](docs/node-tutorial-design.md#封装与输入输出) in the main graph. Open a subgraph for the Input and Output lessons. Press Enter to confirm a number. In Formula, Enter starts a new line and Ctrl/⌘ + Enter checks the script. Press Esc to return. / 在普通编辑器的画布或常驻节点库中悬停节点，长按 `W` 开始。支持 89 门内置课程（[节点指南第 4–92 项](docs/node-guide.md#4-加法--add)）和附属提供的课程。点击对白或按空格推进，控制座椅和传感器输入课使用模拟样本。接上信号探针就能对照五拍读数，无需手柄或运动结构。显示器课下方的小屏可预览文字、颜色、图像帧和 HUD 刻度。在主图学习[封装](docs/node-tutorial-design.md#封装与输入输出)，进入子图后可学习封装输入和封装输出。手调数字后按回车确认。手写公式时，回车换行，Ctrl/⌘ + 回车检查脚本。按 Esc 返回。 |
 | **Two-column layout / 双列布局** | Click the state-label button on the menu title row (`1 Col`/`2 Col`), gold = two columns on / 点击菜单标题行右侧状态文字按钮（`单列`/`双列`），金色=双列开启 |
 | Edit params / 编辑参数 | Left-click → ▶ / 左键→▶ |
 | Connect / 连接 | Drag output pin → input pin / 拖拽输出→输入 |

@@ -1380,11 +1380,11 @@ Connect a signal to the input to see its current value and recent waveform. The 
 
 **说明（中文）**
 
-双掷继电器（SPDT）：触点 >0.5 时接通 B 掷、否则接通 A 掷；被断开的一侧输出 0，两侧互斥。纯组合、无状态，可在蓝图与编程计算机的图内做信号切换，也能直接放进封装。
+触点值大于 0.5 时选 B，否则选 A。触点留空按 0 算，恰好为 0.5 时也选 A。选中的输入从对应引脚原样输出，另一路输出 0。例如 A 接 8、B 接 -3，触点从留空改接 1 时，两路输出从 (8, 0) 变为 (0, -3)。继电器不会记住上次的选择。可用于蓝图计算机、编程计算机、数控齿轮箱、动力传感器和功放电脑，也可放进封装。
 
 **Description (English)**
 
-Relay A (SPDT): the contact (>0.5) chooses the live throw — contact high connects B, low connects A, and the disconnected side outputs 0. Purely combinational and stateless: switch signals in Blueprint and Program Computer graphs, including inside encapsulations.
+Relay A selects B when Contact is above 0.5 and A otherwise. An unwired Contact reads 0, and exactly 0.5 still selects A. The matching output carries the selected value and the other reads 0. With A wired to 8 and B to -3, connecting 1 to Contact changes A Out from 8 to 0 and B Out from 0 to -3. The relay has no memory. You can use it in the Blueprint Computer, Program Computer, CNC Gearbox, Kinetic Gauge and Amplifier Computer, and inside encapsulations.
 
 ---
 
@@ -1395,11 +1395,11 @@ Relay A (SPDT): the contact (>0.5) chooses the live throw — contact high conne
 
 **说明（中文）**
 
-合并继电器：触点 >0.5 时输出 B、否则输出 A（单掷选择），纯组合、无状态。可用宿主与继电器 A 相同（蓝图与编程计算机）。
+触点值大于 0.5 时选 B，否则选 A。选中的输入从唯一的输出引脚原样输出。触点留空按 0 算。例如 A 接 8、B 接 -3，触点从留空改接 0.5 时，输出仍为 8，改接 1 则输出 -3。继电器不会记住上次的选择。可用于蓝图计算机、编程计算机、数控齿轮箱、动力传感器和功放电脑，也可放进封装。
 
 **Description (English)**
 
-Relay B (selector): outputs B when the contact is high (>0.5), otherwise A. Purely combinational and stateless; same hosts as Relay A (Blueprint and Program Computer graphs).
+Relay B selects B when Contact is above 0.5 and A otherwise. Its single output carries the selected input unchanged. An unwired Contact reads 0. With A wired to 8 and B to -3, the output stays at 8 when you connect 0.5 to Contact. Connect 1 and it switches to -3. The relay has no memory. You can use it in the Blueprint Computer, Program Computer, CNC Gearbox, Kinetic Gauge and Amplifier Computer, and inside encapsulations.
 
 ---
 
