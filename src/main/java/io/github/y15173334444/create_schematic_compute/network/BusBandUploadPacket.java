@@ -3,6 +3,7 @@ package io.github.y15173334444.create_schematic_compute.network;
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity;
 import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities;
+import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
@@ -33,7 +34,7 @@ public record BusBandUploadPacket(BlockPos pos, String busName, List<String> ban
      *  never a silent truncation — this path feeds reconcileBands and persists with the graph
      *  NBT, so an unbounded list lets a session member write tens of thousands of band names
      *  into the authoritative graph (save bloat). */
-    public static final int MAX_BANDS = 64;
+    public static final int MAX_BANDS = OpExecutor.MAX_BANDS;
 
     public static final StreamCodec<ByteBuf, BusBandUploadPacket> CODEC = new StreamCodec<>() {
         @Override public BusBandUploadPacket decode(ByteBuf buf) {

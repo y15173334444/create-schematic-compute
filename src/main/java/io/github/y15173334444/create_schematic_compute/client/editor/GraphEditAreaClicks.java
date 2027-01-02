@@ -493,27 +493,18 @@ final class GraphEditAreaClicks {
         return false;
     }
 
-    /** 6f 后半拆出：原 tryExpandedEditAreaClicks 内联块，逐字搬迁（docs/gui-decomposition-plan.md 步骤 6f 后半）。
-     *  BUS_IN/OUT 频段 +/-：先提交未保存 busBox，再按 pinId（频段名）清连线（旧索引回退保留）。
-     *  6f second-half extraction: a verbatim inline block of the former tryExpandedEditAreaClicks.
-     *  The BUS_IN/OUT band +/- buttons: commit any unsaved busBox first, then prune
-     *  connections by pinId (band name), keeping the legacy index fallback. */
+    /** 只有总线输出能增删频段。 / Only Bus Output can add or remove bands. */
     boolean tryBusBandButtons(GraphNode en, GraphEditor.EditState st, int lmx, int lmy, NodeGraph graph) {
-        // 类型片为只读指示器（2026-11-08 拍板）：类型定义由连线驱动（落线即声明、摘线即
-        // 回灰），芯片只显示当前类型、不再切换——点击处理退役。
-        // The type chip is a read-only indicator (2026-11-08 decision): types are wire-driven
-        // (landing a wire declares, removing it greys), so the chip only shows the current
-        // type and no longer switches it — the click handling is retired.
-        // BUS_IN/OUT 频段 +/- 按钮（先提交未保存的 busBox，防止名称丢失） (BUS_IN/OUT band +/- buttons; commit unsaved busBox first to avoid name loss)
-        if ((en.type == NodeType.BUS_IN || en.type == NodeType.BUS_OUT) && st.bandAddBtnW > 0) {
+        if (en.type == NodeType.BUS_OUT && st.bandAddBtnW > 0) {
+            boolean add = lmx >= st.bandAddBtnX && lmx <= st.bandAddBtnX + st.bandAddBtnW
+                && lmy >= st.bandAddBtnY && lmy <= st.bandAddBtnY + st.bandAddBtnH;
+            // 禁用的加号仍接住点击，保留频道名草稿与减号。 / Consume a disabled + without committing drafts or blocking −.
+            if (add && !GraphBusEditor.canAddBand(en)) return true;
             // 提交当前节点的 busBox（如有未保存的频道名编辑） (Commit current node's busBox if unsaved channel name edits exist)
             if (st.busBox != null && st.busNode != null
                 && !st.busBox.getValue().equals(st.busNode.signalName))
                 ed.bus.commitBusBox(st);
-        }
-        if ((en.type == NodeType.BUS_IN || en.type == NodeType.BUS_OUT) && st.bandAddBtnW > 0) {
-            if (lmx >= st.bandAddBtnX && lmx <= st.bandAddBtnX + st.bandAddBtnW
-                && lmy >= st.bandAddBtnY && lmy <= st.bandAddBtnY + st.bandAddBtnH) {
+            if (add) {
                 // + 按钮：添加新频段（初始 EMPTY，灰态；类型由连线驱动声明），同步同总线名节点
                 // (+ button: add a new band starting EMPTY — grey; the type is declared by
                 // the wire that lands on it)

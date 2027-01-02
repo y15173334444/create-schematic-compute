@@ -589,6 +589,8 @@ public class GraphEditor {
      *  rename so the server can carry them over to the new channel. */
     void uploadBusBands(GraphNode node) {
         if (spectatorView || node.type != NodeType.BUS_OUT) return;
+        // 超限旧图保留原行，删回上限后再同步。 / Keep oversized legacy lists intact until reduced to the limit.
+        if (node.bandCount() > BusBandUploadPacket.MAX_BANDS) return;
         var op = GraphOp.setBands(host.getBlockPos(), ownerNodeId(), node.id,
             List.copyOf(node.signalBands), host.getPlayerUUID());
         if (op.ownerNodeId() >= 0 || node.signalName == null || node.signalName.isEmpty()) {

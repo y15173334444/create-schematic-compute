@@ -5,6 +5,7 @@ import io.github.y15173334444.create_schematic_compute.api.CustomWidget;
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 import io.github.y15173334444.create_schematic_compute.graph.SpatialIndex;
 import net.minecraft.client.Minecraft;
@@ -242,12 +243,17 @@ public class EditPanel {
         if (!isBusIn) {
             int btnY = EditAreaGeometry.rowY(py, row);
             int addBW = 20, rmBW = 20;
-            g.fill(px + 4, btnY, px + 4 + addBW, btnY + 14, 0xFF2A4A2A);
+            boolean canAdd = GraphBusEditor.canAddBand(node);
+            g.fill(px + 4, btnY, px + 4 + addBW, btnY + 14, canAdd ? 0xFF2A4A2A : NodeRenderer.PINS());
             g.renderOutline(px + 4, btnY, addBW, 14, NodeRenderer.CSB());
-            g.drawString(Minecraft.getInstance().font, "+", px + 11, btnY + 2, 0xFF88FF88, false);
+            g.drawString(font, "+", px + 11, btnY + 2, canAdd ? 0xFF88FF88 : EditorTheme.get().textDisabled(), false);
             g.fill(px + 4 + addBW + 4, btnY, px + 4 + addBW + 4 + rmBW, btnY + 14, 0xFF4A2A2A);
             g.renderOutline(px + 4 + addBW + 4, btnY, rmBW, 14, NodeRenderer.CSB());
-            g.drawString(Minecraft.getInstance().font, "-", px + 4 + addBW + 11, btnY + 2, 0xFFFF8888, false);
+            g.drawString(font, "-", px + 4 + addBW + 11, btnY + 2, 0xFFFF8888, false);
+            if (!canAdd) {
+                g.drawString(font, node.bandCount() + "/" + OpExecutor.MAX_BANDS,
+                    px + addBW + rmBW + 14, btnY + 2, EditorTheme.get().textMuted(), false);
+            }
             st.bandAddBtnX = px + 4; st.bandAddBtnY = btnY;
             st.bandAddBtnW = addBW; st.bandAddBtnH = 14;
             st.bandRemoveBtnX = px + 4 + addBW + 4; st.bandRemoveBtnY = btnY;

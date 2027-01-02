@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.OpExecutor;
 import io.github.y15173334444.create_schematic_compute.graph.PinType;
 
 /**
@@ -53,6 +54,11 @@ final class GraphBusEditor {
      *  Ticks to wait after typing stops before auto-syncing a bus/band name to
      *  collaborators (~0.5 s). */
     static final int BUS_EDIT_DEBOUNCE_TICKS = 10;
+
+    /** 绘制和点击都看节点的实时频段数。 / Drawing and clicks both use the live band count. */
+    static boolean canAddBand(GraphNode output) {
+        return output.bandCount() < OpExecutor.MAX_BANDS;
+    }
 
     /** 频道名是否允许提交：必须是用户敲键标脏的改动（issue #10）。
      *  Whether a channel-name edit may commit: it must be a user-keystroke dirty change (issue #10). */
@@ -292,7 +298,7 @@ final class GraphBusEditor {
 
     /** 同步所有同总线名的 BUS 节点的频段列表 (Sync band lists of all BUS nodes sharing the same bus name) */
     void syncBusBands(GraphNode src) {
-        if (src.signalName.isEmpty()) return;
+        if (src.signalName.isEmpty() || src.bandCount() > OpExecutor.MAX_BANDS) return;
         // 冲突的 BUS_OUT 不上传频段（防止频道夺取） (Conflicting BUS_OUT does not upload bands, preventing channel takeover)
         if (src.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.BUS_OUT && src.busConflict) return;
         var bands = src.signalBands;
