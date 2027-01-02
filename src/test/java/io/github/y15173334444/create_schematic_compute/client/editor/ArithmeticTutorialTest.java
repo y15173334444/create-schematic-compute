@@ -3,6 +3,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 import com.google.gson.JsonParser;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.Port;
+import io.github.y15173334444.create_schematic_compute.graph.ChannelLayout;
 import io.github.y15173334444.create_schematic_compute.graph.GraphEvaluator;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import org.junit.jupiter.api.Test;
@@ -209,6 +210,11 @@ class ArithmeticTutorialTest {
         keys.add(TutorialUi.PREFIX + "line.split.fixed");
         keys.add(TutorialUi.PREFIX + "line.music.audio");
         keys.add(TutorialUi.PREFIX + "line.amp.first");
+        keys.add(TutorialUi.PREFIX + "line.channel.fixed");
+        for (int layout = 0; layout < ChannelLayout.layoutCount(); layout++) {
+            if (layout != ChannelLayout.SURROUND_5_1) keys.add(ChannelSplitTutorial.retry(layout));
+            for (String pin : ChannelLayout.pins(layout)) keys.add(NodeType.channelDisplayKey(pin));
+        }
         for (String key : List.of("tick", "input", "positive", "negative", "x", "y", "z", "id", "distance",
                 "curve", "output", "wave", "constant", "capacity", "ratio", "used", "unused", "left", "rpm",
                 "step", "play", "playing", "head", "seconds", "done"))

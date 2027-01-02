@@ -196,6 +196,12 @@ class TutorialRegistryTest {
         reject(narration(List.of(TutorialGraphs.AUDIO_BUS, TARGET), List.of()));
     }
 
+    @Test
+    void channelSplitUsesAudioHostsAndKeepsItsShaperPrivateToTheLesson() {
+        assertAudioHosts(NodeType.CHANNEL, ChannelSplitTutorial.COURSE);
+        reject(narration(List.of(ChannelSplitTutorial.SHAPER, TARGET), List.of()));
+    }
+
     private static void assertAudioHosts(NodeType type, NodeTutorial course) {
         assertSame(course, TutorialRegistry.builtIn(type));
         TutorialGraphs.validate(course, type.id);
@@ -233,7 +239,8 @@ class TutorialRegistryTest {
                 NodeType.TEXT, NodeType.DATA, NodeType.IMAGE, NodeType.IMAGE_SEQUENCE, NodeType.HUD_PITCH_LADDER,
                 NodeType.ENCAPSULATION, NodeType.ENCAP_INPUT, NodeType.ENCAP_OUTPUT, NodeType.TARGET_OUT, NodeType.TX_OUT,
                 NodeType.MOVE, NodeType.ROTATE, NodeType.WAIT, NodeType.CLUTCH, NodeType.ENCODER,
-                NodeType.VEC3_CONST, NodeType.VEC3_LENGTH, NodeType.MUSIC, NodeType.AMP, NodeType.WSHAPE, NodeType.SPEAKER_PLAY)) {
+                NodeType.VEC3_CONST, NodeType.VEC3_LENGTH, NodeType.MUSIC, NodeType.AMP, NodeType.WSHAPE,
+                NodeType.CHANNEL, NodeType.SPEAKER_PLAY)) {
             reject(narration(List.of(new Node("op", type.id, 0), TARGET), List.of()));
         }
         reject(narration(List.of(InputTutorials.PROBE, TARGET), List.of()));

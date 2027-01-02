@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
+import io.github.y15173334444.create_schematic_compute.graph.ChannelLayout;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
@@ -394,11 +395,14 @@ class TutorialScreenTest {
         }
     }
 
+    private static void click(EditorScreen s, WireGeometry.Pt point) {
+        assertTrue(s.mouseClicked(point.x(), point.y(), 0));
+        assertTrue(s.mouseReleased(point.x(), point.y(), 0));
+    }
+
     private static void doubleClick(EditorScreen s, WireGeometry.Pt point) {
-        for (int i = 0; i < 2; i++) {
-            assertTrue(s.mouseClicked(point.x(), point.y(), 0));
-            assertTrue(s.mouseReleased(point.x(), point.y(), 0));
-        }
+        click(s, point);
+        click(s, point);
     }
 
     @Test
@@ -552,6 +556,12 @@ class TutorialScreenTest {
     }
 
     @Test
+    void channelPracticePreservesTheLiveLayoutAndSideWireOnBothHostsAndGraphLevels() {
+        for (var host : List.of(BlockNodeAllowances.AMPLIFIER, BlockNodeAllowances.SPEAKER))
+            assertWiringIsolated(NodeType.CHANNEL, host);
+    }
+
+    @Test
     void theTutorialCannotCaptureReleaseDuringAnEditorChartDrag() {
         var s = new EditorScreen();
         var chart = s.editor.chart;
@@ -574,10 +584,18 @@ class TutorialScreenTest {
             ed.setNodeFilter(host::allows);
             if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
             var graph = ed.getGraph();
-            var source = graph.addNode(type == NodeType.WSHAPE ? NodeType.AMP : NodeType.CONST, 0, 0);
+            boolean audio = type == NodeType.WSHAPE || type == NodeType.CHANNEL;
+            var source = graph.addNode(audio ? NodeType.AMP : NodeType.CONST, 0, 0);
             source.params[0] = 25;
             var subject = graph.addNode(type, 160, 0);
             if (type == NodeType.AMP) subject.params[0] = 1.5f;
+            if (type == NodeType.CHANNEL) {
+                // 练习的 5.1 没有右侧环绕口，误改原图会剪掉这条线。
+                // The lesson's 5.1 layout lacks this side output. Changing the live layout would prune the wire.
+                subject.params[0] = ChannelLayout.SURROUND_7_1;
+                var sink = graph.addNode(NodeType.WSHAPE, 360, 0);
+                assertTrue(graph.addConnectionWithPinIds(subject.id, "audio:sr", sink.id, "audio:0"));
+            }
             if (subject.isCurveNode()) {
                 subject.curveX = new float[]{0, .25f, 1};
                 subject.curveY = new float[]{0, .75f, 1};
@@ -600,6 +618,7 @@ class TutorialScreenTest {
             assertEquals(32, ed.camY);
             assertEquals(1.25f, ed.zoom);
             assertArrayEquals(params, subject.params);
+            if (type == NodeType.CHANNEL) assertEquals(2, graph.connections.size());
             assertEquals(before, s.graph.save(null));
         }
     }
@@ -607,22 +626,31 @@ class TutorialScreenTest {
     private static void completeWiringPractice(EditorScreen s, NodeTutorial course) {
         s.tutorial.open(false, course);
         var lesson = s.tutorial.lesson();
-        if (course == WaveShaperTutorial.COURSE) {
+        var layout = new TutorialUi.Layout(s.width, s.height);
+        var canvas = new TutorialCanvas(s, course);
+        var area = layout.canvas();
+        canvas.layout(area.x(), area.y(), area.w(), area.h());
+        if (course == WaveShaperTutorial.COURSE || course == ChannelSplitTutorial.COURSE) {
             lesson.advance();
             lesson.skipDemo();
             lesson.advance();
             lesson.practice();
-            var panel = new TutorialWaveShaperPanel(s);
-            panel.layout(new TutorialUi.Layout(s.width, s.height).canvas());
-            panel.sync(lesson);
-            var center = panel.attention();
-            doubleClick(s, center);
-            assertEquals(1, lesson.panelStep());
-            panel.sync(lesson);
-            var end = panel.attention();
-            assertTrue(s.mouseClicked(center.x(), center.y(), 0));
-            assertTrue(s.mouseDragged(end.x(), end.y(), 0, end.x() - center.x(), end.y() - center.y()));
-            assertTrue(s.mouseReleased(end.x(), end.y(), 0));
+            canvas.preview(lesson);
+            var start = canvas.attention(lesson, 0, 0, true);
+            if (course == ChannelSplitTutorial.COURSE) {
+                click(s, start);
+                assertEquals(PANEL_PRACTICE, lesson.phase());
+                canvas.preview(lesson);
+                click(s, canvas.attention(lesson, 0, 0, true));
+            } else {
+                doubleClick(s, start);
+                assertEquals(1, lesson.panelStep());
+                canvas.preview(lesson);
+                var end = canvas.attention(lesson, 0, 0, true);
+                assertTrue(s.mouseClicked(start.x(), start.y(), 0));
+                assertTrue(s.mouseDragged(end.x(), end.y(), 0, end.x() - start.x(), end.y() - start.y()));
+                assertTrue(s.mouseReleased(end.x(), end.y(), 0));
+            }
             assertEquals(PANEL_PASSED, lesson.phase());
             lesson.advance();
         } else lesson.skipPanel();
@@ -631,10 +659,6 @@ class TutorialScreenTest {
         lesson.advance();
         lesson.practice();
 
-        var canvas = new TutorialCanvas(s, course);
-        var layout = new TutorialUi.Layout(s.width, s.height);
-        var area = layout.canvas();
-        canvas.layout(area.x(), area.y(), area.w(), area.h());
         canvas.preview(lesson);
         for (var step : course.demo()) {
             var wire = step.wire();
