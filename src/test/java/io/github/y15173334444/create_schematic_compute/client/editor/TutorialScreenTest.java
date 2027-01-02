@@ -3,6 +3,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
+import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
 import io.github.y15173334444.create_schematic_compute.graph.OpType;
@@ -367,24 +368,42 @@ class TutorialScreenTest {
 
     @Test
     void targetSpeedPracticeLeavesTheLiveTransmissionAndItsSubgraphsAlone() {
+        assertWiringIsolated(NodeType.TX_OUT, BlockNodeAllowances.TRANSMISSION);
+    }
+
+    @Test
+    void gearboxPracticeLeavesTheMainGraphAndItsSubgraphsAlone() {
+        for (var type : List.of(NodeType.MOVE, NodeType.ROTATE, NodeType.WAIT, NodeType.CLUTCH, NodeType.ENCODER))
+            assertWiringIsolated(type, BlockNodeAllowances.CNC_GEARBOX);
+    }
+
+    private static void assertWiringIsolated(NodeType type, NodeAllowance host) {
         for (boolean child : List.of(false, true)) {
             var s = new EditorScreen();
             var ed = s.editor;
-            ed.setNodeFilter(BlockNodeAllowances.TRANSMISSION::allows);
+            ed.setNodeFilter(host::allows);
             if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
             var graph = ed.getGraph();
             var source = graph.addNode(NodeType.CONST, 0, 0);
             source.params[0] = 25;
-            var speed = graph.addNode(NodeType.TX_OUT, 160, 0);
-            assertTrue(graph.addConnectionWithPinIds(source.id, "float:0", speed.id, "float:0"));
-            ed.selectedNode = speed;
+            var subject = graph.addNode(type, 160, 0);
+            var params = subject.params.clone();
+            assertTrue(graph.addConnectionWithPinIds(source.id, "float:0", subject.id, "float:0"));
+            ed.selectedNode = subject;
+            ed.camX = -47;
+            ed.camY = 32;
+            ed.zoom = 1.25f;
             var before = s.graph.save(null);
-            var target = TutorialController.resolve(false, speed.id, speed.type, null, ed.nodeFilter);
-            assertNotNull(target);
+            var target = TutorialController.resolve(false, subject.id, type, null, ed.nodeFilter);
+            assertNotNull(target, type.id);
             completeWiringPractice(s, target.course());
             assertSame(graph, ed.getGraph());
-            assertSame(speed, ed.selectedNode);
-            assertEquals(0, speed.params[0]);
+            assertEquals(child, ed.isInSubGraph());
+            assertSame(subject, ed.selectedNode);
+            assertEquals(-47, ed.camX);
+            assertEquals(32, ed.camY);
+            assertEquals(1.25f, ed.zoom);
+            assertArrayEquals(params, subject.params);
             assertEquals(before, s.graph.save(null));
         }
     }

@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
  *  History, lesson switches and scrubbing must not advance another diagram. */
 class TutorialTimingPlaybackTest {
     private static final List<NodeType> TYPES = List.of(DELAY, LATCH, T_FLIPFLOP, PULSE_EXTEND, LOOP, FUSE,
-        ACCUMULATOR, INTEGRATOR);
+        ACCUMULATOR, INTEGRATOR, MOVE, ROTATE, WAIT);
 
     private static void play(TutorialLesson lesson) {
         lesson.skipPanel();

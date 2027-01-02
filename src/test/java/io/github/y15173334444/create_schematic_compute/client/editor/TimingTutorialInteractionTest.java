@@ -23,7 +23,8 @@ class TimingTutorialInteractionTest {
         var tests = new ArrayList<DynamicTest>();
         for (var view : List.of(new TutorialUi.Layout(320, 240), new TutorialUi.Layout(854, 480),
                 new TutorialUi.Layout(1280, 720))) {
-            for (var type : List.of(DELAY, LATCH, T_FLIPFLOP, PULSE_EXTEND, LOOP, FUSE, ACCUMULATOR, INTEGRATOR)) {
+            for (var type : List.of(DELAY, LATCH, T_FLIPFLOP, PULSE_EXTEND, LOOP, FUSE, ACCUMULATOR, INTEGRATOR,
+                    MOVE, ROTATE, WAIT)) {
                 tests.add(DynamicTest.dynamicTest(type.id + "/" + view.width(), () -> practice(type, view.canvas())));
             }
         }
