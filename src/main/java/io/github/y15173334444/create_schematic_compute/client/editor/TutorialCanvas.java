@@ -63,6 +63,7 @@ final class TutorialCanvas {
         var signal = SignalTutorials.example(course);
         monitor = DisplayTutorials.contains(course) ? new TutorialMonitorPreview() : null;
         if (course == EncapTutorials.BOX) panel = new TutorialEncapSetup(screen);
+        else if (BasicTutorials.frequency(course)) panel = new TutorialFrequencyPanel(screen, course);
         else if (signal != null && signal.hasSetup()) panel = new TutorialSignalSetup(screen, signal.type());
         else if (course == CommentTutorial.COURSE) panel = new TutorialCommentPanel(screen);
         else if (course == WaveShaperTutorial.COURSE) panel = new TutorialWaveShaperPanel(screen);
@@ -82,7 +83,7 @@ final class TutorialCanvas {
             if (spec.key().equals(course.target())) TutorialGraphs.preset(node, course.panel());
             nodes.put(spec.key(), node);
             columns.computeIfAbsent(spec.column(), ignored -> new ArrayList<>()).add(node);
-            for (int i = 0; i < TutorialGraphs.visibleInputs(node); i++)
+            for (int i = 0; i < TutorialGraphs.visibleInputs(node, course, spec); i++)
                 inputs.put(new Port(spec.key(), node.inputPinId(i)), new Pin(node, i));
             for (int i = 0; i < TutorialGraphs.visibleOutputs(node); i++)
                 outputs.put(new Port(spec.key(), node.outputPinId(i)), new Pin(node, i));

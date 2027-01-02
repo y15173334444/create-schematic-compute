@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
+import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAdmission;
 import io.github.y15173334444.create_schematic_compute.graph.NodeCategory;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
@@ -95,14 +96,21 @@ final class TutorialController {
             return ed.renderer.isMenuHit(mx, my)
                 ? resolve(true, 0, ed.selectedMenuType, ed.renderer.lastCustomMenuId(), ed.nodeFilter) : null;
         }
-        var node = ed.hits.hitNode(mx, my);
-        return node == null ? null : resolve(false, node.id, node.type, node.customId, ed.nodeFilter);
+        return resolve(ed.hits.hitNode(mx, my), ed.nodeFilter);
+    }
+
+    // 未知类型会保留为占位，类型字段缺失时会回退为常量。这两种情况都不提供教程。
+    // Unknown IDs produce placeholders. A missing ID falls back to CONST. Neither has a lesson.
+    static TutorialHold.Target resolve(GraphNode node, Predicate<NodeType> filter) {
+        return node == null || node.isPlaceholder() || node.unknownTypeFallback ? null
+            : resolve(false, node.id, node.type, node.customId, filter);
     }
 
     // 设备专用课遵守当前图的过滤器，包括旧图中残留的节点。
     // Enforce host-specific admission even for nodes left in legacy graphs.
     static TutorialHold.Target resolve(boolean library, int id, NodeType type, String customId, Predicate<NodeType> filter) {
-        if ((type == NodeType.SPEED_CTRL || type == NodeType.TX_OUT || type == NodeType.POSITION
+        if ((type == NodeType.CONST || type == NodeType.REDSTONE_OUT
+                || type == NodeType.SPEED_CTRL || type == NodeType.TX_OUT || type == NodeType.POSITION
                 || NodeCategory.of(type) == NodeCategory.AUDIO
                 || InputTutorials.course(type) != null || DisplayTutorials.course(type) != null
                 || type == NodeType.ENCAPSULATION || NodeAdmission.isEncapsulationPort(type)
@@ -187,7 +195,12 @@ final class TutorialController {
 
     boolean release(double mx, double my, int button) {
         boolean captured = buttons.remove(button);
-        if (active()) overlay.release(mx, my, button);
+        if (active()) {
+            // 改变窗口后，松手可能早于下一帧。先重排，取消旧坐标上的操作。
+            // Release can precede the first frame after a resize. Relayout to cancel stale gestures.
+            if (screen != null) overlay.layout(screen.width, screen.height);
+            overlay.release(mx, my, button);
+        }
         return active() || captured;
     }
 

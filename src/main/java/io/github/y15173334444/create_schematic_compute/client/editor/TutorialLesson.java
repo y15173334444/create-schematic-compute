@@ -4,6 +4,7 @@ import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial;
 import io.github.y15173334444.create_schematic_compute.api.client.NodeTutorial.*;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -62,6 +63,7 @@ final class TutorialLesson {
             || EncapTutorials.contains(course) || TutorialGraphs.usesAudioBus(course);
         exercise = course == FormulaTutorial.COURSE
             ? new Setup(FormulaTutorial.SETUP, FormulaTutorial.INVITE, FormulaTutorial.TASK, FormulaTutorial.SUCCESS)
+            : BasicTutorials.frequency(course) ? BasicTutorials.FREQUENCY
             : course == CommentTutorial.COURSE ? CommentTutorial.SETUP
             : course == WaveShaperTutorial.COURSE ? WaveShaperTutorial.SETUP : DisplayTutorials.setup(course);
         setup = course == EncapTutorials.BOX ? TutorialEncapSetup.lines()
@@ -118,7 +120,8 @@ final class TutorialLesson {
 
     int panelSteps() {
         if (exercise != null && phase == Phase.PANEL_PRACTICE)
-            return course == CommentTutorial.COURSE || course == WaveShaperTutorial.COURSE ? 2 : 1;
+            return course == CommentTutorial.COURSE || course == WaveShaperTutorial.COURSE
+                || exercise == BasicTutorials.FREQUENCY ? 2 : 1;
         if (!setup.isEmpty()) return setup.size() - 2;
         return phase == Phase.PANEL_PRACTICE ? course.panel().goals().size() : course.panel().demo().size();
     }
@@ -224,6 +227,21 @@ final class TutorialLesson {
         else if (phase == Phase.PANEL_START)
             show(Phase.PANEL_PRACTICE, exercise != null
                 ? exercise.task() : course.panel().goals().getFirst().task(), LISTEN);
+    }
+
+    // 每次换物品都复核两槽。允许先放右槽，也允许清空或改回已完成的槽。
+    // Recheck both slots on every pick. Either order is fine, and a previously filled slot can change.
+    void checkFrequency(GraphNode draft) {
+        if (phase != Phase.PANEL_PRACTICE || exercise != BasicTutorials.FREQUENCY) return;
+        var left = draft.itemParams[0];
+        var right = draft.itemParams[1];
+        boolean iron = left.is(Items.IRON_INGOT), gold = right.is(Items.GOLD_INGOT);
+        step = iron ? 1 : 0;
+        if (iron && gold) show(Phase.PANEL_PASSED, exercise.success(), CORRECT);
+        else if (left.is(Items.GOLD_INGOT) && right.is(Items.IRON_INGOT))
+            show(phase, BasicTutorials.REVERSED, RETRY);
+        else if (!iron) show(phase, BasicTutorials.NEED_IRON, left.isEmpty() ? LISTEN : RETRY);
+        else show(phase, BasicTutorials.NEED_GOLD, right.isEmpty() ? LISTEN : RETRY);
     }
 
     // 双击收起时只数实际换行，松开手柄时才核对宽高。

@@ -37,6 +37,9 @@ public final class TutorialRegistry {
     static NodeTutorial builtIn(NodeType type) {
         if (type == null) return null;
         return switch (type) {
+            case CONST -> BasicTutorials.CONSTANT;
+            case REDSTONE_IN -> InputTutorials.course(type);
+            case REDSTONE_OUT -> BasicTutorials.REDSTONE_OUTPUT;
             case ADD -> ArithmeticTutorials.ADD;
             case SUB -> ArithmeticTutorials.SUB;
             case MUL -> ArithmeticTutorials.MUL;

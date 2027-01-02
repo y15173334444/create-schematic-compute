@@ -34,7 +34,7 @@ final class TutorialGraphs {
         if (CustomNodeRegistry.isRegistered(spec.typeId()))
             return graph.addNode(NodeType.CUSTOM, spec.typeId(), 0, 0);
         NodeType type = NodeType.BY_ID.get(spec.typeId());
-        if (type == null || signal == null && type != NodeType.CONST && TutorialRegistry.builtIn(type) == null
+        if (type == null || signal == null && TutorialRegistry.builtIn(type) == null
                 && !InputTutorials.helper(course, spec) && !EncapTutorials.contains(course))
             throw new IllegalArgumentException("Unsupported or unknown tutorial node " + spec.typeId());
         GraphNode node = graph.addNode(type, 0, 0);
@@ -75,10 +75,19 @@ final class TutorialGraphs {
                 node.signalBands.addAll(List.of("left", "rpm"));
                 node.bandTypes.addAll(List.of(PinType.AUDIO, PinType.FLOAT));
             }
-        } else if (course == AmplifierTutorial.COURSE) AmplifierTutorial.configure(node);
+        } else if (BasicTutorials.frequency(course) && node.type.id.equals(course.target()))
+            BasicTutorials.setFrequency(node);
+        else if (course == AmplifierTutorial.COURSE) AmplifierTutorial.configure(node);
         else if (course == WaveShaperTutorial.COURSE && node.type == NodeType.WSHAPE)
             WaveShaperTutorial.setPoint(node, WaveShaperTutorial.GOAL);
         else InputTutorials.configure(course, node);
+    }
+
+    // 只有常量课的主讲节点开放值引脚。各课和附属的辅助常量仍然只读。
+    // Only the constant lesson's target exposes Value. All helper constants stay read-only.
+    static int visibleInputs(GraphNode node, NodeTutorial course, Node spec) {
+        return course == BasicTutorials.CONSTANT && spec.key().equals(course.target())
+            ? node.inputs() : visibleInputs(node);
     }
 
     // 只开放本课要接线的参数。功放同时有主体音频口和编辑区增益口。
@@ -148,7 +157,7 @@ final class TutorialGraphs {
             }
             // 只认当前定义的精确 ID，排除只读参数及旧存档的宽松引脚匹配。
             // Accept canonical pin IDs only, excluding read-only parameters and save migration aliases.
-            for (int i = 0; i < visibleInputs(node); i++) inputs.add(new Port(spec.key(), node.inputPinId(i)));
+            for (int i = 0; i < visibleInputs(node, course, spec); i++) inputs.add(new Port(spec.key(), node.inputPinId(i)));
             for (int i = 0; i < visibleOutputs(node); i++) outputs.add(new Port(spec.key(), node.outputPinId(i)));
         }
         if (!keys.contains(course.target()))

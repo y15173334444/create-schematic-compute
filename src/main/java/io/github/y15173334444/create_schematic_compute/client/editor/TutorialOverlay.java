@@ -160,7 +160,7 @@ final class TutorialOverlay {
         }
         String primary = switch (lesson.phase()) {
             case PANEL_DEMO, DEMO -> "skip_demo";
-            case PANEL_START, PANEL_PRACTICE -> "panel.skip";
+            case PANEL_START, PANEL_PRACTICE -> null;
             case RESULT -> !dialogue.revealed() ? "reveal" : lesson.atEnd() ? "finish" : "next";
             case PANEL_INVITE, INVITE -> "try";
             case PASSED -> continueLabel();
@@ -171,9 +171,18 @@ final class TutorialOverlay {
             layout.first().button(g, font, text(lesson.course().demo().isEmpty() ? "panel.preview" : "panel.wiring"),
                 mx, my, false);
         if (lesson.writingFormula()) layout.first().button(g, font, text("formula.check"), mx, my, true);
+        var skip = panelSkipButton();
+        if (skip != null) skip.button(g, font, text("panel.skip"), mx, my, false);
         if (lesson.canReplay()) layout.first().button(g, font, text("again"), mx, my, false);
         if (lesson.phase() == INVITE) layout.first().button(g, font, text(continueLabel()), mx, my, false);
-        if (primary != null) layout.last().button(g, font, text(primary), mx, my, !lesson.writingFormula());
+        if (primary != null) layout.last().button(g, font, text(primary), mx, my, true);
+    }
+
+    // 跳过练习沿用邀请画面的左侧位置，避免双击「我来试试」时误跳过。公式编辑时左侧用于检查。
+    // Keep Skip on the left so a double-click on Try cannot skip the exercise. Formula editing needs that spot for Check.
+    private Box panelSkipButton() {
+        if (lesson.phase() != PANEL_START && lesson.phase() != PANEL_PRACTICE) return null;
+        return lesson.writingFormula() ? layout.last() : layout.first();
     }
 
     // 目标与操作各自成行或并排，切换步骤不改变画布，也不拆散按键序列。
@@ -362,17 +371,18 @@ final class TutorialOverlay {
             canvas.click(x, y, button, lesson);
             syncLine();
         } else if (button == 0 && !canvas.dragging()) {
+            var skip = panelSkipButton();
             if (layout.speech().has(x, y)) advance();
+            else if (skip != null && skip.has(x, y)) lesson.skipPanel();
             else if (layout.first().has(x, y)) {
                 if (lesson.phase() == INVITE) return nextOrFinish();
                 if (lesson.writingFormula()) canvas.submitFormula(lesson);
                 else if (lesson.phase() == PANEL_OPEN || lesson.phase() == PANEL_INVITE) lesson.skipPanel();
                 else lesson.replay();
-            } else if (lesson.phase() != PRACTICE && layout.last().has(x, y)) {
+            } else if (skip == null && lesson.phase() != PRACTICE && layout.last().has(x, y)) {
                 switch (lesson.phase()) {
                     case PANEL_DEMO, DEMO -> lesson.skipDemo();
                     case PANEL_INVITE, INVITE -> lesson.practice();
-                    case PANEL_START, PANEL_PRACTICE -> lesson.skipPanel();
                     case RESULT -> {
                         if (lesson.atEnd() && dialogue.revealed()) return true;
                         advance();

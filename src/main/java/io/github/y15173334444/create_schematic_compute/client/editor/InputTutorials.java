@@ -29,6 +29,7 @@ final class InputTutorials {
     private static final Map<NodeType, InputTutorials> LESSONS = new EnumMap<>(NodeType.class);
 
     static {
+        register(REDSTONE_IN, 0, new Trace("", 0, 4, 8, 15, 0));
         register(KEYBOARD, 0, new Trace("F", 0, 1, 1, 0, 0));
         // 两次同向增量后输入归零，绝对位置保持。 / Two deltas followed by zero input leave the stick in place.
         register(MOUSE_JOYSTICK, 0, new Trace("X", 0, .25f, .5f, .5f, .5f),
