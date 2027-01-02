@@ -7,7 +7,8 @@
 > ✅ 2026-12-31 [v31 控制骨架](starry-night-control-rig.md)已接入。17 条控制通道复用 v30 美术定稿，支持离线采样和模拟面捕。<br>
 > ✅ 2026-12-31 定稿已更新至 v30。新增跟线、点头和纠错动作，精修倾听与好奇，保留六条对话转场。[实机验收](#练习动作与实机验收)已通过。<br>
 > ✅ [游戏内交互设计](node-tutorial-design.md)已定稿，涵盖首次登场、右侧教程栏、临时示例图和练习反馈。<br>
-> ✅ 开发版本内置 75 课，覆盖[节点指南第 4–78 项](node-guide.md#4-加法--add)，支持[附属为自有节点注册教程](addon-node-kit-plan.md#14-附属节点教程)。在普通节点图编辑器中悬停画布节点或常驻库磁贴，长按 `W` 进入。<br>
+> ✅ 开发版本内置 78 课，覆盖[节点指南第 4–81 项](node-guide.md#4-加法--add)，支持[附属为自有节点注册教程](addon-node-kit-plan.md#14-附属节点教程)。在普通节点图编辑器中悬停画布节点或常驻库磁贴，长按 `W` 进入。<br>
+> 🔶 2027-01-02 [封装与输入输出 3 课](#封装与输入输出自动化验证)已通过自动化测试，待客户端验收。<br>
 > 🔶 [运算与比较 12 课](#运算和比较课自动化验证)、[控制与逻辑 8 课](#控制与逻辑课自动化验证)、[私有信号与总线 4 课](#私有信号与总线课自动化验证)、[时序 6 课](#时序课自动化验证)、[数学与角度 18 课](#数学与角度课自动化验证)、[世界坐标到姿态换算 5 课](#世界坐标到姿态换算自动化验证)、[控制座椅输入 7 课](#键盘按键到手柄扳机自动化验证)、[视角与运动 5 课](#世界视角到速度自动化验证)和[分割与显示器 6 课](#分割和显示器自动化验证)已通过自动化测试，待客户端验收。[四则运算课](#四则运算课验收)已完成实机验收。<br>
 > ✅ 2027-01-01 [航空附属的两课](#附属教程验收)已用 Minecraft 1.21.1 客户端验收。<br>
 > 🔶 本体其余节点和 AR 面板尚未接入。
@@ -40,6 +41,17 @@
 
 对话切换时，洛星遥从上一帧实际显示的姿势开始，用 0.25 秒过渡到正在播放的新片段。混合占用片段开头的 6 帧时间，六条转场仍保持原时长。例如在好奇的偏头动作中途切换到讲解时，头颈会从当前角度逐渐转回。打开对话记录会暂停动作，返回后从原进度继续。
 
+### 封装与输入输出自动化验证
+
+2027-01-02，[指南第 79–81 项](node-tutorial-design.md#封装与输入输出)加入中英文讲解、演示和可选练习。示例使用[封装 I/O 规则](encapsulation-io-pin-types.md#玩家如何接线)中的浮点、向量和音频三种类型。
+
+- ✅ [封装开场](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialEncapSetupTest.java)检查 ▶ 入口、临时子图里的 V 和 L、跳过与重播。
+- ✅ [三课接线](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/EncapTutorialTest.java)在 320×240 下用反序接线走完 16 种状态。另在三种窗口尺寸测试拖线、跳过和重播。用服务端求值器核对向量 (3, 4, 0) 的长度 5、出口改名和重排后的读数、换源前后的探针读数及音频事件传递。
+- ✅ [屏幕输入](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialScreenTest.java)检查从子图进入教程后按 `Esc` 的退出顺序，确认练习不改动玩家工程。
+- ✅ [临时图隔离](../src/test/java/io/github/y15173334444/create_schematic_compute/graph/EncapPreviewIsolationTest.java)检查复制后的子图仍然隔离，换源不会影响真实工程中的同名频道。
+- ✅ 本轮 537 项教程测试全部通过。全量共 2,949 项，2,924 项通过，0 项失败。因本机缺少 Cargo，25 项原生公式测试跳过。运行包、源码包和 Javadoc 构建完成。中英文各有 2,006 个教程译键。
+- 🔶 未启动客户端。待在蓝图计算机和功放电脑检查中英文小窗口、父子图端口名称、接线颜色与高亮、静音换源和退出时的原图视角。
+
 ### 分割和显示器自动化验证
 
 2027-01-01，[指南第 73–78 项](node-tutorial-design.md#分割和显示器)完成中英文讲解、演示和可选练习。文本无引脚，其余五课均可练习接线。
@@ -49,7 +61,6 @@
 - ✅ [文本与颜色](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialDisplayPanelTest.java)、[图像和刻度](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialMonitorControlsTest.java)、[小屏](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialMonitorPreviewTest.java)与[屏幕输入](../src/test/java/io/github/y15173334444/create_schematic_compute/client/editor/TutorialScreenTest.java)覆盖编辑、跳过、控件边界和临时图隔离。
 - ✅ 本轮 503 项教程测试全部通过。全量测试 2,803 项通过，0 项失败。本机没有 Cargo，另有 25 项原生公式测试跳过。运行包、源码包和 Javadoc 构建完成，运行包包含洛星遥渲染资源、独立 ARR 声明及中英文课程。
 - 🔶 未启动客户端。待在蓝图计算机、控制座椅、传感器与显示器上检查入口、双语小窗口排版、图像和 HUD 预览。
-- 🔶 [第 79 项封装](node-guide.md#79-封装--encapsulation)教程暂停。等封装支持其他 `pinId` 类型并完成验证后，再按实际引脚类型设计演示和接线练习。
 
 ### 世界视角到速度自动化验证
 

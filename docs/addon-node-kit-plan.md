@@ -549,7 +549,7 @@ CustomNodes.registerLegacyParameters("planes:control", "x", "y", "target", "yaw"
 
 ## 14. 附属节点教程
 
-> ✅ CSC 内置 75 课，覆盖[节点指南第 4–78 项](node-guide.md#4-加法--add)。[航空附属](https://github.com/y15173334444/csc-aviation)的配套源码在
+> ✅ CSC 内置 78 课，覆盖[节点指南第 4–81 项](node-guide.md#4-加法--add)。[航空附属](https://github.com/y15173334444/csc-aviation)的配套源码在
 > `client/AviationTutorials.java` 注册「周期变距」与「物理轴承」两课。玩家操作见[节点教程](node-tutorial-design.md)。
 
 航空附属编译和运行时都需要带 `api.client.CustomNodeTutorials` 和 `NodeTutorial.Panel` 的新版 CSC。
@@ -636,10 +636,12 @@ final class PitchLesson {
 - **摆放节点。** `rotor` 是主讲节点在本图内的局部键，`owner.id()` 是自有节点的注册类型 ID。列号从左向右递增，同列按声明顺序自上而下排列。
   连线端点使用局部键与稳定引脚 ID。输入和输出各自从 `float:0` 开始编号。
 - **选择辅助节点。** 可搭配同命名空间已注册的自定义节点、常量 `const` 和以下 16 种内置节点。
-  主讲节点仍限附属自有节点。第 20–78 项的内置课程未扩大辅助节点范围。信号课的向量和音频节点、时序课的上游循环、两门坐标课的参数接线、公式课的脚本练习、[键鼠和手柄课](node-tutorial-design.md#键盘按键到手柄扳机)的模拟按键，以及[视角与运动课](node-tutorial-design.md#世界视角到速度)所用的信号探针和五拍对照表均只在对应内置课中使用。[分割和显示器课](node-tutorial-design.md#分割和显示器)中的发生器、像素样例、练习色板和小屏也仅供本体课程使用。
+  主讲节点仍限附属自有节点。
   - 四则与其他运算用 `add`、`sub`、`mul`、`div`、`mod`、`pow`、`root`、`abs`、`ceil`、`floor`。
   - 比较路由用 `interp`，两个 `in` 输入从上到下分别是 `float:0` 和 `float:1`。
   - 比较用 `gt`、`lt`、`eq`、`ge`、`le`。
+- **区分内置课与附属课。** 第 20–81 项的内置课程未扩大辅助节点范围。信号课的向量和音频节点、时序课的上游循环、两门坐标课的参数接线、公式课的脚本练习、[键鼠和手柄课](node-tutorial-design.md#键盘按键到手柄扳机)的模拟按键，以及[视角与运动课](node-tutorial-design.md#世界视角到速度)所用的信号探针和五拍对照表均只在对应内置课中使用。[分割和显示器课](node-tutorial-design.md#分割和显示器)中的发生器、像素样例、练习色板和小屏也仅供本体课程使用。
+  [封装课](node-tutorial-design.md#封装与输入输出)的临时子图、动态端口和直接换源仅供本体演示与练习。附属脚本中每个输入仍只能接一个来源。
 - **安排节奏。** `intro` 至少一句，`initial` 是开始、重播和练习时已有的连线。
   每个 `Demo` 追加一根线，最后显示 `result`。纯讲解可将 `demo` 留空，跳过练习则将 `practice` 设为 `null`。
 - **设置反馈。** 每个 `Scene` 列出当前全部连线，顺序不限。有练习时，初始接线必须尚未通过，演示终点须对应
