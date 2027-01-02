@@ -545,6 +545,28 @@ class TutorialScreenTest {
             assertWiringIsolated(NodeType.AMP, host);
     }
 
+    @Test
+    void waveShaperPracticePreservesTheOriginalCurveAndAudioWire() {
+        for (var host : List.of(BlockNodeAllowances.AMPLIFIER, BlockNodeAllowances.SPEAKER))
+            assertWiringIsolated(NodeType.WSHAPE, host);
+    }
+
+    @Test
+    void theTutorialCannotCaptureReleaseDuringAnEditorChartDrag() {
+        var s = new EditorScreen();
+        var chart = s.editor.chart;
+        var wave = s.graph.addNode(NodeType.WSHAPE, 0, 0);
+        assertTrue(TutorialController.eligible(s.editor));
+        chart.draggingCtrlNode = wave.id;
+        chart.draggingCtrlIdx = 1;
+        assertFalse(TutorialController.eligible(s.editor));
+        chart.draggingCtrlNode = chart.draggingCtrlIdx = -1;
+        chart.draggingXMarkerNode = s.graph.addNode(NodeType.DEBUG_SIGNAL_GEN, 300, 0).id;
+        assertFalse(TutorialController.eligible(s.editor));
+        chart.draggingXMarkerNode = -1;
+        assertTrue(TutorialController.eligible(s.editor));
+    }
+
     private static void assertWiringIsolated(NodeType type, NodeAllowance host) {
         for (boolean child : List.of(false, true)) {
             var s = new EditorScreen();
@@ -552,17 +574,17 @@ class TutorialScreenTest {
             ed.setNodeFilter(host::allows);
             if (child) ed.enterSubGraph(s.graph.addNode(NodeType.ENCAPSULATION, 0, 0));
             var graph = ed.getGraph();
-            var source = graph.addNode(NodeType.CONST, 0, 0);
+            var source = graph.addNode(type == NodeType.WSHAPE ? NodeType.AMP : NodeType.CONST, 0, 0);
             source.params[0] = 25;
             var subject = graph.addNode(type, 160, 0);
-            if (type == NodeType.AMP) {
-                subject.params[0] = 1.5f;
+            if (type == NodeType.AMP) subject.params[0] = 1.5f;
+            if (subject.isCurveNode()) {
                 subject.curveX = new float[]{0, .25f, 1};
                 subject.curveY = new float[]{0, .75f, 1};
             }
             var params = subject.params.clone();
-            String livePin = type == NodeType.AMP ? "float:1" : "float:0";
-            assertTrue(graph.addConnectionWithPinIds(source.id, "float:0", subject.id, livePin));
+            String livePin = subject.inputPinId(type == NodeType.AMP ? 1 : 0);
+            assertTrue(graph.addConnectionWithPinIds(source.id, source.outputPinId(0), subject.id, livePin));
             ed.selectedNode = subject;
             ed.camX = -47;
             ed.camY = 32;
@@ -585,7 +607,25 @@ class TutorialScreenTest {
     private static void completeWiringPractice(EditorScreen s, NodeTutorial course) {
         s.tutorial.open(false, course);
         var lesson = s.tutorial.lesson();
-        lesson.skipPanel();
+        if (course == WaveShaperTutorial.COURSE) {
+            lesson.advance();
+            lesson.skipDemo();
+            lesson.advance();
+            lesson.practice();
+            var panel = new TutorialWaveShaperPanel(s);
+            panel.layout(new TutorialUi.Layout(s.width, s.height).canvas());
+            panel.sync(lesson);
+            var center = panel.attention();
+            doubleClick(s, center);
+            assertEquals(1, lesson.panelStep());
+            panel.sync(lesson);
+            var end = panel.attention();
+            assertTrue(s.mouseClicked(center.x(), center.y(), 0));
+            assertTrue(s.mouseDragged(end.x(), end.y(), 0, end.x() - center.x(), end.y() - center.y()));
+            assertTrue(s.mouseReleased(end.x(), end.y(), 0));
+            assertEquals(PANEL_PASSED, lesson.phase());
+            lesson.advance();
+        } else lesson.skipPanel();
         for (var line : course.intro()) lesson.advance();
         lesson.skipDemo();
         lesson.advance();

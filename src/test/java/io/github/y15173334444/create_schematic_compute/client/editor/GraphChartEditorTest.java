@@ -136,25 +136,37 @@ class GraphChartEditorTest {
     }
 
     @Test
-    void curveNodesUseFixedYRanges() {
+    void regularWaveShaperDragKeepsItsPreciseCoordinatesNearThePracticeGoal() {
         var ch = chart();
+        var wave = ch.ed.getGraph().addNode(NodeType.WSHAPE, -70, 15);
+        wave.curveX = new float[]{0, .5f, 1};
+        wave.curveY = new float[]{0, 1, 1};
+        ch.ed.zoom = 1.25f;
+        // 在目标右下方偏两个局部像素，正式节点必须保留实际落点。
+        // Drop two local pixels below and to the right of the goal. A regular node must not snap.
+        ch.updateControlPoint(wave, 1, ch.ed.c2sX(wave.x + 122), ch.ed.c2sY(wave.y + 72));
+        assertEquals(120f / 236, wave.curveX[1], 1e-5f);
+        assertEquals(1.45f, wave.curveY[1], 1e-5f);
+    }
+
+    @Test
+    void curveNodesUseFixedYRanges() {
         var amp = new GraphNode(1, NodeType.AMP, 0, 0);
-        float[] ys = ch.yScale(amp);
+        float[] ys = GraphChartEditor.yScale(amp);
         assertEquals(0f, ys[0], 1e-4f, "AMP range starts at 0");
         assertEquals(80f, ys[1], 1e-4f, "AMP yMax=1 → 80px per unit");
         assertEquals(80f, ys[3], 1e-4f);
         var ws = new GraphNode(2, NodeType.WSHAPE, 0, 0);
-        float[] ysw = ch.yScale(ws);
+        float[] ysw = GraphChartEditor.yScale(ws);
         assertEquals(40f, ysw[1], 1e-4f, "WSHAPE yMax=2 (overdrive) → 40px per unit");
     }
 
     @Test
     void valueScreenMappingIsInverse() {
-        var ch = chart();
         float[] ys = {0f, 40f, 18f, 80f};
         for (float v : new float[]{0f, 0.5f, 1.75f, 2f}) {
-            float sy = ch.valueToScreenY(ys, v);
-            assertEquals(v, ch.screenYToValue(ys, sy), 1e-4f,
+            float sy = GraphChartEditor.valueToScreenY(ys, v);
+            assertEquals(v, GraphChartEditor.screenYToValue(ys, sy), 1e-4f,
                 "value → screen Y → value round-trips");
         }
     }

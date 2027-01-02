@@ -180,6 +180,12 @@ class ArithmeticTutorialTest {
             CommentTutorial.SHORT, CommentTutorial.RESIZE, CommentTutorial.RETRY_SIZE));
         for (var line : comment) keys.addAll(List.of(line.dialogue(), line.caption()));
         keys.add(TutorialUi.PREFIX + "comment.heading");
+        var wave = WaveShaperTutorial.SETUP;
+        var curve = new ArrayList<>(wave.lines());
+        curve.addAll(List.of(wave.invite(), wave.task(), wave.success(), WaveShaperTutorial.DRAG, WaveShaperTutorial.RESET));
+        for (var line : curve) keys.addAll(List.of(line.dialogue(), line.caption()));
+        keys.add(WaveShaperTutorial.LINE + "retry_add");
+        keys.add(WaveShaperTutorial.LINE + "retry_drag");
         var formula = new ArrayList<>(FormulaTutorial.SETUP);
         formula.addAll(List.of(FormulaTutorial.INVITE, FormulaTutorial.TASK, FormulaTutorial.SUCCESS));
         for (var line : formula) keys.addAll(List.of(line.dialogue(), line.caption()));
