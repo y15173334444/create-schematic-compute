@@ -175,37 +175,10 @@ public class RadarLockHandler {
         }
     }
 
-    /**
-     * Sends a lock/unlock toggle packet to the server and optimistically updates
-     * the local lock set so the UI responds immediately.
-     * <p>
-     * 向服务端发送锁定/解锁切换数据包，并乐观更新本地锁定集合以使 UI 即时响应。
-     * <p>
-     * The optimistic update may be reverted if the server rejects the lock (e.g. the
-     * entity no longer exists).  No explicit rollback mechanism is needed because the
-     * server-synced target list will overwrite the local set on the next update tick.
-     * <p>
-     * 若服务端拒绝锁定（如实体已不存在），乐观更新可能被回退。无需显式回滚机制，
-     * 因为服务端同步的目标列表会在下一个更新 tick 覆盖本地集合。
-     *
-     * @param radar    the radar block entity whose lock set is being mutated /
-     *                 其锁定集合将被修改的雷达方块实体
-     * @param blockPos the world position of the radar block, included in the packet
-     *                 so the server can locate the block entity /
-     *                 雷达方块的世界坐标，包含在数据包中供服务端定位方块实体
-     * @param targetId the entity ID of the target blip to toggle / 要切换的 blip 目标实体 ID
-     */
+    /** 等待服务端的锁定列表，避免达到上限时出现无法消除的本地高亮。
+     *  Wait for the server's lock set so a rejected over-capacity click cannot leave a stale highlight. */
     private static void handleLock(RadarBlockEntity radar, net.minecraft.core.BlockPos blockPos, int targetId) {
-        boolean isLocked = radar.lockedTargets.contains(targetId);
-        // Toggle: if currently locked → unlock; if unlocked → lock.
-        // 切换：当前已锁定 → 解锁；未锁定 → 锁定。
-        PacketDistributor.sendToServer(new RadarLockPacket(blockPos, targetId, !isLocked));
-        if (isLocked) radar.lockedTargets.remove(targetId);
-        else {
-            radar.lockedTargets.add(targetId);
-            // Optimistic update — the server may reject this if the entity is stale.
-            // 乐观更新 —— 若实体已过期，服务端可能拒绝此操作。
-        }
+        PacketDistributor.sendToServer(new RadarLockPacket(blockPos, targetId, !radar.lockedTargets.contains(targetId)));
     }
 
     /**

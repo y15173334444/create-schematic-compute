@@ -327,6 +327,30 @@ public final class EditSessionRegistry {
             new GraphEditOpSyncPacket(GraphEditCorrection.reject(graph, refused, actor.getUUID())));
     }
 
+    /** 两个编辑者都能预览换源。让发起者也按服务端顺序看到最终来源和后续拆线。
+     *  Both editors can preview a swap. Echo output edits in server order, including subsequent removals. */
+    static boolean echoOutputWire(NodeGraph target, GraphOp op) {
+        if (op.ownerNodeId() < 0 || (op.type() != OpType.ADD_CONN && op.type() != OpType.REMOVE_CONN)) return false;
+        var port = target.findNode(op.toId());
+        return port != null && port.type == NodeType.ENCAP_OUTPUT;
+    }
+
+    /** 异型并发接线时，另一人的定型线可能因本地预览而无法落下。拒绝后只重放该口的现存线。
+     *  A conflicting local preview can block a peer's accepted wire. Replay only that port after rejection. */
+    static void replayPortWires(NodeGraph target, GraphOp op, java.util.function.Consumer<GraphOp> send) {
+        if (op.ownerNodeId() < 0 || op.type() != OpType.ADD_CONN) return;
+        var from = target.findNode(op.fromId());
+        boolean input = from != null && from.type == NodeType.ENCAP_INPUT;
+        boolean output = echoOutputWire(target, op);
+        if (!input && !output) return;
+        for (var wire : target.connections) {
+            if ((input && wire.fromId == op.fromId()) || (output && wire.toId == op.toId())) {
+                send.accept(GraphOp.addConn(op.graphPos(), op.ownerNodeId(), wire.fromId, wire.fromPin,
+                    wire.toId, wire.toPin, wire.fromPinId, wire.toPinId, op.actor()));
+            }
+        }
+    }
+
     /**
      * Validate, apply, broadcast, and ack an edit op received from a client.
      * 验证、应用、广播并确认从客户端收到的编辑操作。
@@ -391,11 +415,12 @@ public final class EditSessionRegistry {
             // 已删除或占位的端点不能新接线。发版本号和广播前拒绝，删线不受此限。
             // Reject deleted or unavailable endpoints before versioning and broadcast. Allow removal.
             if (!OpExecutor.canConnectNodes(targetGraph, op.fromId(), op.toId())
-                    || targetGraph.wouldCreateCycle(op.fromId(), op.toId())) {
+                    || targetGraph.wouldCreateCycle(op.fromId(), op.toId())
+                    || !OpExecutor.encapWireAllowed(targetGraph, op)) {
                 PacketDistributor.sendToPlayer(actor, new GraphEditOpSyncPacket(GraphOp.reject(op, actor.getUUID())));
-                // 并发删源或成环可能拒绝客户端已预览的改接。回执只删新线，旧线由权威图补回。
-                // A concurrent deletion or cycle can reject a previewed replacement. The receipt
-                // drops the new wire. Schedule the authoritative graph to restore the old one.
+                replayPortWires(targetGraph, op,
+                    wire -> PacketDistributor.sendToPlayer(actor, new GraphEditOpSyncPacket(wire)));
+                // 失效线不能通过普通 ADD_CONN 恢复。 / Inactive wires cannot be replayed as ordinary adds.
                 if (targetGraph.hasInactiveInput(op.toId(), op.toPin())) gbe.requestFullSync();
                 return;
             }
@@ -449,6 +474,7 @@ public final class EditSessionRegistry {
             // addNode 已通知目标图。若改的是子图，父图只需重新定位外部连线（见步骤 9）。
             // addNode already signalled the target graph. Only refresh outer wires for subgraphs (step 9).
             if (targetGraph != graph) graph.invalidateTopo();
+            if (gbe instanceof CoalescedFullSync cfs) cfs.requestFullSync();
             markDirty(gbe);
             return;
         }
@@ -513,8 +539,9 @@ public final class EditSessionRegistry {
         );
         var syncPkt = new GraphEditOpSyncPacket(broadcastOp);
         var editorsOuter = getEditors(level, pos);
+        boolean echoWire = echoOutputWire(targetGraph, op);
         for (var editorId : editorsOuter) {
-            if (editorId.equals(actor.getUUID())) continue;
+            if (editorId.equals(actor.getUUID()) && !echoWire) continue;
             var editorPlayer = level.getServer().getPlayerList().getPlayer(editorId);
             if (editorPlayer == null) continue;
             // SET_SONG：先补发曲目分片（同 blobId 供接收端重组），再发引用它的 op
@@ -772,7 +799,7 @@ public final class EditSessionRegistry {
         // Admission (the NodeAdmission.violation shape: the allowlist ∪ census predicate).
         String admission = io.github.y15173334444.create_schematic_compute.graph.GraphFileFormat
             .validateFragmentAdmission(parsed.fragment(),
-                t -> (allowance != null && allowance.allows(t)) || gbe.loadTimeNodeTypes().contains(t),
+                t -> NodeAdmission.admits(t, allowance, gbe.loadTimeNodeTypes()),
                 allowance != null ? allowance.hostKey() : null,
                 ownerNodeId >= 0, gbe.loadTimeCustomIds());
         if (admission != null) return admission;

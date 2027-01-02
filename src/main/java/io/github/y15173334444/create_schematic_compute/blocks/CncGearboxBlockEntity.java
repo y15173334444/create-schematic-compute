@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.blocks;
 
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.content.kinetics.transmission.SplitShaftBlockEntity;
 import net.minecraft.core.Direction;
@@ -258,11 +259,9 @@ public class CncGearboxBlockEntity extends SplitShaftBlockEntity
 
         // —— CLUTCH 常接合意图（图中任意 CLUTCH 节点输出 >0.5 即接合）——
         // Standing CLUTCH intent (any CLUTCH node output >0.5 engages).
-        for (var n : host.graph.nodes) {
-            if (n.type == NodeType.CLUTCH) {
-                float v = host.evaluator.getNodeOutput(n.id, 0);
-                if (Float.isFinite(v) && v > 0.5f) { clutchIntent = true; break; }
-            }
+        for (var scoped : ScopedNode.all(host.graph, NodeType.CLUTCH)) {
+            float v = host.evaluator.getNodeOutput(scoped.ownerNodeId(), scoped.node().id, 0);
+            if (Float.isFinite(v) && v > 0.5f) { clutchIntent = true; break; }
         }
 
         // —— 指令栈消费（优先级最高）：配额记账 + 完成脉冲 ——
@@ -312,7 +311,7 @@ public class CncGearboxBlockEntity extends SplitShaftBlockEntity
         currentCommand = null;
         quota = null;
         if (done != null)
-            host.evaluator.setCompletedNodeId(done.sourceNodeId());   // 下一 tick 该节点输出一帧 1
+            host.evaluator.setCompletedNode(done.ownerNodeId(), done.sourceNodeId());   // 下一 tick 该节点输出一帧 1
         status = commandStack.isEmpty() ? Status.IDLE : Status.RUNNING;
     }
 

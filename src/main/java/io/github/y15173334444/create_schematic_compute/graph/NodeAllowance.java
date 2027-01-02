@@ -28,7 +28,7 @@ public record NodeAllowance(String hostKey, Set<NodeCategory> categories, Set<No
     public NodeAllowance {
         if (hostKey == null || hostKey.isBlank())
             throw new IllegalArgumentException("NodeAllowance hostKey must be non-blank (D5 roster key)");
-        categories = Collections.unmodifiableSet(EnumSet.copyOf(categories));
+        categories = categories.isEmpty() ? Set.of() : Collections.unmodifiableSet(EnumSet.copyOf(categories));
         exclusions = exclusions.isEmpty()
             ? Set.of()
             : Collections.unmodifiableSet(EnumSet.copyOf(exclusions));
@@ -44,6 +44,10 @@ public record NodeAllowance(String hostKey, Set<NodeCategory> categories, Set<No
     /** 是否允许新建该类型节点。 / whether the type may be added. */
     public boolean allows(NodeType t) {
         if (exclusions.contains(t)) return false;
+        // 可编辑宿主默认开放封装，空名单仍禁用。两个边界节点只在子图中准入。
+        // Editable hosts get encapsulation unless excluded. Empty rosters and root ports stay closed.
+        if (t == NodeType.ENCAPSULATION) return !categories.isEmpty();
+        if (NodeAdmission.isEncapsulationPort(t)) return false;
         NodeCategory c = NodeCategory.of(t);
         return c != null && categories.contains(c);
     }

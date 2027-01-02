@@ -100,17 +100,95 @@ final class GraphSelectionOps {
         }
     }
 
-    // 自定义参数相对新建初值补发，明确写入的零也可能是一次修改。
-    // A copied custom value can differ from its creation default even when the value is zero.
+    // 以实际建点初值为准，避免静音增益、零常量等恢复成非零默认值。
+    // Compare against fresh node defaults so a muted gain or explicit zero survives copying.
     static void copyParams(GraphNode source, net.minecraft.core.BlockPos pos, int owner, int target,
                            java.util.UUID actor, java.util.function.Consumer<GraphOp> emit) {
         if (source.params == null) return;
-        var spec = source.type == NodeType.CUSTOM ? CustomNodeRegistry.get(source.customId) : null;
+        var defaults = new GraphNode(0, source.type, source.customId, 0, 0).params;
         for (int i = 0; i < source.params.length; i++) {
-            float initial = spec != null && i < spec.paramCount() ? spec.params().get(i).defaultNumber() : 0;
-            if (source.params[i] != initial)
+            if (i >= defaults.length || source.params[i] != defaults[i])
                 emit.accept(GraphOp.setParam(pos, owner, target, i, source.params[i], actor));
         }
+        if (source.type == NodeType.CUSTOM && source.customTextParams != null) {
+            var spec = CustomNodeRegistry.get(source.customId);
+            if (spec == null) return;
+            for (int i = 0; i < spec.paramCount(); i++) {
+                String key = io.github.y15173334444.create_schematic_compute.graph.OpExecutor.customTextKey(source, i);
+                if (key != null && source.customTextParams.containsKey(key))
+                    emit.accept(GraphOp.setCustomText(pos, owner, target, i, source.customTextParams.get(key), actor));
+            }
+        }
+    }
+
+    /** 主图与整个封装的复制共用同一份节点数据。 / Copy identical data for root and child nodes. */
+    void copyNodeData(GraphNode dup, net.minecraft.core.BlockPos pos, int owner, int realId,
+                      java.util.UUID actor, java.util.function.Consumer<GraphOp> emit) {
+        copyParams(dup, pos, owner, realId, actor, emit);
+        // 公式 / formula
+        if (dup.type == NodeType.FORMULA && dup.formula != null && !dup.formula.isEmpty())
+            emit.accept(GraphOp.setFormula(pos, owner, realId, dup.formula, actor));
+        // 频道名与引脚已随建点发送，补发旧文本会触发改名并覆盖订阅。
+        // The add already carried the channel and pins. Stale text would rename the subscription.
+        if (!dup.isChannelNode() && dup.displayText != null && !dup.displayText.isEmpty()) emit.accept(
+            new GraphOp(
+                io.github.y15173334444.create_schematic_compute.graph.OpType.SET_DISPLAY_TEXT, pos, owner, realId,
+                0, null, 0f, 0f, 0, 0, 0, 0, 0, 0f, dup.displayText, 0, 0, 0, 0, null, 0, 0, 0,
+                null, 0L, actor));
+        // 文字颜色 / text color
+        if (dup.textColor != 0) emit.accept(
+            GraphOp.setTextColor(pos, owner, realId, dup.textColor, actor));
+        // 物品栏 / hotbar items
+        if (dup.itemParams != null) {
+            for (int si = 0; si < dup.itemParams.length; si++) {
+                if (!dup.itemParams[si].isEmpty())
+                    emit.accept(GraphOp.setHotbarItem(pos, owner, realId, si, dup.itemParams[si], actor));
+            }
+        }
+        // 信号频段 / signal bands
+        if (!dup.isChannelNode() && dup.type != NodeType.CHANNEL && dup.signalBands != null && !dup.signalBands.isEmpty())
+            emit.accept(GraphOp.setBands(pos, owner, realId, dup.signalBands, actor));
+        if (dup.type == NodeType.COMMENT) {
+            emit.accept(GraphOp.setCommentSize(pos, owner, realId, dup.commentWidth, dup.commentHeight, actor));
+            emit.accept(GraphOp.setCommentColors(pos, owner, realId, dup.commentBgColor, dup.commentBorderColor, dup.commentTextColor, actor));
+        }
+        // 子图副本沿用图层和像素画布尺寸。先定尺寸再放入图像。
+        // Preserve child layer order. Set canvas dimensions before sending pixels.
+        if (io.github.y15173334444.create_schematic_compute.client.MonitorLayers.isLayer(dup))
+            emit.accept(GraphOp.setLayerIndex(pos, owner, realId, dup.layerIndex, actor));
+        if (dup.type == NodeType.IMAGE || dup.type == NodeType.IMAGE_SEQUENCE)
+            emit.accept(GraphOp.setImageSize(pos, owner, realId, dup.imageWidth, dup.imageHeight, actor));
+        if ((dup.type == NodeType.IMAGE || dup.type == NodeType.IMAGE_SEQUENCE) && dup.imagePixels != null)
+            emit.accept(GraphOp.setImagePixels(pos, owner, realId, 0, dup.imagePixels, actor));
+        // 图像序列剩余帧 / remaining image sequence frames
+        if (dup.type == NodeType.IMAGE_SEQUENCE
+            && dup.imageSequenceFrames != null && dup.imageSequenceFrames.size() > 1) {
+            for (int fi = 1; fi < dup.imageSequenceFrames.size(); fi++) {
+                int[] frame = dup.imageSequenceFrames.get(fi);
+                if (frame != null)
+                    emit.accept(GraphOp.setImagePixels(pos, owner, realId, fi, frame, actor));
+            }
+        }
+        // 曲目数据 / song data (MUSIC 节点数据面；SET_SONG 走 blob 分片 + 引用 op)
+        if (dup.type == NodeType.MUSIC && dup.song != null)
+            io.github.y15173334444.create_schematic_compute.network.SongSync.uploadBytes(
+                pos, owner, realId, dup.song.write(), actor, ed.host::uploadSongChunk, emit);
+        // 信号和音频曲线 / signal and audio curves
+        if (dup.isCurveNode() && dup.curveX != null && dup.curveY != null
+            && dup.curveX.length > 0)
+            emit.accept(GraphOp.setCtrlPoints(pos, owner, realId, dup.curveX, dup.curveY, actor));
+        // 显示布局 / display layout (layoutX, layoutY, displayScale, displayRotation, moveScale)
+        emit.accept(GraphOp.setDisplayLayout(
+            pos, owner, realId,
+            dup.layoutX, dup.layoutY,
+            dup.displayScale, dup.displayRotation,
+            dup.moveScale, actor));
+        // Z 序 / z-order (sortB)
+        if (dup.sortB != 0) emit.accept(
+            GraphOp.setZOrder(pos, owner, realId, dup.sortB, actor));
+        // 展开状态 / expand state
+        if (dup.expanded) emit.accept(new GraphOp(
+            io.github.y15173334444.create_schematic_compute.graph.OpType.EXPAND_NODE, pos, owner, realId, actor));
     }
 
     /** 服务端 ACK 到达后，发送复制节点的所有数据 op 和连接。
@@ -121,66 +199,7 @@ final class GraphSelectionOps {
             var dup = entry.getValue();
             int realId = g.tempToReal.get(entry.getKey());
             if (realId < 0) continue;
-            copyParams(dup, g.gpos, g.oid, realId, g.uid, ed::sendOp);
-            // 公式 / formula
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.FORMULA && dup.formula != null && !dup.formula.isEmpty())
-                ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setFormula(g.gpos, g.oid, realId, dup.formula, g.uid));
-            // 频道名与引脚已随建点发送，补发旧文本会触发改名并覆盖订阅。
-            // The add already carried the channel and pins. Stale text would rename the subscription.
-            if (!dup.isChannelNode() && dup.displayText != null && !dup.displayText.isEmpty()) ed.sendOp(
-                new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                    io.github.y15173334444.create_schematic_compute.graph.OpType.SET_DISPLAY_TEXT, g.gpos, g.oid, realId,
-                    0, null, 0f, 0f, 0, 0, 0, 0, 0, 0f, dup.displayText, 0, 0, 0, 0, null, 0, 0, 0,
-                    net.minecraft.world.item.ItemStack.EMPTY, 0L, g.uid));
-            // 文字颜色 / text color
-            if (dup.textColor != 0) ed.sendOp(
-                io.github.y15173334444.create_schematic_compute.graph.GraphOp.setTextColor(g.gpos, g.oid, realId, dup.textColor, g.uid));
-            // 物品栏 / hotbar items
-            if (dup.itemParams != null) {
-                for (int si = 0; si < dup.itemParams.length; si++) {
-                    if (!dup.itemParams[si].isEmpty())
-                        ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setHotbarItem(g.gpos, g.oid, realId, si, dup.itemParams[si], g.uid));
-                }
-            }
-            // 信号频段 / signal bands
-            if (!dup.isChannelNode() && dup.signalBands != null && !dup.signalBands.isEmpty())
-                ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setBands(g.gpos, g.oid, realId, dup.signalBands, g.uid));
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.COMMENT) {
-                ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentSize(g.gpos, g.oid, realId, dup.commentWidth, dup.commentHeight, g.uid));
-                ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCommentColors(g.gpos, g.oid, realId, dup.commentBgColor, dup.commentBorderColor, dup.commentTextColor, g.uid));
-            }
-            // 图像像素 / image pixels
-            if ((dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.IMAGE || dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.IMAGE_SEQUENCE) && dup.imagePixels != null)
-                ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setImagePixels(g.gpos, g.oid, realId, 0, dup.imagePixels, g.uid));
-            // 图像序列剩余帧 / remaining image sequence frames
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.IMAGE_SEQUENCE
-                && dup.imageSequenceFrames != null && dup.imageSequenceFrames.size() > 1) {
-                for (int fi = 1; fi < dup.imageSequenceFrames.size(); fi++) {
-                    int[] frame = dup.imageSequenceFrames.get(fi);
-                    if (frame != null)
-                        ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setImagePixels(g.gpos, g.oid, realId, fi, frame, g.uid));
-                }
-            }
-            // 曲目数据 / song data (MUSIC 节点数据面；SET_SONG 走 blob 分片 + 引用 op)
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.MUSIC && dup.song != null)
-                io.github.y15173334444.create_schematic_compute.network.SongSync.upload(
-                    g.gpos, g.oid, realId, dup.song, g.uid, ed::sendOp);
-            // DEBUG 控制点 / DEBUG control points
-            if (dup.type == io.github.y15173334444.create_schematic_compute.graph.NodeType.DEBUG_SIGNAL_GEN && dup.curveX != null && dup.curveY != null
-                && dup.curveX.length > 0)
-                ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setCtrlPoints(g.gpos, g.oid, realId, dup.curveX, dup.curveY, g.uid));
-            // 显示布局 / display layout (layoutX, layoutY, displayScale, displayRotation, moveScale)
-            ed.sendOp(io.github.y15173334444.create_schematic_compute.graph.GraphOp.setDisplayLayout(
-                g.gpos, g.oid, realId,
-                dup.layoutX, dup.layoutY,
-                dup.displayScale, dup.displayRotation,
-                dup.moveScale, g.uid));
-            // Z 序 / z-order (sortB)
-            if (dup.sortB != 0) ed.sendOp(
-                io.github.y15173334444.create_schematic_compute.graph.GraphOp.setZOrder(g.gpos, g.oid, realId, dup.sortB, g.uid));
-            // 展开状态 / expand state
-            if (dup.expanded) ed.sendOp(new io.github.y15173334444.create_schematic_compute.graph.GraphOp(
-                io.github.y15173334444.create_schematic_compute.graph.OpType.EXPAND_NODE, g.gpos, g.oid, realId, g.uid));
+            copyNodeData(dup, g.gpos, g.oid, realId, g.uid, ed::sendOp);
         }
         // 发送内部连接（重映射 ID + 稳定 pinId）/ send internal connections (remapped IDs + stable pinIds)
         for (var c : g.conns) {
@@ -228,6 +247,7 @@ final class GraphSelectionOps {
     private void removeAndRecordWire(NodeConnection c) {
         var graph = ed.getGraph();
         boolean inactive = graph.isInactiveConnection(c);
+        var before = ed.history.beforeWireChange(-1);
         if (c.fromPinId != null && c.toPinId != null) {
             if (!graph.removeConnectionByPinIds(c.fromId, c.fromPinId, c.toId, c.toPinId)) return;
         } else {
@@ -236,8 +256,7 @@ final class GraphSelectionOps {
         var op = GraphOp.removeConn(ed.host.getBlockPos(), ed.ownerNodeId(),
             c.fromId, c.fromPin, c.toId, c.toPin, c.fromPinId, c.toPinId, ed.host.getPlayerUUID());
         ed.sendOp(op);
-        if (inactive) ed.history.recordPlaceholderChange(op);
-        else ed.recordOp(op, c.fromId, c.fromPin, c.toId, null);
+        ed.history.recordWireChange(before, op, inactive);
     }
 
     static boolean containsPlaceholder(GraphNode node) {

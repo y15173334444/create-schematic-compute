@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.EditorTheme;
+import io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot;
 import io.github.y15173334444.create_schematic_compute.graph.FormulaParser;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
 import io.github.y15173334444.create_schematic_compute.graph.NodeConnection;
@@ -323,7 +324,10 @@ public class NodeRenderer {
      *  This frame's drop poses per spawning node (scale + pivot; the library drop animation,
      *  written by GraphEditor every frame). */
     public java.util.Map<Integer, NodeLibraryDrag.SpawnPose> spawnPoses = java.util.Collections.emptyMap();
-    public io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot evalSnapshot = io.github.y15173334444.create_schematic_compute.graph.EvalSnapshot.EMPTY;
+    public EvalSnapshot evalSnapshot = EvalSnapshot.EMPTY;
+    /** 每帧按当前画布取一次快照视图，供仅接收本地节点编号的控件使用。
+     *  Scope the snapshot once per frame for widgets that only see local node IDs. */
+    private EvalSnapshot localSnapshot = EvalSnapshot.EMPTY;
     /** 当前渲染的封装子图节点 ID（-1 = 主图）。用于从 EvalSnapshot 读取子图 debugTime。
      *  Current encap node ID being rendered (-1 = main graph). Used to read sub-graph debugTime from EvalSnapshot. */
     public int currentEncapId = -1;
@@ -375,6 +379,7 @@ public class NodeRenderer {
                              Map<Integer, Boolean> flipflopStates,
                              Map<Integer, String> lockedNodes) {
         customHints.beginFrame();
+        localSnapshot = evalSnapshot == null ? EvalSnapshot.EMPTY : evalSnapshot.forOwner(currentEncapId);
         expandedNodeIds = editNodeIds != null ? editNodeIds : java.util.Collections.emptySet();
         nodeEditStatesById = editStates != null ? editStates : java.util.Collections.emptyMap();
         int w = screen.width, h = screen.height;
@@ -562,7 +567,7 @@ public class NodeRenderer {
             var bandPose = g.pose();
             bandPose.pushPose();
             bandPose.translate(0, by0, 0); // 带原点 = 引脚行之下（局部坐标）
-            customPaintCtx.bind(n, spec, graph, g, bx1 - bx0, bandH, zoom, detail, evalSnapshot,
+            customPaintCtx.bind(n, spec, graph, g, bx1 - bx0, bandH, zoom, detail, localSnapshot,
                 System.currentTimeMillis());
             long start = System.nanoTime();
             try {
@@ -698,8 +703,8 @@ public class NodeRenderer {
             drawStr(g, nodeTitle(n), TITLE_X, TITLE_Y, CNT());
         }
         // 刀5:FORMULA spread 进度条(无数值,只有进度)/ knife 5: spread progress bar (no value shown)
-        if (n.type == NodeType.FORMULA && evalSnapshot != null) {
-            float prog = evalSnapshot.getFormulaSpread(n.id);
+        if (n.type == NodeType.FORMULA) {
+            float prog = localSnapshot.getFormulaSpread(n.id);
             if (prog != 0f) {
                 int barX = 4, barY = HH + 3, barW = nodeW - 8, barH = 3;
                 g.fill(barX, barY, barX + barW, barY + barH, 0xFF333340);
@@ -788,7 +793,7 @@ public class NodeRenderer {
                         Math.round(sx + nodeW * zoom), Math.round(sy + (editLocalY + viewH) * zoom));
                 }
                 try {
-                    io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.renderAt(g, 0, editLocalY, nodeW, n, editSt, zoom, lmx, lmy, flipflopStates, evalSnapshot);
+                    io.github.y15173334444.create_schematic_compute.client.editor.EditPanel.renderAt(g, 0, editLocalY, nodeW, n, editSt, zoom, lmx, lmy, flipflopStates, localSnapshot);
                 } finally {
                     if (clipped) g.disableScissor();
                 }

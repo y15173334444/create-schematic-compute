@@ -13,5 +13,5 @@ public interface TargetLookup {
 
     /** 节点当前分配的目标（null = 无目标/未接线）。 / the node's currently assigned target
      *  (null = no target / unwired). */
-    TargetRecord get(BlockPos radarPos, int nodeId);
+    TargetRecord get(BlockPos radarPos, long nodeKey);
 }

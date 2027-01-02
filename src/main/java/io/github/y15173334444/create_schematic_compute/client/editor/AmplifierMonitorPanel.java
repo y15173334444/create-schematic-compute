@@ -6,6 +6,8 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 
+import java.util.List;
+
 /**
  * 侧栏「监听音频」页：第一行「自动（图最上方）」，其后每个 MUSIC 节点一行（曲名，空则
  * 「未命名曲目」），生效行高亮（悬空编号回落时高亮「自动」）。点行即时生效（随点随发，
@@ -48,7 +50,10 @@ final class AmplifierMonitorPanel {
             Component.translatable("gui.create_schematic_compute.back"), false, button -> onBack.run());
     }
 
-    private int rowCount() { return 1 + source.candidates().size(); }
+    // 按已绘制的键点选，协作改动不能把一次点击改指到另一首曲目。
+    // Pick the rendered key so a concurrent reorder cannot redirect a click.
+    private List<AmplifierMonitorSource.Candidate> candidates = List.of();
+    private int rowCount() { return 1 + candidates.size(); }
 
     private int visibleRows() { return Math.max(1, viewH / ROW_H); }
 
@@ -62,18 +67,11 @@ final class AmplifierMonitorPanel {
 
     private int[] thumb() {
         int trackH = viewH;
-        int thumbH = Math.max(16, (int) ((long) trackH * visibleRows() / Math.max(1, rowCount())));
+        int thumbH = Math.max(16, (int) ((long) trackH * visibleRows() / rowCount()));
         int maxOff = maxScroll();
         int thumbY = y;
         if (maxOff > 0) thumbY += (int) ((double) scroll / maxOff * (trackH - thumbH));
         return new int[]{thumbY, thumbH};
-    }
-
-    /** 「自动」行是否高亮：设置为自动（负数），或指定编号已悬空（生效目标不是它）。
-     *  Whether the Auto row is the effective one: auto (negative) or a dangling pin. */
-    private boolean autoActive() {
-        int pinned = source.monitoredNode();
-        return pinned < 0 || source.effectiveNodeId() != pinned;
     }
 
     void render(GuiGraphics g, Font font, int x, int y, int width, int height,
@@ -85,11 +83,12 @@ final class AmplifierMonitorPanel {
         backButton.setX(x);
         backButton.setY(y + viewH + FOOTER_GAP);
         backButton.setWidth(w);
+        candidates = source.candidates();
         scroll = Math.max(0, Math.min(scroll, maxScroll()));
 
         g.fill(x, y, x + w, y + h, EditorTheme.get().insetBg());
-        var candidates = source.candidates();
-        int rows = 1 + candidates.size();
+        long pinned = source.monitoredKey();
+        boolean auto = pinned == -1 || pinned != source.effectiveKey();
         int vis = visibleRows();
         boolean bar = maxScroll() > 0;
         int right = rowRight();
@@ -98,10 +97,9 @@ final class AmplifierMonitorPanel {
         try {
             for (int vi = 0; vi < vis; vi++) {
                 int idx = scroll + vi;
-                if (idx >= rows) break;
+                if (idx >= rowCount()) break;
                 int ry = y + vi * ROW_H;
-                boolean active = idx == 0 ? autoActive()
-                    : !autoActive() && candidates.get(idx - 1).nodeId() == source.monitoredNode();
+                boolean active = idx == 0 ? auto : !auto && candidates.get(idx - 1).key() == pinned;
                 boolean hover = mx >= x && mx <= right && my >= ry && my <= ry + ROW_H;
                 if (active) g.fill(x + 1, ry, right, ry + ROW_H, NodeRenderer.ACC());
                 else if (hover) g.fill(x + 1, ry, right, ry + ROW_H, NodeRenderer.HOV());
@@ -148,7 +146,7 @@ final class AmplifierMonitorPanel {
         int idx = (int) (my - y) / ROW_H + scroll;
         if (idx < 0 || idx >= rowCount()) return;
         if (idx == 0) source.pickAuto();
-        else source.pick(source.candidates().get(idx - 1).nodeId());
+        else source.pick(candidates.get(idx - 1).key());
     }
 
     /** 滚动条拖拽（位移按 (trackH − thumbH) 比例换算成行）。 / Thumb drag scaled into rows. */

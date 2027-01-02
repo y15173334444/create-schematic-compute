@@ -168,7 +168,9 @@ public class AllPackets {
      *  {@code playToServer} goes through {@link #rateLimited}. */
     @net.neoforged.bus.api.SubscribeEvent
     public static void register(final RegisterPayloadHandlersEvent event) {
-        final PayloadRegistrar registrar = event.registrar(SchematicCompute.MOD_ID);
+        // 监听键改为长整型，求值快照可携带子图进度。阻止旧端误读新包。
+        // Scoped monitor keys and child progress require matching packet formats.
+        final PayloadRegistrar registrar = event.registrar(SchematicCompute.MOD_ID + "_2");
         // 保存/编译：只带坐标的请求，服务端在权威图上执行编译语义——不再上传整图（issue #17）
         // Save/compile: position-only request; the server runs compile semantics on its own graph (issue #17)
         registrar.playToServer(
@@ -243,6 +245,8 @@ public class AllPackets {
                 AmplifierSettingsPacket.CODEC,
                 rateLimited(AmplifierSettingsPacket.TYPE, C2SPacketRateGuard.AMPLIFIER_SETTINGS, AmplifierSettingsPacket::handle)
         );
+        registrar.playToClient(AmplifierSettingsPacket.Sync.TYPE, AmplifierSettingsPacket.Sync.CODEC,
+                AmplifierSettingsPacket.Sync::handle);
         registrar.playToServer(
                 RadarLockPacket.TYPE,
                 RadarLockPacket.CODEC,

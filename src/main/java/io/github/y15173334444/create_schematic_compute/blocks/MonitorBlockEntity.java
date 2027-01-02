@@ -61,12 +61,6 @@ public class MonitorBlockEntity extends SyncedGraphBlockEntity implements GraphH
     @Override public float getScreenYaw() { return screenYaw; }
     @Override public float getVirtualImageScale() { return virtualImageScale; }
 
-    // 客户端 HUD 姿态标记平滑值（20Hz 数据 → 60fps 插值显示；transient 不存 NBT）。
-    // Client-side smoothing for the HUD attitude marker (20Hz data → 60fps display;
-    // transient, never serialized). NaN = 未初始化（首帧直接取目标值）。
-    public float smoothPitch = Float.NaN;
-    public float smoothRoll = Float.NaN;
-
     public MonitorBlockEntity(BlockPos pos, BlockState s) { super(SchematicCompute.MONITOR_BE.get(), pos, s); }
 
     /** 工厂：Sable 加载时创建 compat 子类（sable$physicsTick 恢复结构上的 level

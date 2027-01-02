@@ -44,10 +44,28 @@ public final class NodeAdmission {
         return type == NodeType.ENCAP_INPUT || type == NodeType.ENCAP_OUTPUT;
     }
 
+    /** 子图只经封装 I/O 通信，禁止嵌套和绕行主图频道。
+     *  Child graphs communicate through ports only, without nesting or channel shortcuts. */
+    public static boolean allowedInSubGraph(NodeType t) {
+        return switch (t) {
+            case ENCAPSULATION, REDSTONE_IN, REDSTONE_OUT, BUS_IN, BUS_OUT,
+                 PRIVATE_IN, PRIVATE_OUT, AUDIO_OUT -> false;
+            default -> true;
+        };
+    }
+
+    /** 旧图普查不能越过封装的显式排除或空名单。
+     *  The legacy census cannot bypass an encapsulation opt-out or an empty roster. */
+    public static boolean admits(NodeType type, NodeAllowance allowance, Set<NodeType> census) {
+        return (allowance != null && allowance.allows(type))
+            || (type != NodeType.ENCAPSULATION && census != null && census.contains(type));
+    }
+
     /** 建点和导入共用。服务端先验证封装父节点。递归普查不能把子图接口放行到主图。
      *  Shared by adds and imports after server-side owner validation. A recursive census
      *  must never admit a subgraph port into the main graph. */
     static String typeViolation(NodeType type, boolean inSubGraph, boolean admittedByHost) {
+        if (inSubGraph && !allowedInSubGraph(type)) return "nodeType=" + type.id + " outside root scope";
         if (isEncapsulationPort(type))
             return inSubGraph ? null : "nodeType=" + type.id + " outside sub-graph scope";
         return admittedByHost ? null : "nodeType=" + type.id + " not admitted";
@@ -178,14 +196,16 @@ public final class NodeAdmission {
             // belongs to the sentinel alone).
             return "customNodeId on non-CUSTOM nodeType " + t.id;
         }
-        boolean admitted = (allowance != null && allowance.allows(t))
-            || (loadTimeTypes != null && loadTimeTypes.contains(t));
+        boolean admitted = admits(t, allowance, loadTimeTypes);
         String violation = typeViolation(t, op.ownerNodeId() >= 0, admitted);
         if (violation != null) return violation;
         if (targetGraph != null && targetGraph.nodes.size() >= MAX_NODES)
             return "nodeCount=" + targetGraph.nodes.size() + " at cap " + MAX_NODES;
         if (t == NodeType.ENCAPSULATION && op.type() == OpType.ADD_NODE
-                && !OpExecutor.snapshotTypesAvailable(op.stringValue()))
+                && !OpExecutor.snapshotTypesAvailable(op.stringValue(),
+                    child -> admits(child, allowance, loadTimeTypes),
+                    cid -> (allowance != null && CustomNodeRoster.forHost(allowance.hostKey()).contains(cid))
+                        || (loadTimeCustomIds != null && loadTimeCustomIds.contains(cid))))
             return "unavailable type in encapsulation snapshot";
         return null;
     }

@@ -192,6 +192,19 @@ public class GraphNode {
     /** 封装节点的嵌套子图（非该类型则为 null）。/ Encapsulation node's nested sub-graph (null for other types). */
     public NodeGraph subGraph;
 
+    /** 仅封装 I/O 使用。由子图的内线派生，父图读取同一值，不另存声明。
+     *  Derived from internal wires on the child I/O nodes. Parent pins read this same value. */
+    transient PinType encapType = PinType.EMPTY;
+
+    private PinType subPinType(NodeType kind, int index) {
+        var pins = getSubNodes(kind);
+        return index >= 0 && index < pins.size() ? pins.get(index).encapType : PinType.EMPTY;
+    }
+
+    private String encapPinId() {
+        return PinId.format(encapType, String.valueOf(id));
+    }
+
     /** NBT 持久化的展开/折叠状态。
      *  NBT-persisted expand/collapse state. */
     public boolean expanded = false;
@@ -393,22 +406,26 @@ public class GraphNode {
     }
 
     /** 输入引脚 i 的载荷类型（唯一真相源）：BUS_OUT/PRIVATE_OUT 的动态引脚查 {@link #bandTypes}
-     *  声明表，其余委托 {@link NodeType#inputType}。
+     *  声明表，封装查子图 I/O，其余委托 {@link NodeType#inputType}。
      *  Payload type of input pin i (single source of truth): BUS_OUT/PRIVATE_OUT dynamic
-     *  pins consult the {@link #bandTypes} declaration table; the rest delegate to
+     *  pins consult {@link #bandTypes}, encapsulations consult child I/O, others use
      *  {@link NodeType#inputType}. */
     public PinType inputType(int i) {
+        if (type == NodeType.ENCAP_OUTPUT) return encapType;
+        if (type == NodeType.ENCAPSULATION) return subPinType(NodeType.ENCAP_INPUT, i);
         if ((type == NodeType.BUS_OUT || type == NodeType.PRIVATE_OUT) && bandTypes != null
                 && i >= 0 && i < bandTypes.size()) return bandType(i);
         return type.inputType(i);
     }
 
     /** 输出引脚 i 的载荷类型（唯一真相源）：BUS_IN/PRIVATE_IN 的动态引脚查 {@link #bandTypes}
-     *  声明表，其余委托 {@link NodeType#outputType}。
+     *  声明表，封装查子图 I/O，其余委托 {@link NodeType#outputType}。
      *  Payload type of output pin i (single source of truth): BUS_IN/PRIVATE_IN dynamic
-     *  pins consult the {@link #bandTypes} declaration table; the rest delegate to
+     *  pins consult {@link #bandTypes}, encapsulations consult child I/O, others use
      *  {@link NodeType#outputType}. */
     public PinType outputType(int i) {
+        if (type == NodeType.ENCAP_INPUT) return encapType;
+        if (type == NodeType.ENCAPSULATION) return subPinType(NodeType.ENCAP_OUTPUT, i);
         if ((type == NodeType.BUS_IN || type == NodeType.PRIVATE_IN) && bandTypes != null
                 && i >= 0 && i < bandTypes.size()) return bandType(i);
         return type.outputType(i);
@@ -446,7 +463,7 @@ public class GraphNode {
         if (type == NodeType.ENCAPSULATION && subGraph != null) {
             var ins = getSubNodes(NodeType.ENCAP_INPUT);
             for (int i = 0; i < ins.size(); i++)
-                if (pinId.equals(inputPinId(i))) return i;
+                if (pinId.equals(ins.get(i).encapPinId())) return i;
             return -1;
         }
         if ((type == NodeType.BUS_OUT) && signalBands != null) {
@@ -512,7 +529,7 @@ public class GraphNode {
         if (type == NodeType.ENCAPSULATION && subGraph != null) {
             var outs = getSubNodes(NodeType.ENCAP_OUTPUT);
             for (int i = 0; i < outs.size(); i++)
-                if (pinId.equals(outputPinId(i))) return i;
+                if (pinId.equals(outs.get(i).encapPinId())) return i;
             return -1;
         }
         if ((type == NodeType.BUS_IN || type == NodeType.CHANNEL) && signalBands != null) {
@@ -568,7 +585,7 @@ public class GraphNode {
         }
         if (type == NodeType.ENCAPSULATION && subGraph != null) {
             var ins = getSubNodes(NodeType.ENCAP_INPUT);
-            if (index < ins.size()) return PinId.format(inputType(index), String.valueOf(ins.get(index).id));
+            if (index < ins.size()) return ins.get(index).encapPinId();
             return null;
         }
         if ((type == NodeType.BUS_OUT) && signalBands != null) {
@@ -604,7 +621,7 @@ public class GraphNode {
         }
         if (type == NodeType.ENCAPSULATION && subGraph != null) {
             var outs = getSubNodes(NodeType.ENCAP_OUTPUT);
-            if (index < outs.size()) return PinId.format(outputType(index), String.valueOf(outs.get(index).id));
+            if (index < outs.size()) return outs.get(index).encapPinId();
             return null;
         }
         if ((type == NodeType.BUS_IN || type == NodeType.CHANNEL) && signalBands != null) {
@@ -850,6 +867,15 @@ public class GraphNode {
         }
     }
 
+    /** 片段与子图需要独立对象，但必须保留原来的节点编号和图层。
+     *  Fragments and child graphs own independent nodes with their original ids and layers. */
+    GraphNode copyForGraph() {
+        var copy = shallowCopyWithNewId(id);
+        copy.sortB = sortB;
+        copy.layerIndex = layerIndex;
+        return copy;
+    }
+
     /** 深拷贝除 id 外的所有字段（id 由 {@code newId} 指定）。递归复制 {@code subGraph}。
      *  Deep-copy all fields except id (which is assigned from {@code newId}). Recursively copies {@code subGraph}. */
     public GraphNode shallowCopyWithNewId(int newId) {
@@ -900,7 +926,7 @@ public class GraphNode {
         n.commentBgColor = commentBgColor;
         n.commentBorderColor = commentBorderColor;
         n.commentTextColor = commentTextColor;
-        if (subGraph != null) n.subGraph = subGraph.copy();
+        if (subGraph != null) n.subGraph = subGraph.copyPreservingIds();
         n.expanded = expanded;
         n.busConflict = busConflict;
         n.busConflictTicks = 0; // runtime counter, reset on copy

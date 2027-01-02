@@ -147,6 +147,22 @@ public final class OpExecutor {
         return canConnect(graph.findNode(fromId)) && canConnect(graph.findNode(toId));
     }
 
+    /** 服务端发回执前以当前引脚身份校验封装线，不让并发改型后的旧请求覆盖现有来源。
+     *  Check current pin identities before acknowledging a wire across an encapsulation boundary. */
+    public static boolean encapWireAllowed(NodeGraph graph, GraphOp op) {
+        var from = graph.findNode(op.fromId());
+        var to = graph.findNode(op.toId());
+        if (!NodeGraph.touchesEncap(from, to)) return true;
+        if (from == null || to == null) return false;
+        if (op.stringValue() == null || op.stringValue().isEmpty())
+            return graph.canConnectEncap(op.fromId(), op.fromPin(), op.toId(), op.toPin());
+        var pins = GraphOp.parseConnPinIds(op.stringValue());
+        if (pins == null) return false;
+        String source = pins[0] == null ? from.outputPinId(op.fromPin()) : pins[0];
+        String target = pins[1] == null ? to.inputPinId(op.toPin()) : pins[1];
+        return source != null && target != null && graph.canConnectEncap(from.id, source, to.id, target);
+    }
+
     private static boolean canConnect(GraphNode node) {
         // 普查允许恢复无数据的自定义空壳。旧整数路径也不能给它新增连线。
         // The census may restore an empty custom shell. Block the legacy index path there too.
@@ -918,25 +934,29 @@ public final class OpExecutor {
     /** 撤销可整棵恢复封装。建点前只读类型，禁止把客户端提供的占位记录混入子图。
      *  Undo can restore an entire encapsulation. Inspect types before creation to reject
      *  client-supplied placeholder data anywhere in the subtree. */
-    static boolean snapshotTypesAvailable(String snapshot) {
+    static boolean snapshotTypesAvailable(String snapshot, java.util.function.Predicate<NodeType> admits,
+                                          java.util.function.Predicate<String> custom) {
         if (snapshot == null || !snapshot.startsWith("{")) return true;
         if (snapshotNbtDepthExceeds(snapshot, MAX_SNAPSHOT_DEPTH)) return false;
         try {
             var tag = net.minecraft.nbt.TagParser.parseTag(snapshot);
-            return nestedTypesAvailable(tag.getCompound("subGraph"));
+            return nestedTypesAvailable(tag.getCompound("subGraph"), admits, custom);
         } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
             return false;
         }
     }
 
-    private static boolean nestedTypesAvailable(net.minecraft.nbt.CompoundTag graph) {
+    private static boolean nestedTypesAvailable(net.minecraft.nbt.CompoundTag graph,
+                                                java.util.function.Predicate<NodeType> admits,
+                                                java.util.function.Predicate<String> custom) {
         var nodes = graph.getList("nodes", net.minecraft.nbt.Tag.TAG_COMPOUND);
         for (int i = 0; i < nodes.size(); i++) {
             var node = nodes.getCompound(i);
             var type = NodeType.BY_ID.get(node.getString("type"));
-            if (type == null || (type == NodeType.CUSTOM
-                    && !CustomNodeRegistry.isRegistered(node.getString("cid")))) return false;
-            if (node.contains("subGraph") && !nestedTypesAvailable(node.getCompound("subGraph"))) return false;
+            if (type == null || node.contains("subGraph")
+                    || NodeAdmission.typeViolation(type, true, admits.test(type)) != null) return false;
+            if (type == NodeType.CUSTOM && (!CustomNodeRegistry.isRegistered(node.getString("cid"))
+                    || !custom.test(node.getString("cid")))) return false;
         }
         return true;
     }

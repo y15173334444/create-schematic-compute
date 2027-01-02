@@ -76,8 +76,8 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     private final GraphEditor.CanvasInput displayCanvas = displaySource;
 
     // ── Double-click tracking ──
-    private long lastClickTime = 0;
-    private int lastClickNodeId = -1;
+    private final io.github.y15173334444.create_schematic_compute.client.ArPanelMedia mediaClick =
+        new io.github.y15173334444.create_schematic_compute.client.ArPanelMedia();
 
     public MonitorScreen(BlockPos pos) {
         super(Component.translatable("container." + SchematicCompute.MOD_ID + ".monitor"), pos);
@@ -100,13 +100,18 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
     @Override public void sendOp(GraphOp op) { MonitorScreen.super.sendOp(op); }
     @Override public UUID playerUUID() { return getPlayerUUID(); }
 
-    @Override public void openPixelEditor(GraphNode node) { openPixelEditorImpl(node); }
+    /** 图编辑器已经按当前作用域检查命中、控件和软锁。
+     *  The editor already checked the hit, controls and locks in the active graph. */
+    @net.neoforged.api.distmarker.OnlyIn(net.neoforged.api.distmarker.Dist.CLIENT)
+    @Override public boolean onNodeBodyClick(GraphNode node) {
+        if (node.type != NodeType.IMAGE && node.type != NodeType.IMAGE_SEQUENCE) return false;
+        if (!mediaClick.hit(node, System.nanoTime())) return false;
+        var mc = Minecraft.getInstance();
+        mc.setScreen(new io.github.y15173334444.create_schematic_compute.client.PixelEditorScreen(
+            blockPos, node, mc.screen, editor.ownerNodeId()));
+        return true;
+    }
 
-    /** 像素编辑器的实际打开逻辑（与 Host 接口方法解耦）/ the real pixel-editor opener. */
-    private void openPixelEditorImpl(GraphNode node) { openPixelEditorImplBody(node); }
-
-    /** 右侧栏带全息显示器的方块机制行与「屏幕设置」页。
-     *  The right rail carries the monitor's block-mechanic rows and the Screen Settings page. */
     @Override public boolean supportsDisplayTools() { return true; }
     @Override public DisplayToolsSource displayToolsSource() { return displaySource; }
     /** 画布接管只在显示布局模式下生效。 / The canvas takeover is live in display-layout mode only.
@@ -168,24 +173,6 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
         }
     }
 
-    // ── Pixel editor (独立 Screen / standalone PixelEditorScreen, v1.2.6+) ──
-
-    /** 将原屏或终端包装屏交给像素编辑器，保留临时 ID、挂起编辑和回执路由。
-     *  Keep the original screen or terminal wrapper for pending IDs, edits and replies. */
-    @net.neoforged.api.distmarker.OnlyIn(net.neoforged.api.distmarker.Dist.CLIENT)
-    private void openPixelEditorImplBody(GraphNode node) {
-        if (node.type != NodeType.IMAGE && node.type != NodeType.IMAGE_SEQUENCE) return;
-        // 入口软锁：被他人选中/编辑（占用框在显示）即拒绝打开——双击检测不经 GraphEditor
-        // 的命中拒绝路径，必须在入口自拦。
-        // Entry soft lock: refuse when another player has the node selected/edited (the lock
-        // frame is showing) — the double-click detection bypasses GraphEditor's hit-rejection
-        // path, so the entry must gate itself.
-        if (editor.isNodeLockedByOther(node.id, editor.ownerNodeId())) return;
-        var mc = Minecraft.getInstance();
-        mc.setScreen(new io.github.y15173334444.create_schematic_compute.client.PixelEditorScreen(
-            blockPos, node, mc.screen, editor.ownerNodeId()));
-    }
-
     /** 显示区拖拽是否进行中（整图同步守卫用）。 */
     @Override public boolean isDisplayDragInProgress() { return displayEditor.displayDragInProgress(); }
 
@@ -208,6 +195,7 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
         // else is swallowed); subclass overlays/panels must not bypass it — otherwise a click
         // could still switch display mode / open a panel and swap the measured geometry.
         if (isPerfTestRunning()) return super.mouseClicked(mx, my, btn);
+        mediaClick.beginPress();
         // Color picker: only handle if click is inside picker; otherwise let the graph editor use it
         if (editor.colorPicker.isVisible()) {
             if (editor.colorPicker.contains((int)mx, (int)my)) {
@@ -226,33 +214,6 @@ public class MonitorScreen extends AbstractGraphScreen implements MonitorDisplay
             // graph-name blur, the name dialog and the bookmarks panel run first, and the
             // canvas turn reaches the display editor through the canvas-input takeover.
             return editor.mouseClicked(mx, my, btn);
-        }
-        // Double-click IMAGE/IMAGE_SEQUENCE node → open pixel editor
-        // (exclude expand-indicator area to avoid conflict with expand toggle)
-        if (btn == 0 && getBE() != null) {
-            long now = System.currentTimeMillis();
-            GraphNode clicked = null;
-            float hitSx = 0, hitSy = 0;
-            for (var n : getBE().getNodeGraph().nodes) {
-                if (n.type != NodeType.IMAGE && n.type != NodeType.IMAGE_SEQUENCE) continue;
-                float sx = editor.c2sX(n.x), sy = editor.c2sY(n.y);
-                float sw = GraphEditor.NW * editor.zoom, nh = (GraphEditor.HH + GraphEditor.PH * (n.inputs() + n.outputs())) * editor.zoom + 4;
-                if (mx >= sx && mx <= sx + sw && my >= sy && my <= sy + nh) { clicked = n; hitSx = sx; hitSy = sy; break; }
-            }
-            if (clicked != null) {
-                // Check if click is on expand indicator (top-right corner of node)
-                float ix = hitSx + (GraphEditor.NW - 22) * editor.zoom;
-                float iy = hitSy + 2 * editor.zoom;
-                float is = 12 * editor.zoom;
-                boolean onExpand = mx >= ix && mx <= ix + is && my >= iy && my <= iy + is;
-                if (!onExpand && clicked.id == lastClickNodeId && now - lastClickTime < 400) {
-                    openPixelEditor(clicked); lastClickNodeId = -1; return true;
-                }
-                if (!onExpand) { lastClickTime = now; lastClickNodeId = clicked.id; }
-                else { lastClickNodeId = -1; }
-            } else {
-                lastClickNodeId = -1;
-            }
         }
         return editor.mouseClicked(mx, my, btn) || super.handleMouseClicked(mx, my, btn);
     }

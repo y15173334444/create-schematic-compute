@@ -1,6 +1,7 @@
 package io.github.y15173334444.create_schematic_compute.client;
 
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
+import io.github.y15173334444.create_schematic_compute.client.editor.AmplifierMonitorSource;
 import io.github.y15173334444.create_schematic_compute.client.editor.EditorKeys;
 import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntity;
 import io.github.y15173334444.create_schematic_compute.blocks.GraphBlockEntities;
@@ -103,9 +104,10 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     private final BlockPos blockPos;
     private final GraphNode node;          // 编辑会话中的活节点 / live node in the editing session
     private final Screen returnScreen;
-    /** 占用和面板写回共用的作用域（-1=主图，>0=封装节点 ID）。
-     *  Scope for presence and panel writes (-1=main, >0=encapsulation ID). */
-    private final int ownerNodeId;
+    /** 父节点与曲目原地接收临时编号回执。 / Both owner and song receive ID remaps in place. */
+    private final GraphNode owner;
+    private final int initialOwnerId;
+    int ownerNodeId() { return owner == null ? initialOwnerId : owner.id; }
     /** presence 保活节流（120ms）。 / keep-alive throttle (120 ms). */
     private long lastPresenceSendMs = 0;
     private final NbsEditorKernel kernel;
@@ -203,7 +205,9 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         this.blockPos = pos;
         this.node = node;
         this.returnScreen = returnScreen;
-        this.ownerNodeId = ownerNodeId;
+        this.initialOwnerId = ownerNodeId;
+        var editor = getEditor();
+        this.owner = editor != null && editor.ownerNodeId() == ownerNodeId ? editor.getEncapsulationParent() : null;
         if (node.song == null) node.song = new NbsSong();
         this.kernel = new NbsEditorKernel(node.song);
     }
@@ -272,7 +276,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         writeField(b, tempoBox);
         b.writeBoolean(songNameEdit);
         if (songNameEdit) writeField(b, songNameBox);
-        else ArPanelMediaView.text(b, song.songName.isEmpty() ? node.displayText : song.songName, 128);
+        else ArPanelMediaView.text(b, songLabel(), 128);
         ArPanelMediaView.text(b, now < feedbackUntil ? feedbackText : "", 128);
         boolean editingLayer = nameEditLayer >= 0 && nameEditLayer < layers
             && (view == View.ROLL ? nameEditLayer == currentLayer
@@ -552,11 +556,12 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         if (spectator()) return null;
         // 面板会话不依赖本地设备。远端换曲后，内核持有的旧曲不能再覆盖新曲。
         // A panel needs no local device. Never overwrite a remote song replacement with the kernel's old song.
+        if (node.song != kernel.song()) return null;
         if (returnScreen instanceof ArGraphScreen ar)
-            return node.song == kernel.song() ? ar.mediaView(this, ownerNodeId, node) : null;
+            return ar.mediaView(this, ownerNodeId(), node);
         if (minecraft != null && minecraft.level != null) {
             var be = GraphBlockEntities.resolve(minecraft.level.getBlockEntity(blockPos));
-            if (be != null) return be;
+            if (be != null && ArPanelMedia.stillPresent(be.getNodeGraph(), ownerNodeId(), node)) return be;
         }
         return null;
     }
@@ -588,7 +593,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
             net.neoforged.neoforge.network.PacketDistributor.sendToServer(
                 io.github.y15173334444.create_schematic_compute.network.GraphPresencePacket.subEditor(
                     blockPos, mcPlayer.getUUID(), mcPlayer.getGameProfile().getName(),
-                    ownerNodeId, node.id,
+                    ownerNodeId(), node.id,
                     node.x + NodeRenderer.nw(node) * 0.5f, node.y + NodeRenderer.HH * 0.5f));
         }
         // 试听推进：同款传输推进（MusicTransport）→ 同款发声（CscAudioEngine，听者位置）
@@ -633,11 +638,10 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     private void syncSongToServer() {
         if (spectator()) return;
         if (!kernel.isDirty()) return;
-        // 上传分片前先校验。普通屏只从主图打开，面板按当前作用域写回。
-        // Validate before the first chunk. Fullscreen opens root nodes, panels write to the active scope.
-        boolean embedded = returnScreen instanceof ArGraphScreen;
-        if (embedded && editState() == null) return;
-        if (SongSync.upload(blockPos, embedded ? ownerNodeId : -1, node.id, kernel.song(), getPlayerUUID(), this::sendOp)) {
+        // 在首个分片前复核原图，普通屏和面板都按曲目所属作用域写回。
+        // Revalidate before the first chunk. Both fullscreen and panel editors write to the song's own scope.
+        if (editState() == null) return;
+        if (SongSync.upload(blockPos, ownerNodeId(), node.id, kernel.song(), getPlayerUUID(), this::sendOp)) {
             kernel.markClean();
             saveGraph();
             feedback(I18n.get("gui.create_schematic_compute.nbs_saved"));
@@ -702,11 +706,16 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
         if (layerNameBox != null) layerNameBox.setFocused(false);
     }
 
+    private String songLabel() {
+        String name = kernel.song().songName.isEmpty() ? node.displayText : kernel.song().songName;
+        return AmplifierMonitorSource.songLabel(ownerNodeId(), name);
+    }
+
     /** 顶栏曲名命中矩形（点击 = 行内改名；编辑中热区 = 输入框自身，见 clickSongTitle）。
      *  The top-bar song-title hit rect (click = inline rename; while editing the hot zone
      *  is the box itself, see clickSongTitle). */
     private int[] songTitleRect() {
-        String title = "NBS · " + (kernel.song().songName.isEmpty() ? node.displayText : kernel.song().songName);
+        String title = "NBS · " + songLabel();
         return new int[]{6, 8, font.width(title), 12};
     }
 
@@ -1076,7 +1085,7 @@ public class NbsEditorScreen extends Screen implements GraphEditor.Host {
     private void renderTopBar(GuiGraphics g, int mx, int my) {
         g.fill(0, 0, width, TOP_H - 2, C_PANEL());
         g.fill(0, TOP_H - 2, width, TOP_H, C_BORDER());
-        String title = "NBS · " + (kernel.song().songName.isEmpty() ? node.displayText : kernel.song().songName);
+        String title = "NBS · " + songLabel();
         if (songNameEdit) {
             // 曲名行内改名：框顶替标题（框宽 140，与导出文件名框同宽级）
             songNameBox.setX(6); songNameBox.setY(8);

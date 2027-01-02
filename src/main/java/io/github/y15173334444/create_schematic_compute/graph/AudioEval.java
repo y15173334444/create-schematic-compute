@@ -34,7 +34,7 @@ public final class AudioEval {
         RuntimeState runtimeState = ctx.runtimeState;
         Map<Long, PinPayload> payloadRefs = ctx.payloadRefs;
         AudioBandsPort audioBands = ctx.audioBands;
-        Map<Integer, MusicTransport> audioTransports = ctx.audioTransports;
+        Map<Long, MusicTransport> audioTransports = ctx.audioTransports;
         net.minecraft.core.BlockPos audioHostPos = ctx.audioHostPos;
         long audioTickStamp = ctx.audioTickStamp;
         SpeakerSink speakerSink = ctx.speakerSink;
@@ -42,13 +42,10 @@ public final class AudioEval {
             case MUSIC -> {
                 // 输入：play/stop 触点（上升沿）、seek 数值（值变化当帧快照跳转，含回 0）。
                 // 输出：audio(handle)、playing、tick、seconds、done。
-                MusicTransport tr;
-                if (audioTransports != null) {
-                    tr = audioTransports.get(node.id);
-                    if (tr == null) { tr = new MusicTransport(); audioTransports.put(node.id, tr); }
-                } else {
-                    tr = new MusicTransport();
-                }
+                // 同号曲目的播放头独立。 / Equal local IDs in different graphs have independent heads.
+                MusicTransport tr = audioTransports == null ? new MusicTransport()
+                    : audioTransports.computeIfAbsent(ScopedNode.key(ctx.ownerNodeId, node.id),
+                        ignored -> new MusicTransport());
                 float playIn = graph.getInputValue(node.id, 0, outputs);
                 float stopIn = graph.getInputValue(node.id, 1, outputs);
                 float seekIn = graph.getInputValueOrDefault(node.id, 2, outputs, 0f);

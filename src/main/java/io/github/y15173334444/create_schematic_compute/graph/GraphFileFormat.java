@@ -24,10 +24,9 @@ import net.minecraft.core.HolderLookup;
  * 不参与严格同型验证（节点级准入仍由白名单把门）。裸 {@code nodes} 键的整图标签
  * （手工文件）也按片段收编。
  *
- * <p><b>片段保真契约</b>：{@link #buildFragment} 采用 {@code adoptNode} 收编**原节点对象**
- * （{@code shallowCopyWithNewId} 会把 sortB+1 带到最前，破坏导出保真）——片段是只读快照，
- * 构建后立即序列化，不落回当前图。{@link #insertFragment} 侧的片段来自文件解析
- * （自有对象），就地换 id / 挪位安全。
+ * <p>片段使用独立节点和连线，保留原图层与子节点编号。选区内重新定型不能影响源图。
+ * Fragments own their nodes and wires, preserving layers and child ids. Inferring types
+ * inside a selection must never change the source graph.
  *
  * <p>The graph file format for the sidebar "Files" panel — parsing of the new
  * {@code <blocktype>+<data>.nbt} wrapper and of legacy encapsulation exports (released
@@ -145,31 +144,25 @@ public final class GraphFileFormat {
 
     /**
      * 从源图按节点集构建导出片段：调试节点剔除（沿旧封装导出口径），两端都在集内的连线
-     * 带稳定 pinId 复制（无 pinId 的旧线按索引）。节点对象原样收编（只读快照契约，见类注）。
+     * 带稳定 pinId 复制（无 pinId 的旧线按索引）。保留节点原始层次。
      * <p>Builds an export fragment from the source graph by node id set: debug nodes
      * excluded (the legacy encapsulation-export discipline), connections with both
      * endpoints inside the set copied with stable pinIds (legacy index-only wires by
-     * index). Node objects are adopted as-is (read-only snapshot contract, see class doc).
+     * index). Preserves node layers.
      */
     public static NodeGraph buildFragment(NodeGraph source, Set<Integer> nodeIds) {
         NodeGraph frag = new NodeGraph();
         for (GraphNode n : source.nodes) {
             if (!nodeIds.contains(n.id) || n.type.isDebug()) continue;
-            frag.adoptNode(n);
+            frag.adoptNode(n.copyForGraph());
             frag.nextNodeId = Math.max(frag.nextNodeId, n.id + 1);
         }
         for (NodeConnection c : source.storedConnections()) {
             if (!nodeIds.contains(c.fromId) || !nodeIds.contains(c.toId)) continue;
             if (frag.findNode(c.fromId) == null || frag.findNode(c.toId) == null) continue; // 调试节点剪除后的悬空线 / dangling after debug pruning
-            // 失效线保留两端原始身份。导出的副本独立于当前图，不能用缓存索引重接。
-            // Copy inactive wires with the saved identities intact, independent of the live graph.
-            if (source.isInactiveConnection(c)) {
-                frag.adoptConnection(c.withEndpointIds(c.fromId, c.toId));
-                continue;
-            }
-            boolean added = (c.fromPinId != null && c.toPinId != null)
-                && frag.addConnectionWithPinIds(c.fromId, c.fromPinId, c.toId, c.toPinId);
-            if (!added) frag.addConnection(c.fromId, c.fromPin, c.toId, c.toPin); // pinId 解析失败回落索引（导出不丢线） / fall back to indices so exports never drop wires
+            // 不走接线即发布。导出不能改写频道声明，失效线同样保留原始身份。
+            // Avoid publishing while exporting. Inactive wires also keep both original identities.
+            frag.adoptConnection(c.withEndpointIds(c.fromId, c.toId));
         }
         return frag;
     }

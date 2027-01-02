@@ -1,6 +1,8 @@
 package io.github.y15173334444.create_schematic_compute.client.renderer;
 
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -94,6 +96,17 @@ class MonitorImageMeshTest {
         assertEquals(v0 + 1, n.imagePixelsVersion, "paintBrush is an in-place write → must bump");
         io.github.y15173334444.create_schematic_compute.client.PixelEditorKernel.floodFill(n, 0, 0, 0xFF445566, 1f);
         assertEquals(v0 + 2, n.imagePixelsVersion, "floodFill is an in-place write → must bump");
+    }
+
+    @Test
+    void pitchLaddersWithMatchingIdsHaveIndependentSmoothing() {
+        var a = new NodeGraph().addNode(NodeType.HUD_PITCH_LADDER, 0, 0);
+        var b = new NodeGraph().addNode(NodeType.HUD_PITCH_LADDER, 0, 0);
+        assertEquals(a.id, b.id);
+        assertArrayEquals(new float[]{4, 12}, HudRenderer.smoothAttitude(a, 4, 12));
+        assertArrayEquals(new float[]{-8, 0}, HudRenderer.smoothAttitude(b, -8, 0));
+        assertArrayEquals(new float[]{6, 10}, HudRenderer.smoothAttitude(a, 12, 4));
+        assertArrayEquals(new float[]{-6, 1}, HudRenderer.smoothAttitude(b, 0, 4));
     }
 
     // ── 接线源锚 / wiring source anchors ──

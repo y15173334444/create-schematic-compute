@@ -4,6 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -31,6 +32,65 @@ class EvalSnapshotTest {
         var m = new HashMap<Integer, float[]>();
         for (int i = 0; i < perNode.length; i++) m.put(i, new float[]{perNode[i]});
         return m;
+    }
+
+    @Test
+    @DisplayName("画布快照隔离主图与各封装的同号节点 / canvas readings isolate repeated IDs across owners")
+    void canvasViewsReadOnlyTheirOwnServerData() {
+        var root = snap(outs(1f, 2f), Map.of(0, 1f),
+            Map.of(4, outs(3f), 5, outs(4f)), Map.of(4, Map.of(0, 0.25f)), Map.of(0, 0.5f));
+        assertSame(root, root.forOwner(-1));
+        assertEquals(0.5f, root.forOwner(-1).getFormulaSpread(0));
+        var child = root.forOwner(4);
+        assertEquals(3f, child.get(0, 0));
+        assertEquals(3f, child.outputs().get(0)[0]);
+        assertEquals(0f, child.get(1, 0));
+        assertEquals(0.25f, child.getDebugTime(0));
+        assertEquals(0f, child.getFormulaSpread(0));
+        assertEquals(4f, root.forOwner(5).get(0, 0));
+        assertEquals(0f, root.forOwner(5).getDebugTime(0));
+        assertSame(EvalSnapshot.EMPTY, root.forOwner(6));
+    }
+
+    @Test
+    @DisplayName("子图公式进度独立采集，结束时触发广播 / child progress changes and completion trigger broadcasts")
+    void captureKeepsFormulaProgressSeparateForRepeatedIds() {
+        var graph = new NodeGraph();
+        var root = graph.addNode(NodeType.FORMULA, 0, 0);
+        var box = graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        box.subGraph = new NodeGraph();
+        var child = box.subGraph.addNode(NodeType.FORMULA, 0, 0);
+        assertEquals(root.id, child.id);
+        var evaluator = new GraphEvaluator(graph);
+        evaluator.evaluate(List.of(), Map.of(), 0.05f);
+        // 固定进度以免依赖求值耗时。 / Fix the readings independently of evaluation timing.
+        root.formulaSpreadProgress = 0.5f;
+        child.formulaSpreadProgress = -1f;
+        var pending = evaluator.captureSnapshot();
+        assertEquals(0.5f, pending.getFormulaSpread(root.id));
+        assertEquals(-1f, pending.forOwner(box.id).getFormulaSpread(child.id));
+        child.formulaSpreadProgress = 0.75f;
+        var running = evaluator.captureSnapshot();
+        assertFalse(pending.sameContent(running));
+        assertTrue(running.sameContent(evaluator.captureSnapshot()));
+        assertEquals(0.75f, running.forOwner(box.id).getFormulaSpread(child.id));
+        child.formulaSpreadProgress = 0f;
+        var done = evaluator.captureSnapshot();
+        assertFalse(running.sameContent(done));
+        assertTrue(done.subFormulaSpreads().isEmpty());
+        assertEquals(0f, done.forOwner(box.id).getFormulaSpread(child.id));
+        assertEquals(0.5f, done.getFormulaSpread(root.id));
+    }
+
+    @Test
+    @DisplayName("仅有子图公式进度也保留防御性拷贝 / child-only progress is copied defensively")
+    void captureWithOnlyChildProgressIsNotEmpty() {
+        var values = new HashMap<>(Map.of(1, 0.25f));
+        var snapshot = EvalSnapshot.capture(Map.of(), null, null, null, null, Map.of(4, values));
+        values.clear();
+        assertEquals(0.25f, snapshot.forOwner(4).getFormulaSpread(1));
+        assertFalse(snapshot.sameContent(EvalSnapshot.EMPTY));
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.subFormulaSpreads().get(4).clear());
     }
 
     @Test

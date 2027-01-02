@@ -3,6 +3,8 @@ package io.github.y15173334444.create_schematic_compute.api;
 import java.util.Set;
 
 /**
+ * 有可用类目的宿主默认允许单层封装，显式排除 {@code "encapsulation"} 可禁用。
+ * Hosts with a nonempty category set allow one level of encapsulation unless they exclude {@code "encapsulation"}.
  * 第三方宿主的节点准入规则。宿主显式选择允许的类目，再按节点类型 ID 排除个别类型。
  * 排除项使用不带命名空间的内置类型 ID，如 {@code "add"}。
  * {@link HostGraphs#bind} 解析排除项时，遇到未知 ID 会抛出 {@link IllegalArgumentException}。

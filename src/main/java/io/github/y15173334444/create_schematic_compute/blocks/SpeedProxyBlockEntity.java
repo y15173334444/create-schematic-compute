@@ -1,5 +1,6 @@
 package io.github.y15173334444.create_schematic_compute.blocks;
 
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import com.simibubi.create.content.kinetics.speedController.SpeedControllerBlockEntity;
 import io.github.y15173334444.create_schematic_compute.SchematicCompute;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
@@ -77,12 +78,10 @@ public class SpeedProxyBlockEntity extends SyncedGraphBlockEntity implements Gra
     /** 缝 8（⑫⑬ 后、共用尾段前）：SPEED_CTRL 输出 → 目标转速落盘。
      *  Seam 8 (after ⑫⑬, before the tail): SPEED_CTRL output → target-speed write. */
     @Override public void afterEvalBroadcast() {
-        for (var n : graph().nodes) {
-            if (n.type == NodeType.SPEED_CTRL) {
-                float speed = evaluator().getNodeOutput(n.id, 0);
-                applySpeed((int) speed);
-                break;
-            }
+        var source = ScopedNode.first(graph(), NodeType.SPEED_CTRL);
+        if (source != null) {
+            float speed = evaluator().getNodeOutput(source.ownerNodeId(), source.node().id, 0);
+            applySpeed((int) speed);
         }
     }
 

@@ -413,7 +413,7 @@ class HostTickOrchestrationTest {
         assertTrue(listener.contains("GraphBlockEntities.resolve("), "include bound host adapters");
         assertTrue(listener.contains("!gbe.isRunning()") && listener.contains("getCachedEvalSnapshot()")
             && listener.contains("EvalSnapshot.EMPTY"), "skip stopped hosts and missing snapshots");
-        assertTrue(listener.contains("sendToPlayer(event.getPlayer()") && listener.contains("ClientboundGraphEvalPacket("),
+        assertTrue(listener.contains("sendToPlayer(event.getPlayer()") && listener.contains("ClientboundGraphEvalPacket.of("),
             "only the joining player needs the current snapshot");
     }
 

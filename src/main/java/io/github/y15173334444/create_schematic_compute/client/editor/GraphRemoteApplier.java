@@ -116,9 +116,7 @@ final class GraphRemoteApplier {
                 ? io.github.y15173334444.create_schematic_compute.graph.OpType.values()[op.paramIndex()]
                 : io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_CONN; // 旧回执无类型：按连线处理 / legacy receipts carry no type
             if (graph != null && refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_CONN) {
-                // The op carries the rejected ADD_CONN details — remove the local connection.
-                // For non-originator editors this is a no-op (they never applied it).
-                graph.removeConnection(op.fromId(), op.fromPin(), op.toId(), op.toPin());
+                ed.history.rejectWire(graph, op);
             } else if (refusedType == io.github.y15173334444.create_schematic_compute.graph.OpType.ADD_NODE_REQUEST
                 && op.tempId() > 0) {
                 ed.onAddNodeRejected(op.tempId());

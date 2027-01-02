@@ -43,7 +43,7 @@ class AmplifierMonitorWiringTest {
         String screen = read(SCREEN);
         assertTrue(screen.contains("public boolean supportsAmplifierMonitor() { return true; }"), "功放屏幕打开能力");
         assertTrue(screen.contains("public AmplifierMonitorSource amplifierMonitorSource() { return amplifierSource; }"), "功放屏幕给出数据缝");
-        assertTrue(screen.contains("new AmplifierSettingsPacket(be.getBlockPos(), nodeId)"), "点选经设置包提交");
+        assertTrue(screen.contains("new AmplifierSettingsPacket(be.getBlockPos(), nodeKey)"), "点选经设置包提交");
     }
 
     @Test

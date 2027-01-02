@@ -89,7 +89,7 @@ public record ArPanelDevicePacket(BlockPos pos, int panelId, UUID panelUuid, int
         } else if (host instanceof MonitorBlockEntity monitor && settings instanceof MonitorSettingsPacket screen) {
             screen.applyTo(monitor);
         } else if (host instanceof AmplifierComputerBlockEntity amp && settings instanceof AmplifierSettingsPacket audio) {
-            amp.applySettings(audio.nodeId());
+            amp.applySettings(audio.nodeKey());
         } else {
             return false;
         }

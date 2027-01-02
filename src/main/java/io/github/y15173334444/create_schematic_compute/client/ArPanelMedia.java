@@ -11,17 +11,17 @@ import io.github.y15173334444.create_schematic_compute.graph.OpType;
  * Pair consecutive presses on the same media node object. A replacement, an equal ID in
  * another scope or an intervening control press breaks the pair.
  */
-final class ArPanelMedia {
+public final class ArPanelMedia {
     private GraphNode previous;
     private GraphNode pressed;
     private long pressedAt;
 
-    void beginPress() {
+    public void beginPress() {
         previous = pressed;
         pressed = null;
     }
 
-    boolean hit(GraphNode node, long nowNs) {
+    public boolean hit(GraphNode node, long nowNs) {
         if (node.type != NodeType.MUSIC && node.type != NodeType.IMAGE && node.type != NodeType.IMAGE_SEQUENCE)
             return false;
         if (previous == node && nowNs - pressedAt < 400_000_000L) {

@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.resources.language.I18n;
@@ -52,12 +53,15 @@ final class DisplayToolsPanel {
     private AbstractWidget focused, dragged;
     /** 已回显到行上的选中节点 id（MIN_VALUE = 尚未回显）。
      *  The selected node id last echoed into the rows (MIN_VALUE = nothing echoed yet). */
+    private ScopedNode shownLayer;
+    private int shownOwner = -1;
     private int shownId = Integer.MIN_VALUE;
     /** 有未提交的改动。 / Whether a row holds an uncommitted change. */
     private boolean scaleDirty, rotationDirty;
     private boolean spectator;
 
     void capturePanel(CompoundTag tag) {
+        tag.putInt("layerOwner", shownOwner);
         tag.putInt("layer", shownId);
         tag.put("scaleText", ArGraphPresentation.field(scale.field, 24));
         tag.put("rotationText", ArGraphPresentation.field(rotation.field, 24));
@@ -65,10 +69,11 @@ final class DisplayToolsPanel {
 
     void applyPanel(CompoundTag tag) {
         spectator = true;
+        shownOwner = tag.contains("layerOwner") ? tag.getInt("layerOwner") : -1;
         shownId = tag.contains("layer") ? tag.getInt("layer") : -1;
         scale.reflectPanel(tag.getCompound("scaleText"));
         rotation.reflectPanel(tag.getCompound("rotationText"));
-        boolean enabled = shownId >= 0 && !source.layerLocked(shownId);
+        boolean enabled = shownId >= 0 && !source.layerLocked(shownOwner, shownId);
         for (int i = 2; i < widgets.size(); i++) widgets.get(i).active = enabled;
     }
 
@@ -152,8 +157,10 @@ final class DisplayToolsPanel {
         // 起的滑块行与置灰罩底下。
         // The heading paints exactly one line per frame (none selected / held by a teammate /
         // the element): anything lower lands under the slider rows and grey wash below HEADER_H.
-        SelectionHint hint = SelectionHint.of(shownId, source::layerLocked);
-        g.drawString(font, font.plainSubstrByWidth(I18n.get(PREFIX + hint.key), Math.max(0, w - 4)),
+        SelectionHint hint = SelectionHint.of(shownId, id -> source.layerLocked(shownOwner, id));
+        String heading = I18n.get(PREFIX + hint.key);
+        if (shownOwner >= 0 && shownId >= 0) heading = "#" + shownOwner + " › #" + shownId + "  " + heading;
+        g.drawString(font, font.plainSubstrByWidth(heading, Math.max(0, w - 4)),
             x, selectionHintY(selectedY), switch (hint) {
                 case LOCKED -> NodeRenderer.ERR();
                 case NONE -> NodeRenderer.CD;
@@ -192,30 +199,34 @@ final class DisplayToolsPanel {
      *  pending change when the selection changes. When someone else changes the same element,
      *  a row without a pending change follows the authoritative value. */
     private void syncSelection() {
-        int id = source.selectedLayerId();
-        if (id != shownId) {
+        var selected = source.selectedLayer();
+        int id = selected == null ? -1 : selected.node().id;
+        int owner = selected == null ? -1 : selected.ownerNodeId();
+        if (id != shownId || owner != shownOwner) {
             commitPending();
+            shownOwner = owner;
             shownId = id;
             scaleDirty = false;
             rotationDirty = false;
             if (id >= 0) {
-                scale.reflect(source.layerScale(id));
-                rotation.reflect(MonitorSettingsMath.inTurns(source.layerRotation(id)));
+                scale.reflect(source.layerScale(owner, id));
+                rotation.reflect(MonitorSettingsMath.inTurns(source.layerRotation(owner, id)));
             }
         } else if (id >= 0) {
-            float liveScale = source.layerScale(id);
-            float liveRotation = MonitorSettingsMath.inTurns(source.layerRotation(id));
+            float liveScale = source.layerScale(owner, id);
+            float liveRotation = MonitorSettingsMath.inTurns(source.layerRotation(owner, id));
             if (!scaleDirty && liveScale != scale.value()) scale.reflect(liveScale);
             if (!rotationDirty && liveRotation != rotation.value()) rotation.reflect(liveRotation);
         }
-        boolean enabled = id >= 0 && !source.layerLocked(id);
+        shownLayer = selected;
+        boolean enabled = id >= 0 && !source.layerLocked(owner, id);
         for (int i = 2; i < widgets.size(); i++) widgets.get(i).active = enabled;
     }
 
     /** 拖动中的实时预览：只改本地值，不发包。 / Live preview while a slider moves: local only, no packet. */
     private void preview() {
         if (shownId < 0) return;
-        source.setLayerScaleRotation(shownId,
+        source.setLayerScaleRotation(shownLayer,
             scale.valid() ? scale.value() : null,
             rotation.valid() ? rotation.value() : null,
             false);
@@ -226,7 +237,7 @@ final class DisplayToolsPanel {
      *  invalid row leaves its field alone. */
     void commitPending() {
         if (shownId >= 0 && (scaleDirty || rotationDirty)) {
-            source.setLayerScaleRotation(shownId,
+            source.setLayerScaleRotation(shownLayer,
                 scaleDirty && scale.valid() ? scale.value() : null,
                 rotationDirty && rotation.valid() ? rotation.value() : null,
                 true);

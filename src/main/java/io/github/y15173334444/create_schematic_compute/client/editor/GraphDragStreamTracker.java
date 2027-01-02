@@ -2,6 +2,7 @@ package io.github.y15173334444.create_schematic_compute.client.editor;
 
 import io.github.y15173334444.create_schematic_compute.client.ArPanelCadence;
 import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import io.github.y15173334444.create_schematic_compute.graph.GraphOp;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
 import io.github.y15173334444.create_schematic_compute.network.GraphDragStreamPacket;
@@ -48,7 +49,7 @@ final class GraphDragStreamTracker {
 
     GraphDragStreamTracker(GraphEditor ed) {
         this(System::nanoTime,
-            slice -> new GraphDragStreamPacket(ed.host.getBlockPos(), ed.host.getPlayerUUID(), ed.ownerNodeId(), slice),
+            slice -> new GraphDragStreamPacket(ed.host.getBlockPos(), ed.host.getPlayerUUID(), ed.presence.currentOwner(), slice),
             pkt -> PacketDistributor.sendToServer(pkt));
     }
 
@@ -117,6 +118,7 @@ final class GraphDragStreamTracker {
         float fromA, fromB, targetA, targetB;
         float savedA, savedB;
         boolean initialized, released;
+        GraphNode borrowed;
 
         Live(Slot slot, UUID player) {
             this.slot = slot;
@@ -154,6 +156,7 @@ final class GraphDragStreamTracker {
         }
 
         void apply(GraphNode node, long now) {
+            borrowed = node;
             switch (slot.kind()) {
                 case GraphDragStreamPacket.KIND_COMMENT_SIZE -> { savedA = node.commentWidth; savedB = node.commentHeight; }
                 case GraphDragStreamPacket.KIND_DISPLAY_LAYOUT -> { savedA = node.layoutX; savedB = node.layoutY; }
@@ -243,6 +246,17 @@ final class GraphDragStreamTracker {
     /** 只在渲染期间覆盖同作用域的字段，须在 finally 中调用 endFrame。
      *  Shadow same-scope fields only during rendering. Always call endFrame in a finally block. */
     void beginFrame(NodeGraph graph, int owner) {
+        beginFrame(graph, owner, false);
+    }
+
+    /** 显示画布同时借用各图的布局坐标，不改节点图的几何。
+     *  Preview layouts across the entire monitor, leaving wiring geometry alone. */
+    boolean beginDisplayFrame(NodeGraph root) {
+        beginFrame(root, -1, true);
+        return !stash.isEmpty();
+    }
+
+    private void beginFrame(NodeGraph graph, int owner, boolean display) {
         long now = clockNs.getAsLong();
         var it = overlays.values().iterator();
         while (it.hasNext()) {
@@ -251,8 +265,10 @@ final class GraphDragStreamTracker {
                 it.remove();
                 continue;
             }
-            if (live.slot.owner() != owner) continue;
-            var node = graph.findNode(live.slot.nodeId());
+            if (display ? live.slot.kind() != GraphDragStreamPacket.KIND_DISPLAY_LAYOUT
+                    : live.slot.owner() != owner) continue;
+            var node = display ? ScopedNode.find(graph, live.slot.owner(), live.slot.nodeId())
+                : graph.findNode(live.slot.nodeId());
             if (node == null) continue;
             live.apply(node, now);
             stash.add(live);
@@ -262,8 +278,8 @@ final class GraphDragStreamTracker {
     /** 即使预览在帧内被清理，也须归还图真值。 / Restore truth even if a preview was cleared mid-frame. */
     void endFrame(NodeGraph graph) {
         for (var live : stash) {
-            var node = graph.findNode(live.slot.nodeId());
-            if (node != null) live.write(node, live.savedA, live.savedB);
+            live.write(live.borrowed, live.savedA, live.savedB);
+            live.borrowed = null;
         }
         stash.clear();
     }

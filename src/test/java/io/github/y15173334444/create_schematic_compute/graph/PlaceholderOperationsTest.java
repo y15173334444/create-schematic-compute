@@ -113,17 +113,20 @@ class PlaceholderOperationsTest {
         var root = new NodeGraph();
         var outer = root.addNode(NodeType.ENCAPSULATION, 0, 0);
         outer.subGraph = new NodeGraph();
-        var inner = outer.subGraph.addNode(NodeType.ENCAPSULATION, 0, 0);
-        inner.subGraph = new NodeGraph();
         var host = BlockNodeAllowances.BLUEPRINT;
+        // 第二层封装本身会被拒绝。用合法的一层子图作为基线，确保下面确实测到占位准入。
+        // A second encapsulation is illegal on its own. Use a valid one-level baseline to isolate the placeholder gate.
+        outer.subGraph.addNode(NodeType.CONST, 0, 0);
+        outer.subGraph.addNode(NodeType.ADD, 100, 0);
         assertNull(NodeAdmission.violation(snapshot(outer), host, Set.of(), new NodeGraph()));
+        assertNull(GraphFileFormat.validateFragmentAdmission(root, host::allows, host.hostKey(), false, Set.of()));
         for (boolean custom : new boolean[]{true, false}) {
             var loaded = loadGraph(custom);
             var exported = GraphFileFormat.buildFragment(loaded, Set.of(1, 2, 3));
             var fragment = NodeGraph.load(exported.save(null), null);
             assertEquals(2, fragment.storedConnections().size());
             assertTrue(fragment.connections.isEmpty());
-            inner.subGraph = fragment;
+            outer.subGraph = fragment;
             assertNotNull(GraphFileFormat.validateFragmentAdmission(root, host::allows,
                 host.hostKey(), false, Set.of(CID)));
             assertNotNull(NodeAdmission.violation(snapshot(outer), host, Set.of(), Set.of(CID), new NodeGraph()));

@@ -26,7 +26,7 @@ class AudioNodesEvalTest {
     @AfterEach void cleanup() { AudioBands.clear(); SignalBus.clear(); }
 
     private record Fixture(NodeGraph graph, GraphEvaluator ev, GraphNode music, GraphNode amp,
-                           GraphNode audioOut, Map<Integer, MusicTransport> transports) {}
+                           GraphNode audioOut, Map<Long, MusicTransport> transports) {}
 
     /** CONST(1)→MUSIC.play，MUSIC.audio→AMP.audio→AUDIO_OUT(band B)。 */
     private Fixture build(NbsSong song, float gain) {
@@ -44,7 +44,7 @@ class AudioNodesEvalTest {
         assertTrue(g.addConnection(music.id, 0, amp.id, 0));
         assertTrue(g.addConnection(amp.id, 0, audioOut.id, 0));
 
-        Map<Integer, MusicTransport> transports = new HashMap<>();
+        Map<Long, MusicTransport> transports = new HashMap<>();
         GraphEvaluator ev = new GraphEvaluator(g);
         ev.setSignalBus(io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT);
         ev.setAudioBands(io.github.y15173334444.create_schematic_compute.network.AudioBands.PORT);
@@ -540,7 +540,7 @@ class AudioNodesEvalTest {
         assertTrue(g.addConnection(amp.id, 0, audioOut.id, 0));
         assertTrue(g.addConnection(amp.id, 0, play.id, 0));
 
-        Map<Integer, MusicTransport> transports = new HashMap<>();
+        Map<Long, MusicTransport> transports = new HashMap<>();
         GraphEvaluator ev = new GraphEvaluator(g);
         ev.setSignalBus(io.github.y15173334444.create_schematic_compute.network.SignalBus.PORT);
         ev.setAudioBands(io.github.y15173334444.create_schematic_compute.network.AudioBands.PORT);
@@ -605,7 +605,7 @@ class AudioNodesEvalTest {
         assertTrue(g.addConnection(amp.id, 0, audioOut.id, 0));
         assertTrue(g.addConnection(amp.id, 0, play.id, 0));
 
-        Map<Integer, MusicTransport> transports = new HashMap<>();
+        Map<Long, MusicTransport> transports = new HashMap<>();
         GraphEvaluator ev = new GraphEvaluator(g);
         ev.setSignalBus(SignalBus.PORT);
         ev.setAudioBands(AudioBands.PORT);

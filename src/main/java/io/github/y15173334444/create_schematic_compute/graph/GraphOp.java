@@ -208,7 +208,8 @@ public record GraphOp(
     public static GraphOp reject(GraphOp refused, UUID actor) {
         return new GraphOp(OpType.REJECT, refused.graphPos(), refused.ownerNodeId(), refused.targetNodeId(),
             refused.editVersion() > 0 ? -1 : refused.tempId(), refused.nodeType(), 0f, 0f, refused.fromId(), refused.fromPin(), refused.toId(), refused.toPin(),
-            refused.type().ordinal(), 0f, null, 0, 0, 0, 0, null, 0, 0, 0, null, refused.editVersion(), actor);
+            refused.type().ordinal(), 0f, refused.type() == OpType.ADD_CONN ? refused.stringValue() : null,
+            0, 0, 0, 0, null, 0, 0, 0, null, refused.editVersion(), actor);
     }
 
     /**

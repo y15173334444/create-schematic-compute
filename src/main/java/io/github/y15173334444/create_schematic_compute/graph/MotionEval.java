@@ -129,10 +129,10 @@ public final class MotionEval {
                     if (node.params.length > 1 && node.params[1] > 0.5f)
                         val = -val;
                     float rpmIn = node.type.inputs > 2 ? graph.getInputValue(node.id, 2, outputs) : 0f;
-                    commandSink.enqueue(new MotionCommand(node.type, val, rpmIn, node.id));
+                    commandSink.enqueue(new MotionCommand(node.type, val, rpmIn, node.id, ctx.ownerNodeId));
                 }
                 if (runtimeState != null) runtimeState.nodeEdge.put(node.id, cur);
-                o[0] = completedNodeId != null && completedNodeId == node.id ? 1f : 0f;
+                o[0] = ctx.ownerNodeId == ctx.completedOwnerNodeId && completedNodeId != null && completedNodeId == node.id ? 1f : 0f;
             }
         }
         ctx.o = o;

@@ -276,6 +276,80 @@ class GraphCopyAckTest {
         assertEquals(writer.inputPinId(0), server.connections.getFirst().toPinId);
     }
 
+    private static GraphOp wire(Host host, int scope, GraphNode from, GraphNode to) {
+        return GraphOp.addConn(host.getBlockPos(), scope, from.id, 0, to.id, 0,
+            from.outputPinId(0), to.inputPinId(0), host.getPlayerUUID());
+    }
+
+    @Test
+    void changingDriverRestoresOnlyCutWiresOnUndoOrRejection() {
+        for (boolean reject : new boolean[]{false, true}) {
+            var host = new Host();
+            var box = host.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+            var sink = host.graph.addNode(NodeType.ADD, 100, 0);
+            host.ed.enterSubGraph(box);
+            var child = box.subGraph;
+            var old = child.addNode(NodeType.CONST, 0, 0);
+            var vector = child.addNode(NodeType.VEC3_CONST, 0, 100);
+            var port = child.addNode(NodeType.ENCAP_OUTPUT, 100, 0);
+            assertTrue(child.addConnection(old.id, 0, port.id, 0));
+            assertTrue(host.graph.addConnection(box.id, 0, sink.id, 0));
+            var oldOuter = wire(host, -1, box, sink);
+            var before = host.ed.history.beforeWireChange(port.id);
+            assertTrue(child.addConnection(vector.id, 0, port.id, 0));
+            var op = wire(host, box.id, vector, port);
+            host.ed.history.recordWireChange(before, op, false);
+            assertTrue(host.graph.connections.isEmpty());
+            assertFalse(OpExecutor.encapWireAllowed(host.graph, oldOuter));
+            assertEquals(PinType.VEC3, box.outputType(0));
+            host.ed.exitSubGraph();
+            if (reject) {
+                host.ed.history.rejectWire(child, GraphOp.reject(op, host.getPlayerUUID()));
+                assertTrue(host.sent.isEmpty());
+                assertEquals(0, host.ed.history.undoDepth());
+            } else {
+                host.ed.history.opUndo();
+                assertEquals(List.of(box.id, -1), host.sent.stream().map(GraphOp::ownerNodeId).toList());
+            }
+            assertEquals(old.id, child.connections.getFirst().fromId);
+            assertEquals("float:" + port.id, host.graph.connections.getFirst().fromPinId);
+            if (!reject) {
+                host.ed.history.opRedo();
+                assertEquals(vector.id, child.connections.getFirst().fromId);
+                assertTrue(host.graph.connections.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    void awaitingPortAckAlsoDefersAndRekeysOuterWires() {
+        var host = new Host();
+        var box = host.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        var sink = host.graph.addNode(NodeType.VEC3_LENGTH, 120, 0);
+        host.ed.enterSubGraph(box);
+        var child = box.subGraph;
+        var vector = child.addNode(NodeType.VEC3_CONST, 0, 0);
+        var port = child.addNode(NodeType.ENCAP_OUTPUT, 100, 0);
+        host.ed.sendOp(GraphOp.addNodeRequest(host.getBlockPos(), box.id, port.id, port.type,
+            port.x, port.y, host.getPlayerUUID()));
+        assertTrue(child.addConnection(vector.id, 0, port.id, 0));
+        host.ed.sendOp(wire(host, box.id, vector, port));
+        host.ed.exitSubGraph();
+        assertTrue(host.graph.addConnection(box.id, 0, sink.id, 0));
+        var outer = wire(host, -1, box, sink);
+        host.ed.sendOp(outer);
+        host.ed.history.recordOp(outer, 0, 0, 0, null);
+        assertEquals(1, host.sent.size());
+        host.handleAck(new GraphEditAckPacket(host.getBlockPos(), host.sent.getFirst().tempId(), 42, 1));
+        assertEquals(42, host.sent.get(1).toId());
+        assertEquals("vec3:42", GraphOp.parseConnPinIds(host.sent.get(2).stringValue())[0]);
+        assertEquals("vec3:42", host.graph.connections.getFirst().fromPinId);
+        host.ed.history.opUndo();
+        assertTrue(host.graph.connections.isEmpty());
+        host.ed.history.opRedo();
+        assertEquals("vec3:42", host.graph.connections.getFirst().fromPinId);
+    }
+
     @Test
     void copiedPortExistsBeforeItsOuterWireOnServerAndRedo() {
         var host = new Host();
@@ -285,7 +359,9 @@ class GraphCopyAckTest {
         reader.bandTypes.add(PinType.FLOAT);
         var owner = host.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
         owner.subGraph = new NodeGraph();
-        owner.subGraph.addNode(NodeType.ENCAP_INPUT, 0, 0);
+        var input = owner.subGraph.addNode(NodeType.ENCAP_INPUT, 0, 0);
+        var output = owner.subGraph.addNode(NodeType.ENCAP_OUTPUT, 100, 0);
+        assertTrue(owner.subGraph.addConnection(input.id, 0, output.id, 0));
         assertTrue(host.graph.addConnection(reader.id, 0, owner.id, 0));
         host.ed.selectedNodes.addAll(List.of(reader, owner));
         assertTrue(host.ed.sel.duplicateSelection());
@@ -326,6 +402,35 @@ class GraphCopyAckTest {
         assertEquals(2, serverSub.nodes.size());
         assertEquals(NodeType.ENCAP_INPUT, serverSub.findNode(serverSub.connections.getFirst().fromId).type);
         assertEquals(NodeType.ENCAP_OUTPUT, serverSub.findNode(serverSub.connections.getFirst().toId).type);
+    }
+
+    @Test
+    void childDataKeepsMuteCurveAndSizedPixelsThroughCopyAndRedo() {
+        var host = new Host();
+        var source = host.graph.addNode(NodeType.ENCAPSULATION, 0, 0);
+        source.subGraph = new NodeGraph();
+        var amp = source.subGraph.addNode(NodeType.AMP, 0, 0);
+        amp.params[0] = 0;
+        amp.curveY = new float[]{0.1f, 0.7f};
+        var image = source.subGraph.addNode(NodeType.IMAGE, 10, 0);
+        image.layerIndex = 73;
+        GraphNode.resizeImagePixels(image, 3, 5);
+        image.imagePixels[14] = 0xFF123456;
+        host.ed.selectedNodes.add(source);
+        assertTrue(host.ed.sel.duplicateSelection());
+        host.handleAck(new GraphEditAckPacket(host.getBlockPos(), host.sent.getFirst().tempId(), 7, 1));
+        var server = new NodeGraph();
+        for (var op : host.sent) if (op.ownerNodeId() == 7) OpExecutor.apply(server, op);
+        host.ed.history.opUndo();
+        host.ed.history.opRedo();
+        for (var child : List.of(server, host.graph.findNode(7).subGraph)) {
+            assertEquals(0f, child.findNode(amp.id).params[0]);
+            assertArrayEquals(amp.curveY, child.findNode(amp.id).curveY);
+            assertEquals(73, child.findNode(image.id).layerIndex);
+            assertEquals(3, child.findNode(image.id).imageWidth);
+            assertEquals(5, child.findNode(image.id).imageHeight);
+            assertArrayEquals(image.imagePixels, child.findNode(image.id).imagePixels);
+        }
     }
 
     @Test

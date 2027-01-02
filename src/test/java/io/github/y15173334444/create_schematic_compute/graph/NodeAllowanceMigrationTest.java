@@ -241,9 +241,9 @@ class NodeAllowanceMigrationTest {
             NodeType.VEC3_CONST, NodeType.VEC3_JOIN, NodeType.VEC3_SPLIT,
             NodeType.VEC3_ADD, NodeType.VEC3_SUB, NodeType.VEC3_SCALE,
             NodeType.VEC3_DOT, NodeType.VEC3_CROSS, NodeType.VEC3_LENGTH,
-            NodeType.VEC3_NORMALIZE
+            NodeType.VEC3_NORMALIZE, NodeType.ENCAPSULATION
         ), gained);
-        assertEquals(34, gained.size());
+        assertEquals(35, gained.size());
     }
 
     @Test
@@ -273,9 +273,9 @@ class NodeAllowanceMigrationTest {
             NodeType.VEC3_CONST, NodeType.VEC3_JOIN, NodeType.VEC3_SPLIT,
             NodeType.VEC3_ADD, NodeType.VEC3_SUB, NodeType.VEC3_SCALE,
             NodeType.VEC3_DOT, NodeType.VEC3_CROSS, NodeType.VEC3_LENGTH,
-            NodeType.VEC3_NORMALIZE
+            NodeType.VEC3_NORMALIZE, NodeType.ENCAPSULATION
         ), gained);
-        assertEquals(69, newSet.size(), "9 categories · 69 nodes");
+        assertEquals(70, newSet.size());
         assertFalse(newSet.contains(NodeType.FORMULA));
         assertFalse(newSet.contains(NodeType.INTERP));
         assertFalse(newSet.contains(NodeType.PID));
@@ -287,7 +287,7 @@ class NodeAllowanceMigrationTest {
      *  the control plane + sequential/trigger logic (compare rides the whole category)
      *  + debug. */
     private static EnumSet<NodeType> curatedAmplifier() {
-        return EnumSet.of(
+        return EnumSet.of(NodeType.ENCAPSULATION,
             NodeType.CONST, NodeType.REDSTONE_IN, NodeType.PRIVATE_IN, NodeType.BUS_IN,
             NodeType.REDSTONE_OUT, NodeType.PRIVATE_OUT, NodeType.BUS_OUT,
             NodeType.ACCUMULATOR, NodeType.INTEGRATOR,
@@ -324,7 +324,7 @@ class NodeAllowanceMigrationTest {
         EnumSet<NodeType> gained = EnumSet.copyOf(newSet);
         gained.removeAll(oldSet);
         assertTrue(lost.isEmpty(), "sensor must not lose nodes: " + lost);
-        assertEquals(EnumSet.of(NodeType.POSE_CONVERT, NodeType.SPLIT), gained);
+        assertEquals(EnumSet.of(NodeType.POSE_CONVERT, NodeType.SPLIT, NodeType.ENCAPSULATION), gained);
     }
 
     @Test
@@ -332,21 +332,46 @@ class NodeAllowanceMigrationTest {
         EnumSet<NodeType> oldSet = oldKineticGauge();
         EnumSet<NodeType> newSet = BlockNodeAllowances.KINETIC_GAUGE.allowedTypes();
         assertTrue(minus(oldSet, newSet).isEmpty(), "kinetic gauge must not lose nodes");
-        assertEquals(EnumSet.of(NodeType.AND), minus(newSet, oldSet),
-            "only the new AND node joins (LOGIC category, 2026-10-18)");
+        assertEquals(EnumSet.of(NodeType.AND, NodeType.ENCAPSULATION), minus(newSet, oldSet));
     }
 
     @Test
-    void simpleBlocksUnchanged() {
-        assertUnchanged(oldControlSeat(), BlockNodeAllowances.CONTROL_SEAT, "control seat");
-        assertUnchanged(oldMonitor(), BlockNodeAllowances.MONITOR, "monitor");
-        assertUnchanged(oldRadar(), BlockNodeAllowances.RADAR, "radar");
-        assertUnchanged(oldSpeedProxy(), BlockNodeAllowances.SPEED_PROXY, "speed proxy");
-        assertUnchanged(oldTransmission(), BlockNodeAllowances.TRANSMISSION, "transmission");
+    void simpleBlocksGainEncapsulation() {
+        assertWithEncapsulation(oldControlSeat(), BlockNodeAllowances.CONTROL_SEAT, "control seat");
+        assertWithEncapsulation(oldMonitor(), BlockNodeAllowances.MONITOR, "monitor");
+        assertWithEncapsulation(oldRadar(), BlockNodeAllowances.RADAR, "radar");
+        assertWithEncapsulation(oldSpeedProxy(), BlockNodeAllowances.SPEED_PROXY, "speed proxy");
+        assertWithEncapsulation(oldTransmission(), BlockNodeAllowances.TRANSMISSION, "transmission");
     }
 
-    private static void assertUnchanged(EnumSet<NodeType> oldSet, NodeAllowance a, String name) {
+    private static void assertWithEncapsulation(EnumSet<NodeType> oldSet, NodeAllowance a, String name) {
+        oldSet.add(NodeType.ENCAPSULATION);
         assertEquals(oldSet, a.allowedTypes(), name + " allowed set changed");
+    }
+
+    @Test
+    void allEditableHostsGetOneLevelUnlessExcluded() {
+        for (var host : java.util.List.of(BlockNodeAllowances.BLUEPRINT, BlockNodeAllowances.PROGRAM_COMPUTER,
+            BlockNodeAllowances.CNC_GEARBOX, BlockNodeAllowances.KINETIC_GAUGE, BlockNodeAllowances.CONTROL_SEAT,
+            BlockNodeAllowances.SENSOR, BlockNodeAllowances.MONITOR, BlockNodeAllowances.RADAR,
+            BlockNodeAllowances.SPEED_PROXY, BlockNodeAllowances.TRANSMISSION, BlockNodeAllowances.AMPLIFIER,
+            BlockNodeAllowances.SPEAKER, NodeAllowance.of("test:editor", java.util.Set.of(NodeCategory.LOGIC)))) {
+            assertTrue(host.allows(NodeType.ENCAPSULATION), host.hostKey());
+            assertFalse(host.allows(NodeType.ENCAP_INPUT));
+            assertFalse(host.allows(NodeType.ENCAP_OUTPUT));
+            for (NodeType type : host.allowedTypes()) {
+                boolean external = switch (type) {
+                    case ENCAPSULATION, REDSTONE_IN, REDSTONE_OUT, BUS_IN, BUS_OUT,
+                         PRIVATE_IN, PRIVATE_OUT, AUDIO_OUT -> true;
+                    default -> false;
+                };
+                assertEquals(!external, NodeAdmission.typeViolation(type, true, true) == null, type.id);
+            }
+        }
+        for (var host : java.util.List.of(NodeAllowance.of("test:empty", java.util.Set.of()),
+                NodeAllowance.of("test:optout", java.util.Set.of(NodeCategory.LOGIC), NodeType.ENCAPSULATION))) {
+            assertFalse(NodeAdmission.admits(NodeType.ENCAPSULATION, host, java.util.Set.of(NodeType.ENCAPSULATION)));
+        }
     }
 
     private static EnumSet<NodeType> minus(EnumSet<NodeType> a, EnumSet<NodeType> b) {

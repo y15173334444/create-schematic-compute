@@ -42,10 +42,17 @@ public final class SongSync {
     /** 同 {@link #upload}，但直接给字节（复制粘贴路径复用）。 / like {@link #upload}, raw bytes. */
     public static boolean uploadBytes(BlockPos pos, int ownerNodeId, int nodeId,
                                       byte[] bytes, UUID actor, Consumer<GraphOp> opSender) {
+        return uploadBytes(pos, ownerNodeId, nodeId, bytes, actor, PacketDistributor::sendToServer, opSender);
+    }
+
+    /** 复制与重做共用宿主的上传通道。 / Use the host's upload channel for both copy and redo. */
+    public static boolean uploadBytes(BlockPos pos, int ownerNodeId, int nodeId,
+                                      byte[] bytes, UUID actor, Consumer<BlobDataPacket> chunkSender,
+                                      Consumer<GraphOp> opSender) {
         if (bytes == null || bytes.length == 0 || bytes.length > NbsSong.MAX_BYTES) return false;
         int blobId = ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE);
         for (BlobDataPacket chunk : BlobDataPacket.fromBytes(pos, blobId, nodeId, bytes)) {
-            PacketDistributor.sendToServer(chunk);
+            chunkSender.accept(chunk);
         }
         opSender.accept(GraphOp.setSong(pos, ownerNodeId, nodeId, blobId, actor));
         return true;

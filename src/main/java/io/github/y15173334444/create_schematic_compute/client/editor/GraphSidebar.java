@@ -1252,7 +1252,7 @@ final class GraphSidebar {
         if (visual) {
             if (radarVisual != null) radarVisual.render(g, mc.font, bx, by, bw, bh, mx, my, 0f);
         } else if (radarScan != null) {
-            radarScan.render(g, mc.font, bx, by, bw, bh, mx, my, 0f);
+            radarScan.render(g, mc.font, bx, by, bw, bh, mx, my, 0f, ed.host);
         }
     }
 

@@ -5,11 +5,11 @@ import io.github.y15173334444.create_schematic_compute.graph.AudioRef;
 import io.github.y15173334444.create_schematic_compute.graph.NodeAllowance;
 import io.github.y15173334444.create_schematic_compute.graph.BlockNodeAllowances;
 import io.github.y15173334444.create_schematic_compute.graph.AudioSpectrum;
-import io.github.y15173334444.create_schematic_compute.graph.GraphNode;
+import io.github.y15173334444.create_schematic_compute.graph.ScopedNode;
 import io.github.y15173334444.create_schematic_compute.graph.MusicMonitorTargets;
 import io.github.y15173334444.create_schematic_compute.graph.MusicTransport;
 import io.github.y15173334444.create_schematic_compute.graph.NodeGraph;
-import io.github.y15173334444.create_schematic_compute.graph.NodeType;
+import io.github.y15173334444.create_schematic_compute.network.AmplifierSettingsPacket;
 import io.github.y15173334444.create_schematic_compute.graph.NoteEvent;
 import io.github.y15173334444.create_schematic_compute.network.SpectrumSyncPacket;
 import net.minecraft.core.BlockPos;
@@ -39,8 +39,8 @@ public class AmplifierComputerBlockEntity extends SyncedGraphBlockEntity impleme
     /** 监听编号 = 自动：跟随图最上方的 MUSIC 节点。 / monitor id = auto: the graph's topmost MUSIC node. */
     public static final int AUTO_MONITOR = -1;
 
-    /** MUSIC 节点传输状态（nodeId → 传输），经类型段 NBT 持久化。 */
-    private final Map<Integer, MusicTransport> audioTransports = new HashMap<>();
+    /** 传输和监听共用作用域键，主图键沿用旧编号。 / Transports and pins share scoped keys, retaining root IDs. */
+    private final Map<Long, MusicTransport> audioTransports = new HashMap<>();
 
     /** 监听目标编号（类型段 NBT）：{@link #AUTO_MONITOR} = 自动·图最上方，否则为指定的
      *  MUSIC 节点。盖子频谱只反映这个源。悬空编号显示回落最上方，编号保留——撤销重建后自动重挂。
@@ -48,7 +48,8 @@ public class AmplifierComputerBlockEntity extends SyncedGraphBlockEntity impleme
      *  node), otherwise a pinned MUSIC node. The lid spectrum reflects only this source. A
      *  dangling id falls back to the topmost for display while the id is kept, so undoing the
      *  delete re-attaches the pin automatically. */
-    public int monitoredNode = AUTO_MONITOR;
+    public long monitoredNode = AUTO_MONITOR;
+    private long spectrumSource = AUTO_MONITOR;
 
     // ── 屏幕频谱 / on-screen spectrum ──
     /** 服务端取数：排程环 + 柱电平（按预播目标刻点亮）。 / server-side accumulator. */
@@ -137,10 +138,7 @@ public class AmplifierComputerBlockEntity extends SyncedGraphBlockEntity impleme
      *  (the matrix's unique-gap column) + audio-host injection. */
     @Override public void afterRecover() {
         // 传输表只保留仍存活的 MUSIC 节点（删节点后条目随剪，防类型段 NBT 慢性膨胀）
-        audioTransports.keySet().removeIf(id -> {
-            GraphNode n = graph().findNode(id);
-            return n == null || n.type != NodeType.MUSIC;
-        });
+        audioTransports.keySet().removeIf(key -> MusicMonitorTargets.find(graph(), key) == null);
         // 注入音频宿主状态（传输表 + 方块坐标 + 本 tick 时刻戳），仿雷达位置注入范式；
         // 时刻戳供 AudioBands 新鲜度门控（发布方停机/卸载后陈旧音源自愈失效）。
         evaluator().setAudioTransports(this.audioTransports);
@@ -163,30 +161,28 @@ public class AmplifierComputerBlockEntity extends SyncedGraphBlockEntity impleme
      *  MUSIC node wins; otherwise the graph's topmost MUSIC node — the same ordering as the
      *  encapsulation IO ({@code GraphNode.getSubNodes}: y ascending, id tie-break). A dangling
      *  pin falls back to the topmost; no MUSIC node → null. */
-    static GraphNode resolveMonitoredNode(NodeGraph g, int pinned) {
+    static ScopedNode resolveMonitoredNode(NodeGraph g, long pinned) {
         return MusicMonitorTargets.resolve(g, pinned, AUTO_MONITOR);
     }
 
     /** 监听设置的纯校验核：只接受 AUTO 或「存在且为 MUSIC」的编号，否则维持原值。
      *  Pure validation core for the monitor setting: only AUTO or an existing MUSIC node id is
      *  accepted; anything else keeps the current value. */
-    static int sanitizedMonitor(int current, int requested, NodeGraph g) {
-        if (requested == AUTO_MONITOR) return AUTO_MONITOR;
-        GraphNode n = g.findNode(requested);
-        return (n != null && n.type == NodeType.MUSIC) ? requested : current;
+    static long sanitizedMonitor(long current, long requested, NodeGraph g) {
+        return requested == AUTO_MONITOR || MusicMonitorTargets.find(g, requested) != null ? requested : current;
     }
 
-    /** 监听设置（C2S 包落地，Speaker.applySettings 同款收口）：无效编号拒收（值不变），
-     *  变更才 setChanged + sendBlockUpdated（客户端经 acceptTypeSpecific 回读）。
-     *  Monitor setting (C2S packet landing, Speaker.applySettings-style): invalid ids are
-     *  rejected (value unchanged); setChanged + sendBlockUpdated only on change — clients read
-     *  it back via acceptTypeSpecific. */
-    public void applySettings(int nodeId) {
-        int v = sanitizedMonitor(this.monitoredNode, nodeId, graph());
+    /** 仅同步选中的曲目键，不让设置变更冲掉协作者的图。
+     *  Sync only the selected key so a settings change cannot replace a collaborator's graph. */
+    public void applySettings(long nodeKey) {
+        long v = sanitizedMonitor(this.monitoredNode, nodeKey, graph());
         if (v == this.monitoredNode) return;
         this.monitoredNode = v;
         setChanged();
-        if (level != null) level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), 3);
+        if (level instanceof ServerLevel sl) {
+            PacketDistributor.sendToPlayersTrackingChunk(sl, new ChunkPos(worldPosition),
+                new AmplifierSettingsPacket.Sync(new AmplifierSettingsPacket(worldPosition, v)));
+        }
     }
 
     /**
@@ -209,8 +205,14 @@ public class AmplifierComputerBlockEntity extends SyncedGraphBlockEntity impleme
      * the multi-source aggregation).</p>
      */
     private void updateSpectrum(long nowTick) {
-        GraphNode src = resolveMonitoredNode(graph(), monitoredNode);
-        AudioRef ref = src == null ? null : evaluator().audioOut(src.id, 0);
+        ScopedNode src = resolveMonitoredNode(graph(), monitoredNode);
+        long key = src == null ? AUTO_MONITOR : src.key();
+        // 自动回落或切换时丢弃上一首的预播排程。 / Discard the previous song's pre-roll on a switch or fallback.
+        if (spectrumSource != key) {
+            spectrum.clear();
+            spectrumSource = key;
+        }
+        AudioRef ref = src == null ? null : evaluator().audioOut(src.ownerNodeId(), src.node().id, 0);
         if (ref != null && ref.stopSignal()) spectrum.clear();
         if (ref != null) {
             for (NoteEvent e : ref.events()) {
@@ -284,10 +286,16 @@ public class AmplifierComputerBlockEntity extends SyncedGraphBlockEntity impleme
 
     @Override
     protected void saveTypeSpecific(CompoundTag t, HolderLookup.Provider r) {
+        saveMusic(t, audioTransports, monitoredNode);
+    }
+
+    // 主图键仍为原编号，NBT 的数值读取兼容旧 IntTag。
+    // Root keys keep their original value. Numeric NBT reads accept legacy IntTags.
+    static void saveMusic(CompoundTag t, Map<Long, MusicTransport> transports, long pinned) {
         ListTag list = new ListTag();
-        for (var e : audioTransports.entrySet()) {
+        for (var e : transports.entrySet()) {
             CompoundTag c = new CompoundTag();
-            c.putInt("id", e.getKey());
+            c.putLong("id", e.getKey());
             MusicTransport tr = e.getValue();
             c.putBoolean("playing", tr.playing);
             c.putFloat("head", tr.head);
@@ -295,16 +303,17 @@ public class AmplifierComputerBlockEntity extends SyncedGraphBlockEntity impleme
             list.add(c);
         }
         t.put("audioTransports", list);
-        // 自动（默认值）不写键：旧档加载即自动，无需迁移。 / AUTO (the default) writes no key:
-        // legacy saves load as auto — no migration.
-        if (monitoredNode != AUTO_MONITOR) t.putInt("monitoredNode", monitoredNode);
+        if (pinned != AUTO_MONITOR) t.putLong("monitoredNode", pinned);
+        else t.remove("monitoredNode");
     }
 
     @Override
     protected void loadTypeSpecific(CompoundTag t, HolderLookup.Provider r) {
-        audioTransports.clear();
-        monitoredNode = t.contains("monitoredNode") ? t.getInt("monitoredNode") : AUTO_MONITOR;
-        if (!t.contains("audioTransports", Tag.TAG_LIST)) return;
+        monitoredNode = loadMusic(t, audioTransports);
+    }
+
+    static long loadMusic(CompoundTag t, Map<Long, MusicTransport> transports) {
+        transports.clear();
         ListTag list = t.getList("audioTransports", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
             CompoundTag c = list.getCompound(i);
@@ -312,8 +321,9 @@ public class AmplifierComputerBlockEntity extends SyncedGraphBlockEntity impleme
             tr.playing = c.getBoolean("playing");
             tr.head = c.getFloat("head");
             tr.nextFire = c.getInt("nextFire");
-            audioTransports.put(c.getInt("id"), tr);
+            transports.put(c.getLong("id"), tr);
         }
+        return t.contains("monitoredNode") ? t.getLong("monitoredNode") : AUTO_MONITOR;
     }
 
     @Override

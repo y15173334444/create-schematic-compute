@@ -26,7 +26,16 @@ import java.util.Map;
 public record EvalSnapshot(Map<Integer, float[]> outputs, Map<Integer, Float> debugTimes,
                            Map<Integer, Map<Integer, float[]>> subOutputs,
                            Map<Integer, Map<Integer, Float>> subDebugTimes,
-                           Map<Integer, Float> formulaSpreads) {
+                           Map<Integer, Float> formulaSpreads,
+                           Map<Integer, Map<Integer, Float>> subFormulaSpreads) {
+
+    /** 兼容未提供子图公式进度的调用方。 / Retain callers without child formula progress. */
+    public EvalSnapshot(Map<Integer, float[]> outputs, Map<Integer, Float> debugTimes,
+                        Map<Integer, Map<Integer, float[]>> subOutputs,
+                        Map<Integer, Map<Integer, Float>> subDebugTimes,
+                        Map<Integer, Float> formulaSpreads) {
+        this(outputs, debugTimes, subOutputs, subDebugTimes, formulaSpreads, Map.of());
+    }
 
     public static final EvalSnapshot EMPTY = new EvalSnapshot(
         Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(),
@@ -38,6 +47,27 @@ public record EvalSnapshot(Map<Integer, float[]> outputs, Map<Integer, Float> de
         float[] out = outputs.get(nodeId);
         if (out == null || pinIndex < 0 || pinIndex >= out.length) return 0;
         return out[pinIndex];
+    }
+
+    /** 将服务端快照投影为当前画布的本地节点编号。任何缺失项都不借用主图数据。
+     *  Expose server readings by local canvas ID. Missing entries never fall back to the root. */
+    public EvalSnapshot forOwner(int owner) {
+        if (owner == -1) return this;
+        var values = subOutputs.getOrDefault(owner, Map.of());
+        var times = subDebugTimes.getOrDefault(owner, Map.of());
+        var spreads = subFormulaSpreads.getOrDefault(owner, Map.of());
+        if (values.isEmpty() && times.isEmpty() && spreads.isEmpty()) return EMPTY;
+        return new EvalSnapshot(values, times, Map.of(), Map.of(), spreads);
+    }
+
+    /** 按节点所属图同时选择接线与快照。缺少子图数据时返回零，不能借用主图同号输出。
+     *  Read wiring and outputs in the same scope. Missing child data never falls back to a root ID. */
+    public float input(NodeGraph root, ScopedNode target, int pinIndex) {
+        int owner = target.ownerNodeId();
+        NodeGraph graph = ScopedNode.graph(root, owner);
+        if (graph == null) return 0;
+        var values = owner == -1 ? outputs : subOutputs.get(owner);
+        return values == null ? 0 : graph.getInputValue(target.node().id, pinIndex, values);
     }
 
     /** 从子图快照中读取单个输出值（不存在时返回 0）。
@@ -72,10 +102,10 @@ public record EvalSnapshot(Map<Integer, float[]> outputs, Map<Integer, Float> de
         return formulaSpreads.getOrDefault(nodeId, 0f);
     }
 
-    /** 语义内容深度比较（「变化才发」门控用）：逐条比较五个映射，float[] 按元素。
+    /** 语义内容深度比较（「变化才发」门控用）：逐条比较六个映射，float[] 按元素。
      *  <b>不是</b> record 的 equals——Map.equals 对 float[] 是引用相等，拿它当门控每刻都会
      *  判「变了」。null 对端 = 未发过（判变化）。
-     *  Deep semantic comparison (for send-on-change gates): entry-by-entry over the five maps,
+     *  Deep semantic comparison (for send-on-change gates): entry-by-entry over the six maps,
      *  element-by-element for float[]. NOT the record's equals — Map.equals compares float[]s by
      *  reference, which would read as "changed" on every tick. A null peer means "nothing sent
      *  yet" and counts as changed. */
@@ -86,7 +116,8 @@ public record EvalSnapshot(Map<Integer, float[]> outputs, Map<Integer, Float> de
             && debugTimes.equals(o.debugTimes)
             && subMapsEqual(subOutputs, o.subOutputs)
             && subDebugTimes.equals(o.subDebugTimes)
-            && formulaSpreads.equals(o.formulaSpreads);
+            && formulaSpreads.equals(o.formulaSpreads)
+            && subFormulaSpreads.equals(o.subFormulaSpreads);
     }
 
     private static boolean mapsEqual(Map<Integer, float[]> a, Map<Integer, float[]> b) {
@@ -130,10 +161,19 @@ public record EvalSnapshot(Map<Integer, float[]> outputs, Map<Integer, Float> de
                                         Map<Integer, Map<Integer, float[]>> subOutputs,
                                         Map<Integer, Map<Integer, Float>> subDebugTimes,
                                         Map<Integer, Float> formulaSpreads) {
+        return capture(outputs, debugTimes, subOutputs, subDebugTimes, formulaSpreads, Map.of());
+    }
+
+    public static EvalSnapshot capture(Map<Integer, float[]> outputs, Map<Integer, Float> debugTimes,
+                                        Map<Integer, Map<Integer, float[]>> subOutputs,
+                                        Map<Integer, Map<Integer, Float>> subDebugTimes,
+                                        Map<Integer, Float> formulaSpreads,
+                                        Map<Integer, Map<Integer, Float>> subFormulaSpreads) {
         if (outputs.isEmpty() && (debugTimes == null || debugTimes.isEmpty())
             && (subOutputs == null || subOutputs.isEmpty())
             && (subDebugTimes == null || subDebugTimes.isEmpty())
-            && (formulaSpreads == null || formulaSpreads.isEmpty())) return EMPTY;
+            && (formulaSpreads == null || formulaSpreads.isEmpty())
+            && (subFormulaSpreads == null || subFormulaSpreads.isEmpty())) return EMPTY;
         var copy = new HashMap<Integer, float[]>(outputs.size());
         for (var e : outputs.entrySet()) {
             copy.put(e.getKey(), e.getValue().clone());
@@ -154,21 +194,17 @@ public record EvalSnapshot(Map<Integer, float[]> outputs, Map<Integer, Float> de
             }
             subCopy = Collections.unmodifiableMap(subCopy);
         }
-        Map<Integer, Map<Integer, Float>> subDtCopy;
-        if (subDebugTimes == null || subDebugTimes.isEmpty()) {
-            subDtCopy = Collections.emptyMap();
-        } else {
-            subDtCopy = new HashMap<>(subDebugTimes.size());
-            for (var entry : subDebugTimes.entrySet()) {
-                subDtCopy.put(entry.getKey(),
-                    Collections.unmodifiableMap(new HashMap<>(entry.getValue())));
-            }
-            subDtCopy = Collections.unmodifiableMap(subDtCopy);
-        }
         Map<Integer, Float> spreadCopy = (formulaSpreads == null || formulaSpreads.isEmpty())
             ? Collections.<Integer, Float>emptyMap()
             : Collections.unmodifiableMap(new HashMap<>(formulaSpreads));
         return new EvalSnapshot(Collections.unmodifiableMap(copy), Collections.unmodifiableMap(dtCopy),
-            subCopy, subDtCopy, spreadCopy);
+            subCopy, copySubFloats(subDebugTimes), spreadCopy, copySubFloats(subFormulaSpreads));
+    }
+
+    private static Map<Integer, Map<Integer, Float>> copySubFloats(Map<Integer, Map<Integer, Float>> source) {
+        if (source == null || source.isEmpty()) return Map.of();
+        var copy = new HashMap<Integer, Map<Integer, Float>>(source.size());
+        source.forEach((owner, values) -> copy.put(owner, Map.copyOf(values)));
+        return Collections.unmodifiableMap(copy);
     }
 }

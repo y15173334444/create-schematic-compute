@@ -30,8 +30,17 @@ import java.util.Map;
 public record ClientboundGraphEvalPacket(BlockPos pos, Map<Integer, float[]> outputs, Map<Integer, Float> debugTimes,
                                       Map<Integer, Map<Integer, float[]>> subOutputs,
                                       Map<Integer, Map<Integer, Float>> subDebugTimes,
-                                      Map<Integer, Float> formulaSpreads)
+                                      Map<Integer, Float> formulaSpreads,
+                                      Map<Integer, Map<Integer, Float>> subFormulaSpreads)
         implements CustomPacketPayload {
+
+    /** 兼容只传主图进度的调用方。 / Retain callers with root-only progress. */
+    public ClientboundGraphEvalPacket(BlockPos pos, Map<Integer, float[]> outputs, Map<Integer, Float> debugTimes,
+                                     Map<Integer, Map<Integer, float[]>> subOutputs,
+                                     Map<Integer, Map<Integer, Float>> subDebugTimes,
+                                     Map<Integer, Float> formulaSpreads) {
+        this(pos, outputs, debugTimes, subOutputs, subDebugTimes, formulaSpreads, Map.of());
+    }
 
     public static final Type<ClientboundGraphEvalPacket> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(SchematicCompute.MOD_ID, "graph_eval"));
@@ -39,7 +48,39 @@ public record ClientboundGraphEvalPacket(BlockPos pos, Map<Integer, float[]> out
     /** 追踪首帧与变化广播共用同一组字段。 / Backfill and live updates carry the same fields. */
     public static ClientboundGraphEvalPacket of(BlockPos pos, EvalSnapshot snapshot) {
         return new ClientboundGraphEvalPacket(pos, snapshot.outputs(), snapshot.debugTimes(),
-            snapshot.subOutputs(), snapshot.subDebugTimes(), snapshot.formulaSpreads());
+            snapshot.subOutputs(), snapshot.subDebugTimes(), snapshot.formulaSpreads(), snapshot.subFormulaSpreads());
+    }
+
+    private static Map<Integer, Float> readFloats(ByteBuf buf) {
+        int count = VarInt.read(buf);
+        if (count == 0) return Map.of();
+        var values = new HashMap<Integer, Float>(count);
+        for (int i = 0; i < count; i++) values.put(VarInt.read(buf), buf.readFloat());
+        return java.util.Collections.unmodifiableMap(values);
+    }
+
+    private static void writeFloats(ByteBuf buf, Map<Integer, Float> values) {
+        VarInt.write(buf, values.size());
+        for (var entry : values.entrySet()) {
+            VarInt.write(buf, entry.getKey());
+            buf.writeFloat(entry.getValue());
+        }
+    }
+
+    private static Map<Integer, Map<Integer, Float>> readSubFloats(ByteBuf buf) {
+        int count = VarInt.read(buf);
+        if (count == 0) return Map.of();
+        var children = new HashMap<Integer, Map<Integer, Float>>(count);
+        for (int i = 0; i < count; i++) children.put(VarInt.read(buf), readFloats(buf));
+        return java.util.Collections.unmodifiableMap(children);
+    }
+
+    private static void writeSubFloats(ByteBuf buf, Map<Integer, Map<Integer, Float>> children) {
+        VarInt.write(buf, children.size());
+        for (var entry : children.entrySet()) {
+            VarInt.write(buf, entry.getKey());
+            writeFloats(buf, entry.getValue());
+        }
     }
 
     public static final StreamCodec<ByteBuf, ClientboundGraphEvalPacket> CODEC = new StreamCodec<>() {
@@ -55,13 +96,7 @@ public record ClientboundGraphEvalPacket(BlockPos pos, Map<Integer, float[]> out
                 for (int j = 0; j < len; j++) arr[j] = buf.readFloat();
                 outputs.put(nodeId, arr);
             }
-            int dtSize = VarInt.read(buf);
-            var debugTimes = new HashMap<Integer, Float>(dtSize);
-            for (int i = 0; i < dtSize; i++) {
-                int nodeId = VarInt.read(buf);
-                float t = buf.readFloat();
-                debugTimes.put(nodeId, t);
-            }
+            var debugTimes = readFloats(buf);
             // 子图输出（ENCAPSULATION sub-graph outputs）
             int subCount = VarInt.read(buf);
             Map<Integer, Map<Integer, float[]>> subOutputs;
@@ -83,39 +118,12 @@ public record ClientboundGraphEvalPacket(BlockPos pos, Map<Integer, float[]> out
                     subOutputs.put(encapId, subMap);
                 }
             }
-            // 子图 debugTime（ENCAPSULATION sub-graph debugTimes）
-            int subDtCount = VarInt.read(buf);
-            Map<Integer, Map<Integer, Float>> subDebugTimes;
-            if (subDtCount == 0) {
-                subDebugTimes = java.util.Collections.emptyMap();
-            } else {
-                subDebugTimes = new HashMap<>(subDtCount);
-                for (int si = 0; si < subDtCount; si++) {
-                    int encapId = VarInt.read(buf);
-                    int nodeCount = VarInt.read(buf);
-                    var subMap = new HashMap<Integer, Float>(nodeCount);
-                    for (int ni = 0; ni < nodeCount; ni++) {
-                        int nodeId = VarInt.read(buf);
-                        float t = buf.readFloat();
-                        subMap.put(nodeId, t);
-                    }
-                    subDebugTimes.put(encapId, subMap);
-                }
-            }
-            // 刀5:FORMULA spread 渲染态(无数值,进度条用)/ knife 5: spread render state
-            int spreadCount = VarInt.read(buf);
-            Map<Integer, Float> formulaSpreads;
-            if (spreadCount == 0) {
-                formulaSpreads = java.util.Collections.emptyMap();
-            } else {
-                formulaSpreads = new HashMap<>(spreadCount);
-                for (int i = 0; i < spreadCount; i++) {
-                    int nodeId = VarInt.read(buf);
-                    float p = buf.readFloat();
-                    formulaSpreads.put(nodeId, p);
-                }
-            }
-            return new ClientboundGraphEvalPacket(pos, outputs, debugTimes, subOutputs, subDebugTimes, formulaSpreads);
+            var subDebugTimes = readSubFloats(buf);
+            var formulaSpreads = readFloats(buf);
+            // 旧快照和仅主图活动的快照在此结束。 / Legacy and root-only payloads end here.
+            Map<Integer, Map<Integer, Float>> subSpreads = buf.isReadable() ? readSubFloats(buf) : Map.of();
+            return new ClientboundGraphEvalPacket(pos, outputs, debugTimes, subOutputs, subDebugTimes,
+                formulaSpreads, subSpreads);
         }
 
         @Override
@@ -129,12 +137,7 @@ public record ClientboundGraphEvalPacket(BlockPos pos, Map<Integer, float[]> out
                 VarInt.write(buf, arr.length);
                 for (float v : arr) buf.writeFloat(v);
             }
-            var dt = pkt.debugTimes;
-            VarInt.write(buf, dt.size());
-            for (var e : dt.entrySet()) {
-                VarInt.write(buf, e.getKey());
-                buf.writeFloat(e.getValue());
-            }
+            writeFloats(buf, pkt.debugTimes);
             // 子图输出（ENCAPSULATION sub-graph outputs）
             var sub = pkt.subOutputs;
             VarInt.write(buf, sub.size());
@@ -149,25 +152,10 @@ public record ClientboundGraphEvalPacket(BlockPos pos, Map<Integer, float[]> out
                     for (float v : arr) buf.writeFloat(v);
                 }
             }
-            // 子图 debugTime（ENCAPSULATION sub-graph debugTimes）
-            var subDt = pkt.subDebugTimes;
-            VarInt.write(buf, subDt.size());
-            for (var se : subDt.entrySet()) {
-                VarInt.write(buf, se.getKey());
-                var subMap = se.getValue();
-                VarInt.write(buf, subMap.size());
-                for (var ne : subMap.entrySet()) {
-                    VarInt.write(buf, ne.getKey());
-                    buf.writeFloat(ne.getValue());
-                }
-            }
-            // 刀5:FORMULA spread 渲染态(无数值,进度条用)/ knife 5: spread render state
-            var spreads = pkt.formulaSpreads;
-            VarInt.write(buf, spreads.size());
-            for (var e : spreads.entrySet()) {
-                VarInt.write(buf, e.getKey());
-                buf.writeFloat(e.getValue());
-            }
+            writeSubFloats(buf, pkt.subDebugTimes);
+            writeFloats(buf, pkt.formulaSpreads);
+            // 仅有活动子图公式时追加进度表。 / Append progress only for active child formulas.
+            if (!pkt.subFormulaSpreads.isEmpty()) writeSubFloats(buf, pkt.subFormulaSpreads);
         }
     };
 
@@ -186,7 +174,7 @@ public record ClientboundGraphEvalPacket(BlockPos pos, Map<Integer, float[]> out
         // 面向 GraphBlockEntity 接口写入（支持继承线与组合线两类宿主）
         // Write through the GraphBlockEntity interface (supports both inheritance-line
         // and composition-line hosts).
-        var snapshot = new EvalSnapshot(outputs, debugTimes, subOutputs, subDebugTimes, formulaSpreads);
+        var snapshot = new EvalSnapshot(outputs, debugTimes, subOutputs, subDebugTimes, formulaSpreads, subFormulaSpreads);
         var gbe = GraphBlockEntities.resolve(be);
         if (gbe != null) gbe.setCachedEvalSnapshot(snapshot);
         // 面板可在设备追踪范围外，独立接收同一快照。 / The panel can outlive tracking of the device.

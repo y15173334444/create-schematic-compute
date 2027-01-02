@@ -62,7 +62,11 @@ public class GraphEvaluator implements EvaluatorObservationView {
      *  o[0] 输出一帧 1，随后宿主清空。瞬态、不持久化。
      *  Done-pulse carrier: set by the host when a command finishes; next tick the
      *  matching node outputs a one-frame 1, then the host clears it. Transient. */
-    public void setCompletedNodeId(Integer nodeId) { this.ctx.completedNodeId = nodeId; }
+    public void setCompletedNodeId(Integer nodeId) { setCompletedNode(-1, nodeId); }
+    public void setCompletedNode(int owner, Integer nodeId) {
+        ctx.completedOwnerNodeId = owner;
+        ctx.completedNodeId = nodeId;
+    }
     public void clearCompletedNodeId() { this.ctx.completedNodeId = null; }
 
     // ── 音频（功放/音响宿主）/ Audio (amplifier & speaker hosts) ──
@@ -88,7 +92,7 @@ public class GraphEvaluator implements EvaluatorObservationView {
     }
     /** MUSIC 传输状态表（nodeId → 传输），由宿主 BE 注入并经类型段 NBT 持久化。
      *  Per-MUSIC-node transport, injected + persisted by the host BE. */
-    public void setAudioTransports(java.util.Map<Integer, MusicTransport> map) { this.ctx.audioTransports = map; }
+    public void setAudioTransports(java.util.Map<Long, MusicTransport> map) { this.ctx.audioTransports = map; }
     /** 音频宿主方块坐标（AUDIO_OUT 频道 owner = 坐标 + 节点 id）。
      *  Host block position for AUDIO_OUT channel ownership. */
     public void setAudioHostPos(net.minecraft.core.BlockPos pos) { this.ctx.audioHostPos = pos; }
@@ -138,19 +142,7 @@ public class GraphEvaluator implements EvaluatorObservationView {
         ctx.runtimeState = rs;
         // 恢复主图 DEBUG_SIGNAL_GEN 相位 / restore main-graph DEBUG_SIGNAL_GEN phase
         if (!rs.debugTime.isEmpty()) ctx.debugTime.putAll(rs.debugTime);
-        for (var entry : rs.subStates.entrySet()) {
-            int encapId = entry.getKey();
-            RuntimeState.SubState ss = entry.getValue();
-            if (!ss.delayQueues.isEmpty()) {
-                ctx.subDelayQueues.put(encapId, new HashMap<>(ss.delayQueues));
-            }
-            if (!ss.flipflopStates.isEmpty()) {
-                ctx.subFlipflopStates.put(encapId, new HashMap<>(ss.flipflopStates));
-            }
-            if (!ss.pulseTimers.isEmpty()) {
-                ctx.subPulseTimers.put(encapId, new HashMap<>(ss.pulseTimers));
-            }
-        }
+        // 子图时序状态直接使用 SubState 的权威表。 / Child timing reads the authoritative SubState maps.
     }
 
     /** 从保存的映射恢复 debugTime 相位（在运行时状态清除后使用）。
@@ -222,54 +214,56 @@ public class GraphEvaluator implements EvaluatorObservationView {
      *  Get the current output map (for external queries of input values, e.g. display area). */
     public Map<Integer, float[]> getCurrentOutputs() { return ctx.outputs; }
 
-    /** 创建当前评估输出的不可变快照（服务端→客户端同步）。
-     *  合并主图输出 + 所有子图（ENCAPSULATION）输出和 debugTime，使客户端中的 DEBUG_PROBE /
-     *  DEBUG_SIGNAL_GEN 能够在封装内部正常工作。
-     *  Create an immutable snapshot of the current evaluation outputs (server → client sync).
-     *  Merges main graph outputs + all sub-graph (ENCAPSULATION) outputs and debugTimes so that
-     *  DEBUG_PROBE / DEBUG_SIGNAL_GEN works inside encapsulation on the client. */
+    /** 主图和子图的输出、调试相位与公式进度由 EvalSnapshot.capture 一次性拷贝。
+     *  EvalSnapshot.capture copies outputs, debug times and formula progress once for all graphs. */
     public EvalSnapshot captureSnapshot() {
-        Map<Integer, Map<Integer, float[]>> subOutputs;
-        Map<Integer, Map<Integer, Float>> subDebugTimes;
-        if (ctx.subEvaluators.isEmpty()) {
-            subOutputs = java.util.Collections.emptyMap();
-            subDebugTimes = java.util.Collections.emptyMap();
-        } else {
+        Map<Integer, Map<Integer, float[]>> subOutputs = Map.of();
+        Map<Integer, Map<Integer, Float>> subDebugTimes = Map.of();
+        Map<Integer, Map<Integer, Float>> subSpreads = Map.of();
+        if (!ctx.subEvaluators.isEmpty()) {
             subOutputs = new HashMap<>(ctx.subEvaluators.size());
             subDebugTimes = new HashMap<>(ctx.subEvaluators.size());
             for (var entry : ctx.subEvaluators.entrySet()) {
                 int encapId = entry.getKey();
-                GraphEvaluator subEval = entry.getValue();
-                if (!subEval.ctx.outputs.isEmpty()) {
-                    Map<Integer, float[]> copy = new HashMap<>(subEval.ctx.outputs.size());
-                    for (var oe : subEval.ctx.outputs.entrySet()) {
-                        copy.put(oe.getKey(), oe.getValue().clone());
-                    }
-                    subOutputs.put(encapId, copy);
-                    subEval.ctx.outputs.clear(); // 清除以避免删除节点的残留 id 堆积 / clear to prevent stale deleted-node IDs
-                }
-                if (!subEval.ctx.debugTime.isEmpty()) {
-                    subDebugTimes.put(encapId, new HashMap<>(subEval.ctx.debugTime));
-                    // 注意：不清除 subEval.debugTime — 它是跨 tick 累积的相位状态，
-                    // DEBUG_SIGNAL_GEN 依赖它推进频率。残留条目仅在被删除节点上泄漏一个 float。
-                    // Note: do NOT clear subEval.debugTime — it is phase state that
-                    // accumulates across ticks; DEBUG_SIGNAL_GEN depends on it to advance.
+                EvalContext child = entry.getValue().ctx;
+                // 宿主在快照之后仍要读本轮输出。调试相位跨 tick 延续。
+                // Host controls read this tick's outputs after snapshotting. Debug phase spans ticks.
+                if (!child.outputs.isEmpty()) subOutputs.put(encapId, child.outputs);
+                if (!child.debugTime.isEmpty()) subDebugTimes.put(encapId, child.debugTime);
+                var progress = formulaSpreads(child.graph);
+                if (!progress.isEmpty()) {
+                    if (subSpreads.isEmpty()) subSpreads = new HashMap<>();
+                    subSpreads.put(encapId, progress);
                 }
             }
         }
-        // 刀5:FORMULA spread 渲染态(无数值,进度条用)/ knife 5: spread render state (bar only, no value)
-        Map<Integer, Float> spreads = null;
-        for (GraphNode n : ctx.graph.nodes) {
-            if (n.formulaSpreadProgress != 0f) {
-                if (spreads == null) spreads = new HashMap<>();
-                spreads.put(n.id, n.formulaSpreadProgress);
-            }
-        }
-        return EvalSnapshot.capture(ctx.outputs, ctx.debugTime, subOutputs, subDebugTimes, spreads);
+        return EvalSnapshot.capture(ctx.outputs, ctx.debugTime, subOutputs, subDebugTimes,
+            formulaSpreads(ctx.graph), subSpreads);
     }
 
-    /** 读取任意节点某引脚的计算结果（供外部查询）。
-     *  Read the computed result of any node's pin (for external queries). */
+    /** 只传活动进度，保留 -1 的不定进度。 / Ship active progress only, including indeterminate -1. */
+    private static Map<Integer, Float> formulaSpreads(NodeGraph graph) {
+        Map<Integer, Float> spreads = Map.of();
+        for (GraphNode n : graph.nodes) {
+            if (n.formulaSpreadProgress == 0f) continue;
+            if (spreads.isEmpty()) spreads = new HashMap<>();
+            spreads.put(n.id, n.formulaSpreadProgress);
+        }
+        return spreads;
+    }
+
+    /** 宿主侧读本轮对应图的输出。 / Read this tick's output in the selected graph. */
+    public float getNodeOutput(int owner, int id, int pin) {
+        var ev = owner == -1 ? this : ctx.subEvaluators.get(owner);
+        return ev == null ? 0f : ev.getNodeOutput(id, pin);
+    }
+
+    public AudioRef audioOut(int owner, int id, int pin) {
+        var ev = owner == -1 ? this : ctx.subEvaluators.get(owner);
+        return ev == null ? AudioRef.EMPTY : ev.audioOut(id, pin);
+    }
+
+    /** 读取本图节点某引脚的结果。 / Read the computed result of a pin in this graph. */
     public float getNodeOutput(int nodeId, int pinIndex) {
         float[] out = ctx.outputs.get(nodeId);
         return out != null && pinIndex < out.length ? out[pinIndex] : 0;
@@ -297,6 +291,12 @@ public class GraphEvaluator implements EvaluatorObservationView {
                                         Map<Integer, Integer> pulseTimers) {
         ctx.outputs.clear();
         ctx.payloadRefs.clear();
+        // 删除或替换封装后，不再传播旧子图的读数和状态。
+        // Retire cached outputs when an encapsulation disappears or is replaced.
+        ctx.subEvaluators.entrySet().removeIf(entry -> {
+            var parent = ctx.graph.findNode(entry.getKey());
+            return parent == null || parent.subGraph != entry.getValue().ctx.graph;
+        });
         // R3b 批量段协调器（§4.7-6）：每次 evaluate 调用一个实例；拓扑遍内逐步冲刷闸
         // （不可入段节点求值前冲刷）+ 遍终点冲刷。被段节点的 outputs 落表统一在段首
         // 时刻（冲刷内），eval() 尾部落表对被段节点跳过——精确等价证明的写侧。
